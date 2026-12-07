@@ -57,7 +57,7 @@ flowchart TB
 In practice, that split gives you two big advantages:
 
 - **No content-node bloat for large catalogs:** Products live in Merchello's normalized EF Core tables (`merchelloProductRoots`, `merchelloProducts`, etc.) and render automatically through `ProductContentFinder` without creating thousands of Umbraco document nodes. You can still enrich products with Umbraco Element Type properties and Media Library images.
-- **Full control over your storefront markup:** You render Home, Category, Product, and Basket pages with normal Umbraco Razor views — or run completely headless with a React/Vue/Next.js SPA calling `/api/merchello/*` (`EnableCheckout: false`, `EnableProductRendering: false`; see the [Headless & SPA Guide](./headless-spa-guide.md)) — while Merchello handles the complex `/checkout/*` flow, payment SDKs, tax math, and order management out of the box.
+- **Full control over your storefront markup:** You render Home, Category, Product, and Basket pages with normal Umbraco Razor views, or run completely headless with a React/Vue/Next.js SPA calling `/api/merchello/*` (`EnableCheckout: false`, `EnableProductRendering: false`; see the [Headless & SPA Guide](./headless-spa-guide.md)), while Merchello handles the complex `/checkout/*` flow, payment SDKs, tax math, and order management out of the box.
 
 For the full database schema and entity graph, see [Entity Relationships](../advanced/entity-relationships.md). For a tour of backoffice workspaces and Umbraco property editors, see [Backoffice UI Overview](../backoffice/backoffice-overview.md).
 
@@ -73,7 +73,7 @@ Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merche
 
     ---
 
-    HTTP orchestration only — no business logic, no direct `MerchelloDbContext` queries, and canonical DTO contracts.
+    HTTP orchestration only. No business logic, no direct `MerchelloDbContext` queries, and canonical DTO contracts.
 
 -   :material-cog-outline:{ .lg .middle .merch-icon } **Services**
 
@@ -85,7 +85,7 @@ Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merche
 
     ---
 
-    All domain entity construction flows through **27 singleton domain factories** registered by `AddMerchello()` — never `new Entity {}` directly ([Factories](../advanced/factories.md)).
+    All domain entity construction flows through **27 singleton domain factories** registered by `AddMerchello()`, never `new Entity {}` directly ([Factories](../advanced/factories.md)).
 
 </div>
 
@@ -121,7 +121,7 @@ if (!result.Success) { /* inspect result.Messages */ }
 | `ICommerceProtocolAdapter` | `UCPProtocolAdapter` (Universal Commerce Protocol `v2026-08-25`) |
 | `IProductFeedValueResolver` | **6** built-in Google Shopping feed resolvers |
 | `IEmailAttachment` | Custom dynamic email attachments |
-| `IHealthCheck` | **4** built-in catalog & store diagnostics |
+| `IHealthCheck` | **5** built-in go-live configuration & catalog diagnostics |
 | `IMerchelloAction` | Custom backoffice contextual admin actions |
 
 In addition, installing the optional **`Umbraco.Community.Merchello.AI`** companion package auto-registers 6 backend `IAIEntityAdapter`s, 11 permission-gated read-only Copilot tools (`AIToolBase`), and the `MerchelloKnowledgeSet` via `MerchelloAIComposer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)).

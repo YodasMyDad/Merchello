@@ -1,14 +1,25 @@
 ---
-description: Complete Merchello appsettings.json configuration reference — starter recipes for Development, Production, and Headless SPA, backoffice override precedence, and all 14 settings sections.
+description: Merchello configuration guide with a clear separation between Backoffice Store Settings and appsettings.json infrastructure configuration, starter recipes, and full technical reference.
 ---
 
 # Configuration Reference
 
-Merchello binds 14 `appsettings.json` configuration sections under `"Merchello"` in [MerchelloBuilderExtensions.Configuration.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Configuration.cs). See the [starter site appsettings.json](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/appsettings.json) for a full working file.
+Merchello uses a **single-owner configuration model** so every setting lives in **one** clear place with zero conflicting defaults:
 
-## Common Configuration Recipes
+| Layer | Where You Configure It | What Belongs Here |
+| --- | --- | --- |
+| **Store & Merchant Settings** | **Umbraco Backoffice (`Merchello > Settings` & Setup Wizard)** (persisted in `MerchelloStore`) | Store identity (name, email, phone, logo, website URL, address), base currency, default shipping country, `DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple` / `Advanced`), policies & legal URLs, checkout branding/terms, email sender & theme, abandoned checkout & invoice reminder schedules, and UCP store toggles. |
+| **Infrastructure & Deployment Settings** | **`appsettings.json` / Environment Variables / Key Vault** (bound under `"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding & extensibility strategies, view locations, checkout session/expiration timeouts, cache/retry/worker tuning, and protocol TLS/version settings. |
 
-Start with the snippet that matches your environment and layer additional sections below only when you need to change a default.
+!!! tip "Zero `appsettings.json` required to start"
+    Fresh installs work out of the box with no `"Merchello"` section in `appsettings.json` at all. Complete the guided Setup Wizard on first entry to **Merchello** (or configure **Merchello > Settings** directly), and add `appsettings.json` keys only when customizing infrastructure behavior or providing secrets.
+
+!!! info "Upgrading or pre-seeding via `appsettings.json`"
+    Before a store is saved in Backoffice for the first time, Merchello cleanly bootstraps initial values from any matching legacy keys in `appsettings.json` using the exact same defaults as `MerchelloStore`. Once store settings exist in the database, Backoffice is authoritative, and both startup logs and the built-in **Store Configuration & Go-Live Readiness** health check warn you if redundant merchant keys remain in `appsettings.json`.
+
+## Common `appsettings.json` Recipes
+
+Layer only the infrastructure settings your environment needs:
 
 === "Development"
 
@@ -16,8 +27,6 @@ Start with the snippet that matches your environment and layer additional sectio
     {
       "Merchello": {
         "InstallSeedData": true,
-        "StoreCurrencyCode": "USD",
-        "DefaultShippingCountry": "US",
         "DownloadTokenSecret": "dev-only-secret-change-in-production-min-32-chars"
       }
     }
@@ -29,15 +38,8 @@ Start with the snippet that matches your environment and layer additional sectio
     {
       "Merchello": {
         "InstallSeedData": false,
-        "StoreCurrencyCode": "GBP",
-        "DefaultShippingCountry": "GB",
         "DownloadTokenSecret": "",
-        "Store": {
-          "WebsiteUrl": "https://shop.example.com"
-        },
         "Checkout": {
-          "PrimaryColor": "#111827",
-          "AccentColor": "#2563EB",
           "UnpaidInvoiceExpirationHours": 24
         }
       }
@@ -45,7 +47,7 @@ Start with the snippet that matches your environment and layer additional sectio
     ```
 
     !!! tip "Keep secrets out of `appsettings.json`"
-        Provide `Merchello__DownloadTokenSecret` via environment variables, Azure Key Vault, or User Secrets rather than committing secrets to source control.
+        Provide `Merchello__DownloadTokenSecret` via environment variables, Azure Key Vault, or User Secrets rather than committing secrets to source control. Configure store identity, currency, colors, and policies in **Merchello > Settings**.
 
 === "Headless SPA"
 
@@ -55,11 +57,6 @@ Start with the snippet that matches your environment and layer additional sectio
         "EnableCheckout": false,
         "EnableProductRendering": false,
         "InstallSeedData": false,
-        "StoreCurrencyCode": "USD",
-        "DefaultShippingCountry": "US",
-        "Store": {
-          "WebsiteUrl": "https://shop.example.com"
-        },
         "Cookies": {
           "SameSite": "None"
         }
@@ -68,42 +65,20 @@ Start with the snippet that matches your environment and layer additional sectio
     ```
 
     !!! tip "Full Headless Setup"
-        Omit `"Cookies": { "SameSite": "None" }` when serving your SPA and `/api/merchello/*` behind a same-origin reverse proxy. See the [Headless & SPA Guide](./headless-spa-guide.md) for CORS, Umbraco Delivery API, and payment setup.
+        Omit `"Cookies": { "SameSite": "None" }` when serving your SPA and `/api/merchello/*` behind a same-origin reverse proxy. Configure your storefront **Website URL** in **Merchello > Settings > Store** and see the [Headless & SPA Guide](./headless-spa-guide.md) for CORS, Umbraco Delivery API, and payment setup.
 
-## Backoffice Store Settings Override Precedence
+## Top-Level Infrastructure Settings
 
-Many merchant-facing settings can be edited directly in the Umbraco backoffice (**Merchello > Settings**). At runtime, `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()` resolves database-persisted `MerchelloStore` values **on top of** `appsettings.json` (falling back to `appsettings.json` for fields not stored in the DB or left blank, such as `StoreCurrencyCode` and `DefaultShippingCountry` prior to saving).
-
-!!! warning "Watch out for different `MerchelloStore` DB defaults"
-    When `MerchelloStore` initializes its default row in the database, three storefront display defaults differ from the raw `MerchelloSettings` C# class defaults:
-
-    | Setting | `appsettings.json` (`MerchelloSettings`) Default | Backoffice (`MerchelloStore`) Runtime Default |
-    | --- | --- | --- |
-    | `DisplayPricesIncTax` | `false` | **`true`** |
-    | `ShowStockLevels` | `false` | **`true`** |
-    | `LowStockThreshold` | `10` | **`5`** |
-    | `InvoiceNumberPrefix` | `"INV-"` | `"INV-"` |
-
-    If you want tax-exclusive prices (`false`), hidden stock counts (`false`), or a custom threshold, update them in the Setup Wizard or **Merchello > Settings** (not only in `appsettings.json`). See [Store Settings & Modes](../store-configuration/store-settings.md) for the full list of DB-overridable fields.
-
-## Top-Level Settings
-
-Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/MerchelloSettings.cs):
+Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/MerchelloSettings.cs) in [MerchelloBuilderExtensions.Configuration.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Configuration.cs):
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `EnableCheckout` | `bool` | `true` | Enables integrated checkout route hijacking (`/checkout/*`) and `/checkout/reset-password`. Set `false` for headless checkouts (`/api/merchello/checkout/*` stays active). |
 | `EnableProductRendering` | `bool` | `true` | Enables virtual product routing via `ProductContentFinder`. Set `false` for headless installs. |
 | `InstallSeedData` | `bool` | `false` | Exposes the **Install Sample Data** panel in the backoffice. Essential DataTypes always install. |
-| `StoreCurrencyCode` | `string` | `"USD"` | ISO 4217 base currency code. All prices and baskets are stored in this currency (locked once orders exist). |
-| `DefaultShippingCountry` | `string?` | `null` | ISO 3166-1 alpha-2 default shipping country (falls back to `"US"` when unset). |
-| `DisplayPricesIncTax` | `bool` | `false` *(DB default: `true`)* | Displays storefront prices inclusive of tax; stored product prices remain net. Overridden by Backoffice Store Settings. |
-| `ShowStockLevels` | `bool` | `false` *(DB default: `true`)* | Shows exact stock counts (`true`) or availability status only (`false`). Overridden by Backoffice Store Settings. |
-| `InvoiceNumberPrefix` | `string` | `"INV-"` | Prefix for generated invoice numbers. Overridden by Backoffice Store Settings. |
 | `DefaultRounding` | `MidpointRounding` | `AwayFromZero` | Monetary rounding (`AwayFromZero` for commerce; `ToEven` for banker's rounding). |
 | `OrderGroupingStrategy` | `string?` | `null` | Custom strategy key (e.g. `"vendor-grouping"`) or fully qualified type name. `null` uses `"default-warehouse"`. |
 | `ShippingAutoSelectStrategy` | `string` | `"cheapest"` | Auto-selection during checkout init: `"cheapest"`, `"fastest"`, or `"cheapest-then-fastest"`. |
-| `LowStockThreshold` | `int` | `10` *(DB default: `5`)* | Stock at or below this value (`> 0`) is flagged as low stock. Overridden by Backoffice Store Settings. |
 | `MaxProductOptions` | `int` | `5` | Maximum options per product (higher values cause exponential variant growth). |
 | `MaxOptionValuesPerOption` | `int` | `20` | Maximum values per option. |
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | Umbraco DataType GUID for the product description TipTap editor; created automatically if `null`. |
@@ -113,32 +88,15 @@ Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad
 | `DefaultDownloadLinkExpiryDays` | `int` | `30` | Days until download links expire (`0` = never). Overridable per product. |
 | `DefaultMaxDownloadsPerLink` | `int` | `0` | Max downloads per link (`0` = unlimited). Overridable per product. |
 
-### Option Type and UI Aliases
+### Option Type, UI Aliases & Product View Locations
+
+Explicitly configuring any of these arrays replaces the default list cleanly (no duplicate appending):
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `OptionTypeAliases` | `["colour", "size", "material", "pattern"]` | Attribute categories available when configuring product options. |
 | `OptionUiAliases` | `["dropdown", "colour", "image", "checkbox", "radiobutton"]` | Storefront UI rendering modes for product options. |
-
-### Product View Locations
-
-| Setting | Default | Description |
-| --- | --- | --- |
 | `ProductViewLocations` | `["~/Views/Products/"]` | Virtual path prefixes scanned for product Razor views (e.g. `ViewAlias = "Gallery"` resolves to `~/Views/Products/Gallery.cshtml`). |
-
-## Store Settings
-
-Bound from `"Merchello:Store"` to [StoreSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StoreSettings.cs). All fields default to `null` (editable in Backoffice Store Settings):
-
-| Setting | Description |
-| --- | --- |
-| `Name` | Store/company name shown in checkout, emails, and invoices. |
-| `Email` | Store contact email / default sender fallback. |
-| `Phone` | Phone number shown in checkout and email footers. |
-| `LogoUrl` | Store logo URL for checkout header and emails. |
-| `WebsiteUrl` | Base URL for download and email links (falls back to current request host when unset). |
-| `Address` | Physical address for invoices, statements, and email footers (supports `\n`). |
-| `TermsUrl` / `PrivacyUrl` | URLs to terms and privacy policy pages. |
 
 ## Storefront Cookie Settings
 
@@ -150,54 +108,25 @@ Bound from `"Merchello:Cookies"` to [StorefrontCookieSettings.cs](https://github
 | `Domain` | `string?` | `null` | Optional cookie domain (e.g. `".example.com"`) shared across subdomains. Applied identically when deleting cookies. |
 | `Path` | `string` | `"/"` | Cookie path applied to storefront, checkout, and session cookies. |
 
-## Checkout Settings
+## Checkout Infrastructure Settings
 
-Bound from `"Merchello:Checkout"` to [CheckoutSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Models/CheckoutSettings.cs):
+Bound from `"Merchello:Checkout"` to [CheckoutSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Models/CheckoutSettings.cs). Branding colors, fonts, logo layout, phone requirements, custom script/redirect URLs, and order terms are managed in **Merchello > Settings > Checkout**:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `HeaderBackgroundImageUrl` | `null` | Header banner image URL (1000x400px recommended). |
-| `HeaderBackgroundColor` | `null` | Fallback header background color. |
-| `LogoPosition` | `"Left"` | Header logo alignment (`LogoPosition`: `Left`, `Center`, `Right`). |
-| `LogoMaxWidth` | `200` | Max logo width in pixels. |
-| `PrimaryColor` / `AccentColor` | `"#000000"` / `"#0066FF"` | Brand button/link color and focus/highlight color. |
-| `BackgroundColor` / `TextColor` / `ErrorColor` | `"#FFFFFF"` / `"#333333"` / `"#DC2626"` | Page background, body text, and validation error colors. |
-| `HeadingFontFamily` / `BodyFontFamily` | `"system-ui"` / `"system-ui"` | Checkout heading and body typography. |
-| `BillingPhoneRequired` (`RequirePhone`) | `true` | Require phone on billing address (`RequirePhone` is a legacy alias). |
-| `ConfirmationRedirectUrl` | `null` | Optional post-order redirect URL (receives invoice ID and invoice number in query string). |
-| `CustomScriptUrl` | `null` | Optional JS file loaded in checkout (can listen via `window.MerchelloCheckout.on(...)`). |
-| `OrderTerms.ShowCheckbox` | `false` | Show agreement checkbox above the place-order button. |
-| `OrderTerms.CheckboxText` | `null` | Label text; supports `{key:Label}` tokens opening side-pane modals. |
-| `OrderTerms.CheckboxRequired` | `false` | Require checkbox to submit order. |
-| `SessionSlidingTimeoutMinutes` | `30` | Inactivity timeout in minutes (`0` disables sliding expiration). |
+| `SessionSlidingTimeoutMinutes` | `30` | Inactivity timeout in minutes (`0` disables sliding expiration). Merchello automatically aligns ASP.NET Core `SessionOptions.IdleTimeout` to be at least this duration. |
 | `SessionAbsoluteTimeoutMinutes` | `240` | Hard session lifetime cap in minutes (`0` disables absolute cap). |
 | `LogSessionExpirations` | `true` | Log warnings when checkout sessions expire. |
 | `UnpaidInvoiceExpirationHours` | `24` | Hours after which unpaid, unconfirmed checkout ghost invoices (zero payments, no PO, unpublished notifications) are auto-cancelled and reserved stock released (`0` disables). |
 | `UnpaidInvoiceExpirationIntervalMinutes` | `15` | Interval in minutes between `UnpaidInvoiceExpirationJob` cleanup sweeps. |
 
-## Abandoned Checkout Settings
+## Abandoned Checkout Infrastructure
 
-Bound from `"Merchello:AbandonedCheckout"` (and legacy `"Merchello:Checkout:AbandonedCart"`) to [AbandonedCheckoutSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/AbandonedCheckoutSettings.cs):
+Bound from `"Merchello:AbandonedCheckout"` to [AbandonedCheckoutSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/AbandonedCheckoutSettings.cs). Thresholds, recovery expiry, email delays, and max recovery emails are managed in **Merchello > Settings > Checkout**:
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for recovery links. |
-| `AbandonmentThresholdHours` | `1.0` | Inactivity hours before marking abandoned. |
-| `RecoveryExpiryDays` | `30` | Days until recovery tokens expire. |
-| `CheckIntervalMinutes` | `15` | Detection job interval. |
-| `FirstEmailDelayHours` / `ReminderEmailDelayHours` / `FinalEmailDelayHours` | `1` / `24` / `48` | Delays between abandonment and recovery emails. |
-| `MaxRecoveryEmails` | `3` | Maximum recovery emails sent per abandoned checkout. |
-
-## Invoice Reminder Settings
-
-Bound from `"Merchello:Invoices:Reminders"` to [InvoiceReminderSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs):
-
-| Setting | Default | Description |
-| --- | --- | --- |
-| `ReminderDaysBeforeDue` | `7` | Days before due date to send a payment reminder. |
-| `OverdueReminderIntervalDays` | `7` | Days between overdue reminders. |
-| `MaxOverdueReminders` | `3` | Maximum overdue reminders per invoice. |
-| `CheckIntervalHours` | `24` | `InvoiceReminderJob` polling interval in hours. |
 
 ## Cache & Exchange Rates
 
@@ -207,23 +136,19 @@ Bound from `"Merchello:Invoices:Reminders"` to [InvoiceReminderSettings.cs](http
 | `ExchangeRates:CacheTtlMinutes` | `60` | Exchange rate cache TTL (`ExchangeRateOptions`). |
 | `ExchangeRates:RefreshIntervalMinutes` | `60` | `ExchangeRateRefreshJob` polling interval. |
 
-## Email Settings
+## Email Infrastructure Settings
 
-Bound from `"Merchello:Email"` to [EmailSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs):
+Bound from `"Merchello:Email"` to [EmailSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs). Default sender address/name and MJML email theme colors/font are managed in **Merchello > Settings > Email**:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `TemplateViewLocations` | `["/App_Plugins/Merchello/Views/Emails/{0}.cshtml", "/Views/Emails/{0}.cshtml"]` | Razor email template search paths (`{0}` = template name). |
-| `DefaultFromAddress` / `DefaultFromName` | `null` / `null` | Fallback sender address/name (falls back to Umbraco SMTP when `null`). |
+| `TemplateViewLocations` | `["/Views/Emails/{0}.cshtml", "/App_Plugins/Merchello/Views/Emails/{0}.cshtml"]` | Razor email template search paths (`{0}` = template name). Host views under `/Views/Emails/` automatically take precedence over built-in templates. |
 | `MaxRetries` | `3` | Max retry attempts for failed deliveries. |
 | `RetryDelaysSeconds` | `[60, 300, 900]` | Retry backoff delays in seconds (1m, 5m, 15m). |
 | `DeliveryRetentionDays` | `30` | Days to retain delivery logs. |
 | `MaxAttachmentSizeBytes` / `MaxTotalAttachmentSizeBytes` | `10485760` / `26214400` | Per-attachment (10 MB) and combined (25 MB) size caps. |
 | `AttachmentStoragePath` | `"App_Data/Email_Attachments"` | Relative temp folder for queued attachments. |
 | `AttachmentRetentionHours` | `72` | Hours before orphaned attachment files are purged. |
-| `Theme:PrimaryColor` / `TextColor` / `SecondaryTextColor` | `"#007bff"` / `"#333333"` / `"#666666"` | MJML email theme colors (`EmailThemeSettings`). |
-| `Theme:BackgroundColor` / `ContentBackgroundColor` | `"#f4f4f4"` / `"#ffffff"` | MJML outer and content panel background colors. |
-| `Theme:FontFamily` | `"'Helvetica Neue', Helvetica, Arial, sans-serif"` | MJML email font stack. |
 
 ## Webhook Settings
 
@@ -278,25 +203,21 @@ Bound from `"Merchello:Upsells"` to [UpsellSettings.cs](https://github.com/Yodas
 | `EnablePostPurchase` | `true` | Enables post-purchase offers (requires a vaulted payment provider). |
 | `PostPurchaseFulfillmentHoldMinutes` | `5` | Window in minutes before post-purchase redirects to confirmation. |
 
-## Protocol Settings (UCP)
+## Protocol Infrastructure Settings (UCP)
 
-Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) and [UcpSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs). See [Universal Commerce Protocol](../ucp/ucp-overview.md) for details.
+Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) and [UcpSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs). Public Base URL, Allowed Agents, Webhook Timeout, and Capability/Extension toggles are managed in **Merchello > Settings > UCP** (see [Universal Commerce Protocol](../ucp/ucp-overview.md)):
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `PublicBaseUrl` | `null` | Absolute base URL for protocol endpoints (falls back to `Store:WebsiteUrl`). |
 | `ManifestCacheDurationMinutes` | `60` | Discovery manifest cache duration. |
 | `RequireHttps` / `MinimumTlsVersion` | `true` / `"1.3"` | Transport security requirements. |
 | `Ucp:Version` | `"2026-08-25"` | UCP protocol version (`ProtocolVersions.CurrentUcpVersion`). |
-| `Ucp:AllowedAgents` | `["*"]` | Allowed agent profile URIs (`"*"` = all). |
-| `Ucp:SigningKeyRotationDays` / `WebhookTimeoutSeconds` | `90` / `30` | ES256 key rotation cadence and agent webhook timeout. |
-| `Ucp:Capabilities` | `Checkout: true`, `Order: true`, `IdentityLinking`/`Cart`/`CatalogSearch`/`CatalogLookup`: `false` | Enabled UCP capabilities. |
-| `Ucp:Extensions` | `Discount: true`, `Fulfillment: true`, `BuyerConsent`/`Ap2Mandates`: `false` | Enabled UCP extensions. |
+| `Ucp:SigningKeyRotationDays` | `90` | ES256 signing key rotation cadence. |
 
 ## Next Steps
 
-- [Headless & SPA Guide](./headless-spa-guide.md) — running Merchello headless with Next.js, Nuxt, React, Vue, or Vite
-- [Go-Live Checklist](./go-live-checklist.md) — production security, payment, shipping, tax, and health check verification
-- [Store Settings & Modes](../store-configuration/store-settings.md) — backoffice-persisted settings and Simple vs Advanced Mode
-- [Seed Data](./seed-data.md) — local development sample data
-- [Background Jobs](../background-jobs/background-jobs.md) — schedule and tuning for all 16 hosted workers
+- [Headless & SPA Guide](./headless-spa-guide.md): running Merchello headless with Next.js, Nuxt, React, Vue, or Vite
+- [Store Settings & Modes](../store-configuration/store-settings.md): all backoffice-managed merchant settings, defaults, and Simple vs Advanced Mode
+- [Go-Live Checklist](./go-live-checklist.md): production security, payment, shipping, tax, and health check verification
+- [Seed Data](./seed-data.md): local development sample data
+- [Background Jobs](../background-jobs/background-jobs.md): schedule and tuning for all 16 hosted workers

@@ -4,7 +4,7 @@ description: Track inactive checkouts automatically, trigger staged recovery ema
 
 # Abandoned Cart Recovery
 
-Merchello tracks checkouts once a customer's email is captured, marks inactive carts as abandoned, triggers up to three recovery emails, and restores baskets via recovery links. `IAbandonedCheckoutService`, `AbandonedCheckoutDetectionJob`, and `AbandonedCheckoutConversionHandler` are registered automatically by `AddMerchello()` — configure recovery email templates (or webhooks/handlers) in the backoffice to begin outreach.
+Merchello tracks checkouts once a customer's email is captured, marks inactive carts as abandoned, triggers up to three recovery emails, and restores baskets via recovery links. `IAbandonedCheckoutService`, `AbandonedCheckoutDetectionJob`, and `AbandonedCheckoutConversionHandler` are registered automatically by `AddMerchello()`. Configure recovery email templates (or webhooks/handlers) in the backoffice to begin outreach.
 
 Source: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/AbandonedCheckoutService.cs) · [AbandonedCheckoutDetectionJob.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/AbandonedCheckoutDetectionJob.cs) · [AbandonedCheckoutSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/AbandonedCheckoutSettings.cs)
 
@@ -27,26 +27,32 @@ Source: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/bl
 | `Active` | `0` | Created on first email capture (`capture-email`, `capture-address`, or `SaveAddressesAsync`); `LastActivityUtc` updates on shipping, discount, and quantity changes |
 | `Abandoned` | `10` | Inactive past `AbandonmentThresholdHours`; recovery token generated |
 | `Recovered` | `20` | Customer opens a valid recovery link (idempotent) |
-| `Converted` | `30` | `AbandonedCheckoutConversionHandler` (priority `1500`) on successful `PaymentCreatedNotification` (`PaymentSuccess && PaymentType.Payment`) — stops remaining emails; pre-payment invoice creation does not prematurely convert |
+| `Converted` | `30` | `AbandonedCheckoutConversionHandler` (priority `1500`) on successful `PaymentCreatedNotification` (`PaymentSuccess && PaymentType.Payment`); stops remaining emails; pre-payment invoice creation does not prematurely convert |
 | `Expired` | `40` | Past `RecoveryExpiryDays` without conversion |
 
 ## Configuration
 
-Resolved from DB-backed backoffice settings (`IMerchelloStoreSettingsService`) first, falling back to `appsettings.json` (`Merchello:AbandonedCheckout` or `Merchello:Checkout:AbandonedCart`, with the nested key taking precedence):
+Schedule thresholds and recovery email delays are managed in **Umbraco Backoffice (`Merchello > Settings > Checkout`)** and resolved at runtime via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`, or legacy `Merchello:Checkout:AbandonedCart` where canonical `Merchello:AbandonedCheckout` takes precedence, serve only as initial pre-DB bootstrap defaults and trigger a health check warning if left behind after saving Backoffice settings). Only `RecoveryUrlBase` is an `appsettings.json` infrastructure setting:
 
-| Setting | Default | Notes / Minimum |
-|---------|---------|-----------------|
-| `AbandonmentThresholdHours` | `1.0` | Min `0.5` hours (enforced by job) |
-| `RecoveryExpiryDays` | `30` | Min `1` day |
-| `CheckIntervalMinutes` | `15` | Min `5` minutes |
-| `RecoveryUrlBase` | `/checkout/recover` | Appended to `Store.WebsiteUrl` |
-| `FirstEmailDelayHours` | `1` | Hours after `DateAbandoned` |
-| `ReminderEmailDelayHours` | `24` | Hours after email #1 |
-| `FinalEmailDelayHours` | `48` | Hours after email #2 |
-| `MaxRecoveryEmails` | `3` | Max sequence emails per checkout |
+| Setting | Owner | Default | Notes / Minimum |
+|---------|-------|---------|-----------------|
+| `AbandonmentThresholdHours` | Backoffice (`Merchello > Settings > Checkout`) | `1.0` | Min `0.5` hours (enforced by job) |
+| `RecoveryExpiryDays` | Backoffice (`Merchello > Settings > Checkout`) | `30` | Min `1` day |
+| `CheckIntervalMinutes` | Backoffice (`Merchello > Settings > Checkout`) | `15` | Min `5` minutes |
+| `FirstEmailDelayHours` | Backoffice (`Merchello > Settings > Checkout`) | `1` | Hours after `DateAbandoned` |
+| `ReminderEmailDelayHours` | Backoffice (`Merchello > Settings > Checkout`) | `24` | Hours after email #1 |
+| `FinalEmailDelayHours` | Backoffice (`Merchello > Settings > Checkout`) | `48` | Hours after email #2 |
+| `MaxRecoveryEmails` | Backoffice (`Merchello > Settings > Checkout`) | `3` | Max sequence emails per checkout |
+| `RecoveryUrlBase` | `appsettings.json` (`Merchello:AbandonedCheckout`) | `/checkout/recover` | Relative route appended to Store `WebsiteUrl` |
 
 ```json
-{ "Merchello": { "AbandonedCheckout": { "AbandonmentThresholdHours": 1.0, "CheckIntervalMinutes": 15, "MaxRecoveryEmails": 3 } } }
+{
+  "Merchello": {
+    "AbandonedCheckout": {
+      "RecoveryUrlBase": "/checkout/recover"
+    }
+  }
+}
 ```
 
 ## Recovery Topics, Emails & Handlers
@@ -89,7 +95,7 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api
 4. Sets the guest `MerchBasketId` cookie (honoring `Merchello:Cookies` `SameSite`/`Domain`/`Path`, without deleting previous guest baskets in DB) and either redirects to `/checkout/information` (MVC) or returns the basket plus `hasUnavailableItems` / `unavailableItems` stock & shipping checks (API).
 
 !!! tip "Headless & SPA recovery routes"
-    When `Merchello:EnableCheckout` is `false`, set `Merchello:AbandonedCheckout:RecoveryUrlBase` (or configure it in **Merchello > Settings > Checkout**) to your SPA route (e.g., `"/recover-cart"`). Have that page call `GET /api/merchello/checkout/recover/{token}` with `credentials: "include"` (optionally previewing via `GET /api/merchello/checkout/recover/{token}/validate`) before navigating to your SPA checkout. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
+    When `Merchello:EnableCheckout` is `false`, set `Merchello:AbandonedCheckout:RecoveryUrlBase` in `appsettings.json` to your SPA route (e.g., `"/recover-cart"`). Have that page call `GET /api/merchello/checkout/recover/{token}` with `credentials: "include"` (optionally previewing via `GET /api/merchello/checkout/recover/{token}/validate`) before navigating to your SPA checkout. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 ## Admin API (`/umbraco/api/v1`)
 
@@ -107,6 +113,6 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api
 
 `AbandonedCheckoutDetectionJob` (`BackgroundService`, `HostedServiceRuntimeGate` + SQLite lock retry; [Background Jobs](../background-jobs/background-jobs.md)) waits 30 seconds after startup and runs every `CheckIntervalMinutes` (min 5 min):
 
-1. `DetectAbandonedCheckoutsAsync` — marks inactive `Active` records `Abandoned`, generates tokens, publishes `CheckoutAbandonedNotification`.
-2. `SendScheduledRecoveryEmailsAsync` — publishes due sequence notifications up to `MaxRecoveryEmails`.
-3. `ExpireOldRecoveriesAsync` — marks expired records `Expired`.
+1. `DetectAbandonedCheckoutsAsync`: marks inactive `Active` records `Abandoned`, generates tokens, publishes `CheckoutAbandonedNotification`.
+2. `SendScheduledRecoveryEmailsAsync`: publishes due sequence notifications up to `MaxRecoveryEmails`.
+3. `ExpireOldRecoveriesAsync`: marks expired records `Expired`.

@@ -12,7 +12,7 @@ Merchello uses two separate Vite/TypeScript frontend pipelines with different bu
 | **Checkout runtime** | TypeScript, Light-DOM Lit, DOMPurify, Tailwind CSS (zero CDN) | `/App_Plugins/Merchello/js/checkout/*` and `/App_Plugins/Merchello/css/checkout.css` (stable unhashed URLs) | Storefront checkout pages |
 
 !!! warning
-    Never reference hashed backoffice chunk filenames from checkout views, and never edit files under `src/Merchello/wwwroot/App_Plugins/Merchello/` directly — Vite clears `outDir` on every backoffice build.
+    Never reference hashed backoffice chunk filenames from checkout views, and never edit files under `src/Merchello/wwwroot/App_Plugins/Merchello/` directly; Vite clears `outDir` on every backoffice build.
 
 ## Directory Structure
 
@@ -62,9 +62,9 @@ src/Merchello/
 
 Running `npm run build` inside `src/Merchello/Client` executes three scripts (`package.json`):
 
-1. `npm run test:run` — Vitest unit and component tests (including checkout engine, components, and payment adapters).
-2. `npm run build:backoffice` (`tsc && vite build`) — bundles `src/bundle.manifests.ts` into `merchello.js` + hashed chunks, externalizes `/^@umbraco/`, clears `../wwwroot/App_Plugins/Merchello` (`emptyOutDir: true`), and copies `Client/public/` verbatim (`publicDir: "public"`).
-3. `npm run build:checkout` — runs three sequential steps without clearing `outDir`:
+1. `npm run test:run`: Vitest unit and component tests (including checkout engine, components, and payment adapters).
+2. `npm run build:backoffice` (`tsc && vite build`): bundles `src/bundle.manifests.ts` into `merchello.js` + hashed chunks, externalizes `/^@umbraco/`, clears `../wwwroot/App_Plugins/Merchello` (`emptyOutDir: true`), and copies `Client/public/` verbatim (`publicDir: "public"`).
+3. `npm run build:checkout` runs three sequential steps without clearing `outDir`:
    - `vite build --config vite.checkout.config.ts` → compiles `src/checkout/entry.ts` (bundling Lit + DOMPurify, zero `@umbraco/*` or CDN dependencies) into `wwwroot/App_Plugins/Merchello/js/checkout/checkout-app.js`.
    - `node scripts/build-checkout-adapters.mjs` → compiles all 10 TypeScript payment adapters into standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
    - `npx tailwindcss ...` → compiles `Styles/checkout.css` into `wwwroot/App_Plugins/Merchello/css/checkout.css`.
@@ -132,7 +132,7 @@ On load, `checkout-app.js`:
 
 | Symptom | Cause / Fix |
 | --- | --- |
-| `checkout-app.js` or adapter returns `404` | Run `npm run build` (or `npm run build:checkout`) in `src/Merchello/Client` — `build:backoffice` clears `outDir` before `build:checkout` repopulates it. |
+| `checkout-app.js` or adapter returns `404` | Run `npm run build` (or `npm run build:checkout`) in `src/Merchello/Client`; `build:backoffice` clears `outDir` before `build:checkout` repopulates it. |
 | `analytics.js` or image returns `404` | Verify the source file exists in `Client/public/`, then run `npm run build`. |
 | Checkout CSS missing or stale | Run `npm run build` (or `npm run build:checkout`) in `src/Merchello/Client`. |
 | JS/TS edits not reflected | Rebuild from `src/Merchello/Client` (`build:backoffice` followed by `build:checkout`). |

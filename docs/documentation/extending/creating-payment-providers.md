@@ -93,8 +93,8 @@ public class AcmePaymentProvider(ILogger<AcmePaymentProvider> logger) : PaymentP
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `Alias` *(required)* | — | Unique, immutable key used for storage, routing, and `WebhookPath` (`/umbraco/merchello/webhooks/payments/{Alias}`) |
-| `DisplayName` *(required)* | — | Shown in backoffice UI |
+| `Alias` *(required)* | - | Unique, immutable key used for storage, routing, and `WebhookPath` (`/umbraco/merchello/webhooks/payments/{Alias}`) |
+| `DisplayName` *(required)* | - | Shown in backoffice UI |
 | `Icon` / `IconHtml` | `null` | Umbraco icon class or custom SVG markup (`IconHtml` takes precedence) |
 | `Description` / `SetupInstructions` | `null` | Provider list summary and Markdown setup guide in backoffice |
 | `SupportsRefunds` / `SupportsPartialRefunds` | `true` / `true` | Refund capabilities |
@@ -364,7 +364,7 @@ public override ValueTask<(string Payload, IDictionary<string, string> Headers)>
 
 - **Mutating `Metadata.Alias` after deployment:** `Alias` is persisted in `ProviderConfiguration`, `Payment`, `SavedPaymentMethod`, and webhook routes. Changing it orphans existing records and breaks webhooks.
 - **Ignoring `Configuration.IsTestMode`:** Always branch API endpoints (sandbox vs live) or validate key prefixes against `IsTestMode` so staging stores never accidentally hit production gateways.
-- **Charging display amounts instead of `request.Amount`:** Always charge `request.Amount` in `request.Currency` — never re-convert from display currency or read basket totals directly.
+- **Charging display amounts instead of `request.Amount`:** Always charge `request.Amount` in `request.Currency`, never re-convert from display currency or read basket totals directly.
 - **Dropping `IdempotencyKey`:** Forward `request.IdempotencyKey` to the gateway API on payment and refund calls so retries never double-charge customers.
 - **Storing per-request mutable state in provider fields:** Configured provider instances are cached across concurrent requests by `PaymentProviderManager`. Only cache thread-safe config/clients initialized in `ConfigureAsync()`; keep request state local.
 - **Forgetting `pluginAssemblies` for a class library:** If your provider lives in its own `.csproj`, register it via `AddMerchello(pluginAssemblies: [typeof(AcmePaymentProvider).Assembly])`.

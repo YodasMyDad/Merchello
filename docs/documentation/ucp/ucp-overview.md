@@ -7,7 +7,7 @@ description: Expose your Merchello store via the Universal Commerce Protocol (UC
 Merchello implements the Universal Commerce Protocol (UCP) **`v2026-08-25`** through [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs), enabling AI agents and external commerce platforms to discover store capabilities, search and inspect catalogs, manage carts and checkout sessions, complete payments (including AP2 cryptographic mandates), and track orders via a standard JSON/HTTP contract. Orders created through UCP are tagged with `Invoice.Source.Type = "ucp"`.
 
 !!! warning "Security"
-    Enabling UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, `/api/v1/catalog`) to external agents. Enable only the capabilities you need, keep `RequireHttps: true` in production, and replace `Ucp:AllowedAgents: ["*"]` with an explicit list of allowed agent profile URIs.
+    Enabling UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, `/api/v1/catalog`) to external agents. Enable only the capabilities you need in **Merchello > Settings > UCP**, keep `RequireHttps: true` in production, and replace the default `["*"]` Allowed Agents wildcard with an explicit list of allowed agent profile URIs.
 
 ## Discovery & Capability Negotiation
 
@@ -43,7 +43,7 @@ When `IdentityLinking` is enabled, `GET /.well-known/oauth-authorization-server`
 
 ## Protocol Endpoints
 
-All transactional endpoints are rate-limited (`"ucp"` policy, 120 requests/minute) and return structured `{ code, content, continue_url? }` error responses.
+All discovery and transactional endpoints are rate-limited (`"ucp"` policy, **120 requests/minute per remote IP** `ucp-ip:{ip}`, queue 10, never partitioned by the caller-supplied `UCP-Agent` header) and return structured `{ code, content, continue_url? }` error responses.
 
 ### Checkout Sessions
 
@@ -76,58 +76,53 @@ Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/Yodas
 
 [`AgentAuthenticationMiddleware.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Middleware/AgentAuthenticationMiddleware.cs) intercepts `/.well-known/ucp`, `/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, and `/api/v1/catalog`:
 
-- **Transport & version checks** — enforces `RequireHttps` (`400 https_required`), `MinimumTlsVersion` (`400 tls_version_unsupported`), and UCP version compatibility (`422 version_unsupported`).
-- **RFC 9421 HTTP Message Signatures & RFC 9530 `Content-Digest`** — transactional routes require `UCP-Agent`, `Signature-Input`, `Signature` (raw IEEE P1363 `r||s` for `ES256`/`ES384`, plus `Content-Digest: sha-256=...` for requests with bodies, WBA `tag="web-bot-auth"` RFC 7638 thumbprint binding, multi-signature fallback, and rate-limited profile refresh on unknown `kid`), and a valid GUID `Request-Id`. Transactional responses are also signed with RFC 9421 + `Content-Digest`.
-- **Durable Idempotency (`merchelloProtocolIdempotencyRecords`)** — `Idempotency-Key` is required on all mutating checkout and cart endpoints (including `/cancel`). Replays return the cached response; mismatched payloads or concurrent in-flight keys return `409 idempotency_conflict`; records are retained for 48 hours.
-- **Stateless Durable Protocol Sessions (`merchelloProtocolSessions`)** — UCP requests do not rely on browser cookies or `HttpContext.Session`. Checkout session state (addresses, shipping selections, buyer consent, negotiated capabilities, and terminal snapshots) is persisted durably in SQLite/SQL Server and bound cleanly per request.
-- **Allow-listing & hooks** — validates agents against `AllowedAgents` (DB store settings override `appsettings.json`) and publishes `AgentAuthenticatingNotification` (cancelable) / `AgentAuthenticatedNotification`.
+- **Transport & version checks:** enforces `RequireHttps` (`400 https_required`), `MinimumTlsVersion` (`400 tls_version_unsupported`), and UCP version compatibility (`422 version_unsupported`).
+- **RFC 9421 HTTP Message Signatures & RFC 9530 `Content-Digest`:** transactional routes require `UCP-Agent`, `Signature-Input`, `Signature` (raw IEEE P1363 `r||s` for `ES256`/`ES384`, plus `Content-Digest: sha-256=...` for requests with bodies, WBA `tag="web-bot-auth"` RFC 7638 thumbprint binding, multi-signature fallback, and rate-limited profile refresh on unknown `kid`), and a valid GUID `Request-Id`. Transactional responses are also signed with RFC 9421 + `Content-Digest`.
+- **Durable Idempotency (`merchelloProtocolIdempotencyRecords`):** `Idempotency-Key` is required on all mutating checkout and cart endpoints (including `/cancel`). Replays return the cached response; mismatched payloads or concurrent in-flight keys return `409 idempotency_conflict`; records are retained for 48 hours.
+- **Stateless Durable Protocol Sessions (`merchelloProtocolSessions`):** UCP requests do not rely on browser cookies or `HttpContext.Session`. Checkout session state (addresses, shipping selections, buyer consent, negotiated capabilities, and terminal snapshots) is persisted durably in SQLite/SQL Server and bound cleanly per request.
+- **Allow-listing & hooks:** validates agents against `AllowedAgents` configured in **Merchello > Settings > UCP** and publishes `AgentAuthenticatingNotification` (cancelable) / `AgentAuthenticatedNotification`.
 
 ES256 (P-256) signing keys are rotated by [`UcpSigningKeyRotationJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Webhooks/UcpSigningKeyRotationJob.cs) (daily check against `SigningKeyRotationDays`, default `90`; set `0` to disable), keeping retired keys in a **7-day grace window** per spec and pruning expired idempotency records and stale protocol sessions.
 
 ## Configuration
 
-Binds to [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs) under `Merchello:Protocols` (plural):
+UCP follows Merchello's single-owner configuration model:
+
+1. **Backoffice (`Merchello > Settings > UCP`): Merchant & Capability Settings**
+   - **Public Base URL** (`PublicBaseUrl`, falls back to your Store `WebsiteUrl` when blank)
+   - **Allowed Agents** (`AllowedAgents`, default `["*"]`; restrict in production)
+   - **Webhook Timeout Seconds** (`WebhookTimeoutSeconds`, default `30`, clamped `1–300`)
+   - **Capabilities** (`Checkout: true`, `Order: true`, `Cart: false`, `IdentityLinking: false`, `CatalogSearch: false`, `CatalogLookup: false`)
+   - **Extensions** (`Discount: true`, `Fulfillment: true`, `BuyerConsent: false`, `Ap2Mandates: false`)
+   - **Legal URLs (`TermsUrl` and `PrivacyUrl`):** Managed once under **Merchello > Settings > Policies** and automatically synced into UCP sessions (not duplicated in the UCP tab).
+
+2. **`appsettings.json` (`Merchello:Protocols`): Infrastructure & Transport Settings Only**
+
+Binds to [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs):
 
 ```json
 {
   "Merchello": {
     "Protocols": {
       "ManifestCacheDurationMinutes": 60,
-      "PublicBaseUrl": null,
       "RequireHttps": true,
       "MinimumTlsVersion": "1.3",
       "Ucp": {
         "Version": "2026-08-25",
-        "AllowedAgents": ["*"],
-        "SigningKeyRotationDays": 90,
-        "WebhookTimeoutSeconds": 30,
-        "Capabilities": {
-          "Checkout": true,
-          "Order": true,
-          "IdentityLinking": false,
-          "Cart": false,
-          "CatalogSearch": false,
-          "CatalogLookup": false
-        },
-        "Extensions": {
-          "Discount": true,
-          "Fulfillment": true,
-          "BuyerConsent": false,
-          "Ap2Mandates": false
-        }
+        "SigningKeyRotationDays": 90
       }
     }
   }
 }
 ```
 
-`MinimumTlsVersion` accepts `"1.0"`/`"tls1.0"`, `"1.1"`/`"tls1.1"`, `"1.2"`/`"tls1.2"`, or `"1.3"`/`"tls1.3"`. `PublicBaseUrl` falls back to `MerchelloSettings.Store.WebsiteUrl` when unset.
+`MinimumTlsVersion` accepts `"1.0"`/`"tls1.0"`, `"1.1"`/`"tls1.1"`, `"1.2"`/`"tls1.2"`, or `"1.3"`/`"tls1.3"`. If `Ucp:AllowedAgents` is supplied during initial pre-DB bootstrap, Merchello replaces the default `["*"]` array cleanly rather than appending to it.
 
 ## Architecture, Testing & Order Webhooks
 
-- **Protocol adapter framework** — `ExtensionManager` discovers [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) implementations; [`ICommerceProtocolManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolManager.cs) manages discovery, manifest caching, and capability negotiation.
-- **Testing endpoints** — `GET /.well-known/ucp-test-agent/{agentId}` (Development environment only) returns a simulated `v2026-08-25` agent profile using the store's published signing keys. Backoffice flow testing endpoints live under `/umbraco/api/v1/ucp-test/*` ([`UcpTestApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpTestApiController.cs), backed by [`IUcpFlowTestService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpFlowTestService.cs)).
-- **UCP order webhooks** — separate from standard [outbound webhooks](../webhooks/webhooks-overview.md), [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority `3000`) listens to `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, and `PaymentRefundedNotification` for `Invoice.Source.Type == "ucp"` invoices. It maps orders via the shared [`IUcpOrderMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpOrderMapper.cs) and POSTs RFC 9421 + `Content-Digest` signed payloads with Standard Webhooks headers (`Webhook-Id`, `Webhook-Timestamp`, `UCP-Agent`) and bounded transient retries to the agent's SSRF-validated HTTPS webhook URL.
+- **Protocol adapter framework:** `ExtensionManager` discovers [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) implementations; [`ICommerceProtocolManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolManager.cs) manages discovery, manifest caching, and capability negotiation.
+- **Testing endpoints:** `GET /.well-known/ucp-test-agent/{agentId}` (Development environment only) returns a simulated `v2026-08-25` agent profile using the store's published signing keys. Backoffice flow testing endpoints live under `/umbraco/api/v1/ucp-test/*` ([`UcpTestApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpTestApiController.cs), backed by [`IUcpFlowTestService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpFlowTestService.cs)).
+- **UCP order webhooks:** separate from standard [outbound webhooks](../webhooks/webhooks-overview.md), [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority `3000`) listens to `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, and `PaymentRefundedNotification` for `Invoice.Source.Type == "ucp"` invoices. It maps orders via the shared [`IUcpOrderMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpOrderMapper.cs) and POSTs RFC 9421 + `Content-Digest` signed payloads with Standard Webhooks headers (`Webhook-Id`, `Webhook-Timestamp`, `UCP-Agent`) and bounded transient retries to the agent's SSRF-validated HTTPS webhook URL.
 
 ## Related Topics
 

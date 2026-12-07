@@ -4,7 +4,7 @@ description: Configure Merchello store identity, currency lock, display settings
 
 # Store Settings & Modes
 
-All merchant-facing store settings live in **one place** — **Merchello > Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
+All merchant-facing store settings live in **one place**; **Merchello > Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -55,8 +55,11 @@ Every merchant setting shares a **single canonical default** across the database
 
 - **Policies:** Public **Terms & Conditions URL** and **Privacy Policy URL** (linked in the checkout footer and UCP sessions) plus rich-text **Terms Content** and **Privacy Content** rendered in checkout side-pane modals.
 - **Checkout:** Header banner/color, logo alignment/width, brand colors, heading/body fonts, `BillingPhoneRequired` (`true`), confirmation redirect URL, custom script URL, **Order Terms** checkbox (`ShowCheckbox: false`, `CheckboxRequired: false` by default), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails).
-- **Email:** `DefaultFromAddress`, `DefaultFromName` (formatted as `Display Name <address>` when set; blank sender falls back to Store Email then Umbraco SMTP `From`), and MJML email theme colors/font.
+- **Email:** `DefaultFromAddress`, `DefaultFromName` (formatted as `"Display Name" <address>` when set; blank sender falls back to Store Email then `null` for Umbraco SMTP `From`), and MJML email theme colors/font.
 - **UCP:** `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and the interactive UCP Flow Tester.
+
+!!! note "Configuration hygiene diagnostics"
+    Once you save Backoffice Store Settings, Merchello's startup diagnostics (`LogStoreConfigurationDiagnosticsHandler`) and the built-in **Store Configuration & Go-Live Readiness** health check (`store-configuration-readiness` under **Merchello > Health Checks**) warn if redundant merchant keys still linger in `appsettings.json`.
 
 !!! warning "Currency lock after your first order"
     All product prices and baskets are stored in `StoreCurrencyCode`. Once at least one invoice exists (`IsCurrencyLocked = true`), Merchello rejects currency changes to protect accounting and reporting integrity. Choose your base currency before taking orders.
@@ -137,8 +140,8 @@ public class DownloadHelper(IOptions<MerchelloSettings> options)
 
 ## Next Steps
 
-- [Backoffice UI Overview](../backoffice/backoffice-overview.md) — tour of the Merchello section, workspaces, and pickers
-- [Storefront Context](../storefront/storefront-context.md) — display context, currency, and tax flags for views
-- [Configuration Reference](../getting-started/configuration-reference.md) — `appsettings.json` infrastructure settings and recipes
-- [Countries and Regions](./countries-and-regions.md) — locality catalog for shipping and tax
-- [Warehouses](./warehouses.md) & [Suppliers](./suppliers.md) — multi-location stock and fulfilment setup
+- [Backoffice UI Overview](../backoffice/backoffice-overview.md): tour of the Merchello section, workspaces, and pickers
+- [Storefront Context](../storefront/storefront-context.md): display context, currency, and tax flags for views
+- [Configuration Reference](../getting-started/configuration-reference.md): `appsettings.json` infrastructure settings and recipes
+- [Countries and Regions](./countries-and-regions.md): locality catalog for shipping and tax
+- [Warehouses](./warehouses.md) & [Suppliers](./suppliers.md): multi-location stock and fulfilment setup

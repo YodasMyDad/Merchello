@@ -1,5 +1,5 @@
 ---
-description: End-to-end guide to running Merchello in headless / SPA mode with Next.js, Nuxt, React, Vue, or Vite — covering same-origin vs split-origin cookies, CORS, Umbraco Delivery API, custom catalog endpoints, checkout payments, order confirmation, and digital downloads.
+description: End-to-end guide to running Merchello in headless / SPA mode with Next.js, Nuxt, React, Vue, or Vite, covering same-origin vs split-origin cookies, CORS, Umbraco Delivery API, custom catalog endpoints, checkout payments, order confirmation, and digital downloads.
 ---
 
 # Headless & SPA Guide
@@ -19,10 +19,10 @@ Because Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.A
     Serve your SPA and proxy `/api/merchello/*`, `/umbraco/delivery/*`, and `/media/*` through the **same origin** (e.g., `https://shop.example.com`) using Next.js `rewrites()`, Vite `server.proxy`, Nginx, YARP, or Cloudflare Workers.
 
     - **Zero CORS configuration** required.
-    - **No third-party cookie blocking** in Safari ITP, Firefox, or Brave — standard `SameSite=Lax` / `SameSite=Strict` cookies work everywhere.
+    - **No third-party cookie blocking** in Safari ITP, Firefox, or Brave; standard `SameSite=Lax` / `SameSite=Strict` cookies work everywhere.
     - **Works over plain `http://localhost`** during local development without TLS certificate juggling.
 
-    **Example — Next.js (`next.config.ts`):**
+    **Example: Next.js (`next.config.ts`):**
 
     ```ts
     import type { NextConfig } from 'next';
@@ -42,7 +42,7 @@ Because Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.A
     export default nextConfig;
     ```
 
-    **Example — Vite (`vite.config.ts`):**
+    **Example: Vite (`vite.config.ts`):**
 
     ```ts
     export default {
@@ -65,7 +65,7 @@ Because Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.A
     1. **Explicit CORS with credentials** in `Program.cs` (`.WithOrigins(...)` + `.AllowCredentials()`).
     2. **Cross-site Merchello & Session cookies** via `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json`.
     3. **Cross-site Umbraco member auth cookie** via `ConfigureApplicationCookie` in `Program.cs` (required for sign-in, saved cards, post-purchase upsells, and digital downloads).
-    4. **HTTPS on both origins** — browsers reject `SameSite=None` cookies without `Secure`, and block cross-scheme (`http://localhost:3000` → `https://localhost:44350`) cookies.
+    4. **HTTPS on both origins:** browsers reject `SameSite=None` cookies without `Secure`, and block cross-scheme (`http://localhost:3000` → `https://localhost:44350`) cookies.
 
     !!! warning "Local development with split origins"
         If your frontend runs on `http://localhost:3000` and Umbraco runs on `https://localhost:44350`, browsers will drop `SameSite=None; Secure` cookies on `http://` pages. Either run your local SPA over HTTPS or use Option A's dev proxy (`server.proxy` / `rewrites`) locally.
@@ -102,7 +102,7 @@ Disable Merchello's Razor route hijacking in `appsettings.json`, configure `Cook
 | `EnableCheckout: false` | Disables `CheckoutContentFinder` (`/checkout/*`) **and** `CheckoutPasswordResetController` (`/checkout/reset-password` returns `404`). All `/api/merchello/checkout/*` JSON endpoints remain active. |
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual root product URLs. |
 | **Backoffice → Settings → Store → Website URL** | Base origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and the trusted `postMessage` origin on WorldPay 3DS return iframes. *(Managed in Backoffice `MerchelloStore`.)* |
-| `Cookies:SameSite` | Leave `null` for same-origin proxies (preserves `Lax` for basket/preferences and `Strict` for `Merchello.ConfirmationToken`). Set `"None"` for split-origin SPAs — Merchello automatically enforces `Secure = true` on all storefront/checkout cookies **and** aligns ASP.NET Core `SessionOptions.Cookie` so `CheckoutSession` persists across origins. |
+| `Cookies:SameSite` | Leave `null` for same-origin proxies (preserves `Lax` for basket/preferences and `Strict` for `Merchello.ConfirmationToken`). Set `"None"` for split-origin SPAs; Merchello automatically enforces `Secure = true` on all storefront/checkout cookies **and** aligns ASP.NET Core `SessionOptions.Cookie` so `CheckoutSession` persists across origins. |
 | `Cookies:Domain` | Optional shared parent domain (e.g. `".example.com"`) when SPA and API share a registrable root domain (`shop.example.com` + `api.example.com`). |
 | `AbandonedCheckout:RecoveryUrlBase` | Path appended to `Store:WebsiteUrl` in recovery emails (e.g., `https://shop.example.com/recover-cart/{token}`). Your SPA route reads `{token}` and calls `GET /api/merchello/checkout/recover/{token}`. |
 
@@ -338,7 +338,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 ```
 
-### Step 1 — Bootstrap Storefront Context
+### Step 1: Bootstrap Storefront Context
 
 Call `GET /api/merchello/storefront/context` once on app boot to hydrate country, display currency, tax-inclusive mode, member login state, and basket badge totals (in both store and display currency):
 
@@ -348,7 +348,7 @@ const ctx = await apiFetch<StorefrontContextDto>('/api/merchello/storefront/cont
 // ctx.basket.itemCount, ctx.basket.formattedDisplayTotal, ctx.basket.displayCurrencyCode
 ```
 
-### Step 2 — Add Items & Render Cart
+### Step 2: Add Items & Render Cart
 
 ```ts
 // Add a variant (use variant Product.Id, NOT ProductRoot.Id)
@@ -362,7 +362,7 @@ const added = await apiFetch('/api/merchello/storefront/basket/add', {
 const basket = await apiFetch('/api/merchello/storefront/basket?includeAvailability=true');
 ```
 
-### Step 3 — Hydrate Checkout, Addresses, Shipping & Discounts
+### Step 3: Hydrate Checkout, Addresses, Shipping & Discounts
 
 ```ts
 // 1. Canonical snapshot on checkout entry
@@ -407,7 +407,7 @@ await apiFetch('/api/merchello/checkout/discount/apply', {
 });
 ```
 
-### Step 4 — Complete Payment (All Integration Types)
+### Step 4: Complete Payment (All Integration Types)
 
 Branch on the chosen method's `integrationType` (from `state.paymentMethods` or `GET /api/merchello/checkout/payment-options`):
 
@@ -444,7 +444,7 @@ Branch on the chosen method's `integrationType` (from `state.paymentMethods` or 
 
 === "HostedFields (`10`)"
 
-    Call `POST /api/merchello/checkout/pay`, mount the provider's SDK (or load Merchello's compiled adapter from `session.adapterUrl` — for split-origin SPAs, set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`), tokenize the card, and submit to `POST /api/merchello/checkout/process-payment`:
+    Call `POST /api/merchello/checkout/pay`, mount the provider's SDK (or load Merchello's compiled adapter from `session.adapterUrl`; for split-origin SPAs, set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`), tokenize the card, and submit to `POST /api/merchello/checkout/process-payment`:
 
     ```ts
     const session = await apiFetch('/api/merchello/checkout/pay', {
@@ -472,9 +472,9 @@ Branch on the chosen method's `integrationType` (from `state.paymentMethods` or 
     });
     ```
 
-=== "Widget (`20` — PayPal / Shop Pay)"
+=== "Widget (`20`; PayPal / Shop Pay)"
 
-    Create and capture widget orders directly — pass your SPA's `returnUrl`/`cancelUrl` if needed. `create-order` returns both `orderId` and `invoiceId`, and `capture-order` resolves `invoiceId` automatically from the active session if omitted:
+    Create and capture widget orders directly. Pass your SPA's `returnUrl`/`cancelUrl` if needed. `create-order` returns both `orderId` and `invoiceId`, and `capture-order` resolves `invoiceId` automatically from the active session if omitted:
 
     ```ts
     // Inside PayPal Buttons createOrder:
@@ -500,7 +500,7 @@ Branch on the chosen method's `integrationType` (from `state.paymentMethods` or 
     });
     ```
 
-=== "DirectForm (`30` — Purchase Order)"
+=== "DirectForm (`30`; Purchase Order)"
 
     ```ts
     // 1. Fetch server-defined fields (invoice is NOT created yet)
@@ -527,7 +527,7 @@ Branch on the chosen method's `integrationType` (from `state.paymentMethods` or 
 
 === "Saved Payment Method"
 
-    Authenticated members can charge a vaulted card in **one call** — you do **not** need to call `POST /pay` first. Omit `invoiceId` and Merchello validates the basket, session addresses, shipping, and stock, creates (or reuses) the unpaid invoice, and charges the saved method:
+    Authenticated members can charge a vaulted card in **one call**. You do **not** need to call `POST /pay` first. Omit `invoiceId` and Merchello validates the basket, session addresses, shipping, and stock, creates (or reuses) the unpaid invoice, and charges the saved method:
 
     ```ts
     const result = await apiFetch('/api/merchello/checkout/process-saved-payment', {
@@ -553,7 +553,7 @@ Branch on the chosen method's `integrationType` (from `state.paymentMethods` or 
     });
     ```
 
-### Step 5 — Route to Post-Purchase Upsells or Order Confirmation
+### Step 5: Route to Post-Purchase Upsells or Order Confirmation
 
 Every payment completion response (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) includes a boolean **`hasPostPurchaseOffers`** flag so your SPA can route cleanly without parsing built-in `/checkout/*` paths:
 
@@ -579,7 +579,7 @@ const receipt = await apiFetch<OrderConfirmationDto>(
 !!! info "Confirmation endpoint security"
     `GET /api/merchello/checkout/confirmation/{invoiceId}` responds with `Cache-Control: no-store` and requires either the Data Protection-signed `Merchello.ConfirmationToken` cookie issued at payment completion **or** an authenticated Umbraco member who owns the invoice (`403 Forbidden` otherwise).
 
-### Step 6 — Digital Downloads, Password Reset & Abandoned Carts
+### Step 6: Digital Downloads, Password Reset & Abandoned Carts
 
 - **Digital Downloads:** `GET /api/merchello/downloads/customer`, `GET /api/merchello/downloads/invoice/{invoiceId}`, and `GET /api/merchello/downloads/{token}` return **`401 Unauthorized` JSON** (never an HTML login redirect) when unauthenticated.
 - **Password Reset:** Call `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl: "https://shop.example.com/reset-password" }` (must match `Store:WebsiteUrl` origin). On your SPA's `/reset-password` route, read `email` and `token` from the query string, call `POST /validate-reset-token`, and submit the new password to `POST /reset-password`.
@@ -601,8 +601,8 @@ const receipt = await apiFetch<OrderConfirmationDto>(
 
 ## Related Guides
 
-- [Configuration Reference](./configuration-reference.md) — all `Merchello` settings including `Cookies`
-- [Storefront API Reference](../api/storefront-api.md) — context, baskets, currency, upsells, and saved payment methods
-- [Checkout API Reference](../api/checkout-api.md) — full endpoint contracts including `GET /confirmation/{invoiceId}`
-- [OpenAPI / Swagger Documentation](../api/openapi-swagger.md) — generating typed TypeScript clients
-- [Downloads API Reference](../api/downloads-api.md) — authenticated digital file downloads
+- [Configuration Reference](./configuration-reference.md): all `Merchello` settings including `Cookies`
+- [Storefront API Reference](../api/storefront-api.md): context, baskets, currency, upsells, and saved payment methods
+- [Checkout API Reference](../api/checkout-api.md): full endpoint contracts including `GET /confirmation/{invoiceId}`
+- [OpenAPI / Swagger Documentation](../api/openapi-swagger.md): generating typed TypeScript clients
+- [Downloads API Reference](../api/downloads-api.md): authenticated digital file downloads

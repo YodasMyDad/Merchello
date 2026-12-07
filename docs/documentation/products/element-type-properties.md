@@ -4,7 +4,7 @@ description: Attach Umbraco Element Types to Merchello products to render Rich T
 
 # Element Type Properties
 
-Attach any Umbraco **Element Type** to a `ProductRoot` to give editors Rich Text, Block Lists, Media Pickers, Multi URL Pickers, tags, or any custom Umbraco property editor — without creating custom database tables. Values serialize inline as JSON on `ProductRoot.ElementPropertyData` and flow through Umbraco's standard value conversion pipeline when rendered.
+Attach any Umbraco **Element Type** to a `ProductRoot` to give editors Rich Text, Block Lists, Media Pickers, Multi URL Pickers, tags, or any custom Umbraco property editor, without creating custom database tables. Values serialize inline as JSON on `ProductRoot.ElementPropertyData` and flow through Umbraco's standard value conversion pipeline when rendered.
 
 ## Setup Workflow
 
@@ -88,7 +88,7 @@ When [`ProductContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/
    - Unwraps `JsonElement` values to CLR types.
    - Runs `propertyEditor.GetValueEditor().FromEditor()` so value converters see source-format data.
    - Skips redundant `FromEditor()` conversion for already-persisted string values on `Umbraco.MultipleTextstring`, and JSON-array strings on `Umbraco.CheckBoxList` and `Umbraco.DropDown.Flexible`.
-4. Returns a `PublishedElement` on Umbraco 17 (`v2.x`) — or **`MerchelloPublishedElement`** on Umbraco 18 (`v3.x`), where Umbraco removed `PublishedElement` — and attaches it to `MerchelloPublishedProduct`. On Umbraco 18 (`v3.x`), `MerchelloPublishedElement` wraps variant properties in `MerchelloVariantPublishedProperty` so culture- and segment-variant Element Type properties resolve via `Model.Content.Value<T>("alias", culture, segment)`. `MerchelloPublishedProduct` delegates `Properties` and `GetProperty(alias)` to the element while wrapping its `ContentType` in a hybrid `MerchelloProductContentType` (keeping `"MerchelloProduct"` for route hijacking).
+4. Returns a `PublishedElement` on Umbraco 17 (`v2.x`) (or **`MerchelloPublishedElement`** on Umbraco 18 (`v3.x`), where Umbraco removed `PublishedElement`) and attaches it to `MerchelloPublishedProduct`. On Umbraco 18 (`v3.x`), `MerchelloPublishedElement` wraps variant properties in `MerchelloVariantPublishedProperty` so culture- and segment-variant Element Type properties resolve via `Model.Content.Value<T>("alias", culture, segment)`. `MerchelloPublishedProduct` delegates `Properties` and `GetProperty(alias)` to the element while wrapping its `ContentType` in a hybrid `MerchelloProductContentType` (keeping `"MerchelloProduct"` for route hijacking).
 
 ## Good to Know
 
@@ -99,6 +99,6 @@ When [`ProductContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/
 
 ## Next Steps
 
-- [Building Product Views](./product-views.md) — rendering product pages with `MerchelloProductViewModel`
-- [Product Page Routing](./product-routing.md) — how `ProductContentFinder` builds the published element
-- [Products Overview](./products-overview.md) — full `ProductRoot` and `Product` data model
+- [Building Product Views](./product-views.md): rendering product pages with `MerchelloProductViewModel`
+- [Product Page Routing](./product-routing.md): how `ProductContentFinder` builds the published element
+- [Products Overview](./products-overview.md): full `ProductRoot` and `Product` data model

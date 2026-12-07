@@ -6,9 +6,9 @@ description: Understand Merchello's three-layer payment architecture, checkout i
 
 Accepting payments in Merchello is organized into three layers so you can swap gateways, add wallets, or support offline B2B invoicing without rewriting checkout logic:
 
-1. **Payment Provider** (e.g., Stripe, PayPal, Mollie) — a gateway plugin (`IPaymentProvider`) that talks to the external API, renders or redirects to the provider's UI, and verifies incoming webhooks.
-2. **Payment Methods** (e.g., Credit/Debit Cards, Apple Pay, PayPal, Purchase Order) — the individual checkout options a provider exposes. You toggle, label, and reorder these per provider in the backoffice.
-3. **Payment Lifecycle** (`Session → Webhook / Return → Recorded Payment`) — managed centrally by [`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs), which handles invoice creation, exchange-rate locking, idempotent payment recording, refunds, and balance status.
+1. **Payment Provider** (e.g., Stripe, PayPal, Mollie): a gateway plugin (`IPaymentProvider`) that talks to the external API, renders or redirects to the provider's UI, and verifies incoming webhooks.
+2. **Payment Methods** (e.g., Credit/Debit Cards, Apple Pay, PayPal, Purchase Order): the individual checkout options a provider exposes. You toggle, label, and reorder these per provider in the backoffice.
+3. **Payment Lifecycle** (`Session → Webhook / Return → Recorded Payment`): managed centrally by [`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs), which handles invoice creation, exchange-rate locking, idempotent payment recording, refunds, and balance status.
 
 !!! warning "Single source of truth for payment status"
     Never recompute payment status, refund totals, or balance due in controllers, views, or JavaScript. Always call `IPaymentService.CalculatePaymentStatus()` (synchronous, on already-loaded payments) or `GetInvoicePaymentStatusAsync()` (async, loads payments from the database).

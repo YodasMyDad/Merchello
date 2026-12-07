@@ -30,8 +30,8 @@ Configure packages in the backoffice under **Merchello > Products > [Product]** 
 
 Packaging uses two-level inheritance:
 
-- **`ProductRoot.DefaultPackageConfigurations`** — default boxes shared by all variants.
-- **`Product.PackageConfigurations`** — variant-level override. When non-empty, it **completely replaces** the root defaults; when empty, the variant inherits from `ProductRoot`.
+- **`ProductRoot.DefaultPackageConfigurations`:** default boxes shared by all variants.
+- **`Product.PackageConfigurations`:** variant-level override. When non-empty, it **completely replaces** the root defaults; when empty, the variant inherits from `ProductRoot`.
 
 ```csharp
 var packages = product.PackageConfigurations.Count > 0
@@ -53,7 +53,7 @@ Store Harmonized System tariff codes at the variant level on **`Product.HsCode`*
 
 ## Next Steps
 
-- [Dynamic Shipping Providers](dynamic-shipping-providers.md) — FedEx, UPS, DHL Express, EasyPost, and Shipmondo setup
-- [Flat Rate Shipping](flat-rate-shipping.md) — weight-tier surcharge rules
-- [Shipping Overview](shipping-overview.md) — warehouse allocation and checkout flow
-- [Products Overview](../products/products-overview.md) — product roots, variants, and add-ons
+- [Dynamic Shipping Providers](dynamic-shipping-providers.md): FedEx, UPS, DHL Express, EasyPost, and Shipmondo setup
+- [Flat Rate Shipping](flat-rate-shipping.md): weight-tier surcharge rules
+- [Shipping Overview](shipping-overview.md): warehouse allocation and checkout flow
+- [Products Overview](../products/products-overview.md): product roots, variants, and add-ons

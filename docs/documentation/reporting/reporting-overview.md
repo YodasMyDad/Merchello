@@ -15,7 +15,7 @@ All reporting queries run through [`IReportingService`](https://github.com/Yodas
 
 ![Merchello Analytics Dashboard](../assets/screenshots/backoffice-analytics.png){ loading=lazy }
 
-<figcaption><strong>Analytics Workspace:</strong> Gross sales, returning customer rate, orders fulfilled, daily sparklines, period-over-period revenue curves, AOV trends, and COGS/margin breakdowns — all normalized to store currency.</figcaption>
+<figcaption><strong>Analytics Workspace:</strong> Gross sales, returning customer rate, orders fulfilled, daily sparklines, period-over-period revenue curves, AOV trends, and COGS/margin breakdowns. All normalized to store currency.</figcaption>
 </figure>
 
 ## Period Comparison (`compareMode`)
@@ -68,7 +68,7 @@ Returns `SalesBreakdownDto` (each metric also has a `*Change` comparison field):
 
 ## Time Series Data
 
-Prefer the `-with-totals` endpoints — they return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
+Prefer the `-with-totals` endpoints. They return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
 
 ```http
 GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31

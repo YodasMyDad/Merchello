@@ -1,6 +1,6 @@
 ---
 title: Home
-description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3) — quick start, storefront walkthrough, visual showcase, and complete developer documentation for Merchello.
+description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Quick start, storefront walkthrough, visual showcase, and complete developer documentation for Merchello.
 hide:
   - navigation
   - toc
@@ -72,7 +72,7 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
 
 === ":material-storefront-outline: Storefront"
 
-    Your Umbraco Razor views render Best Sellers, faceted categories, virtual product pages (`/{slug}`), variant selectors, live stock, and cookie-backed baskets — powered by clean services and REST APIs.
+    Your Umbraco Razor views render Best Sellers, faceted categories, virtual product pages (`/{slug}`), variant selectors, live stock, and cookie-backed baskets, powered by clean services and REST APIs.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -122,7 +122,7 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
 
 === ":material-package-variant-closed: Backoffice Operations"
 
-    Manage orders, multi-warehouse split shipments, variants, inventory, and B2B invoices natively inside Umbraco 17 &amp; 18 — with real-time SignalR editing presence and Simple or Enterprise store modes.
+    Manage orders, multi-warehouse split shipments, variants, inventory, and B2B invoices natively inside Umbraco 17 &amp; 18, with real-time SignalR editing presence and Simple or Enterprise store modes.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -231,7 +231,7 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
     ```
 
-    Register Merchello in `Program.cs` and add minimal defaults to `appsettings.json`:
+    Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
 
     ```csharp
     builder.CreateUmbracoBuilder()
@@ -245,9 +245,7 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     ```json
     {
       "Merchello": {
-        "InstallSeedData": true,
-        "StoreCurrencyCode": "USD",
-        "DefaultShippingCountry": "US"
+        "InstallSeedData": true
       }
     }
     ```

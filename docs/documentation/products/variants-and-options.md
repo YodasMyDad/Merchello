@@ -6,7 +6,7 @@ description: Configure variant options that generate distinct SKUs versus add-on
 
 Merchello's option system handles both **variant generation** (distinct SKUs like `"Red - S"`) and **add-on modifiers** (optional extras like `"Gift Wrap"`), controlled by `ProductOption.IsVariant`.
 
-> **Invariant:** `ProductOption.IsVariant` defaults to `true`. Setting `IsVariant = false` creates an add-on applied to any variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options (`IsVariant = true`) — only add-ons.
+> **Invariant:** `ProductOption.IsVariant` defaults to `true`. Setting `IsVariant = false` creates an add-on applied to any variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options (`IsVariant = true`), only add-ons.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -81,8 +81,8 @@ public class ProductOptionValue
 
 ### Option Type vs Option UI
 
-- **`OptionTypeAlias`** — semantic attribute metadata. `MerchelloSettings` defaults to `["colour", "size", "material", "pattern"]` (extendable in `appsettings.json`, e.g., adding `"misc"`).
-- **`OptionUiAlias`** — storefront rendering mode:
+- **`OptionTypeAlias`:** semantic attribute metadata. `MerchelloSettings` defaults to `["colour", "size", "material", "pattern"]` (customizable in `appsettings.json`; configuring `OptionTypeAliases` or `OptionUiAliases` cleanly replaces the C# default array rather than appending to it).
+- **`OptionUiAlias`** (storefront rendering mode):
 
 | UI Alias | Display |
 |----------|---------|

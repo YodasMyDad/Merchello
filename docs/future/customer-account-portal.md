@@ -10,10 +10,10 @@ Public self-service API enabling authenticated Umbraco Members to view and updat
 | --- | --- | --- |
 | `CustomerAddress` & `AddressType` | **Exists** | `src/Merchello.Core/Customers/Models/CustomerAddress.cs`, `AddressType.cs` |
 | EF Mapping & `DbSet` | **Exists** | `src/Merchello.Core/Customers/Mapping/CustomerAddressDbMapping.cs`, `MerchelloDbContext.CustomerAddresses` |
-| DB Table (`merchelloCustomerAddresses`) | **Exists** | Created in both SQLite (`20260220140323_Initial`) and SQL Server (`20260220140327_Initial`) migrations — **no migration needed** unless schema changes |
+| DB Table (`merchelloCustomerAddresses`) | **Exists** | Created in both SQLite (`20260220140323_Initial`) and SQL Server (`20260220140327_Initial`) migrations; **no migration needed** unless schema changes |
 | `Customer` & Member Linking | **Exists** | `Customer.MemberKey` (filtered index), `ICustomerService.GetByMemberKeyAsync()`, `CheckoutMemberService` (`sign-in`, `sign-out`, `forgot-password`, `reset-password`), `CheckoutPasswordResetController` |
 | Adjacent Member-Auth Storefront APIs | **Exists** | `StorefrontSavedPaymentMethodsController` (`api/merchello/storefront/payment-methods`), `DownloadsController` (`api/merchello/downloads`), `StorefrontApiController` (`api/merchello/storefront`), `CheckoutApiController` (`api/merchello/checkout`) |
-| Backoffice Customer API | **Exists** | `CustomersApiController` (`umbraco/api/v1/customers`) — admin CRUD, segments, outstanding balances, and PDF statements only |
+| Backoffice Customer API | **Exists** | `CustomersApiController` (`umbraco/api/v1/customers`); admin CRUD, segments, outstanding balances, and PDF statements only |
 | `CustomerAddressFactory` | **Unbuilt** | Planned in `src/Merchello.Core/Customers/Factories/` |
 | Portal DTOs (10 types) | **Unbuilt** | Planned in `src/Merchello.Core/Customers/Dtos/` |
 | `ICustomerService` Portal Methods (9) | **Unbuilt** | Planned extensions on `ICustomerService` / `CustomerService` |
@@ -29,18 +29,18 @@ Public self-service API enabling authenticated Umbraco Members to view and updat
 | Profile viewing & editing | Backend/backoffice only (`CustomersApiController`) | Extend with self-service `GET`/`PUT /profile` |
 | Order history & detail view | Backend/backoffice only (`IInvoiceService`) | Extend with customer-scoped `GET /orders` & `/orders/{id}` |
 | Saved addresses | Entity, EF mapping & DB table exist; no service/API | Add factory, service CRUD, `/addresses` API & checkout reuse |
-| Reorder | Missing | Deferred — design basket re-population from prior invoice |
+| Reorder | Missing | Deferred; design basket re-population from prior invoice |
 
 ## Data Model & Schema (Already Migrated)
 
 **Table:** `merchelloCustomerAddresses` (`MerchelloDbContext.CustomerAddresses`)
-**Enum:** `AddressType` — `Billing = 1`, `Shipping = 2`, `Both = 3`
+**Enum:** `AddressType`; `Billing = 1`, `Shipping = 2`, `Both = 3`
 **Index & FK:** `IX_merchelloCustomerAddresses_CustomerId`; FK `CustomerId` → `merchelloCustomers.Id` with `OnDelete(DeleteBehavior.Cascade)` (`HasOne(x => x.Customer).WithMany()`).
 
 | Column / Property | Type | Max Length / Default | Constraints & Notes |
 | --- | --- | --- | --- |
 | `Id` | `Guid` | `GuidExtensions.NewSequentialGuid` | PK, required |
-| `CustomerId` | `Guid` | — | Required, indexed FK → `Customer.Id` (cascade delete) |
+| `CustomerId` | `Guid` | - | Required, indexed FK → `Customer.Id` (cascade delete) |
 | `Label` | `string?` | 100 | Friendly label (e.g. `"Home"`, `"Work"`) |
 | `AddressType` | `AddressType` (`int`) | `AddressType.Both` (3) | `Billing` (1), `Shipping` (2), `Both` (3) |
 | `IsDefault` | `bool` | `false` | Default address flag |
@@ -57,7 +57,7 @@ Public self-service API enabling authenticated Umbraco Members to view and updat
 | `Phone` | `string?` | 50 | Optional phone number |
 | `DateCreated` | `DateTime` | `DateTime.UtcNow` | UTC creation timestamp |
 | `DateUpdated` | `DateTime` | `DateTime.UtcNow` | UTC last-modified timestamp |
-| `Customer` | `virtual Customer?` | — | Navigation property |
+| `Customer` | `virtual Customer?` | - | Navigation property |
 
 ## Planned DTO Contracts
 
@@ -108,11 +108,11 @@ Customer resolution: `IMemberManager.GetCurrentMemberAsync()` → `ICustomerServ
 
 | Method | Route | Input | Responses |
 | --- | --- | --- | --- |
-| `GET` | `/api/merchello/account/profile` | — | `200 CustomerProfileDto`, `401` |
+| `GET` | `/api/merchello/account/profile` | - | `200 CustomerProfileDto`, `401` |
 | `PUT` | `/api/merchello/account/profile` | `UpdateCustomerProfileDto` | `200 CustomerProfileDto` (re-fetched), `400`, `401` |
 | `GET` | `/api/merchello/account/orders` | `?page=1&pageSize=20` | `200 CustomerOrderHistoryDto`, `401` |
 | `GET` | `/api/merchello/account/orders/{id:guid}` | `id` (Invoice ID) | `200 CustomerOrderDetailDto`, `404`, `401` |
-| `GET` | `/api/merchello/account/addresses` | — | `200 List<CustomerAddressDto>`, `401` |
+| `GET` | `/api/merchello/account/addresses` | - | `200 List<CustomerAddressDto>`, `401` |
 | `POST` | `/api/merchello/account/addresses` | `CreateCustomerAddressDto` | `201 CustomerAddressDto` (`CreatedAtAction` → `GetAddress`), `400`, `401` |
 | `GET` | `/api/merchello/account/addresses/{id:guid}` | `id` (Address ID) | `200 CustomerAddressDto`, `404`, `401` |
 | `PUT` | `/api/merchello/account/addresses/{id:guid}` | `id`, `UpdateCustomerAddressDto` | `200 CustomerAddressDto` (re-fetched), `400`, `404` (not found), `401` |
@@ -129,7 +129,7 @@ Customer resolution: `IMemberManager.GetCurrentMemberAsync()` → `ICustomerServ
 - **Authentication & IDOR Isolation:** Require Umbraco Member auth (`[Authorize]` + `IMemberManager`). Every service query and mutation must filter by `CustomerId`; return `404` if an order or address does not exist or belongs to another customer.
 - **Validation & `CrudResult<T>`:** Enforce Data Annotations (`[Required]`) on `CreateCustomerAddressDto`. Check `result.Success` (actual property on `CrudResult<T>`, not `Successful`) and map not-found failures to `404` vs validation failures to `400`.
 - **Single Source of Truth & Multi-Currency Math:**
-  - Calculate `PaymentStatus` via synchronous `IPaymentService.CalculatePaymentStatus()` — never duplicate status derivation.
+  - Calculate `PaymentStatus` via synchronous `IPaymentService.CalculatePaymentStatus()`, never duplicate status derivation.
   - Exclude soft-deleted invoices (`!i.IsDeleted`) from `OrderCount`, `TotalSpent`, `GetOrderHistoryAsync`, and `GetOrderDetailAsync`.
   - Sum `TotalSpent` in store currency (`TotalInStoreCurrency ?? Total`) so multi-currency orders aggregate consistently; avoid SQLite-unsupported EF projection aggregates (`Min`/`Max`).
   - Derive `CustomerOrderDetailDto.Shipping` from `invoice.Orders.Sum(o => o.ShippingCost)` and map `CustomerShipmentDto.DateShipped` from `Shipment.ShippedDate`.

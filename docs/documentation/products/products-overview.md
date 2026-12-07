@@ -64,7 +64,7 @@ flowchart LR
 
 ## Product URLs
 
-Merchello serves product pages directly at root-level URLs — no Umbraco content nodes are required:
+Merchello serves product pages directly at root-level URLs. No Umbraco content nodes are required:
 
 - **Default variant:** `/{RootUrl}` (e.g., `/classic-cotton-tee`)
 - **Specific variant:** `/{RootUrl}/{VariantUrl}` (e.g., `/classic-cotton-tee/navy-large`)
@@ -91,6 +91,7 @@ var results = await productService.QueryProducts(new ProductQueryParameters
 ```
 
 - By default (`AllVariants = false`), `QueryProducts()` returns **one row per `ProductRoot`** (its default variant).
+- Filter by product type alias via `ProductTypeAlias`, and filter stock via `StockStatusFilter` (`LowStock` automatically uses your Store `LowStockThreshold`, default `5`, when `LowStockThreshold` is not explicitly set on the query).
 - When `FilterKeys` is supplied, matching variants still collapse to one result per `ProductRoot` (preferring the default variant).
 - Need a fast listing grid without full navigation graphs? Call `QueryProductsSummary()` for lightweight projected DTOs.
 - **Headless / Umbraco Content Delivery API:** All five Merchello catalog picker editors (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, returning cycle-free, public-safe DTOs (`DeliveryApiProductDto`, etc.) without internal merchant fields like `CostOfGoods` or `SupplierSku` (see the [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
@@ -146,21 +147,21 @@ You can limit how a product ships at both the variant and root levels:
 | Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
 |---------|-------------|-----------|
 | **Identity** | `Id`, `RootName`, `RootUrl` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
-| **Pricing** | — | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
+| **Pricing** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
 | **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (stock), `TotalStock` |
 | **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` assigned per variant |
 | **Options** | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
 | **Media & Content** | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
 | **SEO & Feeds** | `PageTitle`, `MetaDescription`, `CanonicalUrl`, `OpenGraphImage`, `NoIndex`, `GoogleShoppingFeedCategory`, `ShoppingFeedBrand`, `ShoppingFeedCondition` | `RemoveFromFeed`, variant feed overrides (`ShoppingFeed*`) |
 | **Shipping & Packages** | `IsDigitalProduct`, `AllowExternalCarrierShipping` (default `true`), `DefaultPackageConfigurations` | `ShippingRestrictionMode`, `ShippingOptions`, `AllowedShippingOptions`, `ExcludedShippingOptions`, `PackageConfigurations`, `HsCode` |
-| **Extensibility** | `ExtendedData` (`Dictionary<string, object>`) | — |
+| **Extensibility** | `ExtendedData` (`Dictionary<string, object>`) | - |
 
 ## Related Guides
 
-- [Variants, Options, and Add-ons](./variants-and-options.md) — variant matrices and non-variant add-on modifiers
-- [Product Page Routing](./product-routing.md) — virtual root-level URLs and view resolution
-- [Building Product Views](./product-views.md) — Razor templates, pricing, stock badges, and add-to-basket
-- [Digital Products](./digital-products.md) — downloadable files, signed tokens, and auto-completion
-- [Product Collections](./collections-and-categories.md) — organizing products into categories
-- [Inventory and Stock](./inventory-and-stock.md) — per-warehouse stock reservation and allocation
-- [Product Import / Export (CSV)](./product-import-export.md) — Shopify-compatible CSV imports and bulk exports
+- [Variants, Options, and Add-ons](./variants-and-options.md): variant matrices and non-variant add-on modifiers
+- [Product Page Routing](./product-routing.md): virtual root-level URLs and view resolution
+- [Building Product Views](./product-views.md): Razor templates, pricing, stock badges, and add-to-basket
+- [Digital Products](./digital-products.md): downloadable files, signed tokens, and auto-completion
+- [Product Collections](./collections-and-categories.md): organizing products into categories
+- [Inventory and Stock](./inventory-and-stock.md): per-warehouse stock reservation and allocation
+- [Product Import / Export (CSV)](./product-import-export.md): Shopify-compatible CSV imports and bulk exports

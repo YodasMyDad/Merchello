@@ -74,8 +74,8 @@ var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N
 
 | Setting | Price Shown | Typical Use |
 |---------|-------------|-------------|
-| `DisplayPricesIncTax = true` *(DB default)* | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts |
-| `DisplayPricesIncTax = false` | Net price (tax added at checkout) | B2B, US/Canada storefronts |
+| `DisplayPricesIncTax = true` | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts (auto-selected by Setup Wizard) |
+| `DisplayPricesIncTax = false` *(default)* | Net price (tax added at checkout) | B2B, US/Canada storefronts |
 
 Show a clear tax cue next to the price when VAT/GST is included:
 
@@ -139,14 +139,14 @@ function formatPrice(amount, currencyCode, locale = navigator.language) {
 - **Umbraco Backoffice UI TypeScript extensions only:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` (not available on the public storefront).
 
 !!! warning "Avoid JavaScript `.toFixed()`"
-    Never use `.toFixed(2)` for currency formatting — it breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
+    Never use `.toFixed(2)` for currency formatting. It breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
 
 ## Stock Count Display
 
-Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (default **`true`** in Backoffice Store Settings on fresh installs, `false` fallback in `appsettings.json`) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
+Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (defaults to **`false`** across Backoffice Store Settings and code) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
 
 ## Next Steps
 
-- [Product Availability](./product-availability.md) — show accurate, region-aware stock badges
-- [Basket Service (C#)](../shopping/basket-service.md) — calculate cart totals and discounts server-side
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) — exchange rate providers and invoice rate locking
+- [Product Availability](./product-availability.md): show accurate, region-aware stock badges
+- [Basket Service (C#)](../shopping/basket-service.md): calculate cart totals and discounts server-side
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange rate providers and invoice rate locking

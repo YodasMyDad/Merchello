@@ -1,4 +1,4 @@
-# Subscriptions — Architectural Blueprint
+# Subscriptions: Architectural Blueprint
 
 Provider-managed recurring billing for Merchello. Billing, retries/dunning, and PCI scope are delegated to payment gateways (**Stripe Billing**, **PayPal Subscriptions**, **Braintree Recurring Billing**); Merchello persists subscription metadata, syncs state via webhooks, and creates renewal invoices when payment webhooks arrive (no internal billing cron job).
 
@@ -62,8 +62,8 @@ Extends `IPaymentProvider` / `PaymentProviderBase` following the existing expres
 
 **`PaymentProviderMetadata` (`src/Merchello.Core/Payments/Providers/PaymentProviderMetadata.cs`) additions:**
 - `SupportsSubscriptions` (`bool`)
-- `SupportsPause` (`bool` — provider-dependent)
-- `SupportsQuantityChange` (`bool` — seat-based support)
+- `SupportsPause` (`bool`; provider-dependent)
+- `SupportsQuantityChange` (`bool`; seat-based support)
 
 **`IPaymentProvider` optional methods** (virtual defaults in `PaymentProviderBase` return failed/unsupported results rather than throwing):
 - `CreateSubscriptionAsync(CreateSubscriptionRequest request, CancellationToken ct) -> Task<CreateSubscriptionResult>`
@@ -124,7 +124,7 @@ Extends `IPaymentProvider` / `PaymentProviderBase` following the existing expres
 - DTOs (`src/Merchello.Core/Subscriptions/Dtos/`): `SubscriptionDto`, `SubscriptionListItemDto`, `SubscriptionDetailDto`, `CancelSubscriptionDto`, `PauseSubscriptionDto`.
 
 **Storefront:**
-- `POST /api/merchello/checkout/subscription` — accepts `savedPaymentMethodId` (resolves `ProviderMethodId` + `ProviderCustomerId` via `ISavedPaymentMethodService` for one-click signup) **or** raw `paymentMethodToken`. Lists saved methods from existing `/api/merchello/storefront/payment-methods/*`.
+- `POST /api/merchello/checkout/subscription`: accepts `savedPaymentMethodId` (resolves `ProviderMethodId` + `ProviderCustomerId` via `ISavedPaymentMethodService` for one-click signup) **or** raw `paymentMethodToken`. Lists saved methods from existing `/api/merchello/storefront/payment-methods/*`.
 - `GET /api/merchello/my/subscriptions`, `POST /api/merchello/my/subscriptions/{id}/cancel`, `GET /api/merchello/my/subscriptions/portal`.
 
 **Provider Testing (`PaymentProvidersApiController`):**
@@ -134,7 +134,7 @@ Extends `IPaymentProvider` / `PaymentProviderBase` following the existing expres
 
 ## Stripe Integration & Customer Portal
 
-- **Customer resolution:** reuse existing `StripePaymentProvider.GetOrCreateStripeCustomerAsync` (and `BraintreePaymentProvider.GetOrCreateBraintreeCustomerAsync`) — no duplication.
+- **Customer resolution:** reuse existing `StripePaymentProvider.GetOrCreateStripeCustomerAsync` (and `BraintreePaymentProvider.GetOrCreateBraintreeCustomerAsync`). No duplication.
 - **Create subscription:** `SubscriptionCreateOptions` with `Customer`, `Items = [{ Price = ProviderPriceId, Quantity }]`, `PaymentBehavior = "default_incomplete"`, `PaymentSettings.SaveDefaultPaymentMethod = "on_subscription"`, `Metadata` (`merchello_customer_id`, `merchello_product_id`), `DefaultPaymentMethod` (from token or vaulted `ProviderMethodId`), and `TrialPeriodDays` when `TrialDays > 0`.
 - **Renewal webhook (`invoice.paid`):** when `invoice.Subscription != null`, return `WebhookProcessingResult.Successful(WebhookEventType.SubscriptionRenewed, invoice.PaymentIntent, invoiceId: null, amount: invoice.AmountPaid / 100m, subscriptionData: ...)` so `SubscriptionService.ProcessRenewalAsync` creates the renewal `Invoice`, `Payment`, and `SubscriptionInvoice`. (Handle zero-decimal currencies via provider's currency minor-unit helper.)
 - **Customer Portal:** `BillingPortal.SessionCreateOptions { Customer, ReturnUrl }` → `CustomerPortalResult { Success = true, PortalUrl = session.Url }`. Coexists with Merchello's cross-provider saved methods UI (`StorefrontSavedPaymentMethodsController`). Payment method updates made inside Stripe's portal must sync back to `SavedPaymentMethod` via webhook (e.g. `subscription.payment_method_updated` / customer payment-method webhook) or on next access.

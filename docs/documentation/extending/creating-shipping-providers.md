@@ -133,9 +133,9 @@ public class AcmeShippingProvider(ICurrencyService currencyService)
 
 When populating `ShippingServiceLevel`, set `TransitTime` (and `EstimatedDeliveryDate`) whenever the carrier supplies them. Downstream fulfilment submission maps customer shipping choices to 3PL shipping methods in priority order:
 
-1. **`ShippingServiceCategory` mapping** — Merchello infers speed tiers (`Standard`, `Economy`, `Express`, `Overnight`) from reported transit time so a carrier quote maps cleanly to a 3PL's service level without hardcoding carrier codes.
-2. **Default provider method** — configured on the fulfilment provider.
-3. **Raw `ShippingServiceCode`** — passed directly as a fallback.
+1. **`ShippingServiceCategory` mapping:** Merchello infers speed tiers (`Standard`, `Economy`, `Express`, `Overnight`) from reported transit time so a carrier quote maps cleanly to a 3PL's service level without hardcoding carrier codes.
+2. **Default provider method:** configured on the fulfilment provider.
+3. **Raw `ShippingServiceCode`:** passed directly as a fallback.
 
 ## Metadata and Configuration
 
@@ -155,7 +155,7 @@ When populating `ShippingServiceLevel`, set `TransitTime` (and `EstimatedDeliver
 
 - Override `GetConfigurationFieldsAsync()` for global credentials (**Merchello > Providers > Shipping**).
 - Override `GetMethodConfigFieldsAsync()` for per-warehouse shipping method fields.
-- `ShippingProviderConfiguration` inherits `ProviderConfiguration` and stores values in `SettingsJson` — deserialize `configuration.SettingsJson` in `ConfigureAsync()` (as shown above).
+- `ShippingProviderConfiguration` inherits `ProviderConfiguration` and stores values in `SettingsJson`; deserialize `configuration.SettingsJson` in `ConfigureAsync()` (as shown above).
 
 ### Service Types
 
@@ -219,7 +219,7 @@ Use **constructor injection only** and forward `ICurrencyService` to `ShippingPr
 - **Unstable `ServiceCode` values:** Returning timestamped, rate-ID, or quote-ID strings as `ServiceCode` breaks `dyn:{providerKey}:{serviceCode}` matching when the shopper refreshes checkout or submits an order.
 - **Relying on fixed costs when `UsesLiveRates = true`:** Live-rate providers bypass flat-rate cost tables; always compute real rates in `GetRatesAsync()`.
 - **Reading only `request.Items` and ignoring `request.Packages`:** Warehouse-scoped quote calls (`GetQuotesForWarehouseAsync` and the backoffice **Test** modal) populate `request.Packages` even when `request.Items` is empty. Always build carrier parcel requests from `request.Packages` first.
-- **Forgetting the 10-minute `shipping-quote:` cache:** `IShippingQuoteService` caches quotes per warehouse/destination/packages/currency for 10 minutes (tagged `Constants.CacheTags.ShippingQuotes`). While testing credential or markup edits, save the provider configuration or clear the cache so stale quotes aren't reused.
+- **Forgetting the 10-minute `shipping-quote:` cache:** `IShippingQuoteService` caches quotes per warehouse/destination/packages/currency for 10 minutes (tagged `Constants.CacheTags.ShippingQuotes`). `ShippingProviderManager` automatically invalidates `shipping-quotes` across single-node and load-balanced deployments whenever a shipping provider is saved, toggled, or deleted; when editing warehouse markups or testing manually, save the provider or clear the cache so stale quotes aren't reused.
 
 ## Built-in Providers for Reference
 

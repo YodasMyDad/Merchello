@@ -19,14 +19,14 @@ Merchello registers two OpenAPI documents in Umbraco for interactive API explora
 
 Because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenApi`, the spec endpoints and customization hooks differ by major version:
 
-- **Umbraco 17 LTS (Merchello `2.x` — Swashbuckle):**
+- **Umbraco 17 LTS (Merchello `2.x`; Swashbuckle):**
   - **Swagger UI:** `https://yourdomain.com/umbraco/swagger` (select **Merchello Backoffice API** or **Merchello Storefront API** from the top dropdown alongside Umbraco's core documents).
   - **OpenAPI JSON specs:**
     ```text
     https://yourdomain.com/umbraco/swagger/merchello/swagger.json
     https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json
     ```
-- **Umbraco 18 (Merchello `3.x` — native `Microsoft.AspNetCore.OpenApi`):**
+- **Umbraco 18 (Merchello `3.x`; native `Microsoft.AspNetCore.OpenApi`):**
   - Merchello registers both documents directly through Umbraco 18's native `AddBackOfficeOpenApiDocument(...)` pipeline (with `.WithBackOfficeAuthentication()` on `merchello`), exposing them through Umbraco 18's configured OpenAPI/Scalar UI and JSON routes without Swashbuckle.
 
 ---
@@ -37,11 +37,11 @@ Controllers map to OpenAPI documents via Umbraco's `[MapToApi]` and `[ApiExplore
 
 - **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
 - **Storefront (`merchello-storefront`):** Mapped across all nine public SPA/storefront controllers so generated clients cover the entire shopper lifecycle:
-  - `StorefrontApiController` (`/api/merchello/storefront` — context, baskets, countries/regions, currency, availability)
+  - `StorefrontApiController` (`/api/merchello/storefront`; context, baskets, countries/regions, currency, availability)
   - `StorefrontSavedPaymentMethodsController` (`/api/merchello/storefront/payment-methods`)
   - `StorefrontUpsellController` (`/api/merchello/storefront/upsells`)
-  - `CheckoutApiController` (`/api/merchello/checkout` — state, basket, addresses, lookup, shipping, discounts, accounts, recovery, confirmation)
-  - `CheckoutPaymentsApiController` (`/api/merchello/checkout` — payment methods/options, pay, process, saved/direct/express payments, widget orders, returns; internal HTML bridge `worldpay/3ds-return` excluded)
+  - `CheckoutApiController` (`/api/merchello/checkout`; state, basket, addresses, lookup, shipping, discounts, accounts, recovery, confirmation)
+  - `CheckoutPaymentsApiController` (`/api/merchello/checkout`; payment methods/options, pay, process, saved/direct/express payments, widget orders, returns; internal HTML bridge `worldpay/3ds-return` excluded)
   - `CheckoutLogApiController` (`/api/merchello/checkout/log`)
   - `PostPurchaseUpsellController` (`/api/merchello/checkout/post-purchase`)
   - `DownloadsController` (`/api/merchello/downloads`)

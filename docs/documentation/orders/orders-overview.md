@@ -59,10 +59,10 @@ flowchart LR
 
 Exchange rates are **locked at invoice creation** and never refreshed on edit or payment. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
-- `StoreCurrencyCode` — snapshot of the store's base currency.
-- `PricingExchangeRate` — locked **presentment-to-store** rate (e.g., `1.25` when `1 GBP = 1.25 USD`). Invoice creation converts store → presentment via `storeAmount / PricingExchangeRate`; reporting converts via `presentmentAmount * PricingExchangeRate`. (Storefront display uses `StorefrontDisplayContext.ExchangeRate`, which is store-to-presentment.)
-- `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc` — rate provenance and lock time.
-- `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency` — store-currency equivalents for reporting.
+- `StoreCurrencyCode`: snapshot of the store's base currency.
+- `PricingExchangeRate`: locked **presentment-to-store** rate (e.g., `1.25` when `1 GBP = 1.25 USD`). Invoice creation converts store → presentment via `storeAmount / PricingExchangeRate`; reporting converts via `presentmentAmount * PricingExchangeRate`. (Storefront display uses `StorefrontDisplayContext.ExchangeRate`, which is store-to-presentment.)
+- `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc`. Rate provenance and lock time.
+- `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency`; store-currency equivalents for reporting.
 
 !!! warning
     Never charge customers from storefront display amounts. Charging flows always use invoice presentment totals derived via the locked `PricingExchangeRate`.
@@ -129,13 +129,13 @@ var result = await invoiceService.QueryInvoices(new InvoiceQueryParameters
 
 Supported `InvoiceQueryParameters`: `CustomerId`, `Channel`, `SourceType`, `DateFrom`/`DateTo`, `Search` (invoice number, billing/shipping name, postcode, email), `PaymentStatusFilter`, `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), `NoTracking` (default `true`).
 
-- **Cancellation:** call `IInvoiceService.CancelInvoiceAsync()` (or `CancelOrderAsync()` per order)—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
+- **Cancellation:** call `IInvoiceService.CancelInvoiceAsync()` (or `CancelOrderAsync()` per order), and never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
 - **Soft deletion:** call `IInvoiceService.SoftDeleteInvoicesAsync()` to set `IsDeleted = true` and `DateDeleted`. Deleted invoices are excluded unless `IncludeDeleted = true`.
 
 ## Next Steps
 
-- [Invoice Editing](invoice-editing.md) — modifying invoices post-creation
-- [Manual Orders](manual-orders.md) — creating backoffice draft orders
-- [Customer Statements](statements.md) — B2B account balances and PDF statements
+- [Invoice Editing](invoice-editing.md): modifying invoices post-creation
+- [Manual Orders](manual-orders.md): creating backoffice draft orders
+- [Customer Statements](statements.md): B2B account balances and PDF statements
 - [Payment System Overview](../payments/payment-system-overview.md) and [Refunds](../payments/refunds.md)
-- [Shipments](../shipping/shipments.md) — warehouse fulfilment
+- [Shipments](../shipping/shipments.md): warehouse fulfilment

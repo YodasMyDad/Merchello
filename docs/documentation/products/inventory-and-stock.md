@@ -6,7 +6,7 @@ description: Track per-warehouse product stock, reservations, allocations, and c
 
 Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`.
 
-> **Invariant:** All stock mutations must go through `IInventoryService`. Never modify `Stock`, `ReservedStock`, or `TrackStock` directly — the service enforces lifecycle math, optimistic concurrency retries, default-variant failover, and domain notifications.
+> **Invariant:** All stock mutations must go through `IInventoryService`. Never modify `Stock`, `ReservedStock`, or `TrackStock` directly; the service enforces lifecycle math, optimistic concurrency retries, default-variant failover, and domain notifications.
 
 Sources: [IInventoryService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Services/Interfaces/IInventoryService.cs), [ProductWarehouse.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductWarehouse.cs).
 
@@ -19,7 +19,7 @@ Each `ProductWarehouse` row stores:
 | `Stock` | Total physical units on hand |
 | `ReservedStock` | Units held by unshipped orders |
 | `TrackStock` | Defaults to `false`. When `false`, available stock is `int.MaxValue` and all stock mutations succeed as no-ops |
-| `ReorderPoint` / `ReorderQuantity` | Optional low-stock notification threshold and reorder quantity |
+| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello > Settings > Store**, default `5`) |
 | `RowVersion` | Concurrency token for optimistic locking |
 
 **Available stock** is `Math.Max(0, Stock - ReservedStock)`. Never check `Stock` alone.
@@ -29,11 +29,11 @@ Each `ProductWarehouse` row stores:
 | Stage | Method (`IInventoryService`) | Mutation | Notes |
 |-------|------------------------------|----------|-------|
 | Order placed | `ReserveStockAsync(productId, warehouseId, qty, ct)` | `ReservedStock += qty` | Requires `Stock - ReservedStock >= qty` |
-| Order shipped | `AllocateStockAsync(productId, warehouseId, qty, ct)` | `Stock -= qty`, `ReservedStock -= qty` (clamped at 0) | Fires `LowStockNotification` if `Stock <= ReorderPoint`; if default variant hits 0, calls `IProductService.EnsureDefaultVariantIsAvailableAsync()` (reassigns to cheapest available variant) |
+| Order shipped | `AllocateStockAsync(productId, warehouseId, qty, ct)` | `Stock -= qty`, `ReservedStock -= qty` (clamped at 0) | Fires `LowStockNotification` if `Stock <= (ReorderPoint ?? Store.LowStockThreshold)`; if default variant hits 0, calls `IProductService.EnsureDefaultVariantIsAvailableAsync()` (reassigns to cheapest available variant) |
 | Order cancelled | `ReleaseReservationAsync(productId, warehouseId, qty, ct)` | `ReservedStock -= qty` (clamped at 0) | Undoes reservation before shipment |
 | Shipment returned | `ReverseAllocationAsync(productId, warehouseId, qty, ct)` | `Stock += qty` | Restores physical stock; leaves `ReservedStock` untouched |
 
-All four mutations return `CrudResult<bool>` — always verify `result.Success`.
+All four mutations return `CrudResult<bool>`. Always verify `result.Success`.
 
 ## Checking Availability
 
@@ -70,8 +70,8 @@ All stock mutations use `ProductWarehouse.RowVersion` optimistic concurrency. On
 | Reserve | `StockReservingNotification` | `StockReservedNotification` |
 | Release | `StockReleasingNotification` | `StockReleasedNotification` |
 | Allocate | `StockAllocatingNotification` | `StockAllocatedNotification` |
-| Reverse | — | `StockAdjustedNotification` |
-| Low stock | — | `LowStockNotification` (`ProductId`, `WarehouseId`, `ProductName`, `CurrentStock`, `Threshold`) |
+| Reverse | - | `StockAdjustedNotification` |
+| Low stock | - | `LowStockNotification` (`ProductId`, `WarehouseId`, `ProductName`, `CurrentStock`, `Threshold`) |
 
 Cancel a stock operation by implementing `INotificationAsyncHandler<T>` and calling `CancelOperation(reason)`:
 
@@ -96,8 +96,8 @@ public class HoldStockHandler : INotificationAsyncHandler<StockReservingNotifica
 
 When a product is assigned to multiple warehouses, warehouse selection follows a strict priority order (preserved by custom grouping strategies; see [Order Grouping](../shipping/order-grouping.md)):
 
-1. **`ProductRootWarehouse.PriorityOrder`** — lowest value first.
-2. **Service region eligibility** — warehouse must serve the destination country/region.
-3. **Stock availability** — `Stock - ReservedStock >= requested quantity` (with multi-warehouse splitting if no single warehouse can cover the full quantity).
+1. **`ProductRootWarehouse.PriorityOrder`:** lowest value first.
+2. **Service region eligibility:** warehouse must serve the destination country/region.
+3. **Stock availability:** `Stock - ReservedStock >= requested quantity` (with multi-warehouse splitting if no single warehouse can cover the full quantity).
 
 Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), as called by [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs#L84).

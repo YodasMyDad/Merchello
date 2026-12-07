@@ -4,10 +4,10 @@ description: Integrate Add to Cart, mini-cart badges, quantity updates, item ava
 
 # Basket API (JavaScript)
 
-[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) exposes cookie-backed JSON endpoints at `/api/merchello/storefront` for interactive Umbraco sites and headless storefronts. No authentication is required — anonymous baskets are tracked automatically via the `MerchBasketId` `HttpOnly` cookie.
+[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) exposes cookie-backed JSON endpoints at `/api/merchello/storefront` for interactive Umbraco sites and headless storefronts. No authentication is required; anonymous baskets are tracked automatically via the `MerchBasketId` `HttpOnly` cookie.
 
 !!! info "Which should I use? C# Service vs. REST API"
-    - **Use the Basket REST API (this page)** from browser JavaScript — Add to Basket buttons, mini-cart drawers, live quantity steppers, shipping estimators, and headless frontends.
+    - **Use the Basket REST API (this page)** from browser JavaScript. Add to Basket buttons, mini-cart drawers, live quantity steppers, shipping estimators, and headless frontends.
     - **Use the [C# Basket Service (`ICheckoutService`)](./basket-service.md)** when rendering server-side Razor pages, merging a guest cart on member login, or modifying baskets in backend C# code.
 
 <figure class="merch-shot" markdown="1">
@@ -19,7 +19,7 @@ description: Integrate Add to Cart, mini-cart badges, quantity updates, item ava
 
 ![Interactive Storefront Basket Powered by Basket API](../assets/screenshots/storefront-basket.png){ loading=lazy }
 
-<figcaption><strong>Cookie-Backed Storefront Basket:</strong> Powered directly by <code>/api/merchello/storefront/basket/*</code> — live quantity steppers, item removal, shipping estimator, automatic discounts, and upsells.</figcaption>
+<figcaption><strong>Cookie-Backed Storefront Basket:</strong> Powered directly by <code>/api/merchello/storefront/basket/*</code>; live quantity steppers, item removal, shipping estimator, automatic discounts, and upsells.</figcaption>
 </figure>
 
 ## Copy-Paste JavaScript Recipes
@@ -151,6 +151,6 @@ For complete JSON schemas (including country, currency, upsells, and saved payme
 
 ## Next Steps
 
-- [Checkout Flow](../checkout/checkout-flow.md) — link shoppers to `/checkout` or build a custom headless checkout
-- [Basket Service (C#)](./basket-service.md) — server-side `ICheckoutService` usage and login merging
-- [Storefront API Reference](../api/storefront-api.md) — full request/response DTO schemas
+- [Checkout Flow](../checkout/checkout-flow.md): link shoppers to `/checkout` or build a custom headless checkout
+- [Basket Service (C#)](./basket-service.md): server-side `ICheckoutService` usage and login merging
+- [Storefront API Reference](../api/storefront-api.md): full request/response DTO schemas

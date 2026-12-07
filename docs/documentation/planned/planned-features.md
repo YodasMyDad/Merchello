@@ -64,7 +64,7 @@ Entity-level compliance and change history log.
 
 Storefront self-service portal for signed-in customers covering order history, RMA requests, saved addresses, subscriptions, gift card balances, and digital downloads.
 
-- **`CustomerAddress`** (`DbSet<CustomerAddress>` — scaffolded, no service/API yet): `CustomerId`, `Label?`, `AddressType` (`Billing = 1`, `Shipping = 2`, `Both = 3`), `IsDefault`, `Name?`, `Company?`, `AddressOne?`, `AddressTwo?`, `TownCity?`, `CountyState?`, `CountyStateCode?`, `PostalCode?`, `Country?`, `CountryCode?`, `Phone?`.
+- **`CustomerAddress`** (`DbSet<CustomerAddress>`; scaffolded, no service/API yet): `CustomerId`, `Label?`, `AddressType` (`Billing = 1`, `Shipping = 2`, `Both = 3`), `IsDefault`, `Name?`, `Company?`, `AddressOne?`, `AddressTwo?`, `TownCity?`, `CountyState?`, `CountyStateCode?`, `PostalCode?`, `Country?`, `CountryCode?`, `Phone?`.
 - **Already implemented building blocks:** Digital downloads (`IDigitalProductService`, `/api/merchello/downloads/*`) and vaulted saved payment methods (`/api/merchello/storefront/payment-methods`).
 
 ## Contributing
@@ -72,7 +72,7 @@ Storefront self-service portal for signed-in customers covering order history, R
 To implement a planned feature, review its spec in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future) and follow [`AGENTS.md`](https://github.com/YodasMyDad/Merchello/blob/main/AGENTS.md):
 
 1. Add a singleton [factory](../advanced/factories.md) and scoped service using `IEFCoreScopeProvider<MerchelloDbContext>`, RORO parameter models, and [`CrudResult<T>`](../advanced/crud-result-pattern.md).
-2. Register the factory, service, and any notifications/jobs in the modular DI files under `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Services`, `Notifications`, `BackgroundJobs`, `Configuration`, `Host`) — and add a plugin interface to [`ExtensionManager`](../extending/extension-manager.md) if pluggable.
+2. Register the factory, service, and any notifications/jobs in the modular DI files under `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Services`, `Notifications`, `BackgroundJobs`, `Configuration`, `Host`), and add a plugin interface to [`ExtensionManager`](../extending/extension-manager.md) if pluggable.
 3. Add DTOs and a thin controller inheriting `MerchelloApiControllerBase` (`/umbraco/api/v1/...`).
 4. Add backoffice UI components (TypeScript/Lit) and storefront views/controllers where applicable, backed by xUnit/Shouldly integration tests.
 

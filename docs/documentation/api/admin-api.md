@@ -62,10 +62,10 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 - **Pagination query parameters:** List endpoints accept `page` (1-based, default `1`), `pageSize` (typically `25`–`50`, capped server-side), `sortBy`, `sortDirection` (`asc` / `desc`), and resource-specific filters (e.g., `searchTerm`, `status`, `fromDate`, `toDate`).
 - **Paged response shape:** Returns `{ "items": [...], "page": 1, "pageSize": 25, "totalItems": 142, "totalPages": 6 }` (matching `PaginatedList<T>` / `*PageDto`).
 - **Status codes & errors:**
-  - `200 OK` / `201 Created` / `204 No Content` — successful query, creation, or deletion.
-  - `400 Bad Request` — domain validation or `CrudResult<T>` failure (returns validation messages in the response body — see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
-  - `401 Unauthorized` / `403 Forbidden` — expired/missing Bearer token or missing `Merchello.Section` permission.
-  - `404 Not Found` — target entity ID does not exist.
+  - `200 OK` / `201 Created` / `204 No Content`: successful query, creation, or deletion.
+  - `400 Bad Request`: domain validation or `CrudResult<T>` failure (returns validation messages in the response body; see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
+  - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
+  - `404 Not Found`: target entity ID does not exist.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---

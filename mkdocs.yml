@@ -1,10 +1,10 @@
 site_name: Merchello Documentation
-site_description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3) — guides for building storefronts, configuring payments, shipping, and tax, and extending Merchello
+site_description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Guides for building storefronts, configuring payments, shipping, and tax, and extending Merchello.
 site_url: https://YodasMyDad.github.io/Merchello/
 repo_url: https://github.com/YodasMyDad/Merchello
 repo_name: YodasMyDad/Merchello
 edit_uri: edit/main/docs/documentation/
-copyright: Copyright &copy; Merchello Contributors &mdash; Open-source enterprise ecommerce for Umbraco
+copyright: Copyright &copy; Merchello Contributors | Open-source enterprise ecommerce for Umbraco
 
 docs_dir: docs/documentation
 

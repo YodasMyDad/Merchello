@@ -1,5 +1,5 @@
 ---
-description: Visual tour of the Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18 — storefront screenshots, URL request map, controllers, views, ViewComponents, and extending patterns.
+description: Visual tour of the Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18, with storefront screenshots, URL request map, controllers, views, ViewComponents, and extending patterns.
 ---
 
 # Starter Site Walkthrough
@@ -91,14 +91,14 @@ flowchart LR
 ## First-Run Flow
 
 1. Run `dotnet run` and complete the Umbraco installer.
-2. **Verify section access:** `EnsureAdminSectionAccessHandler` grants the **Merchello** section (`Merchello.Section`) to the built-in **Administrators** group automatically on first run — only custom non-Administrator user groups need manual access granted under **Settings > User Groups**.
+2. **Verify section access:** `EnsureAdminSectionAccessHandler` grants the **Merchello** section (`Merchello.Section`) to the built-in **Administrators** group automatically on first run, only custom non-Administrator user groups need manual access granted under **Settings > User Groups**.
 3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location store with a guided Setup Wizard); switch to **Advanced Mode** anytime under **Merchello > Settings** if you want multi-warehouse, suppliers, and 3PL fulfilment (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 4. **Import starter content:** Open the **uSync** dashboard and run an import to load the sample Umbraco document types, templates, and content tree.
 5. **Install sample commerce data (optional, dev only):** Click the **Merchello** root node and click **Install Sample Data** (see [Seed Data](./seed-data.md)).
 6. **Test the full shopping flow:** Browse `/`, open a category (e.g. `/clothing`), open a product (e.g. `/classic-cotton-tee`), add an item to `/basket`, and complete a test order at `/checkout` by selecting **Purchase Order** and entering any test PO number (e.g. `PO-2026-0042`).
 
 !!! info "Why does the starter site use Alpine.js?"
-    The starter site uses **Alpine.js** for lightweight HTML-first interactivity (variant switching, category filters, basket quantity updates, and mini-cart state) with **zero frontend build step** in your web project. Alpine.js is strictly a starter-template convenience — Merchello's storefront APIs are plain JSON REST endpoints, so you can swap Alpine.js for vanilla JavaScript, HTMX, React, Vue, or plain Razor form posts without changing anything in Merchello. The built-in `/checkout` app is completely independent and runs its own self-hosted Light-DOM Lit bundle.
+    The starter site uses **Alpine.js** for lightweight HTML-first interactivity (variant switching, category filters, basket quantity updates, and mini-cart state) with **zero frontend build step** in your web project. Alpine.js is strictly a starter-template convenience. Merchello's storefront APIs are plain JSON REST endpoints, so you can swap Alpine.js for vanilla JavaScript, HTMX, React, Vue, or plain Razor form posts without changing anything in Merchello. The built-in `/checkout` app is completely independent and runs its own self-hosted Light-DOM Lit bundle.
 
 ## Project Layout
 
@@ -173,18 +173,19 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken cancella
 {
     var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
     var displayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
+    var currencySymbol = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.CurrencySymbol;
 
     if (basket == null || basket.LineItems.Count == 0)
     {
         ViewBag.BasketData = storefrontDtoMapper.MapBasket(
-            null, displayContext, _settings.CurrencySymbol);
+            null, displayContext, currencySymbol);
     }
     else
     {
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
             basket.LineItems, ct: cancellationToken);
         ViewBag.BasketData = storefrontDtoMapper.MapBasket(
-            basket, displayContext, _settings.CurrencySymbol, availability);
+            basket, displayContext, currencySymbol, availability);
     }
 
     return CurrentTemplate(model);
@@ -196,7 +197,7 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken cancella
 - [Views/Basket.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Basket.cshtml) serializes `ViewBag.BasketData` for quantity/removal controls, availability warnings, upsell suggestions, and a checkout button.
 
 !!! note "`/checkout` vs `/checkout/information`"
-    `Views/Basket.cshtml` links to `/checkout/information`, while linking to `/checkout` works identically — `CheckoutContentFinder` resolves both `/checkout` and `/checkout/information` to the single-page checkout (`CheckoutStep.Information`). In your own site, `/checkout` is the cleanest URL to link to.
+    `Views/Basket.cshtml` links to `/checkout/information`, while linking to `/checkout` works identically; `CheckoutContentFinder` resolves both `/checkout` and `/checkout/information` to the single-page checkout (`CheckoutStep.Information`). In your own site, `/checkout` is the cleanest URL to link to.
 
 ## CategoryController
 
@@ -230,7 +231,7 @@ var filterGroups = await productFilterService.GetFilterGroupsForCollection(colle
 
 ## Product Pages & Integrated Checkout
 
-Product pages require no Umbraco content node. `ProductContentFinder` resolves `/{root-url}` (and `/{root-url}/{variant-url}`) to a virtual `MerchelloPublishedProduct`, and `MerchelloProductController` renders the Razor view matching `ProductRoot.ViewAlias` (default `Default.cshtml`) from `ProductViewLocations` ([Configuration Reference](./configuration-reference.md#product-view-locations)).
+Product pages require no Umbraco content node. `ProductContentFinder` resolves `/{root-url}` (and `/{root-url}/{variant-url}`) to a virtual `MerchelloPublishedProduct`, and `MerchelloProductController` renders the Razor view matching `ProductRoot.ViewAlias` (default `Default.cshtml`) from `ProductViewLocations` ([Configuration Reference](./configuration-reference.md#option-type-ui-aliases-product-view-locations)).
 
 [Views/Products/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) demonstrates:
 
@@ -273,11 +274,11 @@ When the shopper clicks **Proceed to Checkout**, Merchello's built-in RCL takes 
 - **Custom pages:** Add Umbraco document types with matching controllers inheriting `BaseController` and injecting Merchello services.
 - **Custom product templates:** Drop `.cshtml` files into `~/Views/Products/` and assign `ViewAlias` on the product root.
 - **Customer accounts:** Inject `ICustomerService` for profile and order history views.
-- **Checkout styling:** Configure branding and order terms in **Merchello > Settings** or `Merchello:Checkout` ([Configuration Reference](./configuration-reference.md#checkout-settings)), or inject Razor snippets with `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)).
+- **Checkout styling:** Configure branding and order terms in **Merchello > Settings > Checkout** ([Store Settings & Modes](../store-configuration/store-settings.md)), or inject Razor snippets with `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)).
 - **Custom grouping:** Implement `IOrderGroupingStrategy` and set `Merchello:OrderGroupingStrategy` (see [Custom Order Grouping](../extending/custom-order-grouping.md)).
 
 !!! tip "Keep storefront controllers thin"
-    Limit your controllers to reading request parameters, calling Merchello services, and returning views or DTOs. Avoid querying `MerchelloDbContext` directly or re-implementing basket totals, tax rates, shipping costs, or payment status calculations in controllers or JavaScript — always delegate to Merchello's services (`ICheckoutService`, `ITaxService`, `IStorefrontContextService`, `IShippingQuoteService`, `IPaymentService`) so your storefront stays consistent with checkout and invoicing.
+    Limit your controllers to reading request parameters, calling Merchello services, and returning views or DTOs. Avoid querying `MerchelloDbContext` directly or re-implementing basket totals, tax rates, shipping costs, or payment status calculations in controllers or JavaScript. Always delegate to Merchello's services (`ICheckoutService`, `ITaxService`, `IStorefrontContextService`, `IShippingQuoteService`, `IPaymentService`) so your storefront stays consistent with checkout and invoicing.
 
 ## Next Steps
 

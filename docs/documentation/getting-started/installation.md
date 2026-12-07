@@ -47,7 +47,7 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 | **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.0.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
-    Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages — it covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
+    Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages. It covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
 
 ## Option 1: Starter Site Template (New Projects)
 
@@ -77,7 +77,7 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package — it adds native AI entity adapters, 11 read-only Copilot tools, and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
+Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 11 read-only Copilot tools, and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
 
 === "Umbraco 17 LTS (v2.x)"
 
@@ -123,7 +123,7 @@ await app.RunAsync();
 
 1.  Optional: pass external `pluginAssemblies` to `.AddMerchello(pluginAssemblies)` if custom providers live in assemblies not yet loaded at startup.
 
-!!! info "Shared database — no extra connection string needed"
+!!! info "Shared database: no extra connection string needed"
     Merchello shares Umbraco's database (SQLite or SQL Server) via `UseUmbracoDatabaseProvider` and creates its own prefixed tables automatically on first boot.
 
 ??? info "What `AddMerchello()` registers under the hood"
@@ -131,38 +131,36 @@ await app.RunAsync();
 
     - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 14 `Merchello:*` configuration sections.
     - **Services & factories:** All application services, 27 singleton domain factories, `ExtensionManager` (12 plugin interfaces), and outbound SSRF-safe `HttpClient`s.
-    - **Startup handlers (4):**
-        1. `RunMerchMigration` — applies SQLite or SQL Server EF Core migrations.
-        2. `EnsureBuiltInPaymentProvidersHandler` — ensures the Manual Payment provider is enabled so Purchase Order works immediately.
-        3. `EnsureAdminSectionAccessHandler` — grants the `Merchello.Section` section to the built-in `Administrators` group once on first run.
-        4. `InitializeMerchelloDataTypesHandler` — ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
+    - **Startup handlers (5):**
+        1. `RunMerchMigration`: applies SQLite or SQL Server EF Core migrations.
+        2. `EnsureBuiltInPaymentProvidersHandler`: ensures the Manual Payment provider is enabled so Purchase Order works immediately.
+        3. `EnsureAdminSectionAccessHandler`: grants the `Merchello.Section` section to the built-in `Administrators` group once on first run.
+        4. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
+        5. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
     - **Virtual routing:** Registers `ProductContentFinder` (when `EnableProductRendering` is `true`) for root-level product URLs and `CheckoutContentFinder` (when `EnableCheckout` is `true`) for `/checkout/*`.
     - **Host integration & jobs:** Dedicated `SectionAccessMerchello` authorization policy, rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence hub (`MerchelloPresenceHub`), and 16 hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 
-Add a `"Merchello"` section to `appsettings.json`:
+`appsettings.json` is for **infrastructure, routing, and secrets** only. You do not need to duplicate store name, currency, tax display, or checkout branding in `appsettings.json`. For a fresh local install, a minimal `"Merchello"` section is all you need:
 
 ```json
 {
   "Merchello": {
-    "InstallSeedData": true,
-    "StoreCurrencyCode": "USD",
-    "DefaultShippingCountry": "US"
+    "InstallSeedData": true
   }
 }
 ```
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `InstallSeedData` | `false` | Shows the **Install Sample Data** panel on the Merchello backoffice root workspace (dev/testing only). |
-| `StoreCurrencyCode` | `"USD"` | ISO 4217 base currency for all stored prices and basket totals. |
-| `DefaultShippingCountry` | `null` (`"US"` fallback) | ISO 3166-1 alpha-2 default shipping country before a customer chooses one. |
+| `InstallSeedData` | `false` | Shows the **Install Sample Data** panel on the Merchello backoffice root workspace (dev/testing only; disable in production). |
+| `DownloadTokenSecret` | `""` | Required in production only if you sell digital products (set via environment variables or Key Vault; see [Configuration Reference](./configuration-reference.md)). |
 
-**How `appsettings.json` relates to Backoffice Store Settings:** `appsettings.json` supplies initial defaults and structural toggles (like `EnableCheckout`, `InstallSeedData`, and `DownloadTokenSecret`). Once you complete the first-run **Setup Wizard** or save **Merchello > Settings** in the backoffice, those database-backed values (`MerchelloStore`) take precedence at runtime — including store identity, display toggles (`DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`), checkout branding, and your chosen **Store Mode** (**Simple Mode** for single-location stores or **Advanced Mode** for multi-warehouse/3PL setups). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](./configuration-reference.md).
+**Single source of truth for store settings:** All merchant-facing settings (store identity, base currency (`StoreCurrencyCode`), default shipping country, display toggles (`DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`), policies, checkout branding, email sender/theme, and **Store Mode**: **Simple Mode** for single-location stores or **Advanced Mode** for multi-warehouse/3PL setups) are configured once in the first-run **Setup Wizard** and managed under **Merchello > Settings** (persisted in `MerchelloStore`). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](./configuration-reference.md).
 
-!!! warning "Choose `StoreCurrencyCode` carefully"
-    All product prices and basket amounts are stored in `StoreCurrencyCode` and converted on-the-fly for display currency (see [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)). Merchello locks the base currency once your first order is created.
+!!! warning "Choose your base currency carefully"
+    All product prices and basket amounts are stored in your store's base currency (`StoreCurrencyCode`, chosen during the Setup Wizard) and converted on-the-fly for display currency (see [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)). Merchello locks the base currency once your first order is created.
 
 ## First-Run Setup
 

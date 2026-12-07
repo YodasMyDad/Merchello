@@ -6,8 +6,8 @@ description: Reference for Merchello inbound payment and 3PL fulfilment webhooks
 
 Webhooks connect Merchello to external payment gateways, 3PL fulfilment warehouses, and downstream business systems in real time without polling. Merchello handles two distinct webhook directions:
 
-1. **Inbound webhooks** — Asynchronous HTTP callbacks sent *into* Merchello by payment gateways (payment confirmations, refunds, disputes) and 3PL fulfilment providers (order statuses, tracking numbers, stock updates).
-2. **Outbound webhooks** — Signed HTTP events pushed *out* of Merchello to your external endpoints (ERPs, CRMs, Slack, analytics pipelines) with automatic retries and delivery logs. See also [Outbound Webhooks](../webhooks/webhooks-overview.md).
+1. **Inbound webhooks:** Asynchronous HTTP callbacks sent *into* Merchello by payment gateways (payment confirmations, refunds, disputes) and 3PL fulfilment providers (order statuses, tracking numbers, stock updates).
+2. **Outbound webhooks:** Signed HTTP events pushed *out* of Merchello to your external endpoints (ERPs, CRMs, Slack, analytics pipelines) with automatic retries and delivery logs. See also [Outbound Webhooks](../webhooks/webhooks-overview.md).
 
 ---
 
@@ -21,9 +21,9 @@ Configure this URL in your [payment provider's](../payments/payment-providers.md
 
 - **Rate limiting:** 60 requests/minute per provider per IP (`429 Too Many Requests`).
 - **Header hardening:** Strips `X-Merchello-Skip-Validation` from all inbound public HTTP requests so untrusted callers can never smuggle internal simulation/test-bypass headers.
-- **Payload formats:** Special `application/x-www-form-urlencoded` parsing (`bt_signature` + `bt_payload`) is scoped strictly to `providerAlias == "braintree"`. All other providers — including form-encoded Mollie classic webhooks — receive the raw request body untouched so provider signature verification and parsing work accurately.
+- **Payload formats:** Special `application/x-www-form-urlencoded` parsing (`bt_signature` + `bt_payload`) is scoped strictly to `providerAlias == "braintree"`. All other providers, including form-encoded Mollie classic webhooks, receive the raw request body untouched so provider signature verification and parsing work accurately.
 - **Signature validation:** Verified via the provider's `ValidateWebhookAsync()` using your configured webhook secret (`400 Bad Request` on invalid signature).
-- **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (derived from `EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()` — duplicates return `200 OK`.
+- **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (derived from `EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
 - **Retry-safe error responses:** If recording a confirmed payment fails transiently, Merchello clears the in-flight processing marker and returns **`500 Internal Server Error`** so the gateway retries delivery automatically.
 - **Event handling (`WebhookEventType`):** `PaymentCompleted` records the payment (if not already present), backfills asynchronous settlement/risk data when applicable, and publishes deferred invoice/order notifications; `PaymentFailed`, `PaymentCancelled`, `RefundCompleted`, `DisputeOpened`, and `DisputeResolved` are validated, deduplicated, and logged.
 
@@ -90,8 +90,8 @@ Merchello ships with 36 subscription topics across 11 categories (`test.ping` is
 | `4` | `ApiKey` | Custom header (`authHeaderName`, defaults to `X-Api-Key`) with `authHeaderValue` |
 | `5` | `BasicAuth` | `Authorization: Basic <base64(authHeaderValue)>` |
 
-!!! note "Retrieving the Signing Secret"
-    `POST /webhooks` generates a 32-byte Base64 signing secret automatically, but `WebhookSubscriptionDto` does **not** return the secret. Call `POST /webhooks/{id}/regenerate-secret` to generate and retrieve a secret via API.
+!!! note "Signing Secret Security & Storage"
+    `POST /webhooks` generates a 32-byte Base64 signing secret automatically and returns it once in the `secret` property of the `201 Created` response (`secret` is omitted/`null` on subsequent list/update calls). Signing secrets, `authHeaderValue`, and custom header values are encrypted at rest via `IProviderSettingsProtector` (`dp::v1::` using ASP.NET Core Data Protection, with transparent plaintext read fallback for pre-existing rows). Call `POST /webhooks/{id}/regenerate-secret` anytime to rotate the secret.
 
 ### Testing & Secret Rotation
 
@@ -105,11 +105,11 @@ Merchello ships with 36 subscription topics across 11 categories (`test.ping` is
 
 Every outbound delivery sends:
 
-- `X-Merchello-Topic` — topic key (e.g., `order.created`)
-- `X-Merchello-Delivery-Id` — delivery GUID
-- `X-Merchello-Timestamp` — Unix timestamp in seconds
-- `User-Agent` — `Merchello-Webhooks/1.0`
-- `X-Merchello-Hmac-SHA256` or `X-Merchello-Hmac-SHA512` — Base64-encoded HMAC computed over the raw UTF-8 request body using the subscription secret (when HMAC auth is selected)
+- `X-Merchello-Topic`: topic key (e.g., `order.created`)
+- `X-Merchello-Delivery-Id`: delivery GUID
+- `X-Merchello-Timestamp`: Unix timestamp in seconds
+- `User-Agent`: `Merchello-Webhooks/1.0`
+- `X-Merchello-Hmac-SHA256` or `X-Merchello-Hmac-SHA512`: Base64-encoded HMAC computed over the raw UTF-8 request body using the subscription secret (when HMAC auth is selected)
 
 ### Delivery Tracking & Statistics
 
@@ -124,7 +124,7 @@ Every outbound delivery sends:
 
 ### Retry Configuration
 
-Failed deliveries retry via `OutboundDeliveryJob` using `Merchello:Webhooks` in `appsettings.json` (defaults shown):
+Failed deliveries retry via `OutboundDeliveryJob` using `Merchello:Webhooks` in `appsettings.json` (defaults shown; configuring `RetryDelaysSeconds` cleanly replaces the default array rather than appending):
 
 ```json
 {

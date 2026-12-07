@@ -78,7 +78,7 @@ Add a product variant (and optional non-variant add-ons) to the basket. If a mat
 }
 ```
 
-**Response (`200` — `BasketOperationResultDto`):**
+**Response (`200`; `BasketOperationResultDto`):**
 
 ```json
 {
@@ -106,7 +106,7 @@ Get full basket line items, store-currency and display-currency totals, tax-incl
 | `countryCode` | string | null | Override country for availability check |
 | `regionCode` | string | null | Override region for availability check |
 
-**Response (`200` — `StorefrontBasketDto`):**
+**Response (`200`; `StorefrontBasketDto`):**
 
 ```json
 {
@@ -198,7 +198,7 @@ Check stock and shipping eligibility for every item in the basket.
 | `countryCode` | string | Destination country (uses storefront location if omitted) |
 | `regionCode` | string | Destination region |
 
-**Response (`200` — `BasketAvailabilityDto`):**
+**Response (`200`; `BasketAvailabilityDto`):**
 
 ```json
 {
@@ -224,7 +224,7 @@ Estimate shipping cost by selecting the cheapest option per warehouse group.
 | `countryCode` | string | Destination country (defaults to current storefront location) |
 | `regionCode` | string | Destination region |
 
-**Response (`200` — `EstimatedShippingDto`):**
+**Response (`200`; `EstimatedShippingDto`):**
 
 ```json
 {
@@ -275,7 +275,7 @@ Current shipping country (`CountryDto`): `{ "code": "GB", "name": "United Kingdo
 Set the customer's shipping country/region. Updates the currency cookie automatically from country-to-currency mapping and validates that an exchange rate exists for the basket's display currency.
 
 **Request:** `{ "countryCode": "US", "regionCode": "CA" }`  
-**Response (`200` — `SetCountryResultDto`):**
+**Response (`200`; `SetCountryResultDto`):**
 
 ```json
 { "countryCode": "US", "countryName": "United States", "currencyCode": "USD", "currencySymbol": "$" }
@@ -330,7 +330,7 @@ Check stock and shipping eligibility for a product variant (`productId`: Guid).
 | `regionCode` | string | null | Destination region |
 | `quantity` | int | `1` | Quantity to check |
 
-**Response (`200` — `ProductAvailabilityDto`):**
+**Response (`200`; `ProductAvailabilityDto`):**
 
 ```json
 {
@@ -360,7 +360,7 @@ Get upsell suggestions for the current basket at a display location. Automatical
 | `countryCode` | string | Optional override for tax/availability |
 | `regionCode` | string | Optional override for tax/availability |
 
-**Response (`200` — `UpsellSuggestionDto[]`):**
+**Response (`200`; `UpsellSuggestionDto[]`):**
 
 ```json
 [
@@ -463,7 +463,7 @@ Create a provider vault setup session (e.g., Stripe SetupIntent).
 }
 ```
 
-**Response (`200` — `VaultSetupResponseDto`):**
+**Response (`200`; `VaultSetupResponseDto`):**
 
 ```json
 {
@@ -526,7 +526,7 @@ List enabled payment providers that support vaulted payments and have vaulting t
 
 ## Next Steps
 
-- [Checkout API Reference](checkout-api.md) — complete checkout, shipping, discount, and payment endpoints
-- [Storefront Context](../storefront/storefront-context.md) — server-side location, currency, and tax-inclusive display helpers
-- [Basket API (JavaScript)](../shopping/basket-api.md) — frontend integration patterns and examples
-- [OpenAPI / Swagger Documentation](openapi-swagger.md) — generating typed TypeScript clients
+- [Checkout API Reference](checkout-api.md): complete checkout, shipping, discount, and payment endpoints
+- [Storefront Context](../storefront/storefront-context.md): server-side location, currency, and tax-inclusive display helpers
+- [Basket API (JavaScript)](../shopping/basket-api.md): frontend integration patterns and examples
+- [OpenAPI / Swagger Documentation](openapi-swagger.md): generating typed TypeScript clients

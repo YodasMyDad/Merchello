@@ -40,7 +40,7 @@ In under a minute, seeding gives you a realistic working storefront catalog, mul
 
 !!! info "Merchello Seed Data vs Starter Site uSync"
     **`DbSeeder`** creates **Merchello commerce data** (products, variants, collections, tax groups, warehouses/shipping, customers, discounts, upsells, and sample orders).
-    In the Starter Site template, **uSync** handles the **Umbraco CMS layer** (document types, templates, and Home/Category/Basket content nodes). On a fresh Starter Site install, run the uSync import *and* install Merchello sample data so your category pages have products to display. *(You can attach product photos in Umbraco Media — the storefront screenshots in these docs use sample studio photos linked via Media Library.)*
+    In the Starter Site template, **uSync** handles the **Umbraco CMS layer** (document types, templates, and Home/Category/Basket content nodes). On a fresh Starter Site install, run the uSync import *and* install Merchello sample data so your category pages have products to display. *(You can attach product photos in Umbraco Media; the storefront screenshots in these docs use sample studio photos linked via Media Library.)*
 
 !!! warning "Development & testing only"
     Never enable or install seed data in staging or production environments. Keep `Merchello:InstallSeedData` set to `false` outside local development.
@@ -61,11 +61,11 @@ Set `InstallSeedData` to `false` (the default) to hide the panel. Essential item
 
 To run the seeder:
 
-1. Open the **Merchello** section in the Umbraco backoffice and choose your desired **Store Mode** (**Simple** or **Advanced** — see below).
+1. Open the **Merchello** section in the Umbraco backoffice and choose your desired **Store Mode** (**Simple** or **Advanced**; see below).
 2. Click the **Merchello** root node and click **Install Sample Data** (calls `POST /umbraco/api/v1/seed-data/install`; status checked via `GET /umbraco/api/v1/seed-data/status`).
 3. Wait for completion (a few seconds in Simple Mode; up to ~1 minute in Advanced Mode). The panel disappears automatically once seeding succeeds.
 
-Even when `InstallSeedData` is `true`, seeding **never runs automatically at startup** — it only runs when you trigger it manually.
+Even when `InstallSeedData` is `true`, seeding **never runs automatically at startup**. It only runs when you trigger it manually.
 
 ## Simple Mode vs Advanced Mode Seeding
 
@@ -146,6 +146,6 @@ Because `DbSeeder` skips whenever at least one product exists, you need a clean 
 
 ## Next Steps
 
-- [Starter Site Walkthrough](./starter-site-walkthrough.md) — how the starter site renders seeded data
-- [Store Settings & Modes](../store-configuration/store-settings.md) — switching between Simple and Advanced Mode
-- [Products Overview](../products/products-overview.md) — product roots, variants, and options
+- [Starter Site Walkthrough](./starter-site-walkthrough.md): how the starter site renders seeded data
+- [Store Settings & Modes](../store-configuration/store-settings.md): switching between Simple and Advanced Mode
+- [Products Overview](../products/products-overview.md): product roots, variants, and options

@@ -58,9 +58,9 @@ Resolution rules in `Warehouse.CanServeRegion(countryCode, regionCode)`:
 
 `WarehouseService.SelectWarehouseForProduct()` ([WarehouseService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), [SelectWarehouseForProductParameters.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/Parameters/SelectWarehouseForProductParameters.cs)) evaluates candidate warehouses in strict order:
 
-1. **`ProductRootWarehouse.PriorityOrder`** — ascending priority of warehouses linked to the product root.
-2. **Service region eligibility** — `warehouse.CanServeRegion(countryCode, regionCode)` must be `true`.
-3. **Stock availability** — passes immediately when `TrackStock == false`; otherwise requires `Stock - ReservedStock >= quantity`.
+1. **`ProductRootWarehouse.PriorityOrder`:** ascending priority of warehouses linked to the product root.
+2. **Service region eligibility:** `warehouse.CanServeRegion(countryCode, regionCode)` must be `true`.
+3. **Stock availability:** passes immediately when `TrackStock == false`; otherwise requires `Stock - ReservedStock >= quantity`.
 
 If no single eligible warehouse can fulfil the full quantity, Phase 2 allocates across multiple eligible warehouses with available stock (split proportionally in `DefaultOrderGroupingStrategy`). Custom `IOrderGroupingStrategy` implementations should preserve this priority order.
 
@@ -72,8 +72,8 @@ If no single eligible warehouse can fulfil the full quantity, Phase 2 allocates 
 
 ## Next Steps
 
-- [Store Settings & Modes](./store-settings.md) — switching between Simple and Advanced Mode
-- [Product Availability](../storefront/product-availability.md) — location-aware stock checks
-- [Inventory and Stock](../products/inventory-and-stock.md) — Reserve, Allocate, Release, Reverse lifecycle
-- [Shipping Overview](../shipping/shipping-overview.md) — flat-rate and live-rate shipping
-- [Suppliers](./suppliers.md) — supplier defaults and Supplier Direct fulfilment
+- [Store Settings & Modes](./store-settings.md): switching between Simple and Advanced Mode
+- [Product Availability](../storefront/product-availability.md): location-aware stock checks
+- [Inventory and Stock](../products/inventory-and-stock.md): Reserve, Allocate, Release, Reverse lifecycle
+- [Shipping Overview](../shipping/shipping-overview.md): flat-rate and live-rate shipping
+- [Suppliers](./suppliers.md): supplier defaults and Supplier Direct fulfilment

@@ -7,7 +7,7 @@ description: Group customers into manual or automated criteria-based segments to
 Customer Segments group buyers in the backoffice to target discounts and promotions ([`CustomerSegmentType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/CustomerSegmentType.cs)):
 
 - **Manual:** explicit membership stored in `CustomerSegmentMember` and managed by backoffice users.
-- **Automated:** dynamic membership evaluated on the fly from JSON criteria rules—no membership table is persisted.
+- **Automated:** dynamic membership evaluated on the fly from JSON criteria rules, so no membership table is persisted.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -43,10 +43,10 @@ Rules combine via `SegmentMatchMode` (`All` = AND, `Any` = OR) and `SegmentCrite
 
 ## Storefront Impact
 
-No storefront segment API calls are needed. When a discount uses `DiscountEligibilityType.CustomerSegments` ([Segment Targeting](../discounts/discounts-overview.md#segment-targeting)), the discount engine checks [`ICustomerSegmentService.IsCustomerInSegmentAsync(segmentId, customerId, ct)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerSegmentService.cs#L76)—which handles both manual DB checks and automated criteria evaluation transparently.
+No storefront segment API calls are needed. When a discount uses `DiscountEligibilityType.CustomerSegments` ([Segment Targeting](../discounts/discounts-overview.md#segment-targeting)), the discount engine checks [`ICustomerSegmentService.IsCustomerInSegmentAsync(segmentId, customerId, ct)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerSegmentService.cs#L76), which handles both manual DB checks and automated criteria evaluation transparently.
 
 ## Next Steps
 
-- [Customer Management](customer-management.md) — customer auto-creation and Umbraco Member linking
-- [Discounts Overview](../discounts/discounts-overview.md) — how segments gate `DiscountEligibilityType`
-- [Services and APIs Catalog](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md) — customer and segment services and Admin API routes
+- [Customer Management](customer-management.md): customer auto-creation and Umbraco Member linking
+- [Discounts Overview](../discounts/discounts-overview.md): how segments gate `DiscountEligibilityType`
+- [Services and APIs Catalog](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md): customer and segment services and Admin API routes

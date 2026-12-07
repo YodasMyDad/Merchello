@@ -6,8 +6,8 @@ description: How Merchello protects downloads, UCP protocol endpoints, checkout 
 
 Merchello uses two rate-limiting mechanisms to protect sensitive storefront, checkout, webhook, and protocol endpoints:
 
-1. **ASP.NET Core Rate Limiter policies (`"downloads"` and `"ucp"`)** — fixed-window HTTP middleware policies registered via `AddRateLimiter` in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs).
-2. **`IRateLimiter` (`AtomicRateLimiter`)** — singleton in-memory rate limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) for fine-grained per-key throttling inside services and controllers.
+1. **ASP.NET Core Rate Limiter policies (`"downloads"` and `"ucp"`):** fixed-window HTTP middleware policies registered via `AddRateLimiter` in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs).
+2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory rate limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) for fine-grained per-key throttling inside services and controllers.
 
 ## ASP.NET Core Rate Limiter Policies
 
@@ -16,7 +16,7 @@ Registered in `MerchelloBuilderExtensions.Host.cs` (`options.RejectionStatusCode
 | Policy | Applied To | Partition Key | Permit Limit | Window | Queue (`OldestFirst`) |
 | --- | --- | --- | ---: | --- | ---: |
 | `"downloads"` | `DownloadsController.Download` (`GET /api/merchello/downloads/{token}`) | Authenticated username (`user:{name}`) or IP (`ip:{ip}`) | `30` | `1 minute` | `5` |
-| `"ucp"` | UCP protocol endpoints (`/api/v1/...`) | `UCP-Agent` header (`ucp-agent:{header}`) or IP (`ucp-ip:{ip}`) | `120` | `1 minute` | `10` |
+| `"ucp"` | UCP protocol endpoints (`/api/v1/...`) | Remote IP (`ucp-ip:{ip}`) | `120` | `1 minute` | `10` |
 
 ## Application Rate Limiter (`IRateLimiter`)
 

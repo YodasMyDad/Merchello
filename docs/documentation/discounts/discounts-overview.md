@@ -32,11 +32,11 @@ Merchello supports code-based and automatic discounts across four categories: pr
 
 ### Category Rules & Stacking
 
-- **`AmountOffProducts`** — applied line by line to matching items via `DiscountTargetRule` (`IsExclusion` supported). Valid [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs) values: `AllProducts`, `SpecificProducts` (matches `ProductId` or `ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, and `Warehouses`.
-- **`AmountOffOrder`** — applied to the running order subtotal (fixed amount or percentage).
-- **`BuyXGetY`** — evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) using `DiscountBuyXGetYConfig`: trigger (`BuyXTriggerType`: `MinimumQuantity` or `MinimumPurchaseAmount`), buy/get target rules (`DiscountTargetType` + target GUIDs), reward value (`DiscountValueType`), selection (`BuyXGetYSelectionMethod`: `Cheapest` or `MostExpensive`), and `PerOrderUsageLimit`.
-- **`FreeShipping`** — uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`, `SelectedCountries`, `ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). When a basket has multiple shipping groups, **every** entry in `DiscountContext.SelectedShippingOptionIds` must be allowed — partial matches do not qualify.
-- **Priority & stacking** — combinable discounts sort by `Priority` (lower runs first, default `1000`) and apply sequentially against a running subtotal. Two discounts stack only when **both** allow combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **`AmountOffProducts`:** applied line by line to matching items via `DiscountTargetRule` (`IsExclusion` supported). Valid [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs) values: `AllProducts`, `SpecificProducts` (matches `ProductId` or `ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, and `Warehouses`.
+- **`AmountOffOrder`:** applied to the running order subtotal (fixed amount or percentage).
+- **`BuyXGetY`:** evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) using `DiscountBuyXGetYConfig`: trigger (`BuyXTriggerType`: `MinimumQuantity` or `MinimumPurchaseAmount`), buy/get target rules (`DiscountTargetType` + target GUIDs), reward value (`DiscountValueType`), selection (`BuyXGetYSelectionMethod`: `Cheapest` or `MostExpensive`), and `PerOrderUsageLimit`.
+- **`FreeShipping`:** uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`, `SelectedCountries`, `ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). When a basket has multiple shipping groups, **every** entry in `DiscountContext.SelectedShippingOptionIds` must be allowed; partial matches do not qualify.
+- **Priority & stacking:** combinable discounts sort by `Priority` (lower runs first, default `1000`) and apply sequentially against a running subtotal. Two discounts stack only when **both** allow combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 
 ## Applying & Removing Discount Codes via API
 
@@ -93,13 +93,13 @@ async function removeDiscount(discountId) {
 
 ## Automatic Discounts & Checkout Lifecycle
 
-Automatic discounts require no storefront API call — `ICheckoutDiscountService` and `IDiscountEngine` re-evaluate them automatically on every basket-affecting action:
+Automatic discounts require no storefront API call. `ICheckoutDiscountService` and `IDiscountEngine` re-evaluate them automatically on every basket-affecting action:
 
-1. **Basket changes** (add/remove/quantity) — evaluates automatic discounts and applies any active [Google Auto Discount](../advanced/google-auto-discount.md).
-2. **Addresses saved** — refreshes location-dependent discounts.
-3. **Shipping selected** — refreshes shipping-dependent discounts (e.g., `FreeShipping`).
-4. **Code applied/removed** — validates the code and refreshes automatic discounts.
-5. **Invoice creation** — freezes discounts as negative-amount line items on the invoice and records usage atomically via `IDiscountService.TryRecordUsageAsync()` (enforcing `TotalUsageLimit` and `PerCustomerUsageLimit`).
+1. **Basket changes** (add/remove/quantity): evaluates automatic discounts and applies any active [Google Auto Discount](../advanced/google-auto-discount.md).
+2. **Addresses saved:** refreshes location-dependent discounts.
+3. **Shipping selected:** refreshes shipping-dependent discounts (e.g., `FreeShipping`).
+4. **Code applied/removed:** validates the code and refreshes automatic discounts.
+5. **Invoice creation:** freezes discounts as negative-amount line items on the invoice and records usage atomically via `IDiscountService.TryRecordUsageAsync()` (enforcing `TotalUsageLimit` and `PerCustomerUsageLimit`).
 
 If a basket change invalidates an applied discount (for example, dropping below `MinimumPurchaseAmount`), it is removed automatically with a warning message. `DiscountStatusJob` transitions scheduled discounts (`Scheduled` → `Active` → `Expired`).
 
@@ -140,17 +140,17 @@ Discounts are stored on the basket as negative-amount line items and surfaced on
 
 Each rule in `Discount.EligibilityRules` uses [`DiscountEligibilityType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountEligibilityType.cs):
 
-- `AllCustomers` — no restriction
-- `CustomerSegments` — members of specified [customer segments](../customers/customer-segments.md) (manual or automated), evaluated internally via `ICustomerSegmentService.IsCustomerInSegmentAsync()`
-- `SpecificCustomers` — explicit customer ID allow-list
+- `AllCustomers`: no restriction
+- `CustomerSegments`: members of specified [customer segments](../customers/customer-segments.md) (manual or automated), evaluated internally via `ICustomerSegmentService.IsCustomerInSegmentAsync()`
+- `SpecificCustomers`: explicit customer ID allow-list
 
 ## Multi-Currency Invariants
 
-Basket amounts — including discounts — stay in **store currency** regardless of display currency. Display fields calculate on the fly (`amount * rate`); invoice creation converts to presentment currency (`amount / rate`), locks the exchange rate, and stores `DiscountInStoreCurrency` for reporting. Always render DTO-provided display fields rather than hand-converting. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+Basket amounts (including discounts) stay in **store currency** regardless of display currency. Display fields calculate on the fly (`amount * rate`); invoice creation converts to presentment currency (`amount / rate`), locks the exchange rate, and stores `DiscountInStoreCurrency` for reporting. Always render DTO-provided display fields rather than hand-converting. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
 ## Related Topics
 
-- [Checkout Discounts](../checkout/checkout-discounts.md) — `ICheckoutDiscountService` usage and lifecycle
-- [Customer Segments](../customers/customer-segments.md) — segment-gated eligibility
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) — exchange-rate invariants
-- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md) — internal discount service catalog
+- [Checkout Discounts](../checkout/checkout-discounts.md): `ICheckoutDiscountService` usage and lifecycle
+- [Customer Segments](../customers/customer-segments.md): segment-gated eligibility
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange-rate invariants
+- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md): internal discount service catalog

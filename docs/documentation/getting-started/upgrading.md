@@ -1,10 +1,10 @@
 ---
-description: Upgrade Merchello from v1.x to v2.x (Umbraco 17 LTS) or v3.x (Umbraco 18) — quick triage table, step-by-step checklist, breaking changes, and security hardening notes.
+description: Upgrade Merchello from v1.x to v2.x (Umbraco 17 LTS) or v3.x (Umbraco 18), including quick triage table, step-by-step checklist, breaking changes, and security hardening notes.
 ---
 
 # Upgrading Merchello (v1.x to v2 / v3)
 
-Starting after `v1.0.1`, Merchello uses **sequential major versions** — one dedicated major release line per Umbraco CMS major version:
+Starting after `v1.0.1`, Merchello uses **sequential major versions**, with one dedicated major release line per Umbraco CMS major version:
 
 | Merchello Version | Branch | Umbraco CMS | `Umbraco.AI.Core` (optional) | Target Framework |
 | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ Not every breaking change applies to every site. Find your setup below to jump s
 
 | Your Setup | What Affects You | Action Needed |
 | --- | --- | --- |
-| **Standard store** (default checkout views, no custom C# providers) | 4 automatic EF Core migrations; existing stores stay in Advanced Mode | Back up DB, update NuGet packages, boot app ([Step-by-Step Checklist](#step-by-step-upgrade-checklist-v10x-v200)). |
+| **Standard store** (default checkout views, no custom C# providers) | 5 automatic EF Core migrations; existing stores stay in Advanced Mode | Back up DB, update NuGet packages, boot app ([Step-by-Step Checklist](#step-by-step-upgrade-checklist-v10x-v200)). |
 | **Non-Admin editors, store managers, or Management API users** | Dedicated `SectionAccessMerchello` policy (previously `SectionAccessContent`) | Grant **Merchello** section under **Settings > User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
 | **Custom `~/Views/Checkout/*` views or custom payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and register adapters on `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
 | **Digital products, SFTP suppliers, WorldPay/Braintree, or multi-node hosting** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, and persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
@@ -39,13 +39,13 @@ All 6 packages in a release line ship together in lockstep:
 ### Highlights in `v2.0.0` & `v3.0.0`
 
 - **Self-hosted Light-DOM Lit checkout** (zero CDN dependencies, Razor `data-checkout-slot` extension points, 10 compiled IIFE payment adapters).
-- **10 built-in payment providers** — added **Mollie**, **Quickpay**, **Revolut**, and **Shop Pay** alongside Stripe, PayPal, Braintree, WorldPay, Amazon Pay, and Manual.
-- **6 built-in shipping providers** — added **DHL Express**, **EasyPost**, and **Shipmondo** alongside Flat Rate, FedEx, and UPS.
-- **4 built-in tax providers** — added **Stripe Tax** and **TaxJar** alongside Manual and Avalara AvaTax.
-- **Native Umbraco.AI companion package (`Umbraco.Community.Merchello.AI`)** — entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and `MerchelloKnowledgeSet`.
+- **10 built-in payment providers:** added **Mollie**, **Quickpay**, **Revolut**, and **Shop Pay** alongside Stripe, PayPal, Braintree, WorldPay, Amazon Pay, and Manual.
+- **6 built-in shipping providers:** added **DHL Express**, **EasyPost**, and **Shipmondo** alongside Flat Rate, FedEx, and UPS.
+- **4 built-in tax providers:** added **Stripe Tax** and **TaxJar** alongside Manual and Avalara AvaTax.
+- **Native Umbraco.AI companion package (`Umbraco.Community.Merchello.AI`):** entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and `MerchelloKnowledgeSet`.
 - **Store Modes (`Simple` vs `Advanced`) & Setup Wizard** (existing v1.x stores stay in Advanced Mode automatically).
-- **UCP `v2026-08-25`** — catalog search/lookup, carts, persistent sessions & idempotency, buyer consent, AP2 mandates, and RFC 9421 signing.
-- **Umbraco 18 (`v3.0.0`)** — native `Microsoft.AspNetCore.OpenApi`, `IEFCoreScope<T>`, culture- and segment-variant Element Type properties (`MerchelloPublishedElement` / `MerchelloVariantPublishedProperty`), and `@umbraco-cms/backoffice` v18.
+- **UCP `v2026-08-25`:** catalog search/lookup, carts, persistent sessions & idempotency, buyer consent, AP2 mandates, and RFC 9421 signing.
+- **Umbraco 18 (`v3.0.0`):** native `Microsoft.AspNetCore.OpenApi`, `IEFCoreScope<T>`, culture- and segment-variant Element Type properties (`MerchelloPublishedElement` / `MerchelloVariantPublishedProperty`), and `@umbraco-cms/backoffice` v18.
 
 ---
 
@@ -66,12 +66,13 @@ All 6 packages in a release line ship together in lockstep:
    - **WorldPay:** configure `webhookSecret` before receiving webhooks (webhooks now fail closed without it).
    - **Braintree multi-currency:** ensure every non-default currency you charge has a mapped Braintree Merchant Account ID.
    - **Unpaid checkout invoices:** `UnpaidInvoiceExpirationJob` is enabled by default (`Merchello:Checkout:UnpaidInvoiceExpirationHours = 24`). If you have legacy unpaid checkout invoices without `PurchaseOrder` or `ExtendedData["NotificationsPublished"]` that should not be auto-cancelled, set `UnpaidInvoiceExpirationHours` to `0` before upgrading.
-   - **Multi-instance / container hosting:** persist and share ASP.NET Core Data Protection keys across instances. Provider secrets, Supplier Direct FTP passwords, UCP signing private keys, and checkout confirmation cookies now use ASP.NET Core Data Protection.
-6. **Boot the application** so `RunMerchMigration` automatically applies all 4 new EF Core migrations (SQLite & SQL Server):
-   - `AuditSchemaHardening` — narrows `merchelloProviderConfigurations.ProviderKey` to `nvarchar(100)`, deduplicates `(ProviderType, LOWER(ProviderKey))`, adds unique index `IX_merchelloProviderConfigurations_ProviderType_ProviderKey`, and removes SQL `DEFAULT GETUTCDATE()` from `merchelloDownloadLinks.DateCreated`.
-   - `AddStoreModeAndSetupSettings` — adds `StoreMode`, `DefaultWarehouseId`, `SetupCompleted`, `SetupCompletedUtc`, and `GettingStartedDismissed` to `merchelloStores`.
-   - `AddAbandonedCheckoutStoreCurrencyTotal` — adds nullable store-currency total tracking to abandoned checkouts.
-   - `AddUcpProtocolSessionsAndIdempotency` — adds persistent UCP protocol session and idempotency tables.
+   - **Multi-instance / container hosting:** persist and share ASP.NET Core Data Protection keys across instances. Provider secrets, outbound webhook credentials (`Secret`, `AuthHeaderValue`, custom `Headers`), Supplier Direct FTP passwords, UCP signing private keys, and checkout confirmation cookies now use ASP.NET Core Data Protection.
+6. **Boot the application** so `RunMerchMigration` automatically applies all 5 new EF Core migrations (SQLite & SQL Server):
+   - `AuditSchemaHardening`: narrows `merchelloProviderConfigurations.ProviderKey` to `nvarchar(100)`, deduplicates `(ProviderType, LOWER(ProviderKey))`, adds unique index `IX_merchelloProviderConfigurations_ProviderType_ProviderKey`, and removes SQL `DEFAULT GETUTCDATE()` from `merchelloDownloadLinks.DateCreated`.
+   - `AddStoreModeAndSetupSettings`: adds `StoreMode`, `DefaultWarehouseId`, `SetupCompleted`, `SetupCompletedUtc`, and `GettingStartedDismissed` to `merchelloStores`.
+   - `AddAbandonedCheckoutStoreCurrencyTotal`: adds nullable store-currency total tracking to abandoned checkouts.
+   - `AddUcpProtocolSessionsAndIdempotency`: adds persistent UCP protocol session and idempotency tables.
+   - `UnifyStoreSettingsDefaults`: aligns `merchelloStores` column defaults (`DisplayPricesIncTax = false`, `ShowStockLevels = false`, `StoreName = ""`, `StoreAddress = ""`) with C#/DTO/UI defaults without altering existing rows.
 7. **Check backoffice user group permissions:** `Administrators` is granted the `Merchello` section automatically once on startup, but **all non-Administrator groups and Management API service users** must be explicitly granted **Merchello** section access under **Settings → User Groups**.
 8. **Review custom checkout views, payment adapters, webhooks, and generated OpenAPI clients** against the breaking changes below.
 
@@ -90,7 +91,7 @@ All Merchello backoffice controllers (`MerchelloApiControllerBase`) and `Merchel
 
 The built-in single-page checkout was rewritten from Alpine.js + CDN import maps to a **self-hosted Light-DOM Lit + TypeScript + DOMPurify** bundle with zero external CDN dependencies.
 
-- **If you did not override checkout views or write custom payment adapters:** no action is needed — checkout upgrades automatically.
+- **If you did not override checkout views or write custom payment adapters:** no action is needed; checkout upgrades automatically.
 - **If you overrode `~/Views/Checkout/*` views:**
   - `_Layout.cshtml` no longer loads Alpine.js, `index.js`, `payment.js`, or `single-page-analytics.js`. It loads `/App_Plugins/Merchello/js/checkout/checkout-app.js?v=@assetVersion` and `/App_Plugins/Merchello/css/checkout.css?v=@assetVersion`.
   - `SinglePage.cshtml` renders `#checkout-initial-data` JSON and `<merchello-checkout data-script-id="checkout-initial-data"></merchello-checkout>` (supports custom Razor slots via `data-checkout-slot="before-contact | after-delivery | after-shipping | after-payment | summary-footer"`).
@@ -117,10 +118,12 @@ See [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md) a
 - **Confirmation cookie (`Merchello.ConfirmationToken`):** Now an ASP.NET Core Data Protection-signed, time-bound token rather than a raw invoice GUID.
 - **Post-purchase upsells:** `POST /api/merchello/checkout/post-purchase/{invoiceId}/add` requires authenticated member ownership of the invoice (`403 Forbidden` otherwise).
 - **WorldPay & Braintree:** WorldPay webhooks fail closed when `webhookSecret` is unset, 3DS `authenticationFailed` fails the payment, and missing `CurrencyCode` throws; Braintree rejects unmapped non-default currencies (`unsupported_currency`) instead of falling back to the default merchant account.
-- **Provider secrets encryption & masking:** Provider credentials, Supplier Direct FTP passwords, and UCP signing keys are encrypted at rest with ASP.NET Core Data Protection (`dp::v1::`) on save (legacy plaintext is read transparently). Backoffice GET APIs mask sensitive fields as `"********"`.
+- **Provider & webhook secrets encryption & masking:** Provider credentials, outbound webhook credentials (`Secret`, `AuthHeaderValue`, custom `Headers`), Supplier Direct FTP passwords, and UCP signing keys are encrypted at rest with ASP.NET Core Data Protection (`dp::v1::`) on save (legacy plaintext is read transparently). Backoffice GET APIs mask sensitive fields as `"********"` (and webhook `secret` is returned once on creation).
+- **Payment provider Test Mode key guard:** `PaymentProviderManager` rejects saving mismatched Stripe (`sk_live_`/`pk_live_`/`rk_live_` vs `*_test_`) or Mollie (`live_*` vs `test_*`) keys against the provider's `IsTestMode` toggle.
 - **Outbound HTTP SSRF & redirect protection:** Outbound HTTP clients (`Webhooks`, `UcpWebhooks`, `UcpAgentProfile`, `ProductSyncService`) set `AllowAutoRedirect = false` and block loopback, `.local`/`.internal`, and private/reserved IPv4/IPv6 ranges at connect time. Update any webhook URL or CSV product image URL that relies on `301`/`302` redirects or private LAN addresses.
-- **Email template allowlist & context isolation:** Email templates must reside within `Merchello:Email:TemplateViewLocations` (`.cshtml`, no `..`), and render against an isolated `DefaultHttpContext` (not the active HTTP request's `Context.Request`, cookies, or `TempData`).
-- **UCP (`v2026-08-25`) hardening:** Enforces agent ownership on sessions/carts/orders, 10-minute `Request-Id` replay protection, transactional signing + `Idempotency-Key` on `/api/v1/carts*`, strict origin/path matching on `Ucp:AllowedAgents`, and restricts `/.well-known/ucp-test-agent/{agentId}` to `Development`.
+- **Email template override order & isolation:** `Merchello:Email:TemplateViewLocations` now checks host views (`/Views/Emails/{0}.cshtml`) ahead of built-in RCL templates (`/App_Plugins/Merchello/Views/Emails/{0}.cshtml`). Templates must reside within `TemplateViewLocations` (`.cshtml`, no `..`) and render in an isolated `DefaultHttpContext` (not the active HTTP request's `Context.Request`, cookies, or `TempData`).
+- **UCP (`v2026-08-25`) hardening:** Enforces agent ownership on sessions/carts/orders, 10-minute `Request-Id` replay protection, transactional signing + `Idempotency-Key` on `/api/v1/carts*`, strict origin/path matching on `Ucp:AllowedAgents`, remote-IP rate limiting (`ucp-ip:{ip}`, 120 req/min instead of caller-supplied `UCP-Agent`), and restricts `/.well-known/ucp-test-agent/{agentId}` to `Development`.
+- **Single-owner Backoffice Store Settings & diagnostics:** Merchant-facing settings belong in **Merchello > Settings** (`MerchelloStore`) with unified defaults (`DisplayPricesIncTax = false`, `ShowStockLevels = false`, `LowStockThreshold = 5`, `OrderTerms.ShowCheckbox/CheckboxRequired = false`, `Ucp.Capabilities.Cart = false`, empty `StoreName`/`StoreAddress`). `StoreConfigurationHealthCheck` (`store-configuration-readiness`) and `LogStoreConfigurationDiagnosticsHandler` warn if redundant merchant keys remain in `appsettings.json` once Backoffice settings exist. Configuring array/list options in `appsettings.json` now cleanly replaces C# defaults instead of appending.
 - **New rate limits (`429 Too Many Requests`):** Added on checkout sign-in, password reset/token validation, discount application (returns `429` instead of `400`), cart recovery, and storefront upsell event batches (max 50 events/batch).
 
 ### 4. Store Mode (`Simple` vs `Advanced`)
@@ -148,7 +151,7 @@ If you wrote custom C# extensions, providers, decorators, or unit tests against 
 - **Changed member/record types:**
   - `ProductRootDigitalExtensions.GetDownloadLinkExpiryDays(this ProductRoot)` now returns `int?` (was `int`).
   - `WorldPayValue.Amount` changed from `int` to `long`.
-  - `QuotedShippingCost` positional record added optional parameters (`SelectionKey`, `BasketFingerprint`, `RatesIncludeTax`) — update 2-element positional deconstructions.
+  - `QuotedShippingCost` positional record added optional parameters (`SelectionKey`, `BasketFingerprint`, `RatesIncludeTax`); update 2-element positional deconstructions.
   - `IPresenceTrackingService` updated (`RegisterConnection`, boolean returns on `Join`/`Leave`, `StalePresenceEntry` from `RemoveStale`).
   - Controller C# signatures updated to async/typed `ActionResult` on `ReportingApiController`, `SettingsApiController.GetSettings`, `DiscountsApiController.GenerateCode`, and `WellKnownController.GetOAuthMetadata`.
 - **Modified interfaces (custom implementers/mocks):**
@@ -179,7 +182,7 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
    # If using Umbraco.AI:
    dotnet add package Umbraco.Community.Merchello.AI --version 3.0.0
    ```
-3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0` — no destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
+3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0`. No destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**
    - **EF Core scope interface renamed:** Replace `IEfCoreScope<MerchelloDbContext>` with `IEFCoreScope<MerchelloDbContext>` (capital `FC`).
    - **OpenAPI migrated off Swashbuckle:** Umbraco 18 uses native `Microsoft.AspNetCore.OpenApi` instead of Swashbuckle. Merchello `3.x` registers its documents via `builder.AddBackOfficeOpenApiDocument(...)` + `WithBackOfficeAuthentication()`, and removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter`. Any host code configuring `SwaggerGenOptions` should migrate to `OpenApiOptions` (see [OpenAPI / Swagger Documentation](../api/openapi-swagger.md)).
@@ -191,7 +194,7 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 
 ## Next Steps
 
-- [Installation](./installation.md) — fresh installs and Starter Site template
-- [Configuration Reference](./configuration-reference.md) — all `appsettings.json` keys and defaults
-- [Store Settings](../store-configuration/store-settings.md) — Simple vs Advanced Mode and DB-backed settings
-- [Umbraco.AI Integration](../ai/umbraco-ai.md) — setting up `Umbraco.Community.Merchello.AI`
+- [Installation](./installation.md): fresh installs and Starter Site template
+- [Configuration Reference](./configuration-reference.md): all `appsettings.json` keys and defaults
+- [Store Settings](../store-configuration/store-settings.md): Simple vs Advanced Mode and DB-backed settings
+- [Umbraco.AI Integration](../ai/umbraco-ai.md): setting up `Umbraco.Community.Merchello.AI`

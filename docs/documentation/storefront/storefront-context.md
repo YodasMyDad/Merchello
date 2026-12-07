@@ -12,10 +12,10 @@ Every storefront page needs to answer the same three questions for the current s
 2. **Can we ship this item to them?** (Warehouse service regions + eligible shipping options.)
 3. **Is it in stock for their region?** (Available stock at warehouses that can actually reach them.)
 
-Instead of querying cookies, warehouses, tax providers, and exchange rates separately on every page, [`IStorefrontContextService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Storefront/Services/Interfaces/IStorefrontContextService.cs) turns one shopper preference — shipping destination and currency — into a per-request cached context used across product pages, baskets, and checkout.
+Instead of querying cookies, warehouses, tax providers, and exchange rates separately on every page, [`IStorefrontContextService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Storefront/Services/Interfaces/IStorefrontContextService.cs) turns one shopper preference (shipping destination and currency) into a per-request cached context used across product pages, baskets, and checkout.
 
 !!! warning "Display vs. charging invariant"
-    `GetDisplayContextAsync()` is the single source of truth for storefront price display. Basket amounts always stay in **store currency**; display prices multiply on the fly by `StorefrontDisplayContext.ExchangeRate` (store → customer). Never charge a customer from display amounts — invoice creation locks the presentment-to-store `PricingExchangeRate` and divides. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+    `GetDisplayContextAsync()` is the single source of truth for storefront price display. Basket amounts always stay in **store currency**; display prices multiply on the fly by `StorefrontDisplayContext.ExchangeRate` (store → customer). Never charge a customer from display amounts. Invoice creation locks the presentment-to-store `PricingExchangeRate` and divides. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
 ## Building a Country & Currency Switcher (JavaScript)
 
@@ -58,7 +58,7 @@ async function selectCurrency(currencyCode) {
 ```
 
 !!! tip "Single-request header & SPA bootstrap"
-    Need the shopper's country, currency, tax display flag, member auth status, and mini-cart summary all at once? Call `GET /api/merchello/storefront/context` (with `credentials: 'include'`) — it returns `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, basket }` (including `basket.displayTotal`, `basket.formattedDisplayTotal`, `basket.displayCurrencyCode`, and `basket.displayCurrencySymbol`) in one round-trip.
+    Need the shopper's country, currency, tax display flag, member auth status, and mini-cart summary all at once? Call `GET /api/merchello/storefront/context` (with `credentials: 'include'`). It returns `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, basket }` (including `basket.displayTotal`, `basket.formattedDisplayTotal`, `basket.displayCurrencyCode`, and `basket.displayCurrencySymbol`) in one round-trip.
 
 ## Using `IStorefrontContextService` in C# and Razor
 
@@ -110,7 +110,7 @@ storefrontContext.SetShippingCountry("US", "CA");
 Resolution priority (cached per request in `HttpContext.Items`):
 
 1. Same-request `SetShippingCountry` override or the `Merchello.ShippingCountry` / `Merchello.ShippingRegion` cookies (validated against available shipping countries and regions).
-2. `MerchelloSettings.DefaultShippingCountry` (if available for shipping).
+2. Runtime Backoffice Store Settings `DefaultShippingCountry` (`IMerchelloStoreSettingsService`, if available for shipping).
 3. Fallback to `"US"` (`Constants.FallbackCountryCode`) if available, otherwise the first available shipping country.
 
 ### Currency & Exchange Rates
@@ -169,6 +169,6 @@ For split-origin headless SPAs, `SameSite`, `Domain`, and `Path` can be overridd
 
 ## Next Steps
 
-- [Price Display](./price-display.md) — render tax-inclusive and multi-currency prices cleanly
-- [Product Availability](./product-availability.md) — location-aware stock badges and pitfalls to avoid
-- [Basket Service (C#)](../shopping/basket-service.md) — manage server-side baskets with `ICheckoutService`
+- [Price Display](./price-display.md): render tax-inclusive and multi-currency prices cleanly
+- [Product Availability](./product-availability.md): location-aware stock badges and pitfalls to avoid
+- [Basket Service (C#)](../shopping/basket-service.md): manage server-side baskets with `ICheckoutService`

@@ -16,7 +16,7 @@ Notification -> EmailNotificationHandler (priority 2100)
 
 - Multiple email configurations can subscribe to the same topic (e.g., customer order confirmation + warehouse alert on `order.created`).
 - [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194) catches and logs all errors without rethrowing so email failures never break the triggering business operation.
-- Priority **2100** runs after business logic (`1000`), timeline logging (`2000`), and upsell email enrichment (`2050`), and before outbound webhooks (`2200`). See [Notification System — Priority Ranges](../notifications/notification-system.md#priority-ranges).
+- Priority **2100** runs after business logic (`1000`), timeline logging (`2000`), and upsell email enrichment (`2050`), and before outbound webhooks (`2200`). See [Notification System; Priority Ranges](../notifications/notification-system.md#priority-ranges).
 
 ## Email Configurations & Tokens
 
@@ -29,7 +29,7 @@ Manage configurations in the backoffice under **Merchello > Emails**.
 | `TemplatePath` | Relative `.cshtml` template path (e.g., `OrderConfirmation.cshtml`) |
 | `ToExpression` | Recipient address(es), supports `{{token}}` syntax (`,` or `;` delimited) |
 | `CcExpression` / `BccExpression` | Optional CC / BCC expressions |
-| `FromExpression` | Optional sender expression (falls back to `DefaultFromAddress`, then `Store.Email`) |
+| `FromExpression` | Optional sender expression (falls back to Backoffice `DefaultFromAddress` formatted with `DefaultFromName`, then `Store.Email`, then `null` so Umbraco's SMTP `From` setting applies) |
 | `SubjectExpression` | Subject line with `{{token}}` syntax |
 | `AttachmentAliases` | Attachment aliases to include (e.g., `["invoice-saved-pdf"]`) |
 | `Enabled` | Toggle delivery without deleting |
@@ -64,14 +64,14 @@ Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/bl
 
 ## MJML Templates
 
-Templates are Razor (`.cshtml`) views strongly typed to `EmailModel<TNotification>` whose output is compiled to responsive HTML by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`) with raw MJML elements. Theme colors and fonts come from [`EmailThemeSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailThemeSettings.cs); store name, contact email, and `LogoUrl` come from `Model.Store` (`EmailStoreContext`).
+Templates are Razor (`.cshtml`) views strongly typed to `EmailModel<TNotification>` whose output is compiled to responsive HTML by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`) with raw MJML elements. Theme colors and fonts come from [`EmailThemeSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailThemeSettings.cs); store name, contact email, phone, website URL, `LogoUrl`, and `Address` come from `Model.Store` (`EmailStoreContext`).
 
 Sample templates live in [`src/Merchello.Site/Views/Emails/`](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site/Views/Emails) (`OrderConfirmation.cshtml`, `AbandonedCartFirst.cshtml`, `AbandonedCartReminder.cshtml`, `AbandonedCartFinal.cshtml`, `DigitalProductDelivered.cshtml`, `PasswordReset.cshtml`, `SupplierOrder.cshtml`).
 
 Default template search order ([`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs#L12)):
 
-1. `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`
-2. `/Views/Emails/{0}.cshtml`
+1. `/Views/Emails/{0}.cshtml` *(host overrides checked first)*
+2. `/App_Plugins/Merchello/Views/Emails/{0}.cshtml` *(built-in RCL templates)*
 
 !!! note "Template Path Containment & Isolated Rendering"
     [`EmailRazorViewRenderer`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Email/Services/EmailRazorViewRenderer.cs) enforces strict `.cshtml` path containment within configured `TemplateViewLocations` (blocking `..`/`.` traversal segments, backslashes, drive prefixes, and paths outside allowed folders), renders every email in an **isolated `DefaultHttpContext`** with a no-op in-memory `TempData` provider so live storefront/admin `RouteData`, `TempData`, and cookies are never mutated, and **fails closed** on MJML compilation errors so raw `<mjml>` markup is never emailed to customers.
@@ -99,40 +99,32 @@ Email and [webhook](../webhooks/webhooks-overview.md) deliveries share the [`Out
 
 ## Configuration
 
-Binds from `Merchello:Email` (`EmailSettings`):
+Sender details (`DefaultFromAddress`, `DefaultFromName`) and MJML theme colors/font are configured in **Merchello > Settings > Email**. Infrastructure delivery settings bind from `Merchello:Email` (`EmailSettings`) in `appsettings.json`:
 
 ```json
 {
   "Merchello": {
     "Email": {
       "TemplateViewLocations": [
-        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml",
-        "/Views/Emails/{0}.cshtml"
+        "/Views/Emails/{0}.cshtml",
+        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml"
       ],
-      "DefaultFromAddress": "store@example.com",
-      "DefaultFromName": "My Store",
       "MaxRetries": 3,
       "RetryDelaysSeconds": [60, 300, 900],
       "DeliveryRetentionDays": 30,
       "MaxAttachmentSizeBytes": 10485760,
       "MaxTotalAttachmentSizeBytes": 26214400,
       "AttachmentStoragePath": "App_Data/Email_Attachments",
-      "AttachmentRetentionHours": 72,
-      "Theme": {
-        "PrimaryColor": "#007bff",
-        "TextColor": "#333333",
-        "SecondaryTextColor": "#666666",
-        "BackgroundColor": "#f4f4f4",
-        "ContentBackgroundColor": "#ffffff",
-        "FontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif"
-      }
+      "AttachmentRetentionHours": 72
     }
   }
 }
 ```
 
-!!! tip "Sender fallback"
-    If `FromExpression` and `DefaultFromAddress` are unset, `EmailService` falls back to `Store.Email` (and Umbraco's SMTP `From` address if empty). DB-backed store/email settings override `appsettings.json` when configured in the backoffice.
+!!! tip "Sender fallback, array replacement & template overrides"
+    - **Sender precedence:** `EmailConfiguration.FromExpression` → Backoffice `DefaultFromAddress` (formatted as `"Display Name" <address>` when `DefaultFromName` is set) → Backoffice `Store.Email` → `null` (falling back to Umbraco's configured SMTP `From` address).
+    - **Template overrides & array binding:** `/Views/Emails/{0}.cshtml` is checked before built-in `/App_Plugins/Merchello/Views/Emails/{0}.cshtml` by default, so placing a matching `.cshtml` file in `/Views/Emails/` overrides the built-in template automatically. Explicitly configuring `TemplateViewLocations` or `RetryDelaysSeconds` in `appsettings.json` cleanly replaces the C# defaults rather than appending to them.
+    - **Logos & footer address:** Relative `/media/...` store logos are automatically resolved to absolute URLs using your Store `WebsiteUrl`, and `MjmlHelper.Footer()` renders `AddressOne`, `AddressTwo`, `TownCity`, `PostalCode`, and `Country` from your Store `Address`.
 
 ## Backoffice API
 

@@ -15,7 +15,7 @@ Choose the right refund mode before issuing a refund:
 | **Provider Refund** | You want Merchello to send money back to the customer's card or wallet via the payment provider API (Stripe, PayPal, Braintree, WorldPay, Mollie, Quickpay, Revolut, or Shop Pay with `adminAccessToken`). | **Yes** |
 | **Manual Refund** | Money was already returned outside Merchello (for example, directly in the Stripe/Amazon Pay dashboard, by bank transfer, or cash in-store), or the original payment used a provider without API refund support (Amazon Pay, Manual). | **No** (accounting record only) |
 
-!!! warning "What a refund does — and does not — do"
+!!! warning "What a refund does (and does not) do"
     A refund records a negative child `Payment` row, updates the invoice's payment status and balance due, logs a timeline event, and fires `PaymentRefundedNotification` (triggering refund emails and webhooks).
 
     A refund does **not** automatically restock inventory, cancel active shipments, or cancel a 3PL fulfilment order. If the customer cancelled before dispatch or returned physical goods, adjust stock or cancel fulfilment separately.
@@ -25,7 +25,7 @@ Choose the right refund mode before issuing a refund:
 1. Open **Merchello > Orders** and select the order/invoice.
 2. Locate the recorded payment in the payments section and click **Refund**.
 3. Choose whether to refund via the **Provider** (default when supported) or record a **Manual Refund**.
-4. Enter either a **Full** refund or a **Partial** amount (or percentage) — the modal previews the exact remaining refundable balance via `PreviewRefundAsync`.
+4. Enter either a **Full** refund or a **Partial** amount (or percentage); the modal previews the exact remaining refundable balance via `PreviewRefundAsync`.
 5. Enter a **Reason** (required; shown in the order timeline and sent to supported gateways) and confirm.
 
 ## Provider Refund Support
@@ -41,7 +41,7 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
 | **Mollie** | Yes | Yes | Mollie Payments API v2 Refunds |
 | **Quickpay** | Yes | Yes | Quickpay API v10 Refund endpoint |
 | **Revolut** | Yes | Yes | Revolut Merchant API Refund endpoint |
-| **Shop Pay** | Yes | Yes | Shopify Admin GraphQL `refundCreate` — requires `adminAccessToken` (`read_orders`, `write_orders`) |
+| **Shop Pay** | Yes | Yes | Shopify Admin GraphQL `refundCreate`; requires `adminAccessToken` (`read_orders`, `write_orders`) |
 | **Amazon Pay** | No | No | Refund in the Amazon Pay Dashboard, then record a manual refund |
 | **Manual** | Yes | Yes | Accounting record only (no gateway call) |
 
@@ -129,9 +129,9 @@ Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blo
 }
 ```
 
-- `amount` — omit or pass `null` for a full remaining refund (`0` only resolves to full refund when `isManualRefund: true`; for provider refunds, `0` returns `400 Bad Request`).
-- `reason` — required, max 1000 chars.
-- `isManualRefund` — set `true` to record without calling the provider.
+- `amount`: omit or pass `null` for a full remaining refund (`0` only resolves to full refund when `isManualRefund: true`; for provider refunds, `0` returns `400 Bad Request`).
+- `reason`: required, max 1000 chars.
+- `isManualRefund`: set `true` to record without calling the provider.
 
 ### Preview Refund
 
@@ -176,7 +176,7 @@ if (!result.Success)
 
 ## Next Steps
 
-- [Payment System Overview](payment-system-overview.md) — payment status, idempotency, and `IPaymentService`
-- [Built-in Payment Providers](payment-providers.md) — per-provider setup and Shop Pay `adminAccessToken` config
-- [Orders Overview](../orders/orders-overview.md) — how refunds appear on invoices and statements
-- [Inventory and Stock](../products/inventory-and-stock.md) — adjusting stock after a return or cancellation
+- [Payment System Overview](payment-system-overview.md): payment status, idempotency, and `IPaymentService`
+- [Built-in Payment Providers](payment-providers.md): per-provider setup and Shop Pay `adminAccessToken` config
+- [Orders Overview](../orders/orders-overview.md): how refunds appear on invoices and statements
+- [Inventory and Stock](../products/inventory-and-stock.md): adjusting stock after a return or cancellation

@@ -1,6 +1,6 @@
 # Events, Background Jobs, Caching, and Outbound Delivery
 
-Verified against `Startup.cs`, `Constants.cs`, `src/Merchello.Core/Notifications/`, and hosted services.
+Verified against `Startup.cs`, `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs`, `Constants.cs`, `src/Merchello.Core/Notifications/`, and hosted services.
 
 ## 1. Notification System
 
@@ -18,22 +18,24 @@ All notifications carry a `State` dictionary for passing data between handlers o
 | Priority | Handler | Subscribed Notifications |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default)* | Default business logic; Umbraco startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`) |
+| 1000 | *(default)* | Default business logic; Umbraco startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification` (creates download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification` (marks abandoned checkout converted) |
+| 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment submission) |
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
+| 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders when transitioning `OnHold → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (cancels at 3PL) |
 | 1900 | `FulfilmentAutoShipmentHandler` | `FulfilmentSubmittedNotification` (creates preparing shipment for internal/Supplier Direct providers) |
-| 1900 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell window) |
+| 1900 | `PaymentLinkLifecycleHandler` | `InvoiceCancelledNotification`, `PaymentCreatedNotification` (deactivates provider payment links when cancelled or paid in full) |
 | 2000 | `InvoiceTimelineHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `PaymentCreatedNotification`, `PaymentRefundedNotification` |
 | 2000 | `FulfilmentTimelineHandler` | `FulfilmentSubmittedNotification`, `FulfilmentSubmissionFailedNotification`, `FulfilmentSubmissionAttemptFailedNotification` |
-| 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreatedNotification` (attaches upsell recommendations to email context) |
-| 2100 | `EmailNotificationHandler` | 24 notifications (Orders, Invoices, Payments, Customers, Shipments, LowStock, Checkout/Abandoned, Digital, SupplierOrder) — fault-tolerant (catches/logs, never rethrows) |
-| 2200 | `WebhookNotificationHandler` | 38 notifications across 11 categories — fault-tolerant (catches/logs, never rethrows) |
+| 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreatedNotification`, `InvoiceSavedNotification`, `PaymentCreatedNotification` (attaches upsell recommendations to email context) |
+| 2100 | `EmailNotificationHandler` | 24 notifications (Orders, Invoices, Payments, Customers, Shipments, LowStock, Checkout/Abandoned, Digital, SupplierOrder); fault-tolerant (catches/logs, never rethrows) |
+| 2200 | `WebhookNotificationHandler` | 39 notifications across 11 categories; fault-tolerant (catches/logs, never rethrows) |
 | 2200 | `UpsellConversionHandler` | `OrderCreatedNotification` (attributes upsell conversions from impressions) |
-| 2300 | `AutoAddUpsellHandler` | `BasketItemAddedNotification` (auto-adds configured upsell items) |
-| 2300 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (prevents re-adding customer-removed auto-add upsells) |
-| 3000 | `UcpOrderWebhookHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentSavedNotification` (signed UCP agent webhooks) |
+| 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (prevents re-adding customer-removed auto-add upsells; runs before `AutoAddUpsellHandler`) |
+| 2300 | `AutoAddUpsellHandler` | `BasketItemAddedNotification`, `BasketItemQuantityChangedNotification`, `BasketItemRemovedNotification` (auto-adds configured upsell items and removes orphaned triggers) |
+| 3000 | `UcpOrderWebhookHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, `PaymentRefundedNotification` (signed UCP agent webhooks) |
 
 ### Notification Inventory (155 Domain Classes + 3 Base Classes)
 Standard 6-event CRUD (`Creating✓`/`Created`, `Saving✓`/`Saved`, `Deleting✓`/`Deleted`; `✓` = cancelable):
@@ -59,16 +61,16 @@ Both systems share the `OutboundDelivery` entity (`DeliveryType`: `Webhook=0`, `
 ### Webhooks (`IWebhookService`, `IWebhookDispatcher`, `IWebhookTopicRegistry`)
 - **Flow:** `Notification → WebhookNotificationHandler (2200) → QueueDeliveryAsync() → OutboundDelivery(Pending) → atomic claim (Pending/Retrying → Sending) → SendAsync() → Succeeded / Retrying / Abandoned`.
 - **Topics:** 36 subscription topics across 11 categories (`Constants.WebhookTopics`); `test.ping` is internal-only.
-- **Auth:** `HmacSha256` (default, `X-Merchello-Hmac-SHA256`), `HmacSha512`, `BearerToken`, `ApiKey`, `BasicAuth`, `None`.
+- **Auth:** `HmacSha256` (default, `X-Merchello-Hmac-SHA256`), `HmacSha512`, `BearerToken`, `ApiKey`, `BasicAuth`, `None`. `Secret`, `AuthHeaderValue`, and custom `Headers` values are encrypted at rest via `IProviderSettingsProtector` (`dp::v1::`) with transparent plaintext read fallback. `POST /umbraco/api/v1/webhooks` returns plaintext `Secret` once on creation (and `POST /webhooks/{id}/regenerate-secret` returns a rotated secret once); subsequent `GET`/`PUT` responses omit `Secret`.
 - **Reliability:** Missing subscription → terminal `Abandoned` (non-throwing). Stale `Sending` rows auto-requeue after max timeout + grace. Named `Webhooks` `HttpClient` uses `Timeout.InfiniteTimeSpan` with per-subscription linked `CancellationToken`. Payloads exceeding `Webhooks:MaxPayloadSizeBytes` are rejected as terminal `Abandoned`.
 - **UI/API delivery status filter:** `GET /umbraco/api/v1/webhooks/{id}/deliveries?statuses=Pending&statuses=Retrying` (or single `?status=`). UI tabs: `Failed` = `Failed + Abandoned`, `Pending` = `Pending + Retrying`.
 
 ### Email (`IEmailService`, `IEmailConfigurationService`, `IEmailTopicRegistry`)
 - **Flow:** `Notification → EmailNotificationHandler (2100) → GetEnabledByTopicAsync() → QueueDeliveryAsync() → OutboundDeliveryJob → DeliverAsync() → Umbraco IEmailSender`.
 - **Topics:** 29 topics across 9 categories (`Constants.EmailTopics`).
-- **Rendering & Retry:** Razor views (`/App_Plugins/Merchello/Views/Emails/{0}.cshtml`, `/Views/Emails/{0}.cshtml`) + MJML (`IMjmlCompiler`) + `{{token}}` resolution (`IEmailTokenResolver`) + `IEmailAttachmentResolver`. Template render failure marks entry `Failed` immediately; send failures move to `Retrying` until `Email:MaxRetries`, then `Failed`. Cleanup uses `Email:DeliveryRetentionDays` and excludes active (`Pending`, `Retrying`, `Sending`) rows.
+- **Rendering, Sender & Retry:** Razor views (`/Views/Emails/{0}.cshtml` first for host overrides, then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`) + MJML (`IMjmlCompiler`) + `{{token}}` resolution (`IEmailTokenResolver`) + `IEmailAttachmentResolver`. Sender resolves `FromExpression` → `DefaultFromAddress` (formatted `"Display Name" <address>` when `DefaultFromName` is set) → `Store.Email` → `null` (Umbraco SMTP `From` fallback). Template render failure marks entry `Failed` immediately; send failures move to `Retrying` until `Email:MaxRetries`, then `Failed`. Cleanup uses `Email:DeliveryRetentionDays` and excludes active (`Pending`, `Retrying`, `Sending`) rows.
 
-## 3. Background Jobs (15 Hosted `BackgroundService` Workers in `Startup.cs`)
+## 3. Background Jobs (16 Hosted `BackgroundService` Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
 
 All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [ef-core-and-migrations.md](ef-core-and-migrations.md)).
 
@@ -80,6 +82,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 | `OutboundDeliveryJob` | `Webhooks/Services/` | Processes webhook & email retry queues; purges expired completed/abandoned logs |
 | `UcpSigningKeyRotationJob` | `Protocols/Webhooks/` | Rotates UCP ES256 webhook signing keys per policy |
 | `InvoiceReminderJob` | `Accounting/Services/` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) notices |
+| `UnpaidInvoiceExpirationJob` | `Accounting/Services/` | Expires stale unpaid pre-payment checkout ghost invoices (`Checkout:UnpaidInvoiceExpirationHours`, default 24h) and releases reserved stock |
 | `AbandonedCheckoutDetectionJob` | `Checkout/Services/` | Marks abandoned carts, sends 3-stage recovery email sequence, expires old records |
 | `FulfilmentRetryJob` | `Fulfilment/Services/` | Retries failed 3PL order submissions |
 | `FulfilmentPollingJob` | `Fulfilment/Services/` | Polls 3PL providers for order/shipment status updates |
@@ -93,19 +96,19 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 ## 4. Caching & Rate Limiting
 
 ### Distributed Caching (`ICacheService` + `MerchelloCacheRefresher`)
-Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)` (async per-key semaphore stampede coalescing — no sync-over-async), bounded TTL-aware tag tracking (`MaxTrackedKeys = 50_000`), `RemoveAsync(key)`, `RemoveByTagAsync(tag)`, and distributed invalidation via `MerchelloCacheRefresher` + `DistributedCache`.
+Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)` (async per-key semaphore stampede coalescing; no sync-over-async), bounded TTL-aware tag tracking (`MaxTrackedKeys = 50_000`), `RemoveAsync(key)`, `RemoveByTagAsync(tag)`, and distributed invalidation via `MerchelloCacheRefresher` + `DistributedCache`. Both `MerchelloCacheRefresher` and local `CacheService.RemoveByTagAsync` call `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` so tags whose key prefix differs from the tag name clear reliably across single-node and load-balanced deployments (`merchello-exchange-rates` → `merchello:exchange-rates:`, `shipping-quotes` → `shipping-quote:`, `protocols` → `merchello:protocols:`). `ClearAll` clears both `^merchello:` and `^shipping-quote:`.
 
 **Verified keys & prefixes (`Constants.CacheKeys` & services):**
-- `merchello:exchange-rates:` (tag `merchello-exchange-rates`)
-- `shipping-quote:` (tag `shipping-quotes`) — *note: not `merchello:shipping:`*
+- `merchello:exchange-rates:` (tag `merchello-exchange-rates`, mapped via `ResolvePrefixForTag`)
+- `shipping-quote:` (tag `shipping-quotes`, mapped via `ResolvePrefixForTag`; invalidated by `ShippingProviderManager` on save/delete/toggle/reorder)
 - `merchello:locality:` / `merchello:locality:regions:` (tag `merchello:locality:`)
 - `merchello:tax-rate:` (tag `merchello:tax`)
 - `merchello:products:google-shopping-taxonomy:` (tag `merchello:products:google-shopping-taxonomy`)
-- `merchello:store-settings:` (tag `merchello:store-settings`)
+- `merchello:store-settings:` (tag `merchello:store-settings`, 30m TTL with negative caching via `[NotMapped] IsPersistedInDatabase`)
 - `merchello:product-feeds:`, `merchello:google-auto-discount:public-key`, `merchello:upsells:active`
-- `merchello:protocols:{agent-profile,capabilities,manifest,signing-keys}`
+- `merchello:protocols:{agent-profile,capabilities,manifest,signing-keys}` (tag `protocols`, mapped via `ResolvePrefixForTag`)
 - `MerchelloCheckout_` (checkout session prefix) and per-request `HttpContext.Items` keys (`merchello:Basket`, `merchello:DisplayContext`, `merchello:ShippingLocation`, `merchello:CurrencyOverride`, `merchello:AvailableCountries`, etc.)
 
 ### Rate Limiting
-- **ASP.NET Core Rate Limiter (`Startup.cs`):** Partitioned fixed-window `"downloads"` policy (30 req/min per user/IP, queue 5, oldest-first, `429 TooManyRequests`) mounted in `UmbracoPipelineFilter.PostRouting` and applied to `DownloadsController`.
-- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe bounded (`MaxBuckets = 50_000`) fixed-window per-key rate limiter used across 8 built-in call sites (checkout discount codes, forgot-password, address lookup, cart recovery, checkout log, payment session creation, payment webhooks via `IWebhookSecurityService`). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.
+- **ASP.NET Core Rate Limiter (`MerchelloBuilderExtensions.Host.cs`):** Partitioned fixed-window `"downloads"` policy (30 req/min per user/IP, queue 5, oldest-first, `429 TooManyRequests`) and `"ucp"` policy (120 req/min per remote IP `ucp-ip:{ip}`, queue 10) mounted in `UmbracoPipelineFilter.PostRouting`.
+- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe bounded (`MaxBuckets = 50_000`) fixed-window per-key rate limiter used across 14 built-in call sites (checkout discount codes, sign-in IP+account, forgot-password, reset-token validation, password reset, address lookup suggestions & resolve, API/browser cart recovery & validation, checkout client log, upsell events, payment session creation, payment webhooks via `IWebhookSecurityService`). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.

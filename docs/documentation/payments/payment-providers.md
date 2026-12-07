@@ -4,7 +4,7 @@ description: Compare Merchello's 10 built-in payment providers, configure creden
 
 # Built-in Payment Providers
 
-Merchello ships with **ten built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side — for example, Stripe for cards/wallets alongside PayPal and Manual Purchase Orders.
+Merchello ships with **ten built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side, for example, Stripe for cards/wallets alongside PayPal and Manual Purchase Orders.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -19,7 +19,7 @@ Merchello ships with **ten built-in payment providers** discovered automatically
 </figure>
 
 !!! warning "Alias stability"
-    A provider's `Alias` is immutable — it is used in webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`), stored settings, and `Payment.PaymentProviderAlias`. Never rename it after deployment.
+    A provider's `Alias` is immutable. It is used in webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`), stored settings, and `Payment.PaymentProviderAlias`. Never rename it after deployment.
 
 ## Choosing a Payment Provider
 
@@ -63,12 +63,12 @@ Capabilities declared by each provider's `PaymentProviderMetadata` and `GetAvail
 Follow this sequence for any payment provider so you never test against real cards or miss a webhook:
 
 1. **Open the provider and read its built-in guide:** Go to **Merchello > Providers > Payments**, locate the provider, and click the **Setup Instructions** (`?`) button for provider-specific portal steps and test card numbers.
-2. **Configure in Test Mode first:** Click **Configure**, keep **Test Mode** (`IsTestMode`) enabled, and paste your sandbox/test credentials (such as Stripe `sk_test_*`/`pk_test_*` or Mollie `test_*`). Credentials marked sensitive are encrypted at rest and masked in the UI.
+2. **Configure in Test Mode first:** Click **Configure**, keep **Test Mode** (`IsTestMode`) enabled, and paste your sandbox/test credentials (such as Stripe `sk_test_*`/`pk_test_*` or Mollie `test_*`). Credentials marked sensitive are encrypted at rest and masked in the UI. For **Stripe** and **Mollie**, Merchello validates key prefixes against **Test Mode** on save and rejects live/test mismatches automatically.
 3. **Choose payment methods and preview checkout:** Toggle the provider on (**In Checkout**), click **Methods** to enable, rename, or reorder individual methods (cards, Apple Pay, PayPal, local redirects), and inspect the live **Checkout Preview** panel at the bottom of the Payments view.
 4. **Verify in the built-in Test modal & wire local webhooks:** Click **Test** on the provider card to run safe backoffice tests across its tabs:
-   - **Session / Payment / Express** — verifies API authentication and lets you run a test checkout session or card/wallet tokenization without leaving Umbraco.
-   - **Webhooks** — uses **Simulate Webhook** templates to verify your local signature and order reconciliation flow.
-   - **Payment Links / Vault** — tests link generation and saved-method setup on supported providers.
+   - **Session / Payment / Express:** verifies API authentication and lets you run a test checkout session or card/wallet tokenization without leaving Umbraco.
+   - **Webhooks:** uses **Simulate Webhook** templates to verify your local signature and order reconciliation flow.
+   - **Payment Links / Vault:** tests link generation and saved-method setup on supported providers.
    - To receive *real* sandbox webhooks on `localhost`, forward events using the provider's CLI (e.g., `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or a temporary HTTPS tunnel (Visual Studio Dev Tunnels, Cloudflare Tunnel, or ngrok).
 5. **Confirm Return and Cancel URLs:** Redirect-based providers send customers back to `/checkout/return` (success/completion) and `/checkout/cancel` (abandoned payment). If your gateway portal requires allowlisting return URLs (such as Amazon Pay), register your storefront's full HTTPS `/checkout/return` URL.
 
@@ -77,7 +77,7 @@ Follow this sequence for any payment provider so you never test against real car
 
     - **Swap credentials:** Replace sandbox keys with production keys and verify the store currency matches your merchant account.
     - **Register production webhooks:** Create a live webhook endpoint pointing to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` and paste the **production** signing secret into Merchello.
-    - **Uncheck Test Mode:** Open **Configure**, uncheck **Test Mode**, and save.
+    - **Uncheck Test Mode:** Open **Configure**, uncheck **Test Mode**, and save (Merchello blocks saving Stripe `*_test_*` or Mollie `test_*` keys when Test Mode is off, and vice versa).
     - **Run a real end-to-end penny test:** Complete one low-value live order, confirm the webhook marks the invoice **Paid**, and issue a full refund from **Merchello > Orders** to verify refunds work too.
 
 ---
@@ -87,7 +87,7 @@ Follow this sequence for any payment provider so you never test against real car
 **Alias:** `stripe`
 
 - **Best for:** Most ecommerce stores needing embedded cards, Apple Pay, Google Pay, Klarna, payment links, and card vaulting in one gateway.
-- **Sandbox notes:** Toggle **Test mode** in the Stripe Dashboard, use `pk_test_*` / `sk_test_*`, and test cards like `4242 4242 4242 4242`. Use `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe` for local webhooks.
+- **Sandbox notes:** Toggle **Test mode** in the Stripe Dashboard, use `pk_test_*` / `sk_test_*`, and test cards like `4242 4242 4242 4242`. Merchello enforces key consistency on save; `sk_live_`/`rk_live_`/`pk_live_` keys are rejected while **Test Mode** is on, and `sk_test_`/`rk_test_`/`pk_test_` keys are rejected while **Test Mode** is off. Use `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe` for local webhooks.
 
 Supports cards (`HostedFields` or `Redirect`), express wallets (`Widget`), full/partial refunds, auth & capture, payment links (Stripe Payment Links API), and vaulting (`RequiresProviderCustomerId = true`).
 
@@ -113,10 +113,10 @@ Supports cards (`HostedFields` or `Redirect`), express wallets (`Widget`), full/
 | `cards` | `Redirect` | Stripe Checkout hosted page |
 | `applepay` | `Widget` | Express checkout (requires Stripe domain verification) |
 | `googlepay` | `Widget` | Express checkout (Chrome/Android) |
-| `link` | `Widget` | Express checkout — Link by Stripe |
-| `amazonpay` | `Widget` | Express checkout — Amazon Pay via Stripe |
-| `paypal` | `Widget` | Express checkout — PayPal via Stripe |
-| `klarna` | `Widget` | Express checkout — Klarna Buy Now, Pay Later |
+| `link` | `Widget` | Express checkout: Link by Stripe |
+| `amazonpay` | `Widget` | Express checkout: Amazon Pay via Stripe |
+| `paypal` | `Widget` | Express checkout: PayPal via Stripe |
+| `klarna` | `Widget` | Express checkout: Klarna Buy Now, Pay Later |
 
 ## PayPal
 
@@ -199,10 +199,10 @@ Supports cards (`HostedFields` with 3D Secure), express wallets and EU local pay
 | Alias | Integration | Region / Notes |
 |-------|-------------|----------------|
 | `cards` | `HostedFields` | Credit/debit cards with 3D Secure |
-| `paypal` | `Widget` | Express — PayPal via Braintree |
-| `applepay` | `Widget` | Express — Apple Pay (requires Apple developer setup) |
-| `googlepay` | `Widget` | Express — Google Pay |
-| `venmo` | `Widget` | Express — Venmo (`US` only) |
+| `paypal` | `Widget` | Express: PayPal via Braintree |
+| `applepay` | `Widget` | Express: Apple Pay (requires Apple developer setup) |
+| `googlepay` | `Widget` | Express: Google Pay |
+| `venmo` | `Widget` | Express: Venmo (`US` only) |
 | `ideal` | `Widget` | iDEAL (`NL`) |
 | `bancontact` | `Widget` | Bancontact (`BE`) |
 | `sepa` | `Widget` | SEPA Direct Debit (`EU`) |
@@ -226,7 +226,7 @@ Access Worldpay REST API supporting cards (`HostedFields` via Access Checkout SD
 | `clientKey` | Yes | Basic Auth password (from WorldPay Implementation Manager) |
 | `merchantEntity` | Yes | Entity for billing/reporting (e.g., `default`) |
 | `merchantId` | Yes | `AccessCheckoutIdentity` for the Checkout SDK |
-| `webhookSecret` | Yes (for webhooks) | Shared secret or HMAC signing key for authenticating incoming webhooks (**required** — webhooks fail closed if omitted) |
+| `webhookSecret` | Yes (for webhooks) | Shared secret or HMAC signing key for authenticating incoming webhooks (**required**; webhooks fail closed if omitted) |
 | `narrativeLine1` | No | Statement descriptor (max 25 chars) |
 | `appleMerchantId` | No | Apple Pay Merchant ID |
 | `appleMerchantDomain` | No | Verified storefront domain for Apple Pay (defaults to your Store `WebsiteUrl` host) |
@@ -248,15 +248,15 @@ Request webhook setup through your WorldPay Implementation Manager:
 | Alias | Integration | Notes |
 |-------|-------------|-------|
 | `cards` | `HostedFields` | Access Checkout SDK with 3D Secure (for split-origin headless SPAs, set your SPA origin as **Store Website URL** under **Merchello > Settings > Store** so `/api/merchello/checkout/worldpay/3ds-return` targets it with `postMessage`, and set `window.MerchelloPayment.apiBaseUrl` if reusing the built-in adapter) |
-| `applepay` | `Widget` | Express — uses `POST /api/merchello/checkout/worldpay/apple-pay-validate` |
-| `googlepay` | `Widget` | Express — Google Pay SDK |
+| `applepay` | `Widget` | Express: uses `POST /api/merchello/checkout/worldpay/apple-pay-validate` |
+| `googlepay` | `Widget` | Express: Google Pay SDK |
 
 ## Mollie
 
 **Alias:** `mollie`
 
 - **Best for:** Benelux and European storefronts needing iDEAL, Bancontact, Klarna, SEPA, EPS, and Przelewy24 with quick setup and payment links.
-- **Sandbox notes:** Copy your `test_*` key from **Developers > API keys** in the Mollie Dashboard. Mollie's test checkout screen lets you click **Paid**, **Failed**, or **Canceled** without entering card details.
+- **Sandbox notes:** Copy your `test_*` key from **Developers > API keys** in the Mollie Dashboard. Merchello enforces key consistency on save; `live_*` keys are rejected while **Test Mode** is on, and `test_*` keys are rejected while **Test Mode** is off. Mollie's test checkout screen lets you click **Paid**, **Failed**, or **Canceled** without entering card details.
 
 Uses the Mollie Payments API v2 with `Redirect` integration (hosted checkout plus optional method-specific shortcuts), full/partial refunds, auth & capture (`captureMode`), payment links, and dual Classic (`application/x-www-form-urlencoded` fetch-verified) + Next-Gen (`X-Mollie-Signature` HMAC-SHA256) webhooks.
 
@@ -357,7 +357,7 @@ Integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-compon
 | `shopId` | Yes | Numeric Shopify Shop ID for `window.ShopPay.PaymentRequest.configure` |
 | `clientId` | Yes | Shop Pay Client ID |
 | `storefrontAccessToken` | Yes | Storefront GraphQL API access token |
-| `adminAccessToken` | No | Admin GraphQL API access token (`read_orders`, `write_orders` — required for gateway refunds) |
+| `adminAccessToken` | No | Admin GraphQL API access token (`read_orders`, `write_orders`; required for gateway refunds) |
 | `webhookSecret` | No | Shopify App Client Secret for `X-Shopify-Hmac-Sha256` verification |
 | `apiVersion` | No | Shopify GraphQL API version (default: `2025-10`) |
 
@@ -377,7 +377,7 @@ Integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-compon
 **Alias:** `manual`
 
 - **Best for:** B2B stores accepting Purchase Orders on net terms, plus recording offline cash, check, or bank transfer payments in the backoffice.
-- **Sandbox notes:** Auto-enabled on install with zero configuration — useful for testing end-to-end checkout and fulfilment flows before connecting an external gateway.
+- **Sandbox notes:** Auto-enabled on install with zero configuration, useful for testing end-to-end checkout and fulfilment flows before connecting an external gateway.
 
 Implemented in [`ManualPaymentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/BuiltIn/ManualPaymentProvider.cs). Supports full/partial refund recording (accounting only); no auth/capture, webhooks, payment links, or vaulting.
 
@@ -396,8 +396,8 @@ Merchello discovers custom `IPaymentProvider` implementations automatically via 
 
 ## Next Steps
 
-- [Payment System Overview](payment-system-overview.md) — lifecycle, status math, and idempotency
-- [Refunds](refunds.md) — backoffice and API refunds across all 10 providers
-- [Payment Links and Invoice Reminders](payment-links.md) — collecting unpaid invoices
-- [Saved Payment Methods](saved-payment-methods.md) — card vaulting with Stripe, PayPal, and Braintree
-- [Express Checkout](../checkout/express-checkout.md) — wiring Apple Pay, Google Pay, and PayPal buttons
+- [Payment System Overview](payment-system-overview.md): lifecycle, status math, and idempotency
+- [Refunds](refunds.md): backoffice and API refunds across all 10 providers
+- [Payment Links and Invoice Reminders](payment-links.md): collecting unpaid invoices
+- [Saved Payment Methods](saved-payment-methods.md): card vaulting with Stripe, PayPal, and Braintree
+- [Express Checkout](../checkout/express-checkout.md): wiring Apple Pay, Google Pay, and PayPal buttons

@@ -1,5 +1,5 @@
 ---
-description: Pre-launch production checklist for Merchello stores — currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
+description: Pre-launch production checklist for Merchello stores covering currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
 ---
 
 # Go-Live Checklist
@@ -35,7 +35,7 @@ openssl rand -hex 32
 
 ## 3. Payments
 
-- [ ] **Switch providers out of Test / Sandbox Mode:** In **Merchello > Providers > Payments**, disable Test Mode and enter live API credentials (e.g. Stripe `sk_live_*`/`pk_live_*`, PayPal live Client ID/Secret).
+- [ ] **Switch providers out of Test / Sandbox Mode:** In **Merchello > Providers > Payments**, disable Test Mode and enter live API credentials (e.g. Stripe `sk_live_*`/`pk_live_*`, PayPal live Client ID/Secret). Merchello automatically validates Stripe (`sk_live_`/`pk_live_`/`rk_live_` vs `*_test_`) and Mollie (`live_*` vs `test_*`) key prefixes against Test Mode on save and rejects mismatches.
 - [ ] **Register production webhooks & signing secrets:** Point each active gateway to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` and save its live signing secret in Merchello (see [Built-in Payment Providers](../payments/payment-providers.md)).
 - [ ] **Review Purchase Order availability:** The built-in Manual Payment provider shows **Purchase Order** in checkout by default. Unless you want B2B customers placing PO orders online, disable **Purchase Order** in checkout under **Merchello > Providers > Payments > Manual Payment**.
 - [ ] **Check multi-currency & express wallet setup:** Map Braintree Merchant Account IDs for every non-default currency you charge, and complete domain verification for Apple Pay where enabled.
@@ -50,7 +50,7 @@ openssl rand -hex 32
 
 ## 5. Email, Recovery & Reminders
 
-- [ ] **Configure production SMTP / email transport:** Configure Umbraco's SMTP settings (or custom `IEmailSender`), set `DefaultFromAddress` and `DefaultFromName` in **Merchello > Settings**, and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / email transport:** Configure Umbraco's SMTP settings (or custom `IEmailSender`), set `DefaultFromAddress` and `DefaultFromName` in **Merchello > Settings > Email**, and verify SPF/DKIM/DMARC DNS records.
 - [ ] **Send test emails:** Open **Merchello > Emails**, review active topics (order confirmation, shipping, refunds, digital downloads), and send a test email to an external inbox.
 - [ ] **Confirm background automation schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (default `24` hours; see [Configuration Reference](./configuration-reference.md)).
 
@@ -69,7 +69,7 @@ openssl rand -hex 32
 
 ![Merchello Health Checks Dashboard](../assets/screenshots/backoffice-health-checks.png){ loading=lazy }
 
-<figcaption><strong>Pre-Launch Diagnostics:</strong> Run all built-in Health Checks in one click to catch missing warehouses, unpublished variants, or missing product imagery before launch.</figcaption>
+<figcaption><strong>Pre-Launch Diagnostics:</strong> Run all built-in Health Checks in one click to catch go-live configuration issues, missing warehouses, unpublished variants, or missing product imagery before launch.</figcaption>
 </figure>
 
 ## Related Guides

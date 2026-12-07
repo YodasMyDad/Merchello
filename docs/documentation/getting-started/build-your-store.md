@@ -42,7 +42,7 @@ Create a **Category** document type in Umbraco with a `collection` property usin
 
 ![Storefront Category Listing Page](../assets/screenshots/storefront-category.png){ loading=lazy }
 
-<figcaption><strong>Step 2 Preview:</strong> A category page querying products by collection — with optional price range slider, facet filters, and sort dropdown (as implemented in the Starter Site).</figcaption>
+<figcaption><strong>Step 2 Preview:</strong> A category page querying products by collection, with optional price range slider, facet filters, and sort dropdown (as implemented in the Starter Site).</figcaption>
 </figure>
 
 ```razor
@@ -141,7 +141,7 @@ Product pages need **no Umbraco content nodes**. `ProductContentFinder` intercep
 
 ## Step 4: Wire "Add to Basket" & Mini-Cart Badge
 
-Merchello's cookie-backed storefront API works with plain `fetch()` — no frontend framework required.
+Merchello's cookie-backed storefront API works with plain `fetch()`. No frontend framework required.
 
 !!! warning "Pass `SelectedVariant.Id`, never `ProductRoot.Id`"
     `POST /api/merchello/storefront/basket/add` requires the purchasable **variant** GUID (`Model.SelectedVariant.Id`). Even single-option products have a default `Product` variant underneath `ProductRoot`. Sending `ProductRoot.Id` returns `400 Bad Request`.
@@ -238,7 +238,7 @@ document.addEventListener("DOMContentLoaded", renderBasket);
 1. Visit your category page, open a product, and click **Add to Basket**.
 2. Open `/basket`, test the `+`/`-` buttons, and click **Proceed to Checkout** (`/checkout`).
 3. Enter contact and shipping details and pick a shipping method.
-4. Choose **Purchase Order** (enabled by default by the built-in Manual Payment provider) and enter a test reference such as `PO-2026-0042` — or configure a sandbox gateway under **Merchello > Providers > Payments**.
+4. Choose **Purchase Order** (enabled by default by the built-in Manual Payment provider) and enter a test reference such as `PO-2026-0042`, or configure a sandbox gateway under **Merchello > Providers > Payments**.
 5. Submit the order, confirm the confirmation page loads, and review the resulting invoice and order in **Merchello > Orders**.
 
 <div class="merch-gallery" markdown="1">

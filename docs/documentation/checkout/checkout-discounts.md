@@ -21,7 +21,7 @@ description: Apply and remove promo codes, refresh automatic discounts, and inte
 
 - **`POST /api/merchello/checkout/discount/apply`**
   - Request: `{ "code": "SAVE10" }`
-  - **`200 OK`:** `ApplyDiscountResponseDto` — `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }`. `discountDelta` is the absolute change in `displayDiscount` (display currency, `>= 0`).
+  - **`200 OK`:** `ApplyDiscountResponseDto`; `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }`. `discountDelta` is the absolute change in `displayDiscount` (display currency, `>= 0`).
   - **`400 Bad Request`:** `{ "success": false, "message": "..." }` (invalid/expired code, minimum purchase not met, usage limit reached, or customer ineligible).
   - **`429 Too Many Requests`:** `{ "success": false, "message": "Too many discount code attempts..." }` when the **5 attempts/minute per basket** rate limit is exceeded.
 - **`DELETE /api/merchello/checkout/discount/{discountId:guid}`**
@@ -78,15 +78,15 @@ await checkoutDiscountService.AddDiscountToBasketAsync(new AddDiscountToBasketPa
 
 ## Checkout Lifecycle
 
-1. **Add to basket** — applies any active Google auto-discount and evaluates automatic discounts.
-2. **Save addresses / shipping** — `RefreshPromotionalDiscountsAsync` re-evaluates location-, warehouse-, and shipping-dependent discounts (such as `FreeShipping`).
-3. **Apply/remove code** — validates code (rate-limited at **5/min/basket**), applies it, and runs full combination and priority evaluation.
-4. **Order creation** — discount line items copy onto the invoice/orders (product-linked discounts follow their parent SKU) and usage counts are recorded atomically.
+1. **Add to basket:** applies any active Google auto-discount and evaluates automatic discounts.
+2. **Save addresses / shipping:** `RefreshPromotionalDiscountsAsync` re-evaluates location-, warehouse-, and shipping-dependent discounts (such as `FreeShipping`).
+3. **Apply/remove code:** validates code (rate-limited at **5/min/basket**), applies it, and runs full combination and priority evaluation.
+4. **Order creation:** discount line items copy onto the invoice/orders (product-linked discounts follow their parent SKU) and usage counts are recorded atomically.
 
 If a basket change invalidates an applied discount (for example, dropping below `MinimumPurchaseAmount` or hitting a stacking conflict), Merchello removes it automatically and includes a warning message.
 
 ## Next Steps
 
-- [Discount Engine](../discounts/discounts-overview.md) — discount categories, BOGO, stacking rules, and segment eligibility
-- [Checkout Flow Overview](./checkout-flow.md) — how discounts fit into the checkout lifecycle
-- [Google Auto Discount](../advanced/google-auto-discount.md) — Google Shopping automated promotions
+- [Discount Engine](../discounts/discounts-overview.md): discount categories, BOGO, stacking rules, and segment eligibility
+- [Checkout Flow Overview](./checkout-flow.md): how discounts fit into the checkout lifecycle
+- [Google Auto Discount](../advanced/google-auto-discount.md): Google Shopping automated promotions

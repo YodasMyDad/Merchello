@@ -174,7 +174,7 @@ var eligibilityRule = discountFactory.CreateEligibilityRule(DiscountEligibilityT
 | `AddressFactory` | `CreateCountryOnly`, `CreateAddress`, `CreateFromFormData` | Builds `Address` + nested `CountyState` (`RegionCode`). |
 | `PaymentFactory` | `CreatePayment`, `CreateManualPayment`, `CreateRefund`, `CreateManualRefund` | Depends on `ICurrencyService`; computes `AmountInStoreCurrency`; stores refunds as negative amounts. |
 | `SavedPaymentMethodFactory` | `CreateFromVaultConfirmation`, `CreateFromCheckout` | Formats brand display labels and records consent metadata. |
-| `DownloadLinkFactory` | `Create(CreateDownloadLinkParameters)` | Depends on `IOptions<MerchelloSettings>`; generates HMAC-SHA256 tokens. |
+| `DownloadLinkFactory` | `Create(CreateDownloadLinkParameters)` | Depends on `IOptions<MerchelloSettings>`; generates HMAC-SHA256 tokens (requires `DownloadTokenSecret` >= 32 chars) and falls back to `DefaultDownloadLinkExpiryDays` (`30`) and `DefaultMaxDownloadsPerLink` (`0`) when omitted. |
 | `ShipmentFactory` | `Create(order, ...)`, `Create(orderId, ...)`, `CreateFromWebhook` | Copies delivery date flags from `Order`. |
 | `ShippingOptionFactory` | `Create(...)` (3 overloads) | Defaults `ProviderKey` to `"flat-rate"`. |
 | `UpsellFactory` | `Create`, `CreateTriggerRule`, `CreateRecommendationRule`, `CreateEligibilityRule` | Creates rules in `Draft` (or `Scheduled` when `StartsAt > UtcNow`) and sanitizes display styles. |

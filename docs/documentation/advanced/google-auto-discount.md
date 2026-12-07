@@ -48,7 +48,7 @@ Both expiry windows are capped at the JWT's `exp` timestamp (`min(now + window, 
 ## Configuration
 
 1. Configure an enabled product feed in the Merchello backoffice with your Google Merchant Center merchant ID and auto-discount settings enabled.
-2. `GoogleAutoDiscountMiddleware` queries merchant IDs automatically via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` — no separate merchant ID config is needed.
+2. `GoogleAutoDiscountMiddleware` queries merchant IDs automatically via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()`. No separate merchant ID config is needed.
 
 ## Storefront, Checkout & Custom Code Usage
 

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://marketplace.umbraco.com/umbraco-marketplace-schema.json",
+  "AuthorDetails": {
+    "Name": "Lee Messenger",
+    "ImageUrl": "https://github.com/YodasMyDad.png",
+    "Url": "https://github.com/YodasMyDad",
+    "SyncContributorsFromRepository": true
+  },
+  "Category": "Artificial Intelligence",
+  "AlternateCategory": "Commerce",
+  "Description": "Native Umbraco.AI companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds backend entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and the Merchello commerce knowledge set.",
+  "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/",
+  "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
+  "LicenseTypes": [
+    "Free"
+  ],
+  "PackageType": "Package",
+  "RelatedPackages": [
+    {
+      "PackageId": "Umbraco.Community.Merchello",
+      "Description": "Core Merchello enterprise ecommerce package for Umbraco v17 LTS & v18 (required).",
+      "GroupTitle": "Core Package"
+    }
+  ],
+  "Tags": [
+    "umbraco-ai",
+    "ai",
+    "copilot",
+    "ecommerce",
+    "commerce",
+    "merchello"
+  ],
+  "Title": "Merchello AI"
+}

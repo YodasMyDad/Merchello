@@ -6,8 +6,8 @@ description: Configure faceted product filter groups and query filtered variants
 
 Product filters enable faceted browsing on category pages (such as Colour, Size, or Material). Filters use a two-level hierarchy managed in the backoffice or via `IProductFilterService`:
 
-- **`ProductFilterGroup`** — facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
-- **`ProductFilter`** — selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
+- **`ProductFilterGroup`:** facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
+- **`ProductFilter`:** selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
 
 Filters are **many-to-many** with `Product` (variants).
 

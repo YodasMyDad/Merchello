@@ -8,8 +8,8 @@ Merchello recommends additional products across the shopping journey using backo
 
 Two opt-in mechanisms extend beyond read-only suggestions:
 
-- **Auto-add upsells** — rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
-- **Post-purchase upsells** — run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
+- **Auto-add upsells:** rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
+- **Post-purchase upsells:** run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -211,8 +211,8 @@ await fetch('/api/merchello/storefront/upsells/events', {
 
 `POST /api/merchello/storefront/upsells/events` enforces two protections:
 
-- **Maximum batch size:** Up to **50 events per request** — larger batches return **`400 Bad Request`**.
-- **Rate limit:** Up to **60 requests/minute per IP** (`upsell-events:{ip}`) — excess requests return **`429 Too Many Requests`**.
+- **Maximum batch size:** Up to **50 events per request:** larger batches return **`400 Bad Request`**.
+- **Rate limit:** Up to **60 requests/minute per IP** (`upsell-events:{ip}`): excess requests return **`429 Too Many Requests`**.
 
 !!! note "Session impressions vs. analytics events"
     `GET /api/merchello/storefront/upsells` stores session-level impression records on the checkout session (`ICheckoutSessionService.AddUpsellImpressionsAsync`) so `UpsellConversionHandler` (priority `2200`) can attribute conversions when an order is created. To count **analytics impressions** (and for `ProductPage` suggestions), still send `Impression` and `Click` events to `POST /api/merchello/storefront/upsells/events`. Any `Conversion` event posted to this endpoint is ignored.
@@ -232,7 +232,7 @@ Binds to [`UpsellSettings`](https://github.com/YodasMyDad/Merchello/blob/main/sr
 ## Related Topics
 
 - [Checkout Flow](../checkout/checkout-flow.md)
-- [Saved Payment Methods](../payments/saved-payment-methods.md) — required for post-purchase upsells
-- [Email System](../email/email-overview.md) — upsells in transactional emails
-- [Rate Limiting](../advanced/rate-limiting.md) — built-in endpoint rate limits
-- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md) — internal upsell service catalog
+- [Saved Payment Methods](../payments/saved-payment-methods.md): required for post-purchase upsells
+- [Email System](../email/email-overview.md): upsells in transactional emails
+- [Rate Limiting](../advanced/rate-limiting.md): built-in endpoint rate limits
+- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md): internal upsell service catalog

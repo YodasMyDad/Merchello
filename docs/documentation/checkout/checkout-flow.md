@@ -4,13 +4,13 @@ description: Choose between Merchello's built-in /checkout flow and headless Che
 
 # Checkout Flow Overview
 
-Merchello gives you two ways to run checkout — both powered by the exact same server-side pricing, tax, shipping, discount, and payment engine:
+Merchello gives you two ways to run checkout, both powered by the exact same server-side pricing, tax, shipping, discount, and payment engine:
 
 === "Path 1: Built-In Checkout (Recommended)"
 
     **Just link your cart button to `/checkout`.**
 
-    Merchello ships a complete, Shopify-style single-page checkout inside its Razor Class Library — powered by a self-hosted Light-DOM Lit + TypeScript app with **zero external CDN dependencies**.
+    Merchello ships a complete, Shopify-style single-page checkout inside its Razor Class Library, powered by a self-hosted Light-DOM Lit + TypeScript app with **zero external CDN dependencies**.
 
     - Works automatically with every enabled payment, shipping, tax, and address-lookup provider.
     - Supports multi-currency, tax-inclusive display, express wallets (Apple Pay, Google Pay, PayPal), saved payment methods, discounts, upsells, and abandoned-cart recovery.
@@ -74,11 +74,11 @@ flowchart TB
 - **When the basket clears:** As soon as payment succeeds, Merchello deletes the `MerchBasketId` cookie and clears the checkout session. Rendering `/checkout/confirmation/{invoiceId}` also clears the cookie and per-request cache defensively before displaying the receipt or redirecting to `ConfirmationRedirectUrl`.
 
 !!! warning "Single source of truth invariant"
-    Controllers never access `DbContext` or calculate money. All basket subtotals, discounts, tax, and shipping totals come from `ICheckoutService.CalculateBasketAsync()`. Never charge a payment gateway from display-currency estimates — invoicing always uses the locked rate conversion path.
+    Controllers never access `DbContext` or calculate money. All basket subtotals, discounts, tax, and shipping totals come from `ICheckoutService.CalculateBasketAsync()`. Never charge a payment gateway from display-currency estimates; invoicing always uses the locked rate conversion path.
 
 ## Virtual Routes (Built-In Checkout)
 
-When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Umbraco's URL content finder — so real Umbraco content nodes always take priority if you create one. Unmatched `/checkout/*` routes resolve automatically:
+When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Umbraco's URL content finder, so real Umbraco content nodes always take priority if you create one. Unmatched `/checkout/*` routes resolve automatically:
 
 | URL | Step | View |
 |-----|------|------|
@@ -105,9 +105,9 @@ Methods with `IsExpressCheckout = true` appear at the top of checkout, skip addr
 
 ## Guest Checkout, Digital Products & Security
 
-- **Guest vs. member accounts:** Physical orders only require an email address (a `Customer` record is auto-created at invoice creation). Digital products require an Umbraco member account — enforced server-side via `BasketHasDigitalProductsAsync` ([Checkout Authentication](./checkout-authentication.md)).
+- **Guest vs. member accounts:** Physical orders only require an email address (a `Customer` record is auto-created at invoice creation). Digital products require an Umbraco member account; enforced server-side via `BasketHasDigitalProductsAsync` ([Checkout Authentication](./checkout-authentication.md)).
 - **Confirmation security:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and send `Cache-Control: no-store` headers so shared browsers cannot inspect past orders.
-- **Custom redirect & downloads:** Set `Merchello:Checkout:ConfirmationRedirectUrl` to send completed shoppers to your own thank-you page (`{url}?invoiceId={id}&invoiceNumber={number}`). Products using `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)).
+- **Custom redirect & downloads:** Set **Confirmation Redirect URL** in **Merchello > Settings > Checkout** to send completed shoppers to your own thank-you page (`{url}?invoiceId={id}&invoiceNumber={number}`). Products using `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)).
 - **Post-purchase & recovery:** Eligible logged-in shoppers with a vaulted payment method can see one-click post-purchase offers at `/checkout/post-purchase/{invoiceId}` before confirmation. Abandoned carts restore via `/checkout/recover/{token}` ([Abandoned Cart Recovery](./abandoned-cart.md)).
 
 ??? info "Reference: Internal Controllers & Services"
@@ -123,7 +123,7 @@ Methods with `IsExpressCheckout = true` appear at the top of checkout, skip addr
 
 ## Next Steps
 
-- [Customizing Views](./checkout-razor.md) — branding, analytics hooks, named Razor slots, and view overrides
-- [Express Checkout](./express-checkout.md) — enable Apple Pay, Google Pay, and PayPal in 3 steps
-- [Payment Providers](../payments/payment-providers.md) — configure Stripe, PayPal, Braintree, WorldPay, Mollie, Quickpay, Revolut, Shop Pay, or Amazon Pay
-- [Shipping Overview](../shipping/shipping-overview.md) — set up flat-rate rules and live carrier rates
+- [Customizing Views](./checkout-razor.md): branding, analytics hooks, named Razor slots, and view overrides
+- [Express Checkout](./express-checkout.md): enable Apple Pay, Google Pay, and PayPal in 3 steps
+- [Payment Providers](../payments/payment-providers.md): configure Stripe, PayPal, Braintree, WorldPay, Mollie, Quickpay, Revolut, Shop Pay, or Amazon Pay
+- [Shipping Overview](../shipping/shipping-overview.md): set up flat-rate rules and live carrier rates

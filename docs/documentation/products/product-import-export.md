@@ -76,17 +76,17 @@ Matched products are updated; unmatched handles create a new `ProductRoot`.
 
 The validator accepts standard Shopify columns so raw Shopify exports validate cleanly, though these fields are **not** written to Merchello entities:
 
-- **`Collection`** — emits a `collection_ignored` warning; raw string is stored only in `ExtendedData["Shopify:Collection"]` and is **not** assigned to `ProductCollection`.
-- **`Variant Inventory Qty`** — emits an `inventory_qty_ignored` warning; ignored on import (no warehouse assignment) and blank on export.
-- **`Status`** — emits a `status_ignored` warning (`Published` controls availability; export writes `active`/`draft`).
-- **`Metafield:*`** — passes validation without failing, but values are not persisted (use `Merchello:RootExtendedDataJson` for custom root metadata).
-- **Other Shopify columns** — `Image Position`, `Image Alt Text`, `Variant Grams`, `Variant Weight Unit`, `Variant Requires Shipping`, `Variant Taxable`, `Gift Card`, `SEO Title`, `SEO Description`, `Google Shopping / *`, and market columns are accepted during validation without mapping.
+- **`Collection`:** emits a `collection_ignored` warning; raw string is stored only in `ExtendedData["Shopify:Collection"]` and is **not** assigned to `ProductCollection`.
+- **`Variant Inventory Qty`:** emits an `inventory_qty_ignored` warning; ignored on import (no warehouse assignment) and blank on export.
+- **`Status`:** emits a `status_ignored` warning (`Published` controls availability; export writes `active`/`draft`).
+- **`Metafield:*`:** passes validation without failing, but values are not persisted (use `Merchello:RootExtendedDataJson` for custom root metadata).
+- **Other Shopify columns:** `Image Position`, `Image Alt Text`, `Variant Grams`, `Variant Weight Unit`, `Variant Requires Shipping`, `Variant Taxable`, `Gift Card`, `SEO Title`, `SEO Description`, `Google Shopping / *`, and market columns are accepted during validation without mapping.
 
 ## Image Handling and Settings
 
 - Images download only from public HTTP/HTTPS URLs (SSRF-validated on both the initial URL and redirects), are verified by content type and magic bytes (JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF), deduplicated per handle, and saved under `{MediaImportRootFolderName}/{handle}` (default `Products/{handle}`).
 - **Continue on image failure (`ContinueOnImageFailure`):** `false` (default) fails the handle on any image error; `true` logs a warning and imports the product without the failed image.
-- Tune limits under `Merchello:ProductSync` (`ProductSyncSettings`): `MaxCsvBytes` (`15728640` / 15 MB), `MaxImageBytes` (`20971520` / 20 MB), `ImageDownloadTimeoutSeconds` (`30`), `MaxImageRedirects` (`5`), `MaxValidationIssuesReturned` (`1000`), `WorkerIntervalSeconds` (`10`), `RunRetentionDays` (`90`), `ArtifactRetentionDays` (`30`), `MediaImportRootFolderName` (`"Products"`).
+- Tune limits under `Merchello:ProductSync` (`ProductSyncSettings`): `MaxCsvBytes` (`15728640` / 15 MB), `MaxImageBytes` (`20971520` / 20 MB), `ImageDownloadTimeoutSeconds` (`30`), `MaxImageRedirects` (`5`), `MaxValidationIssuesReturned` (`1000`), `WorkerIntervalSeconds` (`10`), `StaleRunTimeoutMinutes` (`60`), `RunRetentionDays` (`90`), `ArtifactRetentionDays` (`30`), `MediaImportRootFolderName` (`"Products"`).
 
 ## Shopify Migration and Current Limitations
 
@@ -101,6 +101,6 @@ Keep these current limitations in mind:
 
 ## Related Guides
 
-- [Products Overview](./products-overview.md) — `ProductRoot`, `Product`, variants, and add-ons
-- [Inventory and Stock](./inventory-and-stock.md) — assigning warehouses and managing stock after import
-- [Backoffice UI Development](../backoffice/backoffice-overview.md) — extending the Merchello backoffice workspace
+- [Products Overview](./products-overview.md): `ProductRoot`, `Product`, variants, and add-ons
+- [Inventory and Stock](./inventory-and-stock.md): assigning warehouses and managing stock after import
+- [Backoffice UI Development](../backoffice/backoffice-overview.md): extending the Merchello backoffice workspace

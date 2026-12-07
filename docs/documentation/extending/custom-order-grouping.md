@@ -99,7 +99,7 @@ public class VendorOrderGroupingStrategy : IOrderGroupingStrategy
 
 ## Activating Your Strategy
 
-`ExtensionManager` discovers all `IOrderGroupingStrategy` implementations automatically (pass `pluginAssemblies` to `AddMerchello()` if your strategy lives in a separate class library — see [Extension Manager](extension-manager.md)). Select yours in `appsettings.json` using either its `Metadata.Key` (case-insensitive) or its fully qualified / assembly-qualified type name (falls back to `"default-warehouse"` if unset or unmatched):
+`ExtensionManager` discovers all `IOrderGroupingStrategy` implementations automatically (pass `pluginAssemblies` to `AddMerchello()` if your strategy lives in a separate class library; see [Extension Manager](extension-manager.md)). Select yours in `appsettings.json` using either its `Metadata.Key` (case-insensitive) or its fully qualified / assembly-qualified type name (falls back to `"default-warehouse"` if unset or unmatched):
 
 ```json
 {
@@ -113,7 +113,7 @@ public class VendorOrderGroupingStrategy : IOrderGroupingStrategy
 
 ### `OrderGroupingContext`
 
-Pre-loaded by Merchello to prevent N+1 queries — use `Products` and `Warehouses` instead of querying services per line item.
+Pre-loaded by Merchello to prevent N+1 queries. Use `Products` and `Warehouses` instead of querying services per line item.
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ Implements `IResult`. `Success` is `Errors.Count == 0 && Groups.Count > 0`.
 !!! warning "Do NOT Publish Order Grouping Notifications Inside `GroupItemsAsync()`"
     `ShippingService.GetShippingOptionsForBasket()` and `CheckoutService.GetOrderGroupsAsync()` automatically publish `OrderGroupingModifyingNotification` (cancelable) and `OrderGroupingNotification` (read-only) immediately after your strategy's `GroupItemsAsync()` returns. Publishing them manually inside your strategy causes **duplicate notifications** to fire on every checkout calculation.
 
-If you only need to adjust or filter groups produced by `DefaultOrderGroupingStrategy` (for example, hiding a shipping option for VIP customers or attaching custom metadata), you do **not** need a custom `IOrderGroupingStrategy` — register an `INotificationAsyncHandler<OrderGroupingModifyingNotification>` instead (see [Notification Handlers](notification-handlers.md)).
+If you only need to adjust or filter groups produced by `DefaultOrderGroupingStrategy` (for example, hiding a shipping option for VIP customers or attaching custom metadata), you do **not** need a custom `IOrderGroupingStrategy`; register an `INotificationAsyncHandler<OrderGroupingModifyingNotification>` instead (see [Notification Handlers](notification-handlers.md)).
 
 ## Rules & Pitfalls
 

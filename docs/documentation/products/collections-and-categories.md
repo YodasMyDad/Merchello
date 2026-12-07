@@ -73,7 +73,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 
 - **Sort options (`ProductOrderBy`):** `PriceAsc`, `PriceDesc`, `ProductRoot`, `Popularity` (optional `PopularityFromDate`/`PopularityToDate`), `DateCreated`, `DateUpdated`, `WarehousePriority` (requires `WarehouseId`).
 - **Availability filter (`ProductAvailabilityFilter`):** `All`, `Available` (`AvailableForPurchase && CanPurchase`), `Unavailable`.
-- **Stock filter (`ProductStockStatusFilter`):** Filter stock levels separately via `StockStatusFilter` (`All`, `InStock`, `LowStock`, `OutOfStock`) with `LowStockThreshold` (default `10`).
+- **Stock filter (`ProductStockStatusFilter`):** Filter stock levels separately via `StockStatusFilter` (`All`, `InStock`, `LowStock`, `OutOfStock`) with `LowStockThreshold` (defaults to the store's configured `LowStockThreshold`, `5` out of the box).
 - **Variant collapsing:** Returns default variants only unless `AllVariants = true`; when `FilterKeys` is set, collapses to one matching variant per root.
 
 ### Collection Price Range
