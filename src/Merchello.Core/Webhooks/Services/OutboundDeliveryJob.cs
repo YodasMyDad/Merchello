@@ -31,6 +31,8 @@ public class OutboundDeliveryJob(
     private readonly WebhookSettings _webhookSettings = webhookOptions.Value;
     private readonly EmailSettings _emailSettings = emailOptions.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CleanupInterval = TimeSpan.FromHours(1);
+    private DateTime _lastCleanupUtc = DateTime.MinValue;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -76,11 +78,16 @@ public class OutboundDeliveryJob(
                         logger,
                         "outbound delivery retry processing",
                         stoppingToken);
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => CleanupOldDeliveriesAsync(stoppingToken),
-                        logger,
-                        "outbound delivery cleanup",
-                        stoppingToken);
+
+                    if (DateTime.UtcNow - _lastCleanupUtc >= CleanupInterval)
+                    {
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => CleanupOldDeliveriesAsync(stoppingToken),
+                            logger,
+                            "outbound delivery cleanup",
+                            stoppingToken);
+                        _lastCleanupUtc = DateTime.UtcNow;
+                    }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -125,15 +132,37 @@ public class OutboundDeliveryJob(
     {
         using var scope = serviceScopeFactory.CreateScope();
 
-        // Process webhook retries
-        var webhookService = scope.ServiceProvider.GetRequiredService<IWebhookService>();
-        await webhookService.ProcessPendingRetriesAsync(stoppingToken);
+        // Process webhook retries (isolated so webhook errors do not block email retries)
+        try
+        {
+            var webhookService = scope.ServiceProvider.GetRequiredService<IWebhookService>();
+            await webhookService.ProcessPendingRetriesAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+        {
+            logger.LogError(ex, "Error processing pending webhook delivery retries");
+        }
 
         // Process email retries
         var emailService = scope.ServiceProvider.GetService<IEmailService>();
         if (emailService != null)
         {
-            await emailService.ProcessPendingRetriesAsync(stoppingToken);
+            try
+            {
+                await emailService.ProcessPendingRetriesAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+            {
+                logger.LogError(ex, "Error processing pending email delivery retries");
+            }
         }
     }
 

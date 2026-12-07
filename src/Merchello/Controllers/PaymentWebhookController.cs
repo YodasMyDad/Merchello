@@ -25,10 +25,13 @@ public class PaymentWebhookController(
     ILogger<PaymentWebhookController> logger) : ControllerBase
 {
 
+    private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
+
     /// <summary>
     /// Receive webhook from payment provider
     /// </summary>
     [HttpPost("{providerAlias}")]
+    [RequestSizeLimit(MaxWebhookPayloadBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -153,7 +156,7 @@ public class PaymentWebhookController(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing webhook for provider: {Provider}", providerAlias);
-            return BadRequest("Webhook processing failed.");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook processing failed.");
         }
 
         if (!result.Success)
@@ -298,7 +301,7 @@ public class PaymentWebhookController(
                              (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
                     {
                         // Backfill settlement/risk data reported asynchronously by the webhook onto the existing payment
-                        await paymentService.RecordPaymentAsync(
+                        var backfillResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
                                 InvoiceId = existingPayment.InvoiceId,
@@ -314,6 +317,14 @@ public class PaymentWebhookController(
                                 RiskScoreSource = result.RiskScoreSource
                             },
                             cancellationToken);
+
+                        if (!backfillResult.Success)
+                        {
+                            logger.LogWarning(
+                                "Failed to backfill settlement/risk data for existing payment {TransactionId}: {Error}",
+                                result.TransactionId,
+                                backfillResult.Messages.FirstOrDefault()?.Message);
+                        }
                     }
                     else
                     {

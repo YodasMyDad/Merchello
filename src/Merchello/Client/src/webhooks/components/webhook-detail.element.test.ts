@@ -131,7 +131,11 @@ describe("webhook detail element", () => {
     expect(getWebhookDeliveries).toHaveBeenCalledWith(
       "sub-1",
       expect.objectContaining({
-        statuses: [OutboundDeliveryStatus.Pending, OutboundDeliveryStatus.Retrying],
+        statuses: [
+          OutboundDeliveryStatus.Pending,
+          OutboundDeliveryStatus.Sending,
+          OutboundDeliveryStatus.Retrying,
+        ],
       }),
     );
   });

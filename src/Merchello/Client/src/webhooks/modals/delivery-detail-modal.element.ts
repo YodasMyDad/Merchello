@@ -35,6 +35,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     }
 
     const { data, error } = await MerchelloApi.getDeliveryDetail(deliveryId);
+    if (!this.isConnected) return;
 
     this._isLoading = false;
 
@@ -55,6 +56,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
 
     const { error } = await MerchelloApi.retryDelivery(this._delivery.id);
+    if (!this.isConnected) return;
 
     this._isRetrying = false;
 
@@ -64,6 +66,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     }
 
     this._retried = true;
+    this.value = { retried: true };
     // Reload delivery to get updated status
     await this._loadDelivery();
   }
@@ -101,11 +104,22 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     return date.toLocaleString();
   }
 
+  private _hasHeaders(str: string | null): boolean {
+    if (!str) return false;
+    try {
+      const parsed = JSON.parse(str);
+      return parsed && typeof parsed === "object" && Object.keys(parsed).length > 0;
+    } catch {
+      return str.trim().length > 0;
+    }
+  }
+
   private _canRetry(): boolean {
     if (!this._delivery) return false;
     return (
       this._delivery.status === OutboundDeliveryStatus.Failed ||
-      this._delivery.status === OutboundDeliveryStatus.Abandoned
+      this._delivery.status === OutboundDeliveryStatus.Abandoned ||
+      this._delivery.status === OutboundDeliveryStatus.Retrying
     );
   }
 
@@ -165,10 +179,26 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
             <span class="info-label">Created:</span>
             <span class="info-value">${this._formatDate(this._delivery.dateCreated)}</span>
           </div>
+          ${this._delivery.dateSent
+            ? html`
+                <div class="info-row">
+                  <span class="info-label">Last Attempt:</span>
+                  <span class="info-value">${this._formatDate(this._delivery.dateSent)}</span>
+                </div>
+              `
+            : nothing}
           <div class="info-row">
             <span class="info-label">Completed:</span>
             <span class="info-value">${this._formatDate(this._delivery.dateCompleted)}</span>
           </div>
+          ${this._delivery.nextRetryUtc
+            ? html`
+                <div class="info-row">
+                  <span class="info-label">Next Retry:</span>
+                  <span class="info-value">${this._formatDate(this._delivery.nextRetryUtc)}</span>
+                </div>
+              `
+            : nothing}
           ${this._delivery.entityType
             ? html`
                 <div class="info-row">
@@ -205,20 +235,21 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   private _renderRequestSection(): unknown {
-    if (!this._delivery?.requestHeaders && !this._delivery?.requestBody) return nothing;
+    const hasHeaders = this._hasHeaders(this._delivery?.requestHeaders ?? null);
+    if (!hasHeaders && !this._delivery?.requestBody) return nothing;
 
     return html`
       <div class="data-section">
         <h4>Request</h4>
-        ${this._delivery.requestHeaders
+        ${hasHeaders
           ? html`
               <div class="data-block">
                 <span class="data-label">Headers:</span>
-                <pre class="data-content">${this._formatHeaders(this._delivery.requestHeaders)}</pre>
+                <pre class="data-content">${this._formatHeaders(this._delivery!.requestHeaders)}</pre>
               </div>
             `
           : nothing}
-        ${this._delivery.requestBody
+        ${this._delivery?.requestBody
           ? html`
               <div class="data-block">
                 <span class="data-label">Body:</span>
@@ -231,20 +262,21 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   private _renderResponseSection(): unknown {
-    if (!this._delivery?.responseHeaders && !this._delivery?.responseBody) return nothing;
+    const hasHeaders = this._hasHeaders(this._delivery?.responseHeaders ?? null);
+    if (!hasHeaders && !this._delivery?.responseBody) return nothing;
 
     return html`
       <div class="data-section">
         <h4>Response</h4>
-        ${this._delivery.responseHeaders
+        ${hasHeaders
           ? html`
               <div class="data-block">
                 <span class="data-label">Headers:</span>
-                <pre class="data-content">${this._formatHeaders(this._delivery.responseHeaders)}</pre>
+                <pre class="data-content">${this._formatHeaders(this._delivery!.responseHeaders)}</pre>
               </div>
             `
           : nothing}
-        ${this._delivery.responseBody
+        ${this._delivery?.responseBody
           ? html`
               <div class="data-block">
                 <span class="data-label">Body:</span>

@@ -182,7 +182,8 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       },
     });
 
-    const result = await modal.onSubmit().catch(() => undefined);
+    const result = await modal.onSubmit().catch(() => modal.getValue());
+    if (!this.#isConnected) return;
     if (result?.saved) {
       this._loadSubscriptions();
       await this._refreshStats();
@@ -196,7 +197,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
     // Fetch full details
     const { data: detail } = await MerchelloApi.getWebhookSubscription(subscription.id);
-    if (!detail) return;
+    if (!this.#isConnected || !detail) return;
 
     const modal = this.#modalManager.open(this, MERCHELLO_WEBHOOK_SUBSCRIPTION_MODAL, {
       data: {
@@ -205,9 +206,11 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       },
     });
 
-    const result = await modal.onSubmit().catch(() => undefined);
+    const result = await modal.onSubmit().catch(() => modal.getValue());
+    if (!this.#isConnected) return;
     if (result?.saved) {
       this._loadSubscriptions();
+      await this._refreshStats();
     }
   }
 
@@ -216,9 +219,16 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     e.stopPropagation();
     if (!this.#modalManager) return;
 
-    this.#modalManager.open(this, MERCHELLO_WEBHOOK_TEST_MODAL, {
+    const modal = this.#modalManager.open(this, MERCHELLO_WEBHOOK_TEST_MODAL, {
       data: { subscription },
     });
+
+    const result = await modal.onSubmit().catch(() => modal.getValue());
+    if (!this.#isConnected) return;
+    if (result?.tested) {
+      this._loadSubscriptions();
+      await this._refreshStats();
+    }
   }
 
   private async _handleToggleActive(e: Event, subscription: WebhookSubscriptionDto): Promise<void> {
@@ -248,6 +258,12 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       this.#notificationContext?.peek("danger", {
         data: { headline: "Failed", message: error.message },
       });
+      return;
+    }
+
+    await this._refreshStats();
+    if (this._activeTab !== "all") {
+      this._loadSubscriptions();
     }
   }
 

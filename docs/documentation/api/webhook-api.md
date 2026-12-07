@@ -19,19 +19,19 @@ Webhooks connect Merchello to external payment gateways, 3PL fulfilment warehous
 
 Configure this URL in your [payment provider's](../payments/payment-providers.md) dashboard. [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) automatically handles:
 
-- **Rate limiting:** 60 requests/minute per provider per IP (`429 Too Many Requests`).
+- **Rate limiting & size limits:** 60 requests/minute per provider per IP (`429 Too Many Requests`), with a 2 MB request body limit (`RequestSizeLimit`).
 - **Header hardening:** Strips `X-Merchello-Skip-Validation` from all inbound public HTTP requests so untrusted callers can never smuggle internal simulation/test-bypass headers.
 - **Payload formats:** Special `application/x-www-form-urlencoded` parsing (`bt_signature` + `bt_payload`) is scoped strictly to `providerAlias == "braintree"`. All other providers, including form-encoded Mollie classic webhooks, receive the raw request body untouched so provider signature verification and parsing work accurately.
 - **Signature validation:** Verified via the provider's `ValidateWebhookAsync()` using your configured webhook secret (`400 Bad Request` on invalid signature).
 - **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (derived from `EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
-- **Retry-safe error responses:** If recording a confirmed payment fails transiently, Merchello clears the in-flight processing marker and returns **`500 Internal Server Error`** so the gateway retries delivery automatically.
+- **Retry-safe error responses:** If provider processing throws an unexpected transient exception or recording a confirmed payment fails transiently, Merchello clears any in-flight processing marker and returns **`500 Internal Server Error`** so the gateway retries delivery automatically.
 - **Event handling (`WebhookEventType`):** `PaymentCompleted` records the payment (if not already present), backfills asynchronous settlement/risk data when applicable, and publishes deferred invoice/order notifications; `PaymentFailed`, `PaymentCancelled`, `RefundCompleted`, `DisputeOpened`, and `DisputeResolved` are validated, deduplicated, and logged.
 
 ### Fulfilment Webhooks
 
 **Route:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` (anonymous)
 
-Receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulfilment Overview](../fulfilment/fulfilment-overview.md)). Merchello enables request buffering, validates the provider signature, enforces atomic idempotency via `TryLogWebhookAsync` (keyed by `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or a SHA-256 payload hash fallback), and applies status and shipment updates.
+Receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulfilment Overview](../fulfilment/fulfilment-overview.md)). Merchello enforces per-provider per-IP rate limiting (120 requests/minute, `429 Too Many Requests`) and a 2 MB request body limit, enables request buffering, validates the provider signature, enforces atomic idempotency via `TryLogWebhookAsync` (keyed by `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or a SHA-256 payload hash fallback), and applies status and shipment updates. Transient processing exceptions or failed status/shipment updates release the webhook log and return `500 Internal Server Error` so the 3PL retries delivery automatically.
 
 !!! tip "Pre-production webhook simulation"
     Both payment and fulfilment provider screens in the backoffice include a **Simulate Webhook** tool so you can test webhook handling locally without exposing localhost to the internet.
@@ -46,7 +46,7 @@ Receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulf
 
 ### Topics
 
-Merchello ships with 36 subscription topics across 11 categories (`test.ping` is internal-only).
+Merchello ships with 37 subscription topics across 11 categories (`test.ping` is internal-only). Every topic includes a JSON `samplePayload`.
 
 | Method | Route | Description |
 | --- | --- | --- |
@@ -58,10 +58,10 @@ Merchello ships with 36 subscription topics across 11 categories (`test.ping` is
 | Method | Route | Description / Status |
 | --- | --- | --- |
 | `GET` | `/webhooks` | Paginated list (`topic`, `isActive`, `searchTerm`, `page`, `pageSize`, `sortBy`, `sortDirection`) |
-| `GET` | `/webhooks/{id}` | Subscription details plus its 10 most recent deliveries (`WebhookSubscriptionDetailDto`, `404` if missing) |
-| `POST` | `/webhooks` | Create subscription (`201 Created` returning `WebhookSubscriptionDto`, `400` on validation error) |
+| `GET` | `/webhooks/{id}` | Subscription details (`hasAuthHeaderValue`, `headers`) plus its 10 most recent deliveries (`WebhookSubscriptionDetailDto`, `404` if missing) |
+| `POST` | `/webhooks` | Create subscription (`201 Created` returning `WebhookSubscriptionDto` with one-time `secret`, `400` on validation error) |
 | `PUT` | `/webhooks/{id}` | Update subscription (`UpdateWebhookSubscriptionDto`; `200`, `400`, or `404`) |
-| `DELETE` | `/webhooks/{id}` | Delete subscription (`204 No Content` or `404`) |
+| `DELETE` | `/webhooks/{id}` | Delete subscription and abandon queued pending/retrying deliveries (`204 No Content` or `404`) |
 
 **Create request (`CreateWebhookSubscriptionDto`):**
 
@@ -98,7 +98,7 @@ Merchello ships with 36 subscription topics across 11 categories (`test.ping` is
 | Method | Route | Request / Response |
 | --- | --- | --- |
 | `POST` | `/webhooks/ping` | Req: `{ "url": "https://example.com/webhooks/test" }` → Res (`200`): `OutboundDeliveryResultDto` (`success`, `statusCode`, `responseBody`, `errorMessage`, `durationMs`) |
-| `POST` | `/webhooks/{id}/test` | Sends a sample payload for the subscription's topic → Res (`200`): `OutboundDeliveryResultDto` (includes `deliveryId`), or `404` |
+| `POST` | `/webhooks/{id}/test` | Sends a `test.ping` delivery using the subscription's auth and custom headers (does not auto-retry on failure) → Res (`200`): `OutboundDeliveryResultDto` (includes `deliveryId`), or `404` |
 | `POST` | `/webhooks/{id}/regenerate-secret` | Generates a new 32-byte random Base64 secret and invalidates the old one → Res (`200`): `{ "secret": "<base64>" }`, or `404` |
 
 ### Outbound Headers & Signature Verification
@@ -115,9 +115,9 @@ Every outbound delivery sends:
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `GET` | `/webhooks/{id}/deliveries` | Paginated delivery log. Filter with `status` or repeated `statuses` (e.g., `?statuses=Pending&statuses=Retrying`), `page`, `pageSize` |
-| `GET` | `/webhooks/deliveries/{id}` | Full attempt details including request/response headers and bodies (`OutboundDeliveryDetailDto`, `404` if missing) |
-| `POST` | `/webhooks/deliveries/{id}/retry` | Manually re-queue a failed delivery (`200` or `404`) |
+| `GET` | `/webhooks/{id}/deliveries` | Paginated delivery log. Filter with `status` or repeated `statuses` (e.g., `?statuses=Pending&statuses=Sending&statuses=Retrying`), `page`, `pageSize` |
+| `GET` | `/webhooks/deliveries/{id}` | Full webhook attempt details including redacted request headers, response headers/body, `dateSent`, and `nextRetryUtc` (`OutboundDeliveryDetailDto`, `404` if missing or non-webhook) |
+| `POST` | `/webhooks/deliveries/{id}/retry` | Manually reset and immediately retry a webhook delivery (`200`, `404`, or `409 Conflict` if currently `Sending`) |
 | `GET` | `/webhooks/stats` | Delivery metrics (`WebhookStatsDto`); optional `from` and `to` ISO datetime query parameters |
 
 **`OutboundDeliveryStatus` values:** `0` `Pending`, `1` `Sending`, `2` `Succeeded`, `3` `Failed`, `4` `Retrying`, `5` `Abandoned`.
@@ -141,7 +141,7 @@ Failed deliveries retry via `OutboundDeliveryJob` using `Merchello:Webhooks` in 
 }
 ```
 
-Deliveries that exhaust `MaxRetries` (default delays: 1m, 5m, 15m, 1h, 4h) or exceed `MaxPayloadSizeBytes` are marked `Abandoned`.
+Deliveries that exhaust `MaxRetries` (total attempts; default delays: 1m, 5m, 15m, 1h, 4h, honoring `Retry-After` on `429`/`503`) or exceed `MaxPayloadSizeBytes` are marked `Abandoned`. Redirects (`3xx`) are not followed for SSRF security.
 
 ---
 

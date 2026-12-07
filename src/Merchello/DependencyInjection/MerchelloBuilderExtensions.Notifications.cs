@@ -69,6 +69,7 @@ internal static partial class MerchelloBuilderExtensions
         // Shipments
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, WebhookNotificationHandler>();
         // Discounts
         builder.AddNotificationAsyncHandler<DiscountCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<DiscountSavedNotification, WebhookNotificationHandler>();

@@ -1,7 +1,9 @@
 using Merchello.Controllers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Webhooks.Dtos;
 using Merchello.Core.Webhooks.Models;
+using Merchello.Core.Webhooks.Models.Enums;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Microsoft.AspNetCore.Mvc;
@@ -62,5 +64,113 @@ public class WebhooksApiControllerTests
         capturedParameters.Statuses!.Count.ShouldBe(2);
         capturedParameters.Statuses.ShouldContain(OutboundDeliveryStatus.Failed);
         capturedParameters.Statuses.ShouldContain(OutboundDeliveryStatus.Abandoned);
+    }
+
+    [Fact]
+    public async Task GetDelivery_AndRetryDelivery_WithEmailDelivery_ReturnNotFound()
+    {
+        var emailDeliveryId = Guid.NewGuid();
+        var webhookServiceMock = new Mock<IWebhookService>();
+        webhookServiceMock
+            .Setup(x => x.GetDeliveryAsync(emailDeliveryId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OutboundDelivery
+            {
+                Id = emailDeliveryId,
+                DeliveryType = OutboundDeliveryType.Email,
+                Status = OutboundDeliveryStatus.Failed
+            });
+
+        var controller = new WebhooksApiController(webhookServiceMock.Object, new Mock<IWebhookTopicRegistry>().Object);
+
+        (await controller.GetDelivery(emailDeliveryId, CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
+        (await controller.RetryDelivery(emailDeliveryId, CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
+        webhookServiceMock.Verify(x => x.RetryDeliveryAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RetryDelivery_WhenCurrentlySending_ReturnsConflict()
+    {
+        var deliveryId = Guid.NewGuid();
+        var webhookServiceMock = new Mock<IWebhookService>();
+        webhookServiceMock
+            .Setup(x => x.GetDeliveryAsync(deliveryId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OutboundDelivery
+            {
+                Id = deliveryId,
+                DeliveryType = OutboundDeliveryType.Webhook,
+                Status = OutboundDeliveryStatus.Sending
+            });
+
+        var controller = new WebhooksApiController(webhookServiceMock.Object, new Mock<IWebhookTopicRegistry>().Object);
+
+        var result = await controller.RetryDelivery(deliveryId, CancellationToken.None);
+
+        result.ShouldBeOfType<ConflictObjectResult>();
+        webhookServiceMock.Verify(x => x.RetryDeliveryAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateSubscription_ReturnsUmbracoPrefixedLocationAndSecretOnce()
+    {
+        var subscriptionId = Guid.NewGuid();
+        var webhookServiceMock = new Mock<IWebhookService>();
+        webhookServiceMock
+            .Setup(x => x.CreateSubscriptionAsync(It.IsAny<CreateWebhookSubscriptionParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<WebhookSubscription>
+            {
+                ResultObject = new WebhookSubscription
+                {
+                    Id = subscriptionId,
+                    Name = "Orders",
+                    Topic = "order.created",
+                    TargetUrl = "https://example.com/hook",
+                    Secret = "generated-secret-value",
+                    AuthType = WebhookAuthType.HmacSha256
+                }
+            });
+
+        var controller = new WebhooksApiController(webhookServiceMock.Object, new Mock<IWebhookTopicRegistry>().Object);
+
+        var result = await controller.CreateSubscription(new CreateWebhookSubscriptionDto
+        {
+            Name = "Orders",
+            Topic = "order.created",
+            TargetUrl = "https://example.com/hook"
+        }, CancellationToken.None);
+
+        var created = result.ShouldBeOfType<CreatedResult>();
+        created.Location.ShouldBe($"/umbraco/api/v1/webhooks/{subscriptionId}");
+        var dto = created.Value.ShouldBeOfType<WebhookSubscriptionDto>();
+        dto.Secret.ShouldBe("generated-secret-value");
+    }
+
+    [Fact]
+    public async Task GetSubscription_ExposesHasAuthHeaderValueWithoutLeakingCredential()
+    {
+        var subscriptionId = Guid.NewGuid();
+        var webhookServiceMock = new Mock<IWebhookService>();
+        webhookServiceMock
+            .Setup(x => x.GetSubscriptionAsync(subscriptionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebhookSubscription
+            {
+                Id = subscriptionId,
+                Name = "Bearer Hook",
+                Topic = "order.created",
+                TargetUrl = "https://example.com/hook",
+                AuthType = WebhookAuthType.BearerToken,
+                AuthHeaderValue = "super-secret-bearer-token"
+            });
+        webhookServiceMock
+            .Setup(x => x.GetRecentDeliveriesAsync(subscriptionId, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var controller = new WebhooksApiController(webhookServiceMock.Object, new Mock<IWebhookTopicRegistry>().Object);
+
+        var result = await controller.GetSubscription(subscriptionId, CancellationToken.None);
+
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var dto = ok.Value.ShouldBeOfType<WebhookSubscriptionDetailDto>();
+        dto.HasAuthHeaderValue.ShouldBeTrue();
+        dto.Secret.ShouldBeNull();
     }
 }

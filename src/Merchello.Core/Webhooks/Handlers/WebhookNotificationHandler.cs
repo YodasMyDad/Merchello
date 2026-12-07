@@ -51,6 +51,7 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<CustomerDeletedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentSavedNotification>,
+      INotificationAsyncHandler<ShipmentStatusChangedNotification>,
       INotificationAsyncHandler<DiscountCreatedNotification>,
       INotificationAsyncHandler<DiscountSavedNotification>,
       INotificationAsyncHandler<DiscountDeletedNotification>,
@@ -260,8 +261,12 @@ public class WebhookNotificationHandler(
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
+            Status = notification.Shipment.Status.ToString(),
             notification.Shipment.Carrier,
             notification.Shipment.TrackingNumber,
+            notification.Shipment.TrackingUrl,
+            notification.Shipment.ShippedDate,
+            notification.Shipment.ActualDeliveryDate,
             notification.Shipment.DateCreated
         }, notification.Shipment.Id, "Shipment", ct);
 
@@ -270,9 +275,28 @@ public class WebhookNotificationHandler(
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
+            Status = notification.Shipment.Status.ToString(),
             notification.Shipment.Carrier,
             notification.Shipment.TrackingNumber,
+            notification.Shipment.TrackingUrl,
+            notification.Shipment.ShippedDate,
+            notification.Shipment.ActualDeliveryDate,
             notification.Shipment.DateCreated
+        }, notification.Shipment.Id, "Shipment", ct);
+
+    public Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.ShipmentStatusChanged, new
+        {
+            notification.Shipment.Id,
+            notification.Shipment.OrderId,
+            PreviousStatus = notification.OldStatus.ToString(),
+            NewStatus = notification.NewStatus.ToString(),
+            Status = notification.Shipment.Status.ToString(),
+            notification.Shipment.Carrier,
+            notification.Shipment.TrackingNumber,
+            notification.Shipment.TrackingUrl,
+            notification.Shipment.ShippedDate,
+            notification.Shipment.ActualDeliveryDate
         }, notification.Shipment.Id, "Shipment", ct);
 
     #endregion
@@ -446,12 +470,16 @@ public class WebhookNotificationHandler(
     }
 
     public Task HandleAsync(BasketClearedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.BasketUpdated, new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "basket.cleared",
             notification.Basket.CustomerId,
             notification.Basket.Currency,
+            DisplayCurrencyCode = notification.Basket.Currency,
+            StoreCurrencyCode = storeCurrencyCode,
+            notification.Basket.SubTotal,
+            notification.Basket.Total,
             notification.Basket.DateUpdated
         }, notification.Basket.Id, "Basket", ct);
 
@@ -544,7 +572,7 @@ public class WebhookNotificationHandler(
         {
             InvoiceId = notification.Invoice.Id,
             InvoiceNumber = notification.Invoice.InvoiceNumber,
-            CustomerEmail = notification.Invoice.BillingAddress.Email,
+            CustomerEmail = notification.Invoice.BillingAddress?.Email,
             DownloadLinkCount = notification.DownloadLinks.Count,
             DownloadLinks = notification.DownloadLinks.Select(l => new
             {

@@ -308,6 +308,7 @@ public static class Constants
         // Shipments
         public const string ShipmentCreated = "shipment.created";
         public const string ShipmentUpdated = "shipment.updated";
+        public const string ShipmentStatusChanged = "shipment.status_changed";
 
         // Discounts
         public const string DiscountCreated = "discount.created";

@@ -103,7 +103,7 @@ public class WebhooksApiController(
 
         var subscriptionDto = MapToDto(result.ResultObject!);
         subscriptionDto.Secret = result.ResultObject!.Secret;
-        return Created($"/api/v1/webhooks/{result.ResultObject!.Id}", subscriptionDto);
+        return Created($"/umbraco/api/v1/webhooks/{result.ResultObject!.Id}", subscriptionDto);
     }
 
     /// <summary>
@@ -291,7 +291,7 @@ public class WebhooksApiController(
     public async Task<IActionResult> GetDelivery(Guid id, CancellationToken ct)
     {
         var delivery = await webhookService.GetDeliveryAsync(id, ct);
-        if (delivery == null)
+        if (delivery == null || delivery.DeliveryType != OutboundDeliveryType.Webhook)
         {
             return NotFound();
         }
@@ -305,12 +305,18 @@ public class WebhooksApiController(
     [HttpPost("webhooks/deliveries/{id:guid}/retry")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RetryDelivery(Guid id, CancellationToken ct)
     {
         var delivery = await webhookService.GetDeliveryAsync(id, ct);
-        if (delivery == null)
+        if (delivery == null || delivery.DeliveryType != OutboundDeliveryType.Webhook)
         {
             return NotFound();
+        }
+
+        if (delivery.Status == OutboundDeliveryStatus.Sending)
+        {
+            return Conflict("Delivery is currently in progress.");
         }
 
         await webhookService.RetryDeliveryAsync(id, ct);
@@ -398,6 +404,7 @@ public class WebhooksApiController(
             AuthType = subscription.AuthType,
             AuthTypeDisplay = GetAuthTypeDisplay(subscription.AuthType),
             AuthHeaderName = subscription.AuthHeaderName,
+            HasAuthHeaderValue = !string.IsNullOrEmpty(subscription.AuthHeaderValue),
             SuccessCount = subscription.SuccessCount,
             FailureCount = subscription.FailureCount,
             LastTriggeredUtc = subscription.LastTriggeredUtc,
@@ -427,7 +434,9 @@ public class WebhooksApiController(
         ResponseStatusCode = delivery.ResponseStatusCode,
         ErrorMessage = delivery.ErrorMessage,
         DateCreated = delivery.DateCreated,
+        DateSent = delivery.DateSent,
         DateCompleted = delivery.DateCompleted,
+        NextRetryUtc = delivery.NextRetryUtc,
         DurationMs = delivery.DurationMs,
         AttemptNumber = delivery.AttemptNumber
     };
@@ -447,7 +456,9 @@ public class WebhooksApiController(
         ResponseStatusCode = delivery.ResponseStatusCode,
         ErrorMessage = delivery.ErrorMessage,
         DateCreated = delivery.DateCreated,
+        DateSent = delivery.DateSent,
         DateCompleted = delivery.DateCompleted,
+        NextRetryUtc = delivery.NextRetryUtc,
         DurationMs = delivery.DurationMs,
         AttemptNumber = delivery.AttemptNumber,
         TargetUrl = delivery.TargetUrl,

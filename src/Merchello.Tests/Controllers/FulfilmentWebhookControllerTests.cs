@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using Merchello.Controllers;
 using Merchello.Core.Accounting.Models;
@@ -6,6 +7,8 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -231,6 +234,93 @@ public class FulfilmentWebhookControllerTests
         fulfilmentServiceMock.Verify(
             x => x.CompleteWebhookLogAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleWebhook_WhenRateLimited_Returns429BeforeReadingPayload()
+    {
+        var providerManagerMock = new Mock<IFulfilmentProviderManager>();
+        var fulfilmentServiceMock = new Mock<IFulfilmentService>();
+        var rateLimiterMock = new Mock<IRateLimiter>();
+        rateLimiterMock
+            .Setup(x => x.TryAcquire("fulfilment_webhook_rate_shipbob_198.51.100.5", 120, TimeSpan.FromMinutes(1)))
+            .Returns(RateLimitResult.RateLimited(121, 120, TimeSpan.FromSeconds(15)));
+
+        var controller = new FulfilmentWebhookController(
+            providerManagerMock.Object,
+            fulfilmentServiceMock.Object,
+            NullLogger<FulfilmentWebhookController>.Instance,
+            rateLimiterMock.Object);
+
+        var context = BuildHttpContext("""{"topic":"order.shipped"}""", new Dictionary<string, string>());
+        context.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.5");
+        controller.ControllerContext = new ControllerContext { HttpContext = context };
+
+        var result = await controller.HandleWebhook("shipbob", CancellationToken.None);
+
+        var statusResult = result.ShouldBeOfType<ObjectResult>();
+        statusResult.StatusCode.ShouldBe(StatusCodes.Status429TooManyRequests);
+        providerManagerMock.Verify(
+            x => x.GetProviderAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleWebhook_UnhandledProcessException_Returns500AndReleasesWebhookLog()
+    {
+        var config = new FulfilmentProviderConfiguration
+        {
+            Id = Guid.NewGuid(),
+            ProviderKey = "shipbob",
+            IsEnabled = true
+        };
+
+        var providerMock = new Mock<IFulfilmentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new FulfilmentProviderMetadata
+        {
+            Key = "shipbob",
+            DisplayName = "ShipBob",
+            SupportsWebhooks = true
+        });
+        providerMock
+            .Setup(x => x.ValidateWebhookAsync(It.IsAny<HttpRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        providerMock
+            .Setup(x => x.ProcessWebhookAsync(It.IsAny<HttpRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Transient network error"));
+
+        var providerManagerMock = new Mock<IFulfilmentProviderManager>();
+        providerManagerMock
+            .Setup(x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredFulfilmentProvider(providerMock.Object, config));
+
+        var fulfilmentServiceMock = new Mock<IFulfilmentService>();
+        fulfilmentServiceMock
+            .Setup(x => x.TryLogWebhookAsync(config.Id, "msg-err", null, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        fulfilmentServiceMock
+            .Setup(x => x.RemoveWebhookLogAsync(config.Id, "msg-err", CancellationToken.None))
+            .Returns(Task.CompletedTask);
+
+        var controller = new FulfilmentWebhookController(
+            providerManagerMock.Object,
+            fulfilmentServiceMock.Object,
+            NullLogger<FulfilmentWebhookController>.Instance);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = BuildHttpContext("""{"topic":"order.shipped"}""", new Dictionary<string, string>
+            {
+                ["webhook-id"] = "msg-err"
+            })
+        };
+
+        var result = await controller.HandleWebhook("shipbob", CancellationToken.None);
+
+        var statusResult = result.ShouldBeOfType<ObjectResult>();
+        statusResult.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        fulfilmentServiceMock.Verify(
+            x => x.RemoveWebhookLogAsync(config.Id, "msg-err", CancellationToken.None),
+            Times.Once);
     }
 
     private static HttpContext BuildHttpContext(string payload, IDictionary<string, string> headers)
