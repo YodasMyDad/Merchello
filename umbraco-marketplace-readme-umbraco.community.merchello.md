@@ -146,7 +146,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 
 - Variants and non-variant add-ons with price/cost/SKU adjustments
 - **Digital products:** secure HMAC-signed downloads, expiry, download limits
-- **Product feeds:** Google Shopping / product feed generation
+- **Product feeds:** Google Shopping (XML, Merchant Promotions, Auto Discounts) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) feeds with 18 built-in value resolvers
 - **Product import:** CSV import and sync
 
 ### Customers & Orders

@@ -18,20 +18,6 @@ public class ProductFeedSupplierResolver : IProductFeedValueResolver, IProductFe
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var prioritizedSupplier = context.ProductRoot.ProductRootWarehouses
-            .OrderBy(w => w.PriorityOrder)
-            .Select(w => w.Warehouse?.Supplier?.Name)
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-        if (!string.IsNullOrWhiteSpace(prioritizedSupplier))
-        {
-            return Task.FromResult<string?>(prioritizedSupplier);
-        }
-
-        var firstSupplier = context.ProductRoot.ProductRootWarehouses
-            .Select(w => w.Warehouse?.Supplier?.Name)
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-        return Task.FromResult<string?>(firstSupplier);
+        return Task.FromResult(ProductFeedValueHelpers.ResolveSupplierName(context.ProductRoot));
     }
 }

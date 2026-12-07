@@ -255,6 +255,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IInventoryService, InventoryService>();
         builder.Services.AddScoped<IProductFeedService, ProductFeedService>();
         builder.Services.AddScoped<IGoogleProductFeedGenerator, GoogleProductFeedGenerator>();
+        builder.Services.AddScoped<IOpenAiProductFeedGenerator, OpenAiProductFeedGenerator>();
         builder.Services.AddScoped<IGooglePromotionFeedGenerator, GooglePromotionFeedGenerator>();
         builder.Services.AddScoped<IProductFeedResolverRegistry, ProductFeedResolverRegistry>();
         builder.Services.AddScoped<IProductFeedMediaUrlResolver, ProductFeedMediaUrlResolver>();
@@ -263,6 +264,19 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedOnSaleResolver>();
         builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedProductTypeResolver>();
         builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedCollectionsResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedNativeCommerceResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedBestSellersResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedSalesRankResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedMarginTierResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedPriceTierResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedDiscountPercentResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedStockLevelResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedNewArrivalResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedHighlightsResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedExtendedDataResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedFilterValueResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedVariantOptionResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedShippingWeightResolver>();
         builder.Services.AddScoped<IGoogleAutoDiscountService, GoogleAutoDiscountService>();
         builder.Services.AddScoped<IShopifyCsvMapper, ShopifyCsvMapper>();
         builder.Services.AddScoped<IShopifyCsvImportValidator, ShopifyCsvImportValidator>();

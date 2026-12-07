@@ -195,7 +195,7 @@ nav:
       - Outbound Webhooks: webhooks/webhooks-overview.md
     - Growth & Integrations:
       - Reporting and Analytics: reporting/reporting-overview.md
-      - Google Shopping Feeds: product-feeds/product-feeds-overview.md
+      - Product Feeds (Google & OpenAI): product-feeds/product-feeds-overview.md
       - Universal Commerce Protocol: ucp/ucp-overview.md
       - Umbraco.AI Integration: ai/umbraco-ai.md
 

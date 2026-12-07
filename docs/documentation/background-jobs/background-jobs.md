@@ -15,7 +15,7 @@ Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
 | `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (`Merchello > Settings > Checkout`) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
-| `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping product & promotion XML feeds |
+| `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feeds |
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued CSV product import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (`Merchello > Settings > Store`) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |

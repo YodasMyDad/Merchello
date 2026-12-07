@@ -1,0 +1,1310 @@
+using System.Globalization;
+using System.Text.Json;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.ProductFeeds.Models;
+using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services;
+using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Warehouses.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.ProductFeeds.Services;
+
+/// <summary>
+/// Shared catalog loading, filtering, pricing, tax, shipping, media prefetch, and resolver execution pipeline
+/// used by all product feed channel generators (Google Shopping, OpenAI, and future channels).
+/// </summary>
+internal sealed class ProductFeedCatalogPipeline(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IExchangeRateCache exchangeRateCache,
+    ITaxService taxService,
+    IProductFeedResolverRegistry resolverRegistry,
+    IProductFeedMediaUrlResolver mediaUrlResolver,
+    IShippingOptionEligibilityService shippingOptionEligibilityService,
+    IShippingProviderManager shippingProviderManager,
+    IHttpContextAccessor httpContextAccessor,
+    ICurrencyService currencyService,
+    IOptions<MerchelloSettings> settings,
+    ILogger logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IShippingCostResolver? shippingCostResolver = null,
+    ITaxProviderManager? taxProviderManager = null)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static readonly HashSet<string> TaxExclusiveCountries =
+        new(["US", "CA"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> AllowedConditions =
+        new(["new", "used", "refurbished"], StringComparer.OrdinalIgnoreCase);
+
+    private readonly IShippingCostResolver _shippingCostResolver = shippingCostResolver ?? new ShippingCostResolver();
+
+    internal sealed class PreparedRun
+    {
+        public required ProductFeed Feed { get; init; }
+        public required string Channel { get; init; }
+        public required string Format { get; init; }
+        public required ProductFeedFilterConfig FilterConfig { get; init; }
+        public required ProductFeedOptions Options { get; init; }
+        public required ProductFeedAutoDiscountConfig AutoDiscountConfig { get; init; }
+        public required Dictionary<int, ProductFeedCustomLabelConfig> LabelsBySlot { get; init; }
+        public required List<ProductFeedCustomFieldConfig> SupportedCustomFields { get; init; }
+        public required Dictionary<string, IProductFeedValueResolver> ResolversByAlias { get; init; }
+        public required MerchelloSettings EffectiveMerchello { get; init; }
+        public required StoreSettings EffectiveStore { get; init; }
+        public required MerchelloStorePoliciesSettings EffectivePolicies { get; init; }
+        public required string BaseUrl { get; init; }
+        public required string StoreName { get; init; }
+        public required string StoreCurrency { get; init; }
+        public required string FeedCurrency { get; init; }
+        public required decimal ConversionRate { get; init; }
+        public required bool TaxInclusive { get; init; }
+        public required bool IncludeTaxInShipping { get; init; }
+        public required ShippingTaxConfigurationResult ShippingTaxConfig { get; init; }
+        public required HashSet<string> EnabledProviderKeys { get; init; }
+        public required Dictionary<string, bool> UsesLiveRatesLookup { get; init; }
+        public required Dictionary<string, string> ProviderDisplayNames { get; init; }
+        public required Dictionary<Guid, int> VariantCountByRoot { get; init; }
+        public required ProductFeedRunContext RunContext { get; init; }
+        public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
+        public Dictionary<string, string?> MediaUrlCache { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<PreparedRun> PrepareRunAsync(
+        ProductFeed feed,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var format = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
+        var filterConfig = Deserialize(feed.FilterConfigJson, new ProductFeedFilterConfig());
+        var customLabels = Deserialize(feed.CustomLabelsJson, new List<ProductFeedCustomLabelConfig>());
+        var customFields = Deserialize(feed.CustomFieldsJson, new List<ProductFeedCustomFieldConfig>());
+        var autoDiscountConfig = Deserialize(feed.AutoDiscountConfigJson, new ProductFeedAutoDiscountConfig());
+        var options = Deserialize(feed.OptionsJson, new ProductFeedOptions());
+        options.Google ??= new ProductFeedGoogleOptions();
+        options.OpenAi ??= new ProductFeedOpenAiOptions();
+
+        var labelsBySlot = customLabels
+            .Where(l => l.Slot >= 0 && l.Slot <= 4)
+            .GroupBy(l => l.Slot)
+            .Select(gp => gp.First())
+            .ToDictionary(x => x.Slot, x => x);
+
+        var resolversByAlias = resolverRegistry.GetResolvers()
+            .Where(r => !string.IsNullOrWhiteSpace(r.Alias))
+            .GroupBy(r => r.Alias, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToDictionary(r => r.Alias.Trim(), r => r, StringComparer.OrdinalIgnoreCase);
+
+        var supportedCustomFields = new List<ProductFeedCustomFieldConfig>();
+        foreach (var customField in customFields)
+        {
+            var attribute = ProductFeedChannelCatalog.NormalizeAttributeName(customField.Attribute);
+            if (string.IsNullOrWhiteSpace(attribute) ||
+                !ProductFeedChannelCatalog.IsAllowedCustomAttribute(channel, attribute, options.OpenAi.AllowCustomAttributes))
+            {
+                warnings.Add($"Unsupported custom field '{customField.Attribute}' was ignored.");
+                continue;
+            }
+
+            supportedCustomFields.Add(new ProductFeedCustomFieldConfig
+            {
+                Attribute = attribute,
+                SourceType = customField.SourceType,
+                StaticValue = customField.StaticValue,
+                ResolverAlias = customField.ResolverAlias,
+                Args = customField.Args ?? []
+            });
+        }
+
+        var (effectiveMerchello, effectivePolicies) = await ResolveEffectiveSettingsAsync(cancellationToken);
+        var effectiveStore = effectiveMerchello.Store ?? settings.Value.Store ?? new StoreSettings();
+        var baseUrl = ResolveBaseUrl(effectiveStore);
+        var storeCurrency = effectiveMerchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+        var feedCurrency = feed.CurrencyCode.Trim().ToUpperInvariant();
+        var storeName = ResolveStoreName(effectiveStore);
+
+        var conversionRate = 1m;
+        if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            conversionRate = await exchangeRateCache.GetRateAsync(storeCurrency, feedCurrency, cancellationToken) ?? 0m;
+            if (conversionRate <= 0m)
+            {
+                throw new InvalidOperationException(
+                    $"Missing exchange rate from {storeCurrency} to {feedCurrency} for feed '{feed.Name}'.");
+            }
+        }
+
+        var enabledProviders = await shippingProviderManager.GetEnabledProvidersAsync(cancellationToken);
+        var enabledProviderKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "flat-rate" };
+        var usesLiveRatesLookup = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { ["flat-rate"] = false };
+        var providerDisplayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["flat-rate"] = "Flat Rate" };
+
+        foreach (var provider in enabledProviders)
+        {
+            var providerKey = provider.Metadata.Key;
+            enabledProviderKeys.Add(providerKey);
+            usesLiveRatesLookup[providerKey] = provider.Metadata.ConfigCapabilities.UsesLiveRates;
+            providerDisplayNames[providerKey] = provider.DisplayName;
+        }
+
+        var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
+        var includeTaxInShipping = options.IncludeTaxInShipping ?? taxInclusive;
+
+        var shippingTaxConfig = ShippingTaxConfigurationResult.NotTaxed();
+        if (includeTaxInShipping && taxProviderManager != null)
+        {
+            try
+            {
+                shippingTaxConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(
+                    feed.CountryCode,
+                    null,
+                    cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to resolve shipping tax configuration for feed {FeedId}; shipping rates will exclude tax.", feed.Id);
+            }
+        }
+
+        Dictionary<Guid, int> variantCountByRoot;
+        using (var countScope = efCoreScopeProvider.CreateScope())
+        {
+            variantCountByRoot = await countScope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .GroupBy(p => p.ProductRootId)
+                    .Select(g => new { RootId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken));
+            countScope.Complete();
+        }
+
+        var runContext = new ProductFeedRunContext
+        {
+            Feed = feed,
+            Options = options,
+            StoreSettings = effectiveMerchello,
+            StoreCurrencyCode = storeCurrency,
+            FeedCurrencyCode = feedCurrency,
+            ConversionRate = conversionRate,
+            TaxInclusive = taxInclusive,
+            LowStockThreshold = Math.Max(1, effectiveMerchello.LowStockThreshold),
+            GeneratedAtUtc = DateTime.UtcNow
+        };
+
+        await PreloadReferencedResolversAsync(
+            runContext,
+            labelsBySlot.Values,
+            supportedCustomFields,
+            resolversByAlias,
+            warnings,
+            cancellationToken);
+
+        return new PreparedRun
+        {
+            Feed = feed,
+            Channel = channel,
+            Format = format,
+            FilterConfig = filterConfig,
+            Options = options,
+            AutoDiscountConfig = autoDiscountConfig,
+            LabelsBySlot = labelsBySlot,
+            SupportedCustomFields = supportedCustomFields,
+            ResolversByAlias = resolversByAlias,
+            EffectiveMerchello = effectiveMerchello,
+            EffectiveStore = effectiveStore,
+            EffectivePolicies = effectivePolicies,
+            BaseUrl = baseUrl,
+            StoreName = storeName,
+            StoreCurrency = storeCurrency,
+            FeedCurrency = feedCurrency,
+            ConversionRate = conversionRate,
+            TaxInclusive = taxInclusive,
+            IncludeTaxInShipping = includeTaxInShipping,
+            ShippingTaxConfig = shippingTaxConfig,
+            EnabledProviderKeys = enabledProviderKeys,
+            UsesLiveRatesLookup = usesLiveRatesLookup,
+            ProviderDisplayNames = providerDisplayNames,
+            VariantCountByRoot = variantCountByRoot,
+            RunContext = runContext
+        };
+    }
+
+    public async Task<List<Product>> QueryProductBatchAsync(
+        ProductFeedFilterConfig filterConfig,
+        Guid? lastProductId,
+        int batchSize,
+        CancellationToken cancellationToken)
+    {
+        using var batchScope = efCoreScopeProvider.CreateScope();
+        var batch = await batchScope.ExecuteWithContextAsync(async db =>
+        {
+            IQueryable<Product> query = db.Products
+                .AsNoTracking()
+                .Where(p => !p.RemoveFromFeed);
+
+            if (filterConfig.ProductTypeIds.Count > 0)
+            {
+                var typeIds = filterConfig.ProductTypeIds;
+                query = query.Where(p => typeIds.Contains(p.ProductRoot.ProductTypeId));
+            }
+
+            if (filterConfig.CollectionIds.Count > 0)
+            {
+                var collectionIds = filterConfig.CollectionIds;
+                query = query.Where(p => p.ProductRoot.Collections.Any(c => collectionIds.Contains(c.Id)));
+            }
+
+            if (filterConfig.WarehouseIds.Count > 0)
+            {
+                var warehouseIds = filterConfig.WarehouseIds;
+                query = query.Where(p => p.ProductRoot.ProductRootWarehouses.Any(w => warehouseIds.Contains(w.WarehouseId)));
+            }
+
+            if (filterConfig.ExcludeDigitalProducts)
+            {
+                query = query.Where(p => !p.ProductRoot.IsDigitalProduct);
+            }
+
+            if (filterConfig.ExcludeHiddenFromSearch)
+            {
+                query = query.Where(p => !p.ProductRoot.NoIndex);
+            }
+
+            if (filterConfig.OnlyOnSale)
+            {
+                query = query.Where(p => p.OnSale && p.PreviousPrice != null && p.PreviousPrice > p.Price);
+            }
+
+            if (filterConfig.MinPrice.HasValue)
+            {
+                var minPrice = filterConfig.MinPrice.Value;
+                query = query.Where(p => p.Price >= minPrice);
+            }
+
+            if (filterConfig.MaxPrice.HasValue)
+            {
+                var maxPrice = filterConfig.MaxPrice.Value;
+                query = query.Where(p => p.Price <= maxPrice);
+            }
+
+            foreach (var group in filterConfig.FilterValueGroups)
+            {
+                if (group.FilterIds.Count == 0)
+                {
+                    continue;
+                }
+
+                var groupId = group.FilterGroupId;
+                var filterIds = group.FilterIds;
+                query = query.Where(p => p.Filters.Any(f =>
+                    f.ProductFilterGroupId == groupId &&
+                    filterIds.Contains(f.Id)));
+            }
+
+            if (lastProductId.HasValue)
+            {
+                var cursor = lastProductId.Value;
+                query = query.Where(p => p.Id.CompareTo(cursor) > 0);
+            }
+
+            return await query
+                .OrderBy(p => p.Id)
+                .Take(batchSize)
+                .Include(p => p.Filters)
+                    .ThenInclude(f => f.ParentGroup)
+                .Include(p => p.ProductWarehouses)
+                .Include(p => p.AllowedShippingOptions)
+                .Include(p => p.ExcludedShippingOptions)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.ProductType)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.Collections)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.ProductRootWarehouses)
+                        .ThenInclude(prw => prw.Warehouse)
+                            .ThenInclude(w => w!.Supplier)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.ProductRootWarehouses)
+                        .ThenInclude(prw => prw.Warehouse)
+                            .ThenInclude(w => w!.ShippingOptions)
+                .AsSplitQuery()
+                .ToListAsync(cancellationToken);
+        });
+        batchScope.Complete();
+        return batch ?? [];
+    }
+
+    public void PreloadBatchMediaUrls(PreparedRun run, IReadOnlyList<Product> batch)
+    {
+        if (run.MediaUrlCache.Count > 50_000)
+        {
+            run.MediaUrlCache.Clear();
+        }
+
+        List<string> uncachedRefs = [];
+        foreach (var product in batch)
+        {
+            CollectUncachedImageRefs(product.Images, run.MediaUrlCache, uncachedRefs);
+            if (!product.ExcludeRootProductImages)
+            {
+                CollectUncachedImageRefs(product.ProductRoot.RootImages, run.MediaUrlCache, uncachedRefs);
+            }
+        }
+
+        if (uncachedRefs.Count > 0)
+        {
+            mediaUrlResolver.PreloadMediaUrls(uncachedRefs);
+        }
+    }
+
+    public async Task<ProductFeedResolvedItem?> BuildResolvedItemAsync(
+        PreparedRun run,
+        Product product,
+        List<string> warnings,
+        bool forcePlainTextDescription,
+        CancellationToken cancellationToken)
+    {
+        var root = product.ProductRoot;
+        var feed = run.Feed;
+        var options = run.Options;
+
+        var availability = ProductFeedValueHelpers.ResolveAvailability(
+            product,
+            root,
+            feed.CountryCode,
+            options.ScopeStockToTargetCountry);
+
+        if (run.FilterConfig.ExcludeOutOfStock && availability != "in_stock")
+        {
+            return null;
+        }
+
+        var itemId = ResolveItemId(product, options.ProductIdSource);
+        var isMultiVariant = run.VariantCountByRoot.TryGetValue(product.ProductRootId, out var rootCount) && rootCount > 1;
+        var groupId = isMultiVariant ? product.ProductRootId.ToString() : null;
+        // OpenAI requires group_id to be distinct from item_id
+        if (groupId != null && string.Equals(groupId, itemId, StringComparison.OrdinalIgnoreCase))
+        {
+            groupId = $"grp-{product.ProductRootId:N}";
+        }
+
+        var title = ResolveTitle(product, root, options) ?? itemId;
+        var description = ResolveDescription(product, root, options, forcePlainTextDescription) ?? title;
+
+        var rawLink = BuildProductLink(run.BaseUrl, root.RootUrl, product.Url);
+        if (string.IsNullOrWhiteSpace(rawLink))
+        {
+            warnings.Add($"Product {product.Id} has no resolvable link.");
+            rawLink = run.BaseUrl;
+        }
+
+        var link = ProductFeedValueHelpers.AppendUtmParameters(rawLink, options.UtmSource, options.UtmMedium, options.UtmCampaign) ?? rawLink;
+
+        var maxAdditional = options.IncludeAdditionalImages ? Math.Clamp(options.MaxAdditionalImages, 0, 10) : 0;
+        var (imageLink, additionalImageLinks) = ResolveImageLinks(run.BaseUrl, product, root, run.MediaUrlCache, maxAdditional);
+        if (string.IsNullOrWhiteSpace(imageLink))
+        {
+            warnings.Add($"Product {product.Id} has no image link.");
+        }
+
+        var condition = NormalizeCondition(
+            FirstNonEmpty(product.ShoppingFeedCondition, root.ShoppingFeedCondition, options.DefaultCondition, "new"),
+            product.Id,
+            warnings);
+
+        var brand = ResolveBrand(product, root, run.StoreName, options);
+        var mpn = ResolveMpn(product, options.MpnSource);
+        var gtin = string.IsNullOrWhiteSpace(product.Gtin) ? null : product.Gtin.Trim();
+
+        var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
+        var (currentFormatted, currentConverted) = FormatPrice(product.Price, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+        var hasValidSale = options.IncludeSalePrice && ProductFeedValueHelpers.HasValidSale(product);
+        string regularPriceFormatted;
+        decimal regularPriceConverted;
+        string? salePriceFormatted = null;
+        decimal? salePriceConverted = null;
+
+        if (hasValidSale)
+        {
+            var (prevFormatted, prevConverted) = FormatPrice(product.PreviousPrice!.Value, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+            regularPriceFormatted = prevFormatted;
+            regularPriceConverted = prevConverted;
+            salePriceFormatted = currentFormatted;
+            salePriceConverted = currentConverted;
+        }
+        else
+        {
+            regularPriceFormatted = currentFormatted;
+            regularPriceConverted = currentConverted;
+        }
+
+        // Google Automatic Discounts (COGS + min price)
+        string? cogsFormatted = null;
+        string? autoPricingMinPriceFormatted = null;
+        if (run.Channel == Constants.ProductFeedChannels.GoogleShopping &&
+            run.AutoDiscountConfig.IsEnabled &&
+            product.CostOfGoods > 0m &&
+            product.Price > 0m)
+        {
+            var cogsRatio = product.CostOfGoods / product.Price;
+            if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
+            {
+                // Google requires COGS tax-exclusive
+                (cogsFormatted, _) = FormatPrice(product.CostOfGoods, productTaxRate, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                var profitMargin = product.Price - product.CostOfGoods;
+                var minPrice = product.CostOfGoods + profitMargin * (run.AutoDiscountConfig.MinProfitMarginPercent / 100m);
+                (autoPricingMinPriceFormatted, _) = FormatPrice(minPrice, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+            }
+        }
+
+        var color = FirstNonEmpty(
+            product.ShoppingFeedColour,
+            ProductFeedValueHelpers.InferVariantOptionValue(product, root, "colour"),
+            ProductFeedValueHelpers.InferVariantOptionValue(product, root, "color"));
+        var material = FirstNonEmpty(
+            product.ShoppingFeedMaterial,
+            ProductFeedValueHelpers.InferVariantOptionValue(product, root, "material"));
+        var size = FirstNonEmpty(
+            product.ShoppingFeedSize,
+            ProductFeedValueHelpers.InferVariantOptionValue(product, root, "size"));
+
+        var variantDict = isMultiVariant
+            ? ProductFeedValueHelpers.ExtractVariantDictionary(product, root)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var totalWeightKg = ProductFeedValueHelpers.ResolveTotalWeightKg(product, root);
+        decimal? weightConverted = null;
+        var weightUnit = ProductFeedValueHelpers.NormalizeWeightUnit(options.WeightUnit);
+        if (options.IncludeShippingWeight && totalWeightKg.HasValue)
+        {
+            (weightConverted, weightUnit) = ProductFeedValueHelpers.ConvertWeight(totalWeightKg.Value, weightUnit);
+        }
+
+        var dimensionUnit = ProductFeedValueHelpers.NormalizeDimensionUnit(options.DimensionUnit);
+        decimal? pkgLen = null;
+        decimal? pkgWidth = null;
+        decimal? pkgHeight = null;
+        if (options.IncludeDimensions)
+        {
+            var (lenCm, widthCm, heightCm) = ProductFeedValueHelpers.ResolvePrimaryDimensionsCm(product, root);
+            if (lenCm.HasValue) pkgLen = ProductFeedValueHelpers.ConvertDimension(lenCm.Value, dimensionUnit).Value;
+            if (widthCm.HasValue) pkgWidth = ProductFeedValueHelpers.ConvertDimension(widthCm.Value, dimensionUnit).Value;
+            if (heightCm.HasValue) pkgHeight = ProductFeedValueHelpers.ConvertDimension(heightCm.Value, dimensionUnit).Value;
+        }
+
+        var (shippingLabel, shippingRates) = ResolveShippingDetails(
+            run,
+            product,
+            totalWeightKg,
+            productTaxRate);
+
+        var productTypePath = ResolveProductTypePath(root);
+        var productCategory = FirstNonEmpty(root.GoogleShoppingFeedCategory, options.DefaultProductCategory);
+        var sellableStock = options.IncludeInventoryQuantity
+            ? ProductFeedValueHelpers.ResolveSellableStock(product, root, feed.CountryCode, options.ScopeStockToTargetCountry)
+            : null;
+
+        var resolverContext = new ProductFeedResolverContext
+        {
+            Product = product,
+            ProductRoot = root,
+            Feed = feed,
+            RunContext = run.RunContext
+        };
+
+        var resolvedLabels = new List<ProductFeedResolvedCustomLabel>();
+        for (var slot = 0; slot <= 4; slot++)
+        {
+            if (!run.LabelsBySlot.TryGetValue(slot, out var labelConfig))
+            {
+                continue;
+            }
+
+            var value = await ResolveConfiguredValueAsync(
+                labelConfig.SourceType,
+                labelConfig.StaticValue,
+                labelConfig.ResolverAlias,
+                labelConfig.Args ?? [],
+                resolverContext,
+                run.ResolversByAlias,
+                warnings,
+                cancellationToken);
+
+            var trimmed = value?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed))
+            {
+                var key = !string.IsNullOrWhiteSpace(labelConfig.Key)
+                    ? ProductFeedChannelCatalog.NormalizeAttributeName(labelConfig.Key)
+                    : $"custom_label_{slot}";
+                resolvedLabels.Add(new ProductFeedResolvedCustomLabel
+                {
+                    Slot = slot,
+                    Key = string.IsNullOrWhiteSpace(key) ? $"custom_label_{slot}" : key,
+                    Value = trimmed
+                });
+            }
+        }
+
+        var resolvedFields = new List<ProductFeedResolvedCustomField>();
+        foreach (var customField in run.SupportedCustomFields)
+        {
+            var value = await ResolveConfiguredValueAsync(
+                customField.SourceType,
+                customField.StaticValue,
+                customField.ResolverAlias,
+                customField.Args ?? [],
+                resolverContext,
+                run.ResolversByAlias,
+                warnings,
+                cancellationToken);
+
+            var trimmed = value?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed))
+            {
+                resolvedFields.Add(new ProductFeedResolvedCustomField
+                {
+                    Attribute = customField.Attribute,
+                    Value = trimmed
+                });
+            }
+        }
+
+        return new ProductFeedResolvedItem
+        {
+            ProductId = product.Id,
+            ProductRootId = product.ProductRootId,
+            ItemId = itemId,
+            IsMultiVariant = isMultiVariant,
+            GroupId = groupId,
+            Title = title,
+            Description = description,
+            Link = link,
+            ImageLink = imageLink,
+            AdditionalImageLinks = additionalImageLinks,
+            Availability = availability,
+            SellableStock = sellableStock,
+            Condition = condition,
+            Brand = brand,
+            Gtin = gtin,
+            Mpn = mpn,
+            ProductCategory = productCategory,
+            ProductTypePath = productTypePath,
+            RegularPriceFormatted = regularPriceFormatted,
+            RegularPriceConverted = regularPriceConverted,
+            HasValidSale = hasValidSale,
+            SalePriceFormatted = salePriceFormatted,
+            SalePriceConverted = salePriceConverted,
+            CostOfGoodsFormatted = cogsFormatted,
+            AutoPricingMinPriceFormatted = autoPricingMinPriceFormatted,
+            Color = color,
+            Material = material,
+            Size = size,
+            VariantDict = variantDict,
+            WeightConverted = weightConverted,
+            WeightUnit = weightUnit,
+            PackageLengthConverted = pkgLen,
+            PackageWidthConverted = pkgWidth,
+            PackageHeightConverted = pkgHeight,
+            DimensionUnit = dimensionUnit,
+            ProductWidthRaw = FirstNonEmpty(product.ShoppingFeedWidth),
+            ProductHeightRaw = FirstNonEmpty(product.ShoppingFeedHeight),
+            ShippingLabel = options.IncludeShippingLabel ? shippingLabel : null,
+            ShippingRates = options.IncludeShippingRates ? shippingRates : [],
+            CustomLabels = resolvedLabels,
+            CustomFields = resolvedFields
+        };
+    }
+
+    private async Task PreloadReferencedResolversAsync(
+        ProductFeedRunContext runContext,
+        IEnumerable<ProductFeedCustomLabelConfig> labels,
+        IEnumerable<ProductFeedCustomFieldConfig> fields,
+        IReadOnlyDictionary<string, IProductFeedValueResolver> resolversByAlias,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        var argSetsByAlias = new Dictionary<string, List<IReadOnlyDictionary<string, string>>>(StringComparer.OrdinalIgnoreCase);
+
+        void Track(string sourceType, string? alias, Dictionary<string, string>? args)
+        {
+            if (!string.Equals(sourceType, "resolver", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(alias))
+            {
+                return;
+            }
+
+            var trimmedAlias = alias.Trim();
+            if (!argSetsByAlias.TryGetValue(trimmedAlias, out var list))
+            {
+                list = [];
+                argSetsByAlias[trimmedAlias] = list;
+            }
+
+            list.Add(args ?? new Dictionary<string, string>());
+        }
+
+        foreach (var label in labels) Track(label.SourceType, label.ResolverAlias, label.Args);
+        foreach (var field in fields) Track(field.SourceType, field.ResolverAlias, field.Args);
+
+        foreach (var (alias, argSets) in argSetsByAlias)
+        {
+            if (!resolversByAlias.TryGetValue(alias, out var resolver) ||
+                resolver is not IProductFeedPreloadableResolver preloadable)
+            {
+                continue;
+            }
+
+            try
+            {
+                await preloadable.PreloadAsync(runContext, argSets, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Product feed resolver '{ResolverAlias}' preload failed for feed {FeedId}", alias, runContext.Feed.Id);
+                warnings.Add($"Resolver '{alias}' preload failed: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task<decimal> ResolveProductTaxRateAsync(
+        PreparedRun run,
+        Guid taxGroupId,
+        CancellationToken cancellationToken)
+    {
+        var needsProportionalShippingTax = run.Options.IncludeShippingRates &&
+                                           run.IncludeTaxInShipping &&
+                                           run.ShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
+        if (!run.TaxInclusive && !needsProportionalShippingTax)
+        {
+            return 0m;
+        }
+
+        if (run.TaxRatesByGroup.TryGetValue(taxGroupId, out var cachedRate))
+        {
+            return cachedRate;
+        }
+
+        var rate = await taxService.GetApplicableRateAsync(taxGroupId, run.Feed.CountryCode, null, cancellationToken);
+        run.TaxRatesByGroup[taxGroupId] = rate;
+        return rate;
+    }
+
+    private (string Formatted, decimal Converted) FormatPrice(
+        decimal baseAmount,
+        decimal taxRatePercent,
+        bool taxInclusive,
+        decimal conversionRate,
+        string feedCurrency)
+    {
+        var amount = taxInclusive && taxRatePercent > 0m
+            ? baseAmount + (baseAmount * (taxRatePercent / 100m))
+            : baseAmount;
+
+        var converted = currencyService.Round(amount * conversionRate, feedCurrency);
+        var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
+        return ($"{converted.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}", converted);
+    }
+
+    private (string? ShippingLabel, List<ProductFeedResolvedShippingRate> ShippingRates) ResolveShippingDetails(
+        PreparedRun run,
+        Product product,
+        decimal? totalWeightKg,
+        decimal productTaxRate)
+    {
+        if (product.ProductRoot.IsDigitalProduct)
+        {
+            return (null, []);
+        }
+
+        var rootWarehouses = product.ProductRoot.ProductRootWarehouses
+            .OrderBy(x => x.PriorityOrder)
+            .Select(x => x.Warehouse)
+            .Where(x => x != null)
+            .Cast<Warehouse>()
+            .ToList();
+
+        var countryCode = run.Feed.CountryCode.Trim().ToUpperInvariant();
+        var allowedIds = product.ShippingRestrictionMode == ShippingRestrictionMode.AllowList
+            ? product.AllowedShippingOptions.Select(o => o.Id).ToHashSet()
+            : null;
+        var excludedIds = product.ShippingRestrictionMode == ShippingRestrictionMode.ExcludeList
+            ? product.ExcludedShippingOptions.Select(o => o.Id).ToHashSet()
+            : null;
+
+        string? shippingLabel = null;
+        List<ProductFeedResolvedShippingRate> shippingRates = [];
+
+        foreach (var warehouse in rootWarehouses)
+        {
+            if (!warehouse.CanServeRegion(countryCode, null))
+            {
+                continue;
+            }
+
+            IEnumerable<ShippingOption> candidateOptions = warehouse.ShippingOptions
+                .Where(s => s.IsEnabled);
+
+            if (allowedIds != null)
+            {
+                candidateOptions = candidateOptions.Where(s => allowedIds.Contains(s.Id));
+            }
+            else if (excludedIds != null)
+            {
+                candidateOptions = candidateOptions.Where(s => !excludedIds.Contains(s.Id));
+            }
+
+            if (!product.ProductRoot.AllowExternalCarrierShipping)
+            {
+                candidateOptions = candidateOptions
+                    .Where(s => !run.UsesLiveRatesLookup.GetValueOrDefault(s.ProviderKey, false));
+            }
+
+            var eligible = shippingOptionEligibilityService.GetEligibleOptions(
+                    candidateOptions,
+                    countryCode,
+                    null,
+                    run.EnabledProviderKeys,
+                    run.UsesLiveRatesLookup)
+                .Select(x => x.Option)
+                .OrderBy(x => x.Name)
+                .ToList();
+
+            if (eligible.Count == 0)
+            {
+                continue;
+            }
+
+            shippingLabel ??= FirstNonEmpty(
+                eligible[0].Name,
+                eligible[0].ServiceType,
+                run.ProviderDisplayNames.GetValueOrDefault(eligible[0].ProviderKey));
+
+            if (run.Options.IncludeShippingRates)
+            {
+                var shippingTaxRate = ResolveEffectiveShippingTaxRate(run, productTaxRate);
+                foreach (var option in eligible)
+                {
+                    if (run.UsesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false))
+                    {
+                        continue;
+                    }
+
+                    var baseCost = _shippingCostResolver.GetTotalShippingCost(
+                        option,
+                        countryCode,
+                        regionCode: null,
+                        weightKg: totalWeightKg);
+
+                    if (!baseCost.HasValue)
+                    {
+                        continue;
+                    }
+
+                    var (costFormatted, costConverted) = FormatPrice(
+                        baseCost.Value,
+                        shippingTaxRate,
+                        run.IncludeTaxInShipping,
+                        run.ConversionRate,
+                        run.FeedCurrency);
+
+                    shippingRates.Add(new ProductFeedResolvedShippingRate
+                    {
+                        CountryCode = countryCode,
+                        ServiceName = FirstNonEmpty(option.Name, option.ServiceType, "Standard")!,
+                        CostConverted = costConverted,
+                        CostFormatted = costFormatted,
+                        MinTransitDays = option.DaysFrom > 0 ? option.DaysFrom : null,
+                        MaxTransitDays = option.DaysTo > 0 ? option.DaysTo : null
+                    });
+                }
+            }
+
+            // Use the highest-priority eligible warehouse serving this country
+            break;
+        }
+
+        shippingRates = shippingRates
+            .OrderBy(r => r.CostConverted)
+            .ThenBy(r => r.ServiceName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return (shippingLabel, shippingRates);
+    }
+
+    private static decimal ResolveEffectiveShippingTaxRate(PreparedRun run, decimal productTaxRate)
+    {
+        if (!run.IncludeTaxInShipping)
+        {
+            return 0m;
+        }
+
+        return run.ShippingTaxConfig.Mode switch
+        {
+            ShippingTaxMode.NotTaxed => 0m,
+            ShippingTaxMode.FixedRate => run.ShippingTaxConfig.Rate ?? 0m,
+            ShippingTaxMode.Proportional => productTaxRate,
+            ShippingTaxMode.ProviderCalculated => 0m,
+            _ => 0m
+        };
+    }
+
+    private async Task<string?> ResolveConfiguredValueAsync(
+        string sourceType,
+        string? staticValue,
+        string? resolverAlias,
+        IReadOnlyDictionary<string, string> args,
+        ProductFeedResolverContext context,
+        IReadOnlyDictionary<string, IProductFeedValueResolver> resolversByAlias,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(sourceType, "resolver", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(resolverAlias))
+            {
+                warnings.Add("Resolver source selected but resolver alias was missing.");
+                return null;
+            }
+
+            if (!resolversByAlias.TryGetValue(resolverAlias.Trim(), out var resolver))
+            {
+                warnings.Add($"Resolver '{resolverAlias}' was not found.");
+                return null;
+            }
+
+            try
+            {
+                return await resolver.ResolveAsync(context, args, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Product feed resolver '{ResolverAlias}' failed for product {ProductId}",
+                    resolverAlias,
+                    context.Product.Id);
+                warnings.Add($"Resolver '{resolverAlias}' failed for product {context.Product.Id}: {ex.Message}");
+                return null;
+            }
+        }
+
+        return staticValue;
+    }
+
+    private static string ResolveItemId(Product product, string? productIdSource)
+    {
+        if (string.Equals(productIdSource, "sku", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(product.Sku))
+        {
+            return product.Sku.Trim();
+        }
+
+        return product.Id.ToString();
+    }
+
+    private static string? ResolveMpn(Product product, string? mpnSource)
+    {
+        var normalized = mpnSource?.Trim().ToLowerInvariant() ?? "suppliersku";
+        return normalized switch
+        {
+            "none" => null,
+            "sku" => FirstNonEmpty(product.Sku),
+            "supplierskuorsku" => FirstNonEmpty(product.SupplierSku, product.Sku),
+            _ => FirstNonEmpty(product.SupplierSku)
+        };
+    }
+
+    private static string? ResolveTitle(Product product, ProductRoot root, ProductFeedOptions options)
+    {
+        var baseTitle = FirstNonEmpty(product.ShoppingFeedTitle);
+        if (string.IsNullOrWhiteSpace(baseTitle))
+        {
+            var rootName = FirstNonEmpty(root.RootName);
+            var productName = FirstNonEmpty(product.Name);
+            var titleFormat = options.TitleFormat?.Trim().ToLowerInvariant() ?? "rootandvariant";
+
+            baseTitle = titleFormat switch
+            {
+                "rootonly" => FirstNonEmpty(rootName, productName),
+                "variantonly" => FirstNonEmpty(productName, rootName),
+                _ => !string.IsNullOrWhiteSpace(rootName) && !string.IsNullOrWhiteSpace(productName)
+                    ? string.Equals(rootName, productName, StringComparison.OrdinalIgnoreCase)
+                        ? rootName
+                        : $"{rootName} - {productName}"
+                    : FirstNonEmpty(productName, rootName)
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(baseTitle))
+        {
+            return null;
+        }
+
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(options.TitlePrefix)) parts.Add(options.TitlePrefix.Trim());
+        parts.Add(baseTitle);
+        if (!string.IsNullOrWhiteSpace(options.TitleSuffix)) parts.Add(options.TitleSuffix.Trim());
+
+        var combined = string.Join(" ", parts);
+        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(combined, 150) : combined;
+    }
+
+    private static string? ResolveDescription(
+        Product product,
+        ProductRoot root,
+        ProductFeedOptions options,
+        bool forcePlainText)
+    {
+        var raw = FirstNonEmpty(
+            ProductFeedValueHelpers.ExtractTipTapMarkup(product.ShoppingFeedDescription),
+            ProductFeedValueHelpers.ExtractTipTapMarkup(root.Description),
+            ProductFeedValueHelpers.ExtractTipTapMarkup(root.MetaDescription),
+            root.RootName);
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var result = forcePlainText || options.StripHtmlFromDescription
+            ? ProductFeedValueHelpers.StripHtmlToPlainText(raw) ?? raw
+            : raw;
+
+        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(result, 5000) : result;
+    }
+
+    private static string? ResolveBrand(Product product, ProductRoot root, string storeName, ProductFeedOptions options)
+    {
+        var configuredBrand = FirstNonEmpty(product.ShoppingFeedBrand, root.ShoppingFeedBrand);
+        if (!string.IsNullOrWhiteSpace(configuredBrand))
+        {
+            return configuredBrand;
+        }
+
+        var supplier = ProductFeedValueHelpers.ResolveSupplierName(root);
+        if (!string.IsNullOrWhiteSpace(supplier))
+        {
+            return supplier;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.DefaultBrand))
+        {
+            return options.DefaultBrand.Trim();
+        }
+
+        return options.FallbackBrandToStoreName ? storeName : null;
+    }
+
+    private static string? ResolveProductTypePath(ProductRoot root)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(root.ProductType?.Name))
+        {
+            parts.Add(root.ProductType.Name.Trim());
+        }
+
+        var primaryCollection = root.Collections
+            .Select(c => c.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+
+        if (!string.IsNullOrWhiteSpace(primaryCollection) &&
+            !parts.Any(p => string.Equals(p, primaryCollection.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            parts.Add(primaryCollection.Trim());
+        }
+
+        return parts.Count > 0 ? string.Join(" > ", parts) : null;
+    }
+
+    private (string? ImageLink, List<string> AdditionalImageLinks) ResolveImageLinks(
+        string baseUrl,
+        Product product,
+        ProductRoot root,
+        Dictionary<string, string?> mediaUrlCache,
+        int maxAdditionalImages)
+    {
+        var imageReferences = new List<string>();
+        AddImageReferences(imageReferences, product.Images);
+
+        if (!product.ExcludeRootProductImages)
+        {
+            AddImageReferences(imageReferences, root.RootImages);
+        }
+
+        if (imageReferences.Count == 0)
+        {
+            return (null, []);
+        }
+
+        var resolvedLinks = new List<string>(imageReferences.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var imageReference in imageReferences)
+        {
+            var resolved = ResolveImageReference(baseUrl, imageReference, mediaUrlCache);
+            if (string.IsNullOrWhiteSpace(resolved))
+            {
+                continue;
+            }
+
+            if (seen.Add(resolved))
+            {
+                resolvedLinks.Add(resolved);
+            }
+        }
+
+        if (resolvedLinks.Count == 0)
+        {
+            return (null, []);
+        }
+
+        var mainImageLink = resolvedLinks[0];
+        var additionalImageLinks = maxAdditionalImages > 0
+            ? resolvedLinks.Skip(1).Take(maxAdditionalImages).ToList()
+            : [];
+
+        return (mainImageLink, additionalImageLinks);
+    }
+
+    private string? ResolveImageReference(
+        string baseUrl,
+        string imageReference,
+        Dictionary<string, string?> mediaUrlCache)
+    {
+        if (!mediaUrlCache.TryGetValue(imageReference, out var resolved))
+        {
+            resolved = mediaUrlResolver.ResolveMediaUrl(imageReference);
+            if (string.IsNullOrWhiteSpace(resolved))
+            {
+                if (imageReference.StartsWith("/", StringComparison.Ordinal) ||
+                    imageReference.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    imageReference.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    resolved = imageReference;
+                }
+            }
+
+            mediaUrlCache[imageReference] = resolved;
+        }
+
+        return string.IsNullOrWhiteSpace(resolved)
+            ? null
+            : ToAbsoluteUrl(baseUrl, resolved);
+    }
+
+    private static void CollectUncachedImageRefs(
+        IEnumerable<string> source,
+        Dictionary<string, string?> cache,
+        List<string> destination)
+    {
+        foreach (var imageReference in source)
+        {
+            if (string.IsNullOrWhiteSpace(imageReference))
+            {
+                continue;
+            }
+
+            var trimmed = imageReference.Trim();
+            if (!cache.ContainsKey(trimmed))
+            {
+                destination.Add(trimmed);
+            }
+        }
+    }
+
+    private static void AddImageReferences(List<string> destination, IEnumerable<string> source)
+    {
+        foreach (var imageReference in source)
+        {
+            if (!string.IsNullOrWhiteSpace(imageReference))
+            {
+                destination.Add(imageReference.Trim());
+            }
+        }
+    }
+
+    private async Task<(MerchelloSettings Merchello, MerchelloStorePoliciesSettings Policies)> ResolveEffectiveSettingsAsync(
+        CancellationToken cancellationToken)
+    {
+        var fallback = settings.Value;
+        if (storeSettingsService == null)
+        {
+            return (fallback, new MerchelloStorePoliciesSettings());
+        }
+
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            return (runtime.Merchello ?? fallback, runtime.Policies ?? new MerchelloStorePoliciesSettings());
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for product feed pipeline; falling back to appsettings.");
+            return (fallback, new MerchelloStorePoliciesSettings());
+        }
+    }
+
+    private string ResolveBaseUrl(StoreSettings effectiveStore)
+    {
+        if (TryNormalizeHttpUrl(effectiveStore.WebsiteUrl, out var configuredStoreUrl))
+        {
+            return configuredStoreUrl;
+        }
+
+        if (TryNormalizeHttpUrl(settings.Value.Store?.WebsiteUrl, out var appSettingsUrl))
+        {
+            return appSettingsUrl;
+        }
+
+        var request = httpContextAccessor.HttpContext?.Request;
+        if (request != null && request.Host.HasValue)
+        {
+            return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
+        }
+
+        return "https://localhost";
+    }
+
+    private string ResolveStoreName(StoreSettings effectiveStore) =>
+        FirstNonEmpty(effectiveStore.Name, settings.Value.Store?.Name, "Merchello")!;
+
+    private static bool TryNormalizeHttpUrl(string? value, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            normalized = uri.ToString().TrimEnd('/');
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? BuildProductLink(string baseUrl, string? rootUrl, string? variantUrl)
+    {
+        if (Uri.TryCreate(variantUrl, UriKind.Absolute, out var absoluteVariant))
+        {
+            return absoluteVariant.ToString();
+        }
+
+        var normalizedRoot = NormalizePath(rootUrl);
+        var normalizedVariant = NormalizePath(variantUrl);
+
+        string? combinedPath;
+        if (string.IsNullOrWhiteSpace(normalizedVariant))
+        {
+            combinedPath = normalizedRoot;
+        }
+        else if (string.IsNullOrWhiteSpace(normalizedRoot) ||
+                 string.Equals(normalizedVariant, normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+                 normalizedVariant.StartsWith($"{normalizedRoot}/", StringComparison.OrdinalIgnoreCase))
+        {
+            combinedPath = normalizedVariant;
+        }
+        else
+        {
+            combinedPath = $"{normalizedRoot}/{normalizedVariant}";
+        }
+
+        return ToAbsoluteUrl(baseUrl, combinedPath);
+    }
+
+    private static string NormalizeCondition(string? value, Guid productId, List<string> warnings)
+    {
+        var normalized = value?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(normalized) && AllowedConditions.Contains(normalized))
+        {
+            return normalized;
+        }
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            warnings.Add($"Product {productId} had unsupported condition '{value}'. Defaulted to 'new'.");
+        }
+
+        return "new";
+    }
+
+    private static string? NormalizePath(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim().Trim('/');
+
+    public static string? ToAbsoluteUrl(string baseUrl, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        {
+            return absoluteUri.ToString();
+        }
+
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
+        {
+            return null;
+        }
+
+        var relative = trimmed.StartsWith('/') ? trimmed : $"/{trimmed}";
+        return new Uri(baseUri, relative).ToString();
+    }
+
+    public static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
+
+    public static T Deserialize<T>(string? json, T fallback)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return fallback;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, JsonOptions) ?? fallback;
+        }
+        catch (JsonException)
+        {
+            return fallback;
+        }
+    }
+}

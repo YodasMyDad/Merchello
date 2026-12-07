@@ -10,13 +10,13 @@ using Merchello.Core.Discounts.Services;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
-using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
-using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -37,52 +37,28 @@ public class GoogleProductFeedGenerator(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> settings,
     ILogger<GoogleProductFeedGenerator> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IGoogleProductFeedGenerator
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IShippingCostResolver? shippingCostResolver = null,
+    ITaxProviderManager? taxProviderManager = null) : IGoogleProductFeedGenerator
 {
-    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
-    private static readonly HashSet<string> TaxExclusiveCountries =
-        new(["US", "CA"], StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> AllowedCustomAttributes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "age_group",
-        "adult",
-        "gender",
-        "pattern",
-        "size_type",
-        "size_system",
-        "lifestyle_image_link",
-        "additional_image_link",
-        "availability_date",
-        "expiration_date",
-        "sale_price_effective_date",
-        "unit_pricing_measure",
-        "unit_pricing_base_measure",
-        "multipack",
-        "is_bundle",
-        "energy_efficiency_class",
-        "min_energy_efficiency_class",
-        "max_energy_efficiency_class",
-        "material",
-        "color",
-        "shipping_label",
-        "ads_redirect",
-        "mobile_link",
-        "product_detail",
-        "product_highlight",
-        "native_commerce"
-    };
-
-    private static readonly HashSet<string> AllowedConditions =
-        new(["new", "used", "refurbished"], StringComparer.OrdinalIgnoreCase);
-    private const int MaxAdditionalImageLinks = 10;
     private const string GoogleNamespace = "http://base.google.com/ns/1.0";
+    private const int MaxAdditionalImageLinks = 10;
+
+    private readonly ProductFeedCatalogPipeline _pipeline = new(
+        efCoreScopeProvider,
+        exchangeRateCache,
+        taxService,
+        resolverRegistry,
+        mediaUrlResolver,
+        shippingOptionEligibilityService,
+        shippingProviderManager,
+        httpContextAccessor,
+        currencyService,
+        settings,
+        logger,
+        storeSettingsService,
+        shippingCostResolver,
+        taxProviderManager);
 
     internal int BatchSize { get; set; } = 500;
 
@@ -90,7 +66,7 @@ public class GoogleProductFeedGenerator(
     {
         await using var buffer = new MemoryStream();
         var result = await GenerateToStreamAsync(feed, buffer, cancellationToken);
-        result.Xml = Encoding.UTF8.GetString(buffer.ToArray());
+        result.Content = Encoding.UTF8.GetString(buffer.ToArray());
         return result;
     }
 
@@ -101,102 +77,12 @@ public class GoogleProductFeedGenerator(
     {
         var warnings = new List<string>();
         logger.LogDebug("Generating Google product feed for {FeedId} ({FeedSlug})", feed.Id, feed.Slug);
-        var filterConfig = Deserialize(feed.FilterConfigJson, new ProductFeedFilterConfig());
-        var customLabels = Deserialize(feed.CustomLabelsJson, new List<ProductFeedCustomLabelConfig>());
-        var customFields = Deserialize(feed.CustomFieldsJson, new List<ProductFeedCustomFieldConfig>());
-        var manualPromotions = Deserialize(feed.ManualPromotionsJson, new List<ProductFeedManualPromotion>());
-        var autoDiscountConfig = Deserialize(feed.AutoDiscountConfigJson, new ProductFeedAutoDiscountConfig());
-        var labelsBySlot = customLabels
-            .Where(l => l.Slot >= 0 && l.Slot <= 4)
-            .GroupBy(l => l.Slot)
-            .Select(gp => gp.First())
-            .ToDictionary(x => x.Slot, x => x);
-        var resolversByAlias = resolverRegistry.GetResolvers()
-            .Where(r => !string.IsNullOrWhiteSpace(r.Alias))
-            .GroupBy(r => r.Alias, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToDictionary(r => r.Alias.Trim(), r => r, StringComparer.OrdinalIgnoreCase);
 
-        var supportedCustomFields = new List<ProductFeedCustomFieldConfig>();
-        foreach (var customField in customFields)
-        {
-            var attribute = NormalizeCustomAttribute(customField.Attribute);
-            if (string.IsNullOrWhiteSpace(attribute) || !AllowedCustomAttributes.Contains(attribute))
-            {
-                warnings.Add($"Unsupported custom field '{customField.Attribute}' was ignored.");
-                continue;
-            }
-
-            supportedCustomFields.Add(new ProductFeedCustomFieldConfig
-            {
-                Attribute = attribute,
-                SourceType = customField.SourceType,
-                StaticValue = customField.StaticValue,
-                ResolverAlias = customField.ResolverAlias,
-                Args = customField.Args ?? []
-            });
-        }
-
-        var effectiveMerchello = await ResolveEffectiveMerchelloSettingsAsync(cancellationToken);
-        var effectiveStore = effectiveMerchello.Store ?? settings.Value.Store ?? new StoreSettings();
-        var baseUrl = ResolveBaseUrl(effectiveStore);
-        var storeCurrency = effectiveMerchello.StoreCurrencyCode.ToUpperInvariant();
-        var feedCurrency = feed.CurrencyCode.ToUpperInvariant();
-        var storeName = ResolveStoreName(effectiveStore);
-        var mediaUrlCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-
-        var conversionRate = 1m;
-        if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase))
-        {
-            conversionRate = await exchangeRateCache.GetRateAsync(storeCurrency, feedCurrency, cancellationToken) ?? 0m;
-            if (conversionRate <= 0m)
-            {
-                throw new InvalidOperationException(
-                    $"Missing exchange rate from {storeCurrency} to {feedCurrency} for feed '{feed.Name}'.");
-            }
-        }
-
-        var enabledProviders = await shippingProviderManager.GetEnabledProvidersAsync(cancellationToken);
-        var enabledProviderKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "flat-rate"
-        };
-        var usesLiveRatesLookup = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["flat-rate"] = false
-        };
-        var providerDisplayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["flat-rate"] = "Flat Rate"
-        };
-
-        foreach (var provider in enabledProviders)
-        {
-            var providerKey = provider.Metadata.Key;
-            enabledProviderKeys.Add(providerKey);
-            usesLiveRatesLookup[providerKey] = provider.Metadata.ConfigCapabilities.UsesLiveRates;
-            providerDisplayNames[providerKey] = provider.DisplayName;
-        }
-
-        // Compute variant counts per root via lightweight GroupBy count query (no full entity load).
-        // This keeps item_group_id stable even when feed filters/remove-from-feed hide siblings.
-        Dictionary<Guid, int> variantCountByRoot;
-        using (var countScope = efCoreScopeProvider.CreateScope())
-        {
-            variantCountByRoot = await countScope.ExecuteWithContextAsync(async db =>
-                await db.Products
-                    .AsNoTracking()
-                    .GroupBy(p => p.ProductRootId)
-                    .Select(g => new { RootId = g.Key, Count = g.Count() })
-                    .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken));
-            countScope.Complete();
-        }
-
+        var run = await _pipeline.PrepareRunAsync(feed, warnings, cancellationToken);
+        var manualPromotions = ProductFeedCatalogPipeline.Deserialize(feed.ManualPromotionsJson, new List<ProductFeedManualPromotion>());
         var promotionCatalog = await LoadPromotionCatalogAsync(manualPromotions, warnings, cancellationToken);
         var usedPromotionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var taxRatesByGroup = new Dictionary<Guid, decimal>();
         var generatedItems = new List<ProductFeedGeneratedItem>();
-        var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
         var batchSize = Math.Max(1, BatchSize);
 
         var xmlSettings = new XmlWriterSettings
@@ -213,9 +99,9 @@ public class GoogleProductFeedGenerator(
         await writer.WriteAttributeStringAsync(null, "version", null, "2.0");
         await writer.WriteAttributeStringAsync("xmlns", "g", null, GoogleNamespace);
         await writer.WriteStartElementAsync(null, "channel", null);
-        await WriteElementAsync(writer, "title", SanitizeXmlText(storeName));
-        await WriteElementAsync(writer, "link", SanitizeXmlText(baseUrl));
-        await WriteElementAsync(writer, "description", SanitizeXmlText($"{storeName} Google Shopping Feed"));
+        await WriteElementAsync(writer, "title", SanitizeXmlText(run.StoreName));
+        await WriteElementAsync(writer, "link", SanitizeXmlText(run.BaseUrl));
+        await WriteElementAsync(writer, "description", SanitizeXmlText($"{run.StoreName} Google Shopping Feed"));
 
         Guid? lastProductId = null;
         var itemCount = 0;
@@ -224,262 +110,244 @@ public class GoogleProductFeedGenerator(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            List<Product> batch;
-            using (var batchScope = efCoreScopeProvider.CreateScope())
-            {
-                batch = await batchScope.ExecuteWithContextAsync(async db =>
-                {
-                    IQueryable<Product> query = db.Products
-                        .AsNoTracking()
-                        .Where(p => !p.RemoveFromFeed);
-
-                    if (filterConfig.ProductTypeIds.Count > 0)
-                    {
-                        var typeIds = filterConfig.ProductTypeIds;
-                        query = query.Where(p => typeIds.Contains(p.ProductRoot.ProductTypeId));
-                    }
-
-                    if (filterConfig.CollectionIds.Count > 0)
-                    {
-                        var collectionIds = filterConfig.CollectionIds;
-                        query = query.Where(p => p.ProductRoot.Collections.Any(c => collectionIds.Contains(c.Id)));
-                    }
-
-                    foreach (var group in filterConfig.FilterValueGroups)
-                    {
-                        if (group.FilterIds.Count == 0)
-                        {
-                            continue;
-                        }
-
-                        var groupId = group.FilterGroupId;
-                        var filterIds = group.FilterIds;
-                        query = query.Where(p => p.Filters.Any(f =>
-                            f.ProductFilterGroupId == groupId &&
-                            filterIds.Contains(f.Id)));
-                    }
-
-                    if (lastProductId.HasValue)
-                    {
-                        var cursor = lastProductId.Value;
-                        query = query.Where(p => p.Id.CompareTo(cursor) > 0);
-                    }
-
-                    return await query
-                        .OrderBy(p => p.Id)
-                        .Take(batchSize)
-                        .Include(p => p.Filters)
-                        .Include(p => p.ProductWarehouses)
-                        .Include(p => p.ProductRoot)
-                            .ThenInclude(pr => pr.ProductType)
-                        .Include(p => p.ProductRoot)
-                            .ThenInclude(pr => pr.Collections)
-                        .Include(p => p.ProductRoot)
-                            .ThenInclude(pr => pr.ProductRootWarehouses)
-                                .ThenInclude(prw => prw.Warehouse)
-                                    .ThenInclude(w => w!.Supplier)
-                        .Include(p => p.ProductRoot)
-                            .ThenInclude(pr => pr.ProductRootWarehouses)
-                                .ThenInclude(prw => prw.Warehouse)
-                                    .ThenInclude(w => w!.ShippingOptions)
-                        .AsSplitQuery()
-                        .ToListAsync(cancellationToken);
-                });
-                batchScope.Complete();
-            }
+            var batch = await _pipeline.QueryProductBatchAsync(
+                run.FilterConfig,
+                lastProductId,
+                batchSize,
+                cancellationToken);
 
             if (batch.Count == 0)
             {
                 break;
             }
 
-            if (mediaUrlCache.Count > 50_000)
-            {
-                mediaUrlCache.Clear();
-            }
+            _pipeline.PreloadBatchMediaUrls(run, batch);
 
             foreach (var product in batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var root = product.ProductRoot;
-                var title = ResolveTitle(product, root) ?? product.Id.ToString();
-                var description = ResolveDescription(product, root) ?? product.Id.ToString();
-                var link = BuildProductLink(baseUrl, root.RootUrl, product.Url);
-                var (imageLink, additionalImageLinks) = ResolveImageLinks(baseUrl, product, root, mediaUrlCache);
-                var availability = ResolveAvailability(product);
-                var condition = NormalizeCondition(
-                    FirstNonEmpty(product.ShoppingFeedCondition, root.ShoppingFeedCondition, "new"),
-                    product.Id,
-                    warnings);
-                var brand = ResolveBrand(product, root, storeName);
 
-                if (string.IsNullOrWhiteSpace(link))
+                var item = await _pipeline.BuildResolvedItemAsync(
+                    run,
+                    product,
+                    warnings,
+                    forcePlainTextDescription: false,
+                    cancellationToken);
+
+                if (item == null)
                 {
-                    warnings.Add($"Product {product.Id} has no resolvable link.");
-                    link = baseUrl;
+                    continue;
                 }
 
-                if (string.IsNullOrWhiteSpace(imageLink))
+                // Collect single-value custom field overrides so core elements are never emitted twice.
+                var singleOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var repeatableCustomFields = new List<ProductFeedResolvedCustomField>();
+                var extraSingleFields = new List<ProductFeedResolvedCustomField>();
+
+                foreach (var cf in item.CustomFields)
                 {
-                    warnings.Add($"Product {product.Id} has no image link.");
+                    if (ProductFeedChannelCatalog.IsRepeatableAttribute(Constants.ProductFeedChannels.GoogleShopping, cf.Attribute))
+                    {
+                        repeatableCustomFields.Add(cf);
+                    }
+                    else
+                    {
+                        singleOverrides[cf.Attribute] = cf.Value;
+                    }
                 }
 
-                var price = await ResolveDisplayPriceAsync(product.Price, root.TaxGroupId, feed.CountryCode, taxInclusive, conversionRate, feedCurrency, taxRatesByGroup, cancellationToken);
-                var hasValidSale = product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
-                string? previousPrice = null;
-                if (hasValidSale)
+                string? ConsumeOverride(string attr, string? fallback)
                 {
-                    previousPrice = await ResolveDisplayPriceAsync(
-                        product.PreviousPrice!.Value,
-                        root.TaxGroupId,
-                        feed.CountryCode,
-                        taxInclusive,
-                        conversionRate,
-                        feedCurrency,
-                        taxRatesByGroup,
-                        cancellationToken);
+                    if (singleOverrides.Remove(attr, out var overridden))
+                    {
+                        return overridden;
+                    }
+
+                    return fallback;
                 }
 
                 await writer.WriteStartElementAsync(null, "item", null);
-                await WriteGoogleElementAsync(writer, "id", product.Id.ToString());
-                await WriteGoogleElementAsync(writer, "title", SanitizeXmlText(title));
-                await WriteGoogleElementAsync(writer, "description", SanitizeXmlText(description));
-                await WriteGoogleElementAsync(writer, "link", SanitizeXmlText(link));
-                if (!string.IsNullOrWhiteSpace(imageLink))
+                await WriteGoogleElementAsync(writer, "id", SanitizeXmlText(item.ItemId));
+                await WriteGoogleElementAsync(writer, "title", SanitizeXmlText(item.Title));
+                await WriteGoogleElementAsync(writer, "description", SanitizeXmlText(item.Description));
+                await WriteGoogleElementAsync(writer, "link", SanitizeXmlText(item.Link));
+
+                if (!string.IsNullOrWhiteSpace(item.ImageLink))
                 {
-                    await WriteGoogleElementAsync(writer, "image_link", SanitizeXmlText(imageLink));
+                    await WriteGoogleElementAsync(writer, "image_link", SanitizeXmlText(item.ImageLink));
                 }
 
-                foreach (var additionalImageLink in additionalImageLinks)
+                // Merge auto additional images with any custom additional_image_link fields (capped at 10, deduped)
+                var emittedAdditionalImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!string.IsNullOrWhiteSpace(item.ImageLink))
                 {
-                    await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(additionalImageLink));
+                    emittedAdditionalImages.Add(item.ImageLink);
                 }
 
-                await WriteGoogleElementAsync(writer, "availability", availability);
-                await WriteGoogleElementAsync(writer, "price", hasValidSale ? previousPrice! : price);
-                await WriteGoogleElementAsync(writer, "condition", condition);
-
-                if (hasValidSale)
+                var additionalImageCount = 0;
+                foreach (var additionalImageLink in item.AdditionalImageLinks)
                 {
-                    await WriteGoogleElementAsync(writer, "sale_price", price);
-                }
-
-                if (autoDiscountConfig.IsEnabled && product.CostOfGoods > 0 && product.Price > 0)
-                {
-                    var cogsRatio = product.CostOfGoods / product.Price;
-
-                    // Google requires COGS between 5% and 95% of price; COGS is always tax-exclusive
-                    if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
+                    if (additionalImageCount >= MaxAdditionalImageLinks)
                     {
-                        var cogsFormatted = await ResolveDisplayPriceAsync(
-                            product.CostOfGoods,
-                            root.TaxGroupId,
-                            feed.CountryCode,
-                            taxInclusive: false,
-                            conversionRate,
-                            feedCurrency,
-                            taxRatesByGroup,
-                            cancellationToken);
-                        await WriteGoogleElementAsync(writer, "cost_of_goods_sold", cogsFormatted);
+                        break;
+                    }
 
-                        // auto_pricing_min_price = COGS + (Price - COGS) * (minProfitMarginPercent / 100)
-                        var profitMargin = product.Price - product.CostOfGoods;
-                        var minPrice = product.CostOfGoods + profitMargin * (autoDiscountConfig.MinProfitMarginPercent / 100m);
-                        var minPriceFormatted = await ResolveDisplayPriceAsync(
-                            minPrice,
-                            root.TaxGroupId,
-                            feed.CountryCode,
-                            taxInclusive,
-                            conversionRate,
-                            feedCurrency,
-                            taxRatesByGroup,
-                            cancellationToken);
-                        await WriteGoogleElementAsync(writer, "auto_pricing_min_price", minPriceFormatted);
+                    if (emittedAdditionalImages.Add(additionalImageLink))
+                    {
+                        await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(additionalImageLink));
+                        additionalImageCount++;
                     }
                 }
 
-                if (!string.IsNullOrWhiteSpace(product.Gtin))
+                await WriteGoogleElementAsync(writer, "availability", item.Availability);
+                await WriteGoogleElementAsync(writer, "price", item.RegularPriceFormatted);
+
+                var condition = ConsumeOverride("condition", item.Condition) ?? "new";
+                await WriteGoogleElementAsync(writer, "condition", SanitizeXmlText(condition));
+
+                if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
                 {
-                    await WriteGoogleElementAsync(writer, "gtin", SanitizeXmlText(product.Gtin));
+                    await WriteGoogleElementAsync(writer, "sale_price", item.SalePriceFormatted);
                 }
 
-                if (!string.IsNullOrWhiteSpace(product.SupplierSku))
+                var cogs = ConsumeOverride("cost_of_goods_sold", item.CostOfGoodsFormatted);
+                await WriteOptionalGoogleElementAsync(writer, "cost_of_goods_sold", cogs);
+
+                var autoPricingMin = ConsumeOverride("auto_pricing_min_price", item.AutoPricingMinPriceFormatted);
+                await WriteOptionalGoogleElementAsync(writer, "auto_pricing_min_price", autoPricingMin);
+
+                var gtin = ConsumeOverride("gtin", item.Gtin);
+                await WriteOptionalGoogleElementAsync(writer, "gtin", gtin);
+
+                var mpn = ConsumeOverride("mpn", item.Mpn);
+                await WriteOptionalGoogleElementAsync(writer, "mpn", mpn);
+
+                var brand = ConsumeOverride("brand", item.Brand);
+                await WriteOptionalGoogleElementAsync(writer, "brand", brand);
+
+                var identifierExists = ResolveIdentifierExists(
+                    run.Options.Google.IdentifierExistsMode,
+                    ConsumeOverride("identifier_exists", null),
+                    gtin,
+                    mpn,
+                    brand);
+                await WriteOptionalGoogleElementAsync(writer, "identifier_exists", identifierExists);
+
+                var googleCategory = ConsumeOverride("google_product_category", item.ProductCategory);
+                await WriteOptionalGoogleElementAsync(writer, "google_product_category", googleCategory);
+
+                var productType = ConsumeOverride(
+                    "product_type",
+                    run.Options.Google.IncludeProductType ? item.ProductTypePath : null);
+                await WriteOptionalGoogleElementAsync(writer, "product_type", productType);
+
+                var itemGroupId = ConsumeOverride("item_group_id", item.GroupId);
+                await WriteOptionalGoogleElementAsync(writer, "item_group_id", itemGroupId);
+
+                await WriteOptionalGoogleElementAsync(writer, "color", ConsumeOverride("color", item.Color));
+                await WriteOptionalGoogleElementAsync(writer, "material", ConsumeOverride("material", item.Material));
+                await WriteOptionalGoogleElementAsync(writer, "size", ConsumeOverride("size", item.Size));
+
+                // Physical product dimensions (spec-compliant g:product_width & g:product_height instead of invalid g:width/g:height)
+                await WriteOptionalGoogleElementAsync(writer, "product_width", ConsumeOverride("product_width", item.ProductWidthRaw));
+                await WriteOptionalGoogleElementAsync(writer, "product_height", ConsumeOverride("product_height", item.ProductHeightRaw));
+                await WriteOptionalGoogleElementAsync(writer, "product_length", ConsumeOverride("product_length", null));
+                await WriteOptionalGoogleElementAsync(writer, "product_weight", ConsumeOverride("product_weight", null));
+
+                // Packaged shipping weight & dimensions
+                var defaultShippingWeight = item.WeightConverted.HasValue
+                    ? $"{ProductFeedValueHelpers.FormatDecimalInvariant(item.WeightConverted.Value)} {item.WeightUnit}"
+                    : null;
+                await WriteOptionalGoogleElementAsync(writer, "shipping_weight", ConsumeOverride("shipping_weight", defaultShippingWeight));
+
+                var defaultShippingLength = item.PackageLengthConverted.HasValue
+                    ? $"{ProductFeedValueHelpers.FormatDecimalInvariant(item.PackageLengthConverted.Value)} {item.DimensionUnit}"
+                    : null;
+                var defaultShippingWidth = item.PackageWidthConverted.HasValue
+                    ? $"{ProductFeedValueHelpers.FormatDecimalInvariant(item.PackageWidthConverted.Value)} {item.DimensionUnit}"
+                    : null;
+                var defaultShippingHeight = item.PackageHeightConverted.HasValue
+                    ? $"{ProductFeedValueHelpers.FormatDecimalInvariant(item.PackageHeightConverted.Value)} {item.DimensionUnit}"
+                    : null;
+                await WriteOptionalGoogleElementAsync(writer, "shipping_length", ConsumeOverride("shipping_length", defaultShippingLength));
+                await WriteOptionalGoogleElementAsync(writer, "shipping_width", ConsumeOverride("shipping_width", defaultShippingWidth));
+                await WriteOptionalGoogleElementAsync(writer, "shipping_height", ConsumeOverride("shipping_height", defaultShippingHeight));
+
+                await WriteOptionalGoogleElementAsync(writer, "shipping_label", ConsumeOverride("shipping_label", item.ShippingLabel));
+
+                // Structured <g:shipping> elements when flat-rate shipping rates are enabled
+                foreach (var rate in item.ShippingRates)
                 {
-                    await WriteGoogleElementAsync(writer, "mpn", SanitizeXmlText(product.SupplierSku));
+                    await WriteShippingElementAsync(
+                        writer,
+                        rate,
+                        run.Options.DefaultMinHandlingDays,
+                        run.Options.DefaultMaxHandlingDays);
                 }
 
-                if (string.IsNullOrWhiteSpace(product.Gtin) && string.IsNullOrWhiteSpace(product.SupplierSku))
+                // Product-level handling & return policy options (including 2026 g:handling_cutoff_time)
+                var minHandling = ConsumeOverride(
+                    "min_handling_time",
+                    run.Options.DefaultMinHandlingDays?.ToString(CultureInfo.InvariantCulture));
+                var maxHandling = ConsumeOverride(
+                    "max_handling_time",
+                    run.Options.DefaultMaxHandlingDays?.ToString(CultureInfo.InvariantCulture));
+                var handlingCutoff = ConsumeOverride("handling_cutoff_time", run.Options.HandlingCutoffTime);
+                var returnPolicyLabel = ConsumeOverride("return_policy_label", run.Options.Google.ReturnPolicyLabel);
+
+                await WriteOptionalGoogleElementAsync(writer, "min_handling_time", minHandling);
+                await WriteOptionalGoogleElementAsync(writer, "max_handling_time", maxHandling);
+                await WriteOptionalGoogleElementAsync(writer, "handling_cutoff_time", handlingCutoff);
+                await WriteOptionalGoogleElementAsync(writer, "return_policy_label", returnPolicyLabel);
+
+                // Custom labels (custom_label_0..4)
+                foreach (var label in item.CustomLabels.OrderBy(l => l.Slot))
                 {
-                    await WriteGoogleElementAsync(writer, "identifier_exists", "no");
+                    await WriteOptionalGoogleElementAsync(writer, $"custom_label_{label.Slot}", label.Value);
                 }
 
-                if (!string.IsNullOrWhiteSpace(brand))
+                // Remaining single-value custom fields (not already consumed as core overrides)
+                foreach (var (attribute, value) in singleOverrides)
                 {
-                    await WriteGoogleElementAsync(writer, "brand", SanitizeXmlText(brand));
+                    extraSingleFields.Add(new ProductFeedResolvedCustomField { Attribute = attribute, Value = value });
                 }
 
-                if (!string.IsNullOrWhiteSpace(root.GoogleShoppingFeedCategory))
+                foreach (var field in extraSingleFields)
                 {
-                    await WriteGoogleElementAsync(writer, "google_product_category", SanitizeXmlText(root.GoogleShoppingFeedCategory));
+                    await WriteOptionalGoogleElementAsync(writer, field.Attribute, field.Value);
                 }
 
-                if (variantCountByRoot.TryGetValue(product.ProductRootId, out var rootCount) && rootCount > 1)
+                // Repeatable & structured custom fields (product_highlight, product_detail, additional_image_link, etc.)
+                foreach (var field in repeatableCustomFields)
                 {
-                    await WriteGoogleElementAsync(writer, "item_group_id", product.ProductRootId.ToString());
-                }
-
-                await WriteOptionalGoogleElementAsync(writer, "color", FirstNonEmpty(product.ShoppingFeedColour, InferOptionValue(product, "colour"), InferOptionValue(product, "color")));
-                await WriteOptionalGoogleElementAsync(writer, "material", FirstNonEmpty(product.ShoppingFeedMaterial, InferOptionValue(product, "material")));
-                await WriteOptionalGoogleElementAsync(writer, "size", FirstNonEmpty(product.ShoppingFeedSize, InferOptionValue(product, "size")));
-                await WriteOptionalGoogleElementAsync(writer, "width", product.ShoppingFeedWidth);
-                await WriteOptionalGoogleElementAsync(writer, "height", product.ShoppingFeedHeight);
-
-                var shippingLabel = ResolveShippingLabel(
-                    product,
-                    feed.CountryCode,
-                    enabledProviderKeys,
-                    usesLiveRatesLookup,
-                    providerDisplayNames);
-                await WriteOptionalGoogleElementAsync(writer, "shipping_label", shippingLabel);
-
-                var resolverContext = new ProductFeedResolverContext
-                {
-                    Product = product,
-                    ProductRoot = root,
-                    Feed = feed
-                };
-
-                for (var slot = 0; slot <= 4; slot++)
-                {
-                    if (!labelsBySlot.TryGetValue(slot, out var labelConfig))
+                    if (string.Equals(field.Attribute, "product_detail", StringComparison.OrdinalIgnoreCase))
                     {
-                        continue;
+                        await WriteProductDetailElementsAsync(writer, field.Value);
                     }
+                    else if (string.Equals(field.Attribute, "additional_image_link", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var candidateUrl in SplitMultiValues(field.Value))
+                        {
+                            if (additionalImageCount >= MaxAdditionalImageLinks)
+                            {
+                                break;
+                            }
 
-                    var value = await ResolveConfiguredValueAsync(
-                        labelConfig.SourceType,
-                        labelConfig.StaticValue,
-                        labelConfig.ResolverAlias,
-                        labelConfig.Args ?? new Dictionary<string, string>(),
-                        resolverContext,
-                        resolversByAlias,
-                        warnings,
-                        cancellationToken);
-                    await WriteOptionalGoogleElementAsync(writer, $"custom_label_{slot}", value);
-                }
-
-                foreach (var customField in supportedCustomFields)
-                {
-                    var value = await ResolveConfiguredValueAsync(
-                        customField.SourceType,
-                        customField.StaticValue,
-                        customField.ResolverAlias,
-                        customField.Args ?? new Dictionary<string, string>(),
-                        resolverContext,
-                        resolversByAlias,
-                        warnings,
-                        cancellationToken);
-                    await WriteOptionalGoogleElementAsync(writer, customField.Attribute, value);
+                            var absolute = ProductFeedCatalogPipeline.ToAbsoluteUrl(run.BaseUrl, candidateUrl);
+                            if (!string.IsNullOrWhiteSpace(absolute) && emittedAdditionalImages.Add(absolute))
+                            {
+                                await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(absolute));
+                                additionalImageCount++;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        foreach (var value in SplitMultiValues(field.Value))
+                        {
+                            await WriteOptionalGoogleElementAsync(writer, field.Attribute, value);
+                        }
+                    }
                 }
 
                 var promotionIds = EvaluateProductPromotions(product, promotionCatalog);
@@ -495,6 +363,7 @@ public class GoogleProductFeedGenerator(
                 {
                     ProductId = product.Id,
                     ProductRootId = product.ProductRootId,
+                    ItemId = item.ItemId,
                     PromotionIds = promotionIds
                 });
                 itemCount++;
@@ -529,11 +398,196 @@ public class GoogleProductFeedGenerator(
 
         return new ProductFeedGenerationResult
         {
+            Format = Constants.ProductFeedFormats.Xml,
+            ContentType = "application/xml; charset=utf-8",
+            FileExtension = "xml",
             ItemCount = itemCount,
             Warnings = warnings,
             Items = generatedItems,
             ReferencedPromotions = referencedPromotions
         };
+    }
+
+    private static string? ResolveIdentifierExists(
+        string? mode,
+        string? explicitOverride,
+        string? gtin,
+        string? mpn,
+        string? brand)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitOverride))
+        {
+            return explicitOverride;
+        }
+
+        var normalizedMode = mode?.Trim().ToLowerInvariant() ?? "auto";
+        if (normalizedMode == "omit")
+        {
+            return null;
+        }
+
+        if (normalizedMode == "alwaysno")
+        {
+            return "no";
+        }
+
+        var hasGtin = !string.IsNullOrWhiteSpace(gtin);
+        var hasBrandAndMpn = !string.IsNullOrWhiteSpace(brand) && !string.IsNullOrWhiteSpace(mpn);
+        return (!hasGtin && !hasBrandAndMpn) ? "no" : null;
+    }
+
+    private static async Task WriteShippingElementAsync(
+        XmlWriter writer,
+        ProductFeedResolvedShippingRate rate,
+        int? minHandlingDays,
+        int? maxHandlingDays)
+    {
+        await writer.WriteStartElementAsync("g", "shipping", GoogleNamespace);
+        await WriteGoogleElementAsync(writer, "country", SanitizeXmlText(rate.CountryCode));
+        if (!string.IsNullOrWhiteSpace(rate.ServiceName))
+        {
+            await WriteGoogleElementAsync(writer, "service", SanitizeXmlText(rate.ServiceName));
+        }
+
+        await WriteGoogleElementAsync(writer, "price", SanitizeXmlText(rate.CostFormatted));
+
+        if (minHandlingDays is >= 0)
+        {
+            await WriteGoogleElementAsync(writer, "min_handling_time", minHandlingDays.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (maxHandlingDays is >= 0)
+        {
+            await WriteGoogleElementAsync(writer, "max_handling_time", maxHandlingDays.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (rate.MinTransitDays is >= 0)
+        {
+            await WriteGoogleElementAsync(writer, "min_transit_time", rate.MinTransitDays.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (rate.MaxTransitDays is >= 0)
+        {
+            await WriteGoogleElementAsync(writer, "max_transit_time", rate.MaxTransitDays.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        await writer.WriteEndElementAsync();
+    }
+
+    /// <summary>
+    /// Writes structured Google XML <c>&lt;g:product_detail&gt;</c> elements containing
+    /// <c>section_name</c>, <c>attribute_name</c>, and <c>attribute_value</c>.
+    /// Supports JSON objects/arrays or line-delimited <c>Section:Name:Value</c> / <c>Name:Value</c> pairs.
+    /// </summary>
+    private static async Task WriteProductDetailElementsAsync(XmlWriter writer, string rawValue)
+    {
+        var trimmed = rawValue.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return;
+        }
+
+        if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        await WriteProductDetailFromJsonAsync(writer, el);
+                    }
+                    return;
+                }
+
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    await WriteProductDetailFromJsonAsync(writer, doc.RootElement);
+                    return;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to line-delimited colon syntax.
+            }
+        }
+
+        foreach (var entry in SplitMultiValues(trimmed))
+        {
+            var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
+            string? sectionName = null;
+            string? attrName = null;
+            string? attrValue = null;
+
+            if (parts.Length == 3 && !string.IsNullOrWhiteSpace(parts[1]) && !string.IsNullOrWhiteSpace(parts[2]))
+            {
+                sectionName = string.IsNullOrWhiteSpace(parts[0]) ? null : parts[0];
+                attrName = parts[1];
+                attrValue = parts[2];
+            }
+            else if (parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]))
+            {
+                attrName = parts[0];
+                attrValue = parts[1];
+            }
+
+            if (string.IsNullOrWhiteSpace(attrName) || string.IsNullOrWhiteSpace(attrValue))
+            {
+                continue;
+            }
+
+            await WriteProductDetailNodeAsync(writer, sectionName, attrName, attrValue);
+        }
+    }
+
+    private static async Task WriteProductDetailFromJsonAsync(XmlWriter writer, JsonElement obj)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var section = GetJsonString(obj, "section_name") ?? GetJsonString(obj, "sectionName");
+        var name = GetJsonString(obj, "attribute_name") ?? GetJsonString(obj, "attributeName") ?? GetJsonString(obj, "name");
+        var value = GetJsonString(obj, "attribute_value") ?? GetJsonString(obj, "attributeValue") ?? GetJsonString(obj, "value");
+
+        if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(value))
+        {
+            await WriteProductDetailNodeAsync(writer, section, name, value);
+        }
+    }
+
+    private static async Task WriteProductDetailNodeAsync(
+        XmlWriter writer,
+        string? sectionName,
+        string attributeName,
+        string attributeValue)
+    {
+        await writer.WriteStartElementAsync("g", "product_detail", GoogleNamespace);
+        if (!string.IsNullOrWhiteSpace(sectionName))
+        {
+            await WriteGoogleElementAsync(writer, "section_name", SanitizeXmlText(sectionName.Trim()));
+        }
+
+        await WriteGoogleElementAsync(writer, "attribute_name", SanitizeXmlText(attributeName.Trim()));
+        await WriteGoogleElementAsync(writer, "attribute_value", SanitizeXmlText(attributeValue.Trim()));
+        await writer.WriteEndElementAsync();
+    }
+
+    private static string? GetJsonString(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static IEnumerable<string> SplitMultiValues(string raw)
+    {
+        if (raw.Contains("||", StringComparison.Ordinal))
+        {
+            return raw.Split("||", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        return raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static async Task WriteElementAsync(XmlWriter writer, string localName, string value)
@@ -617,14 +671,12 @@ public class GoogleProductFeedGenerator(
                 continue;
             }
 
-            // Skip discounts that have exhausted their total usage limit
             if (discount.TotalUsageLimit.HasValue &&
                 usageCountsByDiscountId.GetValueOrDefault(discount.Id, 0) >= discount.TotalUsageLimit.Value)
             {
                 continue;
             }
 
-            // Skip customer-restricted discounts (Google Shopping promotions must be publicly redeemable)
             if (discount.EligibilityRules.Any(r => r.EligibilityType != DiscountEligibilityType.AllCustomers))
             {
                 continue;
@@ -649,7 +701,7 @@ public class GoogleProductFeedGenerator(
             definitions[promotionId] = new ProductFeedPromotionDefinition
             {
                 PromotionId = promotionId,
-                Name = FirstNonEmpty(discount.FeedPromotionName, discount.Name) ?? promotionId,
+                Name = ProductFeedCatalogPipeline.FirstNonEmpty(discount.FeedPromotionName, discount.Name) ?? promotionId,
                 Description = discount.Description,
                 RequiresCouponCode = discount.Method == DiscountMethod.Code,
                 CouponCode = discount.Code,
@@ -755,8 +807,6 @@ public class GoogleProductFeedGenerator(
             .OrderBy(x => x.PriorityOrder)
             .FirstOrDefault();
 
-        var supplierId = prioritizedWarehouse?.Warehouse?.SupplierId;
-
         return new DiscountContextLineItem
         {
             LineItemId = product.Id,
@@ -765,7 +815,7 @@ public class GoogleProductFeedGenerator(
             CollectionIds = root.Collections.Select(c => c.Id).ToList(),
             ProductFilterIds = product.Filters.Select(f => f.Id).ToList(),
             ProductTypeId = root.ProductTypeId,
-            SupplierId = supplierId,
+            SupplierId = prioritizedWarehouse?.Warehouse?.SupplierId,
             WarehouseId = prioritizedWarehouse?.WarehouseId,
             Sku = product.Sku ?? string.Empty,
             Quantity = 1,
@@ -792,6 +842,36 @@ public class GoogleProductFeedGenerator(
             return false;
         }
 
+        if (filterConfig.WarehouseIds.Count > 0 && !root.ProductRootWarehouses.Any(w => filterConfig.WarehouseIds.Contains(w.WarehouseId)))
+        {
+            return false;
+        }
+
+        if (filterConfig.ExcludeDigitalProducts && root.IsDigitalProduct)
+        {
+            return false;
+        }
+
+        if (filterConfig.ExcludeHiddenFromSearch && root.NoIndex)
+        {
+            return false;
+        }
+
+        if (filterConfig.OnlyOnSale && !ProductFeedValueHelpers.HasValidSale(product))
+        {
+            return false;
+        }
+
+        if (filterConfig.MinPrice.HasValue && product.Price < filterConfig.MinPrice.Value)
+        {
+            return false;
+        }
+
+        if (filterConfig.MaxPrice.HasValue && product.Price > filterConfig.MaxPrice.Value)
+        {
+            return false;
+        }
+
         foreach (var group in filterConfig.FilterValueGroups)
         {
             if (group.FilterIds.Count == 0)
@@ -810,472 +890,6 @@ public class GoogleProductFeedGenerator(
         }
 
         return true;
-    }
-
-    private async Task<string?> ResolveConfiguredValueAsync(
-        string sourceType,
-        string? staticValue,
-        string? resolverAlias,
-        IReadOnlyDictionary<string, string> args,
-        ProductFeedResolverContext context,
-        IReadOnlyDictionary<string, IProductFeedValueResolver> resolversByAlias,
-        List<string> warnings,
-        CancellationToken cancellationToken)
-    {
-        if (string.Equals(sourceType, "resolver", StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(resolverAlias))
-            {
-                warnings.Add("Resolver source selected but resolver alias was missing.");
-                return null;
-            }
-
-            if (!resolversByAlias.TryGetValue(resolverAlias.Trim(), out var resolver))
-            {
-                warnings.Add($"Resolver '{resolverAlias}' was not found.");
-                return null;
-            }
-
-            try
-            {
-                return await resolver.ResolveAsync(context, args, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(
-                    ex,
-                    "Product feed resolver '{ResolverAlias}' failed for product {ProductId}",
-                    resolverAlias,
-                    context.Product.Id);
-                warnings.Add($"Resolver '{resolverAlias}' failed for product {context.Product.Id}: {ex.Message}");
-                return null;
-            }
-        }
-
-        return staticValue;
-    }
-
-    private async Task<string> ResolveDisplayPriceAsync(
-        decimal basePrice,
-        Guid taxGroupId,
-        string countryCode,
-        bool taxInclusive,
-        decimal conversionRate,
-        string feedCurrency,
-        Dictionary<Guid, decimal> taxRatesByGroup,
-        CancellationToken cancellationToken)
-    {
-        var price = basePrice;
-
-        if (taxInclusive)
-        {
-            if (!taxRatesByGroup.TryGetValue(taxGroupId, out var taxRate))
-            {
-                taxRate = await taxService.GetApplicableRateAsync(taxGroupId, countryCode, null, cancellationToken);
-                taxRatesByGroup[taxGroupId] = taxRate;
-            }
-
-            price += price * (taxRate / 100m);
-        }
-
-        var converted = currencyService.Round(price * conversionRate, feedCurrency);
-        var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
-        return $"{converted.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}";
-    }
-
-    private string ResolveBaseUrl(StoreSettings effectiveStore)
-    {
-        if (TryNormalizeHttpUrl(effectiveStore.WebsiteUrl, out var configuredStoreUrl))
-        {
-            return configuredStoreUrl;
-        }
-
-        if (TryNormalizeHttpUrl(settings.Value.Store?.WebsiteUrl, out var appSettingsUrl))
-        {
-            return appSettingsUrl;
-        }
-
-        var request = httpContextAccessor.HttpContext?.Request;
-        if (request != null && request.Host.HasValue)
-        {
-            return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
-        }
-
-        return "https://localhost";
-    }
-
-    private static bool TryNormalizeHttpUrl(string? value, out string normalized)
-    {
-        normalized = string.Empty;
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
-            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-        {
-            normalized = uri.ToString().TrimEnd('/');
-            return true;
-        }
-
-        return false;
-    }
-
-    private static string? FirstNonEmpty(params string?[] values)
-    {
-        return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
-    }
-
-    private static string? ResolveTitle(Product product, ProductRoot root)
-    {
-        var configuredTitle = FirstNonEmpty(product.ShoppingFeedTitle);
-        if (!string.IsNullOrWhiteSpace(configuredTitle))
-        {
-            return configuredTitle;
-        }
-
-        var rootName = FirstNonEmpty(root.RootName);
-        var productName = FirstNonEmpty(product.Name);
-
-        if (!string.IsNullOrWhiteSpace(rootName) && !string.IsNullOrWhiteSpace(productName))
-        {
-            if (string.Equals(rootName, productName, StringComparison.OrdinalIgnoreCase))
-            {
-                return rootName;
-            }
-
-            return $"{rootName} - {productName}";
-        }
-
-        return FirstNonEmpty(productName, rootName);
-    }
-
-    private static string? ResolveDescription(Product product, ProductRoot root)
-    {
-        return FirstNonEmpty(
-            ExtractTipTapMarkup(product.ShoppingFeedDescription),
-            ExtractTipTapMarkup(root.Description),
-            ExtractTipTapMarkup(root.MetaDescription),
-            root.RootName);
-    }
-
-    private static string? ExtractTipTapMarkup(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        var trimmed = value.Trim();
-
-        try
-        {
-            using var document = JsonDocument.Parse(trimmed);
-            if (document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("markup", out var markupElement) &&
-                markupElement.ValueKind == JsonValueKind.String)
-            {
-                var markup = markupElement.GetString();
-                return string.IsNullOrWhiteSpace(markup) ? null : markup.Trim();
-            }
-        }
-        catch (JsonException)
-        {
-            // Stored value is not TipTap JSON. Keep backwards-compatible behavior.
-        }
-
-        return trimmed;
-    }
-
-    private (string? ImageLink, List<string> AdditionalImageLinks) ResolveImageLinks(
-        string baseUrl,
-        Product product,
-        ProductRoot root,
-        Dictionary<string, string?> mediaUrlCache)
-    {
-        var imageReferences = new List<string>();
-        AddImageReferences(imageReferences, product.Images);
-
-        if (!product.ExcludeRootProductImages)
-        {
-            AddImageReferences(imageReferences, root.RootImages);
-        }
-
-        if (imageReferences.Count == 0)
-        {
-            return (null, []);
-        }
-
-        var resolvedLinks = new List<string>(imageReferences.Count);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var imageReference in imageReferences)
-        {
-            var resolved = ResolveImageReference(baseUrl, imageReference, mediaUrlCache);
-            if (string.IsNullOrWhiteSpace(resolved))
-            {
-                continue;
-            }
-
-            if (seen.Add(resolved))
-            {
-                resolvedLinks.Add(resolved);
-            }
-        }
-
-        if (resolvedLinks.Count == 0)
-        {
-            return (null, []);
-        }
-
-        var mainImageLink = resolvedLinks[0];
-        var additionalImageLinks = resolvedLinks
-            .Skip(1)
-            .Take(MaxAdditionalImageLinks)
-            .ToList();
-
-        return (mainImageLink, additionalImageLinks);
-    }
-
-    private string? ResolveImageReference(
-        string baseUrl,
-        string imageReference,
-        Dictionary<string, string?> mediaUrlCache)
-    {
-        if (!mediaUrlCache.TryGetValue(imageReference, out var resolved))
-        {
-            resolved = mediaUrlResolver.ResolveMediaUrl(imageReference);
-            if (string.IsNullOrWhiteSpace(resolved))
-            {
-                // Only use raw value if it is already a URL/path. Never emit unresolved GUIDs.
-                if (imageReference.StartsWith("/", StringComparison.Ordinal) ||
-                    imageReference.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    imageReference.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    resolved = imageReference;
-                }
-            }
-
-            mediaUrlCache[imageReference] = resolved;
-        }
-
-        return string.IsNullOrWhiteSpace(resolved)
-            ? null
-            : ToAbsoluteUrl(baseUrl, resolved);
-    }
-
-    private static void AddImageReferences(List<string> destination, IEnumerable<string> source)
-    {
-        foreach (var imageReference in source)
-        {
-            if (string.IsNullOrWhiteSpace(imageReference))
-            {
-                continue;
-            }
-
-            destination.Add(imageReference.Trim());
-        }
-    }
-
-    private static string ResolveAvailability(Product product)
-    {
-        if (!product.CanPurchase || !product.AvailableForPurchase)
-        {
-            return "out_of_stock";
-        }
-
-        var trackedWarehouses = product.ProductWarehouses.Where(w => w.TrackStock).ToList();
-        if (trackedWarehouses.Count == 0)
-        {
-            return "in_stock";
-        }
-
-        var hasStock = trackedWarehouses.Any(w => (w.Stock - w.ReservedStock) > 0);
-        return hasStock ? "in_stock" : "out_of_stock";
-    }
-
-    private static string ResolveBrand(Product product, ProductRoot root, string storeName)
-    {
-        var configuredBrand = FirstNonEmpty(product.ShoppingFeedBrand, root.ShoppingFeedBrand);
-        if (!string.IsNullOrWhiteSpace(configuredBrand))
-        {
-            return configuredBrand!;
-        }
-
-        var prioritizedSupplier = root.ProductRootWarehouses
-            .OrderBy(x => x.PriorityOrder)
-            .Select(x => x.Warehouse?.Supplier?.Name)
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-        if (!string.IsNullOrWhiteSpace(prioritizedSupplier))
-        {
-            return prioritizedSupplier!;
-        }
-
-        var firstSupplier = root.ProductRootWarehouses
-            .Select(x => x.Warehouse?.Supplier?.Name)
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-        return firstSupplier ?? storeName;
-    }
-
-    private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
-    {
-        var fallback = settings.Value;
-        if (_storeSettingsService == null)
-        {
-            return fallback;
-        }
-
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            return runtime.Merchello ?? fallback;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for product feed generator; falling back to appsettings.");
-            return fallback;
-        }
-    }
-
-    private string ResolveStoreName(StoreSettings effectiveStore) =>
-        FirstNonEmpty(effectiveStore.Name, settings.Value.Store?.Name, "Merchello")!;
-
-    private static string? InferOptionValue(Product product, string optionTypeAlias)
-    {
-        var options = product.ProductRoot.ProductOptions
-            .Where(o => o.IsVariant && string.Equals(o.OptionTypeAlias, optionTypeAlias, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        if (options.Count == 0)
-        {
-            return null;
-        }
-
-        var selectedValueIds = ParseVariantOptionValueIds(product.VariantOptionsKey);
-        if (selectedValueIds.Count > 0)
-        {
-            foreach (var option in options)
-            {
-                var matched = option.ProductOptionValues
-                    .OrderBy(v => v.SortOrder)
-                    .FirstOrDefault(v => selectedValueIds.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.Name));
-
-                if (matched != null)
-                {
-                    return matched.Name!.Trim();
-                }
-            }
-
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(product.Name))
-        {
-            return null;
-        }
-
-        // Legacy fallback when VariantOptionsKey is empty: match whole tokens rather than arbitrary substrings
-        var nameTokens = product.Name
-            .Split([' ', '-', '/', ',', '(', ')', '|', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        foreach (var option in options)
-        {
-            foreach (var value in option.ProductOptionValues.OrderBy(v => v.SortOrder))
-            {
-                var candidate = value.Name?.Trim();
-                if (string.IsNullOrWhiteSpace(candidate))
-                {
-                    continue;
-                }
-
-                if (string.Equals(product.Name.Trim(), candidate, StringComparison.OrdinalIgnoreCase) ||
-                    nameTokens.Any(token => string.Equals(token, candidate, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static HashSet<Guid> ParseVariantOptionValueIds(string? variantOptionsKey)
-    {
-        var ids = new HashSet<Guid>();
-        if (string.IsNullOrWhiteSpace(variantOptionsKey))
-        {
-            return ids;
-        }
-
-        foreach (var part in variantOptionsKey.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (Guid.TryParse(part, out var id) && id != Guid.Empty)
-            {
-                ids.Add(id);
-            }
-        }
-
-        return ids;
-    }
-
-    private string? ResolveShippingLabel(
-        Product product,
-        string countryCode,
-        IReadOnlySet<string> enabledProviderKeys,
-        IReadOnlyDictionary<string, bool> usesLiveRatesLookup,
-        IReadOnlyDictionary<string, string> providerDisplayNames)
-    {
-        var rootWarehouses = product.ProductRoot.ProductRootWarehouses
-            .OrderBy(x => x.PriorityOrder)
-            .Select(x => x.Warehouse)
-            .Where(x => x != null)
-            .Cast<Warehouse>()
-            .ToList();
-
-        foreach (var warehouse in rootWarehouses)
-        {
-            if (!warehouse.CanServeRegion(countryCode, null))
-            {
-                continue;
-            }
-
-            var candidateOptions = warehouse.ShippingOptions
-                .Where(s => s.IsEnabled);
-
-            if (!product.ProductRoot.AllowExternalCarrierShipping)
-            {
-                candidateOptions = candidateOptions
-                    .Where(s => !usesLiveRatesLookup.GetValueOrDefault(s.ProviderKey, false));
-            }
-
-            var eligible = shippingOptionEligibilityService.GetEligibleOptions(
-                    candidateOptions,
-                    countryCode,
-                    null,
-                    enabledProviderKeys,
-                    usesLiveRatesLookup)
-                .Select(x => x.Option)
-                .OrderBy(x => x.Name)
-                .FirstOrDefault();
-
-            if (eligible != null)
-            {
-                return FirstNonEmpty(
-                    eligible.Name,
-                    eligible.ServiceType,
-                    providerDisplayNames.GetValueOrDefault(eligible.ProviderKey));
-            }
-        }
-
-        return null;
     }
 
     private static string SanitizeXmlText(string? value)
@@ -1310,108 +924,5 @@ public class GoogleProductFeedGenerator(
         }
 
         return builder?.ToString() ?? value;
-    }
-
-    private static string? BuildProductLink(string baseUrl, string? rootUrl, string? variantUrl)
-    {
-        if (Uri.TryCreate(variantUrl, UriKind.Absolute, out var absoluteVariant))
-        {
-            return absoluteVariant.ToString();
-        }
-
-        var normalizedRoot = NormalizePath(rootUrl);
-        var normalizedVariant = NormalizePath(variantUrl);
-
-        string? combinedPath;
-        if (string.IsNullOrWhiteSpace(normalizedVariant))
-        {
-            combinedPath = normalizedRoot;
-        }
-        else if (string.IsNullOrWhiteSpace(normalizedRoot) ||
-                 string.Equals(normalizedVariant, normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
-                 normalizedVariant.StartsWith($"{normalizedRoot}/", StringComparison.OrdinalIgnoreCase))
-        {
-            combinedPath = normalizedVariant;
-        }
-        else
-        {
-            combinedPath = $"{normalizedRoot}/{normalizedVariant}";
-        }
-
-        return ToAbsoluteUrl(baseUrl, combinedPath);
-    }
-
-    private static string NormalizeCondition(string? value, Guid productId, List<string> warnings)
-    {
-        var normalized = value?.Trim().ToLowerInvariant();
-        if (!string.IsNullOrWhiteSpace(normalized) && AllowedConditions.Contains(normalized))
-        {
-            return normalized;
-        }
-
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            warnings.Add($"Product {productId} had unsupported condition '{value}'. Defaulted to 'new'.");
-        }
-
-        return "new";
-    }
-
-    private static string NormalizeCustomAttribute(string? attribute)
-    {
-        if (string.IsNullOrWhiteSpace(attribute))
-        {
-            return string.Empty;
-        }
-
-        return attribute.Trim().ToLowerInvariant().Replace(" ", "_").Replace("-", "_");
-    }
-
-    private static string? NormalizePath(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        return value.Trim().Trim('/');
-    }
-
-    private static string? ToAbsoluteUrl(string baseUrl, string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        if (Uri.TryCreate(value, UriKind.Absolute, out var absoluteUri))
-        {
-            return absoluteUri.ToString();
-        }
-
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
-        {
-            return null;
-        }
-
-        var relative = value.StartsWith('/') ? value : $"/{value}";
-        return new Uri(baseUri, relative).ToString();
-    }
-
-    private static T Deserialize<T>(string? json, T fallback)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return fallback;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<T>(json, JsonOptions) ?? fallback;
-        }
-        catch (JsonException)
-        {
-            return fallback;
-        }
     }
 }

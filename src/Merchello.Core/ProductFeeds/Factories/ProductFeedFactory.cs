@@ -10,12 +10,16 @@ public class ProductFeedFactory
         string countryCode,
         string currencyCode,
         string languageCode,
-        bool includeTaxInPrice)
+        bool includeTaxInPrice,
+        string channel = Constants.ProductFeedChannels.GoogleShopping,
+        string format = Constants.ProductFeedFormats.Xml)
     {
         return new ProductFeed
         {
             Name = name,
             Slug = slug,
+            Channel = channel,
+            Format = format,
             CountryCode = countryCode,
             CurrencyCode = currencyCode,
             LanguageCode = languageCode,

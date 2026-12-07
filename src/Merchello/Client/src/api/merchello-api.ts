@@ -458,6 +458,7 @@ import type {
   ProductFeedValidationDto,
   ValidateProductFeedDto,
   ProductFeedResolverDescriptorDto,
+  ProductFeedMetadataDto,
 } from '@product-feed/types/product-feed.types.js';
 
 // Import product import/export types
@@ -1828,6 +1829,10 @@ export const MerchelloApi = {
   /** Get available dynamic value resolvers for custom labels/fields */
   getProductFeedResolvers: () =>
     apiGet<ProductFeedResolverDescriptorDto[]>('product-feeds/resolvers'),
+
+  /** Get supported feed channels, formats, allowed attributes, and value resolvers */
+  getProductFeedMetadata: () =>
+    apiGet<ProductFeedMetadataDto>('product-feeds/metadata'),
 
   // ============================================
   // Product Import / Export API

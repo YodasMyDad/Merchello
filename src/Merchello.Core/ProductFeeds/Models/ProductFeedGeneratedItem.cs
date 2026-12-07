@@ -4,5 +4,6 @@ public class ProductFeedGeneratedItem
 {
     public Guid ProductId { get; set; }
     public Guid ProductRootId { get; set; }
+    public string? ItemId { get; set; }
     public List<string> PromotionIds { get; set; } = [];
 }

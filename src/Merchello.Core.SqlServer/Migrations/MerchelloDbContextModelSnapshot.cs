@@ -2126,6 +2126,13 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("AutoDiscountConfigJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("google-shopping");
+
                     b.Property<string>("CountryCode")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -2150,6 +2157,13 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("FilterConfigJson")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("xml");
 
                     b.Property<bool?>("IncludeTaxInPrice")
                         .HasColumnType("bit");
@@ -2183,12 +2197,17 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("OptionsJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Channel");
 
                     b.HasIndex("IsEnabled");
 

@@ -2119,6 +2119,13 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("AutoDiscountConfigJson")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("google-shopping");
+
                     b.Property<string>("CountryCode")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -2143,6 +2150,13 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("FilterConfigJson")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("xml");
 
                     b.Property<bool?>("IncludeTaxInPrice")
                         .HasColumnType("INTEGER");
@@ -2176,12 +2190,17 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("OptionsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Channel");
 
                     b.HasIndex("IsEnabled");
 

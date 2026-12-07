@@ -333,7 +333,7 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     ---
 
-    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping feeds, and OpenAPI docs.
+    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping &amp; OpenAI product feeds, and OpenAPI docs.
 
     [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [Backoffice UI](backoffice/backoffice-overview.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
 

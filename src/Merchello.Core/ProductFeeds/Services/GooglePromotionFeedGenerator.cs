@@ -22,6 +22,9 @@ public class GooglePromotionFeedGenerator(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IExchangeRateCache? exchangeRateCache = null) : IGooglePromotionFeedGenerator
 {
+    private const int GoogleMaxPromotionDurationDays = 183;
+    private const int DefaultPromotionDurationDays = 180;
+    private const int GoogleMaxLongTitleLength = 60;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
     public async Task<ProductPromotionFeedGenerationResult> GenerateAsync(
@@ -37,6 +40,16 @@ public class GooglePromotionFeedGenerator(
         var storeCurrency = effectiveMerchello.StoreCurrencyCode.Trim().ToUpperInvariant();
         var feedCurrency = feed.CurrencyCode.Trim().ToUpperInvariant();
         var storeName = ResolveStoreName(effectiveStore);
+        var feedOptions = ProductFeedCatalogPipeline.Deserialize(feed.OptionsJson, new ProductFeedOptions());
+        var destinations = (feedOptions.Google?.PromotionDestinations ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (destinations.Count == 0)
+        {
+            destinations = ["Shopping_ads", "Free_listings"];
+        }
 
         var conversionRate = 1m;
         if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase))
@@ -102,28 +115,45 @@ public class GooglePromotionFeedGenerator(
             }
 
             var startsAtUtc = promotion.StartsAtUtc ?? DateTime.UtcNow;
-            var endsAtUtc = promotion.EndsAtUtc ?? startsAtUtc.AddYears(1);
+            var endsAtUtc = promotion.EndsAtUtc ?? startsAtUtc.AddDays(DefaultPromotionDurationDays);
             if (endsAtUtc <= startsAtUtc)
             {
                 warnings.Add($"Promotion '{promotion.PromotionId}' had an invalid date range and was normalized.");
                 endsAtUtc = startsAtUtc.AddMinutes(1);
             }
+            else if ((endsAtUtc - startsAtUtc).TotalDays > GoogleMaxPromotionDurationDays)
+            {
+                warnings.Add($"Promotion '{promotion.PromotionId}' exceeded Google's 6-month (183-day) maximum duration and was clamped to 183 days.");
+                endsAtUtc = startsAtUtc.AddDays(GoogleMaxPromotionDurationDays);
+            }
+
+            var longTitle = promotion.Name.Trim();
+            if (longTitle.Length > GoogleMaxLongTitleLength)
+            {
+                warnings.Add($"Promotion '{promotion.PromotionId}' long_title exceeded {GoogleMaxLongTitleLength} characters and was truncated.");
+                longTitle = ProductFeedValueHelpers.TruncateText(longTitle, GoogleMaxLongTitleLength);
+            }
 
             var item = new XElement("item",
                 new XElement(g + "promotion_id", SanitizeXmlText(promotion.PromotionId)),
-                new XElement(g + "product_applicability", "specific_products"),
-                new XElement(g + "offer_type", isCouponOffer ? "generic_code" : "no_code"),
-                new XElement(g + "long_title", SanitizeXmlText(promotion.Name)),
+                new XElement(g + "product_applicability", "SPECIFIC_PRODUCTS"),
+                new XElement(g + "offer_type", isCouponOffer ? "GENERIC_CODE" : "NO_CODE"),
+                new XElement(g + "long_title", SanitizeXmlText(longTitle)),
                 new XElement(g + "promotion_effective_dates", $"{FormatUtc(startsAtUtc)}/{FormatUtc(endsAtUtc)}"),
-                new XElement(g + "redemption_channel", "online"),
-                new XElement(g + "promotion_destination", "Shopping_ads"),
+                new XElement(g + "redemption_channel", "ONLINE"),
                 new XElement(g + "country_code", feed.CountryCode.Trim().ToUpperInvariant()),
                 new XElement(g + "language_code", feed.LanguageCode.Trim().ToLowerInvariant()),
                 new XElement(g + "currency_code", feedCurrency));
 
+            foreach (var destination in destinations)
+            {
+                item.Add(new XElement(g + "promotion_destination", SanitizeXmlText(destination)));
+            }
+
             if (isCouponOffer)
             {
-                item.Add(new XElement(g + "coupon_code", SanitizeXmlText(promotion.CouponCode!.Trim())));
+                // Google Merchant Center Promotions XML spec requires <g:generic_redemption_code>
+                item.Add(new XElement(g + "generic_redemption_code", SanitizeXmlText(promotion.CouponCode!.Trim())));
             }
 
             if (hasPercentOff)

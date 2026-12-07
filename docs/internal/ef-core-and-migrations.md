@@ -18,7 +18,7 @@ Merchello uses separate migration assemblies per provider sharing one `Merchello
 3. `RunMerchMigration` (`INotificationAsyncHandler<UmbracoApplicationStartedNotification>`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName` to an `IMerchelloMigrationProvider`, and executes `MigrateAsync(ct)` with the provider's `MigrationsAssembly`.
 
 ### Adding Migrations
-Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 7 migrations (latest: `UnifyStoreSettingsDefaults`, aligning `merchelloStores` defaults `StoreName=""`, `StoreAddress=""`, `DisplayPricesIncTax=false`, `ShowStockLevels=false`).
+Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 9 migrations (latest: `AddMultiChannelProductFeeds`, adding `Channel`, `Format`, and `OptionsJson` columns + `Channel` index to `merchelloProductFeeds`).
 
 ## 2. Data Access & Transaction Rules (`EFCoreScope`)
 

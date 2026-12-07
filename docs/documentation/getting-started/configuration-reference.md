@@ -179,8 +179,9 @@ Bound from `"Merchello:Fulfilment"` to [FulfilmentSettings.cs](https://github.co
 
 | Section & Setting | Default | Description |
 | --- | --- | --- |
-| `ProductFeeds:AutoRefreshEnabled` | `true` | Enables scheduled XML feed rebuilds (`ProductFeedSettings`). |
+| `ProductFeeds:AutoRefreshEnabled` | `true` | Enables scheduled Google Shopping & OpenAI feed rebuilds (`ProductFeedSettings`). |
 | `ProductFeeds:RefreshIntervalHours` | `3` | Hours between feed rebuilds. |
+| `ProductFeeds:ArtifactStoragePath` | `"App_Data/ProductFeeds"` | Local directory where generated feed artifacts (`xml`, `jsonl`, `json`, `csv`, `tsv`) are persisted atomically. |
 | `ProductFeeds:GoogleAutoDiscountPublicKeyUrl` | `"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"` | Google ES256 public key URL for verifying auto-discount JWTs. |
 | `ProductSync:WorkerIntervalSeconds` | `10` | Polling interval for queued CSV runs (`ProductSyncSettings`). |
 | `ProductSync:StaleRunTimeoutMinutes` | `60` | Minutes after which a stuck running CSV import/export job is marked failed so the queue can recover. |

@@ -123,4 +123,11 @@ public class ProductFeedsApiController(
     {
         return await productFeedService.GetResolversAsync(ct);
     }
+
+    [HttpGet("product-feeds/metadata")]
+    [ProducesResponseType<ProductFeedMetadataDto>(StatusCodes.Status200OK)]
+    public async Task<ProductFeedMetadataDto> GetMetadata(CancellationToken ct)
+    {
+        return await productFeedService.GetMetadataAsync(ct);
+    }
 }

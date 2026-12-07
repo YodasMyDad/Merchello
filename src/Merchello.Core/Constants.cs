@@ -553,4 +553,25 @@ public static class Constants
         /// </summary>
         public const string Other = "other";
     }
+
+    /// <summary>
+    /// Built-in product feed channel identifiers.
+    /// </summary>
+    public static class ProductFeedChannels
+    {
+        public const string GoogleShopping = "google-shopping";
+        public const string OpenAi = "openai";
+    }
+
+    /// <summary>
+    /// Supported product feed output formats.
+    /// </summary>
+    public static class ProductFeedFormats
+    {
+        public const string Xml = "xml";
+        public const string Jsonl = "jsonl";
+        public const string Json = "json";
+        public const string Csv = "csv";
+        public const string Tsv = "tsv";
+    }
 }

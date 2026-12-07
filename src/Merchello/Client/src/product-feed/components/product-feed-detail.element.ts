@@ -9,19 +9,27 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import type { UmbRoute, UmbRouterSlotChangeEvent, UmbRouterSlotInitEvent } from "@umbraco-cms/backoffice/router";
 import type { ProductTypeDto, ProductCollectionDto } from "@products/types/product.types.js";
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
+import type { WarehouseDto } from "@shipping/types/shipping.types.js";
+import { createDefaultProductFeedOptions } from "@product-feed/types/product-feed.types.js";
 import type {
   CreateProductFeedDto,
+  ProductFeedAttributeDescriptorDto,
   ProductFeedAutoDiscountConfigDto,
+  ProductFeedChannelDescriptorDto,
   ProductFeedCustomFieldDto,
   ProductFeedCustomLabelDto,
   ProductFeedDetailDto,
   ProductFeedFilterConfigDto,
+  ProductFeedGoogleOptionsDto,
   ProductFeedManualPromotionDto,
+  ProductFeedOpenAiOptionsDto,
+  ProductFeedOptionsDto,
   ProductFeedPreviewDto,
   ProductFeedRebuildResultDto,
   ProductFeedResolverDescriptorDto,
   UpdateProductFeedDto,
 } from "@product-feed/types/product-feed.types.js";
+import { MERCHELLO_PRODUCT_FEED_VALIDATION_MODAL } from "@product-feed/modals/product-feed-validation-modal.token.js";
 import type { MerchelloProductFeedWorkspaceContext } from "@product-feed/contexts/product-feed-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CountryDto } from "@api/merchello-api.js";
@@ -51,6 +59,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   @state() private _productTypes: ProductTypeDto[] = [];
   @state() private _collections: ProductCollectionDto[] = [];
   @state() private _filterGroups: ProductFilterGroupDto[] = [];
+  @state() private _warehouses: WarehouseDto[] = [];
+  @state() private _channels: ProductFeedChannelDescriptorDto[] = [];
   @state() private _resolvers: ProductFeedResolverDescriptorDto[] = [];
   @state() private _countries: CountryDto[] = [];
 
@@ -65,6 +75,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   @state() private _customLabelArgsErrors: string[] = Array.from({ length: LABEL_SLOT_COUNT }, () => "");
   @state() private _customFieldArgsText: string[] = [];
   @state() private _customFieldArgsErrors: string[] = [];
+  @state() private _customAttributeModes: boolean[] = [];
   @state() private _isSlugManuallyEdited = false;
 
   #workspaceContext?: MerchelloProductFeedWorkspaceContext;
@@ -131,12 +142,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _loadReferenceData(): Promise<void> {
-    const [productTypes, collections, filterGroups, resolvers, countries] = await Promise.all([
+    const [productTypes, collections, filterGroups, metadata, countries, warehouses] = await Promise.all([
       MerchelloApi.getProductTypes(),
       MerchelloApi.getProductCollections(),
       MerchelloApi.getFilterGroups(),
-      MerchelloApi.getProductFeedResolvers(),
+      MerchelloApi.getProductFeedMetadata(),
       MerchelloApi.getCountries(),
+      MerchelloApi.getWarehouses(),
     ]);
 
     if (!this.#isConnected) return;
@@ -144,8 +156,17 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     if (productTypes.data) this._productTypes = productTypes.data;
     if (collections.data) this._collections = collections.data;
     if (filterGroups.data) this._filterGroups = filterGroups.data;
-    if (resolvers.data) this._resolvers = resolvers.data;
+    if (metadata.data) {
+      this._channels = metadata.data.channels ?? [];
+      this._resolvers = metadata.data.resolvers ?? [];
+    } else {
+      const resolvers = await MerchelloApi.getProductFeedResolvers();
+      if (this.#isConnected && resolvers.data) {
+        this._resolvers = resolvers.data;
+      }
+    }
     if (countries.data) this._countries = countries.data;
+    if (warehouses.data) this._warehouses = warehouses.data;
   }
 
   private _createEmptyFilterConfig(): ProductFeedFilterConfigDto {
@@ -153,12 +174,20 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       productTypeIds: [],
       collectionIds: [],
       filterValueGroups: [],
+      warehouseIds: [],
+      excludeOutOfStock: false,
+      excludeDigitalProducts: false,
+      excludeHiddenFromSearch: false,
+      onlyOnSale: false,
+      minPrice: null,
+      maxPrice: null,
     };
   }
 
   private _createEmptyCustomLabel(slot: number): ProductFeedCustomLabelDto {
     return {
       slot,
+      key: null,
       sourceType: "static",
       staticValue: null,
       resolverAlias: null,
@@ -192,16 +221,48 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           filterIds: [...new Set(group.filterIds ?? [])],
         }))
         .filter((group) => group.filterIds.length > 0),
+      warehouseIds: [...new Set(config?.warehouseIds ?? [])],
+      excludeOutOfStock: config?.excludeOutOfStock ?? false,
+      excludeDigitalProducts: config?.excludeDigitalProducts ?? false,
+      excludeHiddenFromSearch: config?.excludeHiddenFromSearch ?? false,
+      onlyOnSale: config?.onlyOnSale ?? false,
+      minPrice: config?.minPrice ?? null,
+      maxPrice: config?.maxPrice ?? null,
+    };
+  }
+
+  private _normalizeOptions(options?: ProductFeedOptionsDto, channel = "google-shopping"): ProductFeedOptionsDto {
+    const defaults = createDefaultProductFeedOptions(channel);
+    if (!options) {
+      return defaults;
+    }
+
+    return {
+      ...defaults,
+      ...options,
+      google: {
+        ...defaults.google,
+        ...(options.google ?? {}),
+        promotionDestinations: [...(options.google?.promotionDestinations ?? defaults.google.promotionDestinations)],
+      },
+      openAi: {
+        ...defaults.openAi,
+        ...(options.openAi ?? {}),
+        targetCountries: [...(options.openAi?.targetCountries ?? defaults.openAi.targetCountries)],
+      },
     };
   }
 
   private _normalizeFeed(feed: ProductFeedDetailDto): ProductFeedDetailDto {
+    const channel = feed.channel || "google-shopping";
+    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
     const labelsBySlot = new Map<number, ProductFeedCustomLabelDto>();
     for (const label of feed.customLabels ?? []) {
       if (label.slot < 0 || label.slot >= LABEL_SLOT_COUNT) continue;
       if (labelsBySlot.has(label.slot)) continue;
       labelsBySlot.set(label.slot, {
         slot: label.slot,
+        key: label.key ?? null,
         sourceType: label.sourceType || "static",
         staticValue: label.staticValue,
         resolverAlias: label.resolverAlias,
@@ -215,6 +276,11 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     return {
       ...feed,
+      channel,
+      channelLabel: feed.channelLabel || (channel === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      format,
+      formatLabel: feed.formatLabel || format.toUpperCase(),
+      supportsPromotions: feed.supportsPromotions ?? channel === "google-shopping",
       includeTaxInPrice: feed.includeTaxInPrice ?? false,
       filterConfig: this._normalizeFilterConfig(feed.filterConfig),
       customLabels,
@@ -239,6 +305,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         filterConfig: this._normalizeFilterConfig(promotion.filterConfig),
       })),
       autoDiscountConfig: feed.autoDiscountConfig ?? { isEnabled: false, minProfitMarginPercent: 20, googleMerchantId: null },
+      options: this._normalizeOptions(feed.options, channel),
     };
   }
 
@@ -254,6 +321,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     this._customLabelArgsErrors = Array.from({ length: LABEL_SLOT_COUNT }, () => "");
     this._customFieldArgsText = normalized.customFields.map((field) => this._formatArgs(field.args));
     this._customFieldArgsErrors = normalized.customFields.map(() => "");
+    this._customAttributeModes = normalized.customFields.map(() => false);
     this._isSlugManuallyEdited = this._isSlugOverride(normalized.name, normalized.slug);
   }
 
@@ -334,6 +402,128 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     });
   }
 
+  private _getActiveChannelDescriptor(): ProductFeedChannelDescriptorDto | undefined {
+    const channel = this._feed?.channel || "google-shopping";
+    return this._channels.find((c) => c.alias === channel);
+  }
+
+  private _isOpenAiChannel(): boolean {
+    return (this._feed?.channel || "google-shopping") === "openai";
+  }
+
+  private _supportsPromotions(): boolean {
+    return this._getActiveChannelDescriptor()?.supportsPromotions ?? !this._isOpenAiChannel();
+  }
+
+  private _setChannel(channelAlias: string): void {
+    if (!this._feed || this._feed.channel === channelAlias) return;
+    const descriptor = this._channels.find((c) => c.alias === channelAlias);
+    const defaultFormat = descriptor?.defaultFormat ?? (channelAlias === "openai" ? "jsonl" : "xml");
+    const formatDescriptor = descriptor?.supportedFormats.find((f) => f.alias === defaultFormat);
+    const nextOptions = this._normalizeOptions(this._feed.options, channelAlias);
+    if (channelAlias === "openai" && this._isNew) {
+      nextOptions.includeShippingRates = true;
+    }
+
+    this._commitFeed({
+      ...this._feed,
+      channel: channelAlias,
+      channelLabel: descriptor?.displayName ?? (channelAlias === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      format: defaultFormat,
+      formatLabel: formatDescriptor?.displayName ?? defaultFormat.toUpperCase(),
+      supportsPromotions: descriptor?.supportsPromotions ?? channelAlias === "google-shopping",
+      options: nextOptions,
+    });
+  }
+
+  private _setFormat(formatAlias: string): void {
+    if (!this._feed) return;
+    const descriptor = this._getActiveChannelDescriptor();
+    const formatDescriptor = descriptor?.supportedFormats.find((f) => f.alias === formatAlias);
+    this._commitFeed({
+      ...this._feed,
+      format: formatAlias,
+      formatLabel: formatDescriptor?.displayName ?? formatAlias.toUpperCase(),
+    });
+  }
+
+  private _setOptionField<K extends keyof ProductFeedOptionsDto>(field: K, value: ProductFeedOptionsDto[K]): void {
+    if (!this._feed) return;
+    this._commitFeed({
+      ...this._feed,
+      options: {
+        ...this._feed.options,
+        [field]: value,
+      },
+    });
+  }
+
+  private _setGoogleOptionField<K extends keyof ProductFeedGoogleOptionsDto>(
+    field: K,
+    value: ProductFeedGoogleOptionsDto[K],
+  ): void {
+    if (!this._feed) return;
+    this._commitFeed({
+      ...this._feed,
+      options: {
+        ...this._feed.options,
+        google: {
+          ...this._feed.options.google,
+          [field]: value,
+        },
+      },
+    });
+  }
+
+  private _setOpenAiOptionField<K extends keyof ProductFeedOpenAiOptionsDto>(
+    field: K,
+    value: ProductFeedOpenAiOptionsDto[K],
+  ): void {
+    if (!this._feed) return;
+    this._commitFeed({
+      ...this._feed,
+      options: {
+        ...this._feed.options,
+        openAi: {
+          ...this._feed.options.openAi,
+          [field]: value,
+        },
+      },
+    });
+  }
+
+  private _setRootFilterField<K extends keyof ProductFeedFilterConfigDto>(
+    field: K,
+    value: ProductFeedFilterConfigDto[K],
+  ): void {
+    if (!this._feed) return;
+    this._commitFeed({
+      ...this._feed,
+      filterConfig: {
+        ...this._feed.filterConfig,
+        [field]: value,
+      },
+    });
+  }
+
+  private _toggleGooglePromotionDestination(destination: string, enabled: boolean): void {
+    if (!this._feed) return;
+    const current = this._feed.options.google.promotionDestinations ?? [];
+    const next = enabled
+      ? [...new Set([...current, destination])]
+      : current.filter((d) => d !== destination);
+    this._setGoogleOptionField("promotionDestinations", next);
+  }
+
+  private _getAllowedAttributesForChannel(): ProductFeedAttributeDescriptorDto[] {
+    return this._getActiveChannelDescriptor()?.allowedCustomAttributes ?? [];
+  }
+
+  private _getAttributeDescriptor(name: string): ProductFeedAttributeDescriptorDto | undefined {
+    const normalized = name.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    return this._getAllowedAttributesForChannel().find((a) => a.name.toLowerCase() === normalized);
+  }
+
   private _generateSlug(value: string): string {
     if (!value) return "";
 
@@ -383,7 +573,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _handleRootSelectionChange(
-    key: "productTypeIds" | "collectionIds",
+    key: "productTypeIds" | "collectionIds" | "warehouseIds",
     id: string,
     selected: boolean,
   ): void {
@@ -391,7 +581,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     const config = this._feed.filterConfig;
     const nextConfig = {
       ...config,
-      [key]: this._toggleIdSelection(config[key], id, selected),
+      [key]: this._toggleIdSelection(config[key] ?? [], id, selected),
     };
     this._commitFeed({
       ...this._feed,
@@ -409,7 +599,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _setRootSelectionIds(
-    key: "productTypeIds" | "collectionIds",
+    key: "productTypeIds" | "collectionIds" | "warehouseIds",
     ids: string[],
   ): void {
     if (!this._feed) return;
@@ -562,12 +752,15 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   private _buildSelectionQueryInfo(config: ProductFeedFilterConfigDto): {
     productTypeNames: string[];
     collectionNames: string[];
+    warehouseNames: string[];
+    ruleLabels: string[];
     filterGroups: Array<{ groupName: string; valueNames: string[] }>;
     expression: string;
     english: string;
   } {
     const productTypeNames = this._resolveNamesByIds(this._productTypes, config.productTypeIds);
     const collectionNames = this._resolveNamesByIds(this._collections, config.collectionIds);
+    const warehouseNames = this._resolveNamesByIds(this._warehouses, config.warehouseIds ?? []);
 
     const filterGroups = config.filterValueGroups
       .map((selectedGroup) => {
@@ -580,43 +773,79 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       })
       .filter((group) => group.valueNames.length > 0);
 
+    const ruleLabels: string[] = [];
     const expressionClauses: string[] = [];
+    const englishClauses: string[] = [];
+
+    if (config.excludeOutOfStock) {
+      ruleLabels.push("In stock only");
+      expressionClauses.push("inStock = TRUE");
+      englishClauses.push("stock is available");
+    }
+
+    if (config.excludeDigitalProducts) {
+      ruleLabels.push("Exclude digital");
+      expressionClauses.push("isDigital = FALSE");
+      englishClauses.push("product is physical (not digital)");
+    }
+
+    if (config.excludeHiddenFromSearch) {
+      ruleLabels.push("Exclude hidden");
+      expressionClauses.push("hideFromSearch = FALSE");
+      englishClauses.push("product is not hidden from search");
+    }
+
+    if (config.onlyOnSale) {
+      ruleLabels.push("On sale only");
+      expressionClauses.push("onSale = TRUE");
+      englishClauses.push("product is currently on sale");
+    }
+
+    if (config.minPrice != null) {
+      ruleLabels.push(`Price >= ${config.minPrice}`);
+      expressionClauses.push(`price >= ${config.minPrice}`);
+      englishClauses.push(`store price is at least ${config.minPrice}`);
+    }
+
+    if (config.maxPrice != null) {
+      ruleLabels.push(`Price <= ${config.maxPrice}`);
+      expressionClauses.push(`price <= ${config.maxPrice}`);
+      englishClauses.push(`store price is at most ${config.maxPrice}`);
+    }
+
+    if (warehouseNames.length > 0) {
+      expressionClauses.push(`warehouse IN (${warehouseNames.map((name) => `"${name}"`).join(", ")})`);
+      englishClauses.push(`warehouse is ${this._formatSentenceValueList(warehouseNames)}`);
+    }
+
     if (productTypeNames.length > 0) {
       expressionClauses.push(`productType IN (${productTypeNames.map((name) => `"${name}"`).join(", ")})`);
+      englishClauses.push(`product type is ${this._formatSentenceValueList(productTypeNames)}`);
     }
 
     if (collectionNames.length > 0) {
       expressionClauses.push(`collection IN (${collectionNames.map((name) => `"${name}"`).join(", ")})`);
+      englishClauses.push(`collection is ${this._formatSentenceValueList(collectionNames)}`);
     }
 
     for (const group of filterGroups) {
       expressionClauses.push(`${group.groupName} IN (${group.valueNames.map((name) => `"${name}"`).join(", ")})`);
+      englishClauses.push(`${group.groupName} is ${this._formatSentenceValueList(group.valueNames)}`);
     }
 
     const expression = expressionClauses.length > 0
       ? expressionClauses.join(" AND ")
       : "TRUE (no selection filters)";
 
-    const englishClauses: string[] = [];
-    if (productTypeNames.length > 0) {
-      englishClauses.push(`product type is ${this._formatSentenceValueList(productTypeNames)}`);
-    }
-
-    if (collectionNames.length > 0) {
-      englishClauses.push(`collection is ${this._formatSentenceValueList(collectionNames)}`);
-    }
-
-    for (const group of filterGroups) {
-      englishClauses.push(`${group.groupName} is ${this._formatSentenceValueList(group.valueNames)}`);
-    }
-
     const english = englishClauses.length > 0
       ? `Include products where ${englishClauses.join(" and ")}.`
-      : "Include all products. No product type, collection, or filter-value restrictions are active.";
+      : "Include all eligible products. No eligibility, price, warehouse, product type, collection, or filter-value restrictions are active.";
 
     return {
       productTypeNames,
       collectionNames,
+      warehouseNames,
+      ruleLabels,
       filterGroups,
       expression,
       english,
@@ -674,6 +903,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     this._commitFeed(next);
     this._customFieldArgsText = [...this._customFieldArgsText, "{}"];
     this._customFieldArgsErrors = [...this._customFieldArgsErrors, ""];
+    this._customAttributeModes = [...this._customAttributeModes, false];
   }
 
   private _removeCustomField(index: number): void {
@@ -684,6 +914,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     });
     this._customFieldArgsText = this._customFieldArgsText.filter((_, i) => i !== index);
     this._customFieldArgsErrors = this._customFieldArgsErrors.filter((_, i) => i !== index);
+    this._customAttributeModes = this._customAttributeModes.filter((_, i) => i !== index);
   }
 
   private _updateCustomField(index: number, update: (field: ProductFeedCustomFieldDto) => ProductFeedCustomFieldDto): void {
@@ -893,7 +1124,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       }
     });
 
-    if (this._feed.autoDiscountConfig?.isEnabled) {
+    if (!this._isOpenAiChannel() && this._feed.autoDiscountConfig?.isEnabled) {
       if (!this._feed.autoDiscountConfig.googleMerchantId?.trim()) {
         errors.googleMerchantId = "Google Merchant ID is required when automatic discounts are enabled.";
       }
@@ -902,6 +1133,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       if (margin < 0 || margin > 100) {
         errors.minProfitMarginPercent = "Minimum profit margin must be between 0 and 100.";
       }
+    }
+
+    if (this._isOpenAiChannel()) {
+      const openAi = this._feed.options.openAi;
+      if (openAi.isEligibleCheckout && !openAi.isEligibleSearch) {
+        errors.openAiCheckout = "OpenAI Instant Checkout requires Search Eligibility to be enabled.";
+      }
+
+      if (openAi.returnDeadlineInDays != null && openAi.returnDeadlineInDays <= 0) {
+        errors.returnDeadlineInDays = "Return deadline must be a positive number of days.";
+      }
+
+      if (openAi.storeCountry && openAi.storeCountry.trim().length !== 2) {
+        errors.storeCountry = "Store country must be a 2-letter ISO code.";
+      }
+    }
+
+    const opts = this._feed.options;
+    if (opts.maxAdditionalImages < 0 || opts.maxAdditionalImages > 10) {
+      errors.maxAdditionalImages = "Max additional images must be between 0 and 10.";
+    }
+
+    if (opts.defaultMinHandlingDays != null && opts.defaultMaxHandlingDays != null &&
+        opts.defaultMaxHandlingDays < opts.defaultMinHandlingDays) {
+      errors.handlingDays = "Max handling days cannot be less than min handling days.";
     }
 
     this._validationErrors = errors;
@@ -919,10 +1175,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _toRequest(feed: ProductFeedDetailDto): CreateProductFeedDto | UpdateProductFeedDto {
+    const channel = feed.channel || "google-shopping";
+    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
     return {
       name: feed.name.trim(),
       slug: feed.slug?.trim() ? feed.slug.trim() : null,
       isEnabled: feed.isEnabled,
+      channel,
+      format,
       countryCode: feed.countryCode.trim().toUpperCase(),
       currencyCode: feed.currencyCode.trim().toUpperCase(),
       languageCode: feed.languageCode.trim().toLowerCase(),
@@ -930,6 +1190,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       filterConfig: this._normalizeFilterConfig(feed.filterConfig),
       customLabels: feed.customLabels.map((label) => ({
         slot: label.slot,
+        key: label.key?.trim() ? label.key.trim() : null,
         sourceType: label.sourceType,
         staticValue: label.staticValue?.trim() ? label.staticValue.trim() : null,
         resolverAlias: label.resolverAlias?.trim() ? label.resolverAlias.trim() : null,
@@ -960,6 +1221,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         minProfitMarginPercent: feed.autoDiscountConfig?.minProfitMarginPercent ?? 20,
         googleMerchantId: feed.autoDiscountConfig?.googleMerchantId?.trim() || null,
       },
+      options: this._normalizeOptions(feed.options, channel),
     };
   }
 
@@ -1110,10 +1372,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     if (data.success) {
       const productLabel = data.productItemCount === 1 ? "product" : "products";
       const promotionLabel = data.promotionCount === 1 ? "promotion" : "promotions";
+      const message = this._supportsPromotions()
+        ? `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`
+        : `${data.productItemCount} ${productLabel} generated.`;
       this.#notificationContext?.peek("positive", {
         data: {
           headline: "Feed rebuilt",
-          message: `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`,
+          message,
         },
       });
     } else {
@@ -1156,6 +1421,19 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         },
       });
     }
+  }
+
+  private async _openValidationModal(): Promise<void> {
+    if (!this._feed?.id || this._isNew || !this.#modalManager) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_FEED_VALIDATION_MODAL, {
+      data: {
+        feedId: this._feed.id,
+        feedName: this._feed.name,
+      },
+    });
+
+    await modal.onSubmit().catch(() => undefined);
   }
 
   private async _copyToClipboard(text: string, successMessage: string): Promise<void> {
@@ -1216,8 +1494,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     if (!this._feed) return nothing;
 
     const baseUrl = window.location.origin;
-    const productsUrl = `${baseUrl}/api/merchello/feeds/${this._feed.slug}.xml`;
-    const promotionsUrl = `${baseUrl}/api/merchello/feeds/${this._feed.slug}/promotions.xml`;
+    const isOpenAi = this._isOpenAiChannel();
+    const supportsPromotions = this._supportsPromotions();
+    const channelDescriptor = this._getActiveChannelDescriptor();
+    const options = this._feed.options;
+    const formatExtension = this._feed.format || (isOpenAi ? "jsonl" : "xml");
+    const productsPath = this._feed.endpointPath || `/api/merchello/feeds/${this._feed.slug}.${formatExtension}`;
+    const gzipPath = this._feed.gzipEndpointPath || `${productsPath}.gz`;
+    const productsUrl = `${baseUrl}${productsPath}`;
+    const gzipUrl = `${baseUrl}${gzipPath}`;
+    const promotionsUrl = `${baseUrl}${this._feed.promotionsEndpointPath || `/api/merchello/feeds/${this._feed.slug}/promotions.xml`}`;
 
     const productsSnapshotStatus = this._feed.hasProductSnapshot
       ? { label: "Ready", color: "positive" as const }
@@ -1231,16 +1517,125 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         ? { label: "Missing", color: "warning" as const }
         : { label: "Not generated", color: "default" as const };
 
-    const countryOptions = this._countries
-      .map((country) => ({
-        name: `${country.name} (${country.code})`,
-        value: country.code,
-        selected: country.code === this._feed?.countryCode,
-      }));
+    const channelOptions = (this._channels.length > 0
+      ? this._channels
+      : [
+          { alias: "google-shopping", displayName: "Google Shopping" },
+          { alias: "openai", displayName: "OpenAI (ChatGPT Shopping)" },
+        ]).map((c) => ({
+      name: c.displayName,
+      value: c.alias,
+      selected: c.alias === this._feed?.channel,
+    }));
+
+    const availableFormats = channelDescriptor?.supportedFormats ?? (isOpenAi
+      ? [
+          { alias: "jsonl", displayName: "JSONL (JSON Lines — Recommended)", description: "One JSON object per line." },
+          { alias: "json", displayName: "JSON (Array)", description: "Standard JSON array." },
+          { alias: "csv", displayName: "CSV (Comma-Separated)", description: "RFC 4180 CSV." },
+          { alias: "tsv", displayName: "TSV (Tab-Separated)", description: "Tab-delimited text." },
+        ]
+      : [{ alias: "xml", displayName: "XML (RSS 2.0)", description: "Google Merchant Center RSS 2.0 XML." }]);
+
+    const formatOptions = availableFormats.map((f) => ({
+      name: f.displayName,
+      value: f.alias,
+      selected: f.alias === this._feed?.format,
+    }));
+
+    const activeFormatDescription = availableFormats.find((f) => f.alias === this._feed?.format)?.description;
+
+    const countryOptions = this._countries.map((country) => ({
+      name: `${country.name} (${country.code})`,
+      value: country.code,
+      selected: country.code === this._feed?.countryCode,
+    }));
+
+    const productIdSourceOptions = [
+      { name: "Merchello Product ID (GUID — default)", value: "productId", selected: options.productIdSource !== "sku" },
+      { name: "Variant SKU (falls back to GUID if blank)", value: "sku", selected: options.productIdSource === "sku" },
+    ];
+
+    const mpnSourceOptions = [
+      { name: "Supplier SKU (default)", value: "supplierSku", selected: options.mpnSource === "supplierSku" },
+      { name: "Variant SKU", value: "sku", selected: options.mpnSource === "sku" },
+      { name: "Supplier SKU, then Variant SKU", value: "supplierSkuOrSku", selected: options.mpnSource === "supplierSkuOrSku" },
+      { name: "Do not emit MPN", value: "none", selected: options.mpnSource === "none" },
+    ];
+
+    const titleFormatOptions = [
+      { name: "Root Name - Variant Name (default)", value: "rootAndVariant", selected: options.titleFormat === "rootAndVariant" },
+      { name: "Root Name only", value: "rootOnly", selected: options.titleFormat === "rootOnly" },
+      { name: "Variant Name only", value: "variantOnly", selected: options.titleFormat === "variantOnly" },
+    ];
+
+    const conditionOptions = [
+      { name: "New", value: "new", selected: options.defaultCondition === "new" },
+      { name: "Refurbished", value: "refurbished", selected: options.defaultCondition === "refurbished" },
+      { name: "Used", value: "used", selected: options.defaultCondition === "used" },
+    ];
+
+    const weightUnitOptions = [
+      { name: "Kilograms (kg)", value: "kg", selected: options.weightUnit === "kg" },
+      { name: "Grams (g)", value: "g", selected: options.weightUnit === "g" },
+      { name: "Pounds (lb)", value: "lb", selected: options.weightUnit === "lb" },
+      { name: "Ounces (oz)", value: "oz", selected: options.weightUnit === "oz" },
+    ];
+
+    const dimensionUnitOptions = [
+      { name: "Centimeters (cm)", value: "cm", selected: options.dimensionUnit === "cm" },
+      { name: "Inches (in)", value: "in", selected: options.dimensionUnit === "in" },
+      { name: "Millimeters (mm)", value: "mm", selected: options.dimensionUnit === "mm" },
+      { name: "Meters (m)", value: "m", selected: options.dimensionUnit === "m" },
+      { name: "Feet (ft)", value: "ft", selected: options.dimensionUnit === "ft" },
+    ];
+
+    const identifierExistsModeOptions = [
+      { name: "Auto (emit 'no' when GTIN and Brand+MPN are missing)", value: "auto", selected: options.google.identifierExistsMode === "auto" },
+      { name: "Always emit 'no' (custom/handmade goods)", value: "alwaysNo", selected: options.google.identifierExistsMode === "alwaysNo" },
+      { name: "Omit identifier_exists", value: "omit", selected: options.google.identifierExistsMode === "omit" },
+    ];
+
+    const openAiShippingFormatOptions = [
+      { name: "Both structured 'shipping' and flat 'shipping_price'", value: "both", selected: options.openAi.shippingFormat === "both" },
+      { name: "Structured 'shipping' only (country:region:service:price)", value: "structured", selected: options.openAi.shippingFormat === "structured" },
+      { name: "Flat 'shipping_price' only", value: "priceOnly", selected: options.openAi.shippingFormat === "priceOnly" },
+      { name: "Omit shipping fields", value: "none", selected: options.openAi.shippingFormat === "none" },
+    ];
+
+    const triStateBoolOptions = (val: boolean | null, trueLabel: string, falseLabel: string, unsetLabel: string) => [
+      { name: unsetLabel, value: "", selected: val == null },
+      { name: trueLabel, value: "true", selected: val === true },
+      { name: falseLabel, value: "false", selected: val === false },
+    ];
 
     return html`
-      <uui-box headline="General Settings">
-        <div class="form-stack">
+      <uui-box headline="Channel & General Settings">
+        <div class="grid two-col-grid">
+          <umb-property-layout
+            label="Feed Channel"
+            description=${channelDescriptor?.description || "Choose the target commerce channel for this feed."}
+            ?mandatory=${true}>
+            <uui-select
+              slot="editor"
+              label="Feed channel"
+              .options=${channelOptions}
+              @change=${(event: Event) => this._setChannel((event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Output Format"
+            description=${activeFormatDescription || "Select the file format generated by this feed."}
+            ?mandatory=${true}>
+            <uui-select
+              slot="editor"
+              label="Output format"
+              .options=${formatOptions}
+              @change=${(event: Event) => this._setFormat((event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
           <umb-property-layout
             class="full-row"
             label="Slug"
@@ -1251,7 +1646,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               .value=${this._feed.slug ?? ""}
               @input=${(event: Event) => this._handleSlugInput((event.target as HTMLInputElement).value)}
               maxlength="200"
-              placeholder="google-shopping-us">
+              placeholder=${isOpenAi ? "openai-shopping-us" : "google-shopping-us"}>
             </uui-input>
           </umb-property-layout>
 
@@ -1267,14 +1662,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         </div>
       </uui-box>
 
-      <uui-box headline="Market Settings">
+      <uui-box headline="Market & Pricing Settings">
         <p class="hint">
-          Google feed targets are market-specific. Country, currency, and language are required for products and promotions feeds.
+          Target country, currency, and language govern tax calculation, currency conversion, and regional stock eligibility.
         </p>
         <div class="market-grid">
           <umb-property-layout
             label="Country"
-            description="Google target country (ISO 3166-1 alpha-2)."
+            description="Primary target country (ISO 3166-1 alpha-2)."
             ?mandatory=${true}
             ?invalid=${!!this._validationErrors.countryCode}>
             ${countryOptions.length > 0
@@ -1320,7 +1715,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
           <umb-property-layout
             label="Language"
-            description="Required for Google language targeting (ISO 639-1, e.g. en)."
+            description="ISO 639-1 language code (e.g. en)."
             ?mandatory=${true}
             ?invalid=${!!this._validationErrors.languageCode}>
             <uui-input
@@ -1331,88 +1726,731 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               @input=${(event: Event) =>
                 this._setGeneralField("languageCode", (event.target as HTMLInputElement).value.toLowerCase())}
               ?invalid=${!!this._validationErrors.languageCode}
-                placeholder="en">
+              placeholder="en">
             </uui-input>
           </umb-property-layout>
         </div>
 
-        <div class="market-toggle-row">
+        <div class="grid two-col-grid market-toggle-row">
           <umb-property-layout
             label="Include Tax In Price"
-            description="Controls whether feed prices are tax-inclusive or tax-exclusive for g:price.">
+            description="Controls whether emitted prices include target country tax (tax-exclusive for US/CA by default, tax-inclusive elsewhere).">
             <uui-toggle
               slot="editor"
-              label="Include tax in g:price"
+              label="Include tax in price"
               ?checked=${this._feed.includeTaxInPrice}
               @change=${(event: Event) =>
                 this._setGeneralField("includeTaxInPrice", (event.target as HTMLInputElement).checked)}>
-              <uui-visually-hidden>Include tax in g:price</uui-visually-hidden>
+              <uui-visually-hidden>Include tax in price</uui-visually-hidden>
             </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Emit Sale Price"
+            description="Swap regular price to PreviousPrice and emit sale_price when a valid sale is active.">
+            <uui-toggle
+              slot="editor"
+              label="Emit sale price"
+              ?checked=${options.includeSalePrice}
+              @change=${(event: Event) => this._setOptionField("includeSalePrice", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Emit sale price</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Scope Stock to Target Country"
+            description="Calculate availability and stock counts only from warehouses serving this feed's target country.">
+            <uui-toggle
+              slot="editor"
+              label="Scope stock to target country"
+              ?checked=${options.scopeStockToTargetCountry}
+              @change=${(event: Event) => this._setOptionField("scopeStockToTargetCountry", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Scope stock to target country</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          ${isOpenAi
+            ? html`
+                <umb-property-layout
+                  label="Include Inventory Quantity"
+                  description="Emit numeric sellable stock in OpenAI's inventory_quantity field for tracked items.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Include inventory quantity"
+                    ?checked=${options.includeInventoryQuantity}
+                    @change=${(event: Event) => this._setOptionField("includeInventoryQuantity", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Include inventory quantity</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+              `
+            : nothing}
+        </div>
+      </uui-box>
+
+      <uui-box headline="Product Content, Identifiers & Tracking">
+        <div class="grid two-col-grid">
+          <umb-property-layout
+            label="Item ID Source"
+            description="Identifier emitted for g:id (Google) or item_id (OpenAI). Keep stable once submitted.">
+            <uui-select
+              slot="editor"
+              label="Item ID source"
+              .options=${productIdSourceOptions}
+              @change=${(event: Event) => this._setOptionField("productIdSource", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="MPN Source"
+            description="Which SKU field populates Manufacturer Part Number (mpn).">
+            <uui-select
+              slot="editor"
+              label="MPN source"
+              .options=${mpnSourceOptions}
+              @change=${(event: Event) => this._setOptionField("mpnSource", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Title Format"
+            description="Fallback format when a variant does not specify an explicit Shopping Feed Title.">
+            <uui-select
+              slot="editor"
+              label="Title format"
+              .options=${titleFormatOptions}
+              @change=${(event: Event) => this._setOptionField("titleFormat", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Default Condition"
+            description="Fallback item condition when not set on the product or variant.">
+            <uui-select
+              slot="editor"
+              label="Default condition"
+              .options=${conditionOptions}
+              @change=${(event: Event) => this._setOptionField("defaultCondition", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout label="Title Prefix" description="Optional prefix prepended to every emitted title.">
+            <uui-input
+              slot="editor"
+              label="Title prefix"
+              .value=${options.titlePrefix ?? ""}
+              @input=${(event: Event) => this._setOptionField("titlePrefix", (event.target as HTMLInputElement).value || null)}
+              placeholder="e.g. Official">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout label="Title Suffix" description="Optional suffix appended to every emitted title.">
+            <uui-input
+              slot="editor"
+              label="Title suffix"
+              .value=${options.titleSuffix ?? ""}
+              @input=${(event: Event) => this._setOptionField("titleSuffix", (event.target as HTMLInputElement).value || null)}
+              placeholder="e.g. - Free Shipping">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout label="Default Brand" description="Fallback brand when product, variant, and supplier brand are blank.">
+            <uui-input
+              slot="editor"
+              label="Default brand"
+              .value=${options.defaultBrand ?? ""}
+              @input=${(event: Event) => this._setOptionField("defaultBrand", (event.target as HTMLInputElement).value || null)}
+              placeholder="Leave blank to use store name">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout label="Default Category" description="Fallback product category taxonomy path when not set on the product root.">
+            <uui-input
+              slot="editor"
+              label="Default product category"
+              .value=${options.defaultProductCategory ?? ""}
+              @input=${(event: Event) => this._setOptionField("defaultProductCategory", (event.target as HTMLInputElement).value || null)}
+              placeholder="e.g. Apparel & Accessories > Clothing">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Fallback Brand to Store Name"
+            description="Use the store name as brand when no product, supplier, or default brand is configured.">
+            <uui-toggle
+              slot="editor"
+              label="Fallback brand to store name"
+              ?checked=${options.fallbackBrandToStoreName}
+              @change=${(event: Event) => this._setOptionField("fallbackBrandToStoreName", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Fallback brand to store name</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          ${!isOpenAi
+            ? html`
+                <umb-property-layout
+                  label="Strip HTML from Descriptions"
+                  description="Convert rich-text TipTap/HTML descriptions to clean plain text (recommended by Google; always enforced for OpenAI).">
+                  <uui-toggle
+                    slot="editor"
+                    label="Strip HTML from descriptions"
+                    ?checked=${options.stripHtmlFromDescription}
+                    @change=${(event: Event) => this._setOptionField("stripHtmlFromDescription", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Strip HTML from descriptions</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+              `
+            : nothing}
+
+          <umb-property-layout
+            label="Enforce Spec Character Limits"
+            description="Cleanly truncate titles (>150 chars) and descriptions (>5,000 chars) at word boundaries.">
+            <uui-toggle
+              slot="editor"
+              label="Truncate long fields"
+              ?checked=${options.truncateLongFields}
+              @change=${(event: Event) => this._setOptionField("truncateLongFields", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Truncate long fields</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Include Additional Images"
+            description="Emit secondary product and root gallery images.">
+            <uui-toggle
+              slot="editor"
+              label="Include additional images"
+              ?checked=${options.includeAdditionalImages}
+              @change=${(event: Event) => this._setOptionField("includeAdditionalImages", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Include additional images</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          ${options.includeAdditionalImages
+            ? html`
+                <umb-property-layout
+                  label="Max Additional Images"
+                  description="Maximum gallery images per item (0–10)."
+                  ?invalid=${!!this._validationErrors.maxAdditionalImages}>
+                  <uui-input
+                    slot="editor"
+                    label="Max additional images"
+                    type="number"
+                    min="0"
+                    max="10"
+                    .value=${String(options.maxAdditionalImages)}
+                    @input=${(event: Event) =>
+                      this._setOptionField("maxAdditionalImages", parseInt((event.target as HTMLInputElement).value || "0", 10))}>
+                  </uui-input>
+                </umb-property-layout>
+              `
+            : nothing}
+
+          <umb-property-layout label="UTM Source" description="Optional utm_source appended to product links.">
+            <uui-input
+              slot="editor"
+              label="UTM source"
+              .value=${options.utmSource ?? ""}
+              @input=${(event: Event) => this._setOptionField("utmSource", (event.target as HTMLInputElement).value || null)}
+              placeholder=${isOpenAi ? "chatgpt" : "google"}>
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout label="UTM Medium" description="Optional utm_medium appended to product links.">
+            <uui-input
+              slot="editor"
+              label="UTM medium"
+              .value=${options.utmMedium ?? ""}
+              @input=${(event: Event) => this._setOptionField("utmMedium", (event.target as HTMLInputElement).value || null)}
+              placeholder="shopping">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout label="UTM Campaign" description="Optional utm_campaign appended to product links.">
+            <uui-input
+              slot="editor"
+              label="UTM campaign"
+              .value=${options.utmCampaign ?? ""}
+              @input=${(event: Event) => this._setOptionField("utmCampaign", (event.target as HTMLInputElement).value || null)}
+              placeholder="catalog-feed">
+            </uui-input>
           </umb-property-layout>
         </div>
       </uui-box>
 
-      <uui-box headline="Google Automatic Discounts">
-        <p class="hint">
-          Enable Google Automatic Discounts to include cost_of_goods_sold and auto_pricing_min_price
-          in your product feed. Google uses these to optimise product prices in Shopping ads.
-        </p>
-        <umb-property-layout
-          label="Enable Automatic Discounts"
-          description="When enabled, products with a Cost of Goods value will include pricing data for Google's automated discount system.">
-          <uui-toggle
-            slot="editor"
-            label="Enable automatic discounts"
-            ?checked=${this._feed.autoDiscountConfig?.isEnabled ?? false}
-            @change=${(event: Event) => this._setAutoDiscountField("isEnabled", (event.target as HTMLInputElement).checked)}>
-            <uui-visually-hidden>Enable automatic discounts</uui-visually-hidden>
-          </uui-toggle>
-        </umb-property-layout>
-
-        ${this._feed.autoDiscountConfig?.isEnabled ? html`
+      <uui-box headline="Shipping, Weight & Dimensions">
+        <div class="grid two-col-grid">
           <umb-property-layout
-            label="Google Merchant ID"
-            description="Your Google Merchant Center account ID. Used to validate discount tokens from Google Shopping ads."
-            ?mandatory=${true}
-            ?invalid=${!!this._validationErrors.googleMerchantId}>
-            <uui-input
+            label="Include Flat-Rate Shipping Costs"
+            description=${isOpenAi
+              ? "Compute and emit eligible flat-rate shipping prices for the target country."
+              : "Emit structured <g:shipping> elements (country, service, price, transit days) from eligible flat-rate shipping options."}>
+            <uui-toggle
               slot="editor"
-              label="Google Merchant ID"
-              .value=${this._feed.autoDiscountConfig?.googleMerchantId ?? ""}
-              @input=${(event: Event) => this._setAutoDiscountField("googleMerchantId", (event.target as HTMLInputElement).value)}
-              placeholder="123456789">
-            </uui-input>
+              label="Include shipping rates"
+              ?checked=${options.includeShippingRates}
+              @change=${(event: Event) => this._setOptionField("includeShippingRates", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Include shipping rates</uui-visually-hidden>
+            </uui-toggle>
           </umb-property-layout>
 
           <umb-property-layout
-            label="Minimum Profit Margin %"
-            description="The minimum percentage of profit margin to preserve per product. Google will never discount below: COGS + (profit margin x this %). For example, 20% means you keep at least 20% of your profit on every sale."
-            ?mandatory=${true}
-            ?invalid=${!!this._validationErrors.minProfitMarginPercent}>
-            <uui-input
+            label="Include Tax in Shipping"
+            description="Controls whether emitted shipping prices include shipping tax from your active tax provider.">
+            <uui-select
               slot="editor"
-              label="Minimum profit margin percentage"
-              type="number"
-              min="0"
-              max="100"
-              step="1"
-              .value=${String(this._feed.autoDiscountConfig?.minProfitMarginPercent ?? 20)}
-              @input=${(event: Event) => this._setAutoDiscountField("minProfitMarginPercent", parseFloat((event.target as HTMLInputElement).value) || 0)}
-              placeholder="20">
-            </uui-input>
+              label="Include tax in shipping"
+              .options=${triStateBoolOptions(options.includeTaxInShipping, "Yes (include shipping tax)", "No (tax-exclusive)", "Auto (follow price tax mode)")}
+              @change=${(event: Event) => {
+                const v = (event.target as HTMLSelectElement).value;
+                this._setOptionField("includeTaxInShipping", v === "" ? null : v === "true");
+              }}>
+            </uui-select>
           </umb-property-layout>
 
-          <p class="hint">
-            Products need a Cost of Goods value set. Google requires COGS to be between 5% and 95% of the product price.
-            Products without valid COGS will be excluded from automatic discounts in the feed.
-          </p>
-        ` : nothing}
+          ${!isOpenAi
+            ? html`
+                <umb-property-layout
+                  label="Include Shipping Label"
+                  description="Emit <g:shipping_label> from the highest-priority eligible shipping option.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Include shipping label"
+                    ?checked=${options.includeShippingLabel}
+                    @change=${(event: Event) => this._setOptionField("includeShippingLabel", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Include shipping label</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+              `
+            : html`
+                <umb-property-layout
+                  label="OpenAI Shipping Format"
+                  description="Choose whether to emit structured 'shipping' strings, flat 'shipping_price', or both.">
+                  <uui-select
+                    slot="editor"
+                    label="OpenAI shipping format"
+                    .options=${openAiShippingFormatOptions}
+                    @change=${(event: Event) => this._setOpenAiOptionField("shippingFormat", (event.target as HTMLSelectElement).value)}>
+                  </uui-select>
+                </umb-property-layout>
+              `}
+
+          <umb-property-layout
+            label="Include Weight"
+            description="Emit packaged weight from product package configurations.">
+            <uui-toggle
+              slot="editor"
+              label="Include shipping weight"
+              ?checked=${options.includeShippingWeight}
+              @change=${(event: Event) => this._setOptionField("includeShippingWeight", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Include shipping weight</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout label="Weight Unit" description="Unit converted from Merchello's stored kilograms.">
+            <uui-select
+              slot="editor"
+              label="Weight unit"
+              .options=${weightUnitOptions}
+              @change=${(event: Event) => this._setOptionField("weightUnit", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Include Dimensions"
+            description="Emit length, width, and height from product packages (and variant width/height in Google).">
+            <uui-toggle
+              slot="editor"
+              label="Include dimensions"
+              ?checked=${options.includeDimensions}
+              @change=${(event: Event) => this._setOptionField("includeDimensions", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Include dimensions</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout label="Dimension Unit" description="Unit converted from Merchello's stored centimeters.">
+            <uui-select
+              slot="editor"
+              label="Dimension unit"
+              .options=${dimensionUnitOptions}
+              @change=${(event: Event) => this._setOptionField("dimensionUnit", (event.target as HTMLSelectElement).value)}>
+            </uui-select>
+          </umb-property-layout>
+
+          ${!isOpenAi
+            ? html`
+                <umb-property-layout
+                  label="Min Handling Days"
+                  description="Optional default minimum business days before carrier handoff."
+                  ?invalid=${!!this._validationErrors.handlingDays}>
+                  <uui-input
+                    slot="editor"
+                    label="Minimum handling days"
+                    type="number"
+                    min="0"
+                    .value=${options.defaultMinHandlingDays == null ? "" : String(options.defaultMinHandlingDays)}
+                    @input=${(event: Event) => {
+                      const raw = (event.target as HTMLInputElement).value;
+                      this._setOptionField("defaultMinHandlingDays", raw === "" ? null : parseInt(raw, 10));
+                    }}
+                    placeholder="e.g. 1">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Max Handling Days"
+                  description="Optional default maximum business days before carrier handoff."
+                  ?invalid=${!!this._validationErrors.handlingDays}>
+                  <uui-input
+                    slot="editor"
+                    label="Maximum handling days"
+                    type="number"
+                    min="0"
+                    .value=${options.defaultMaxHandlingDays == null ? "" : String(options.defaultMaxHandlingDays)}
+                    @input=${(event: Event) => {
+                      const raw = (event.target as HTMLInputElement).value;
+                      this._setOptionField("defaultMaxHandlingDays", raw === "" ? null : parseInt(raw, 10));
+                    }}
+                    placeholder="e.g. 2">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Handling Cutoff Time (2026 Spec)"
+                  description="Optional daily same-day order processing cutoff emitted as g:handling_cutoff_time (e.g. 14:00).">
+                  <uui-input
+                    slot="editor"
+                    label="Handling cutoff time"
+                    .value=${options.handlingCutoffTime ?? ""}
+                    @input=${(event: Event) => this._setOptionField("handlingCutoffTime", (event.target as HTMLInputElement).value || null)}
+                    placeholder="e.g. 14:00">
+                  </uui-input>
+                </umb-property-layout>
+              `
+            : nothing}
+        </div>
       </uui-box>
+
+      ${!isOpenAi
+        ? html`
+            <uui-box headline="Google Merchant Center Options">
+              <div class="grid two-col-grid">
+                <umb-property-layout
+                  label="Include Product Type"
+                  description="Automatically emit <g:product_type> from Merchello Product Type and primary Collection.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Include product_type"
+                    ?checked=${options.google.includeProductType}
+                    @change=${(event: Event) => this._setGoogleOptionField("includeProductType", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Include product_type</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Identifier Exists Mode"
+                  description="Controls how <g:identifier_exists> is emitted when GTIN and Brand+MPN are absent.">
+                  <uui-select
+                    slot="editor"
+                    label="Identifier exists mode"
+                    .options=${identifierExistsModeOptions}
+                    @change=${(event: Event) => this._setGoogleOptionField("identifierExistsMode", (event.target as HTMLSelectElement).value)}>
+                  </uui-select>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Return Policy Label"
+                  description="Optional Merchant Center return policy label emitted as <g:return_policy_label>.">
+                  <uui-input
+                    slot="editor"
+                    label="Return policy label"
+                    .value=${options.google.returnPolicyLabel ?? ""}
+                    @input=${(event: Event) => this._setGoogleOptionField("returnPolicyLabel", (event.target as HTMLInputElement).value || null)}
+                    placeholder="e.g. standard_30_day">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Promotion Destinations"
+                  description="Destinations included on items in the Google Promotions XML feed.">
+                  <div slot="editor" class="checkbox-grid">
+                    ${["Shopping_ads", "Free_listings", "Local_inventory_ads"].map((dest) => html`
+                      <uui-checkbox
+                        label=${dest}
+                        ?checked=${(options.google.promotionDestinations ?? []).includes(dest)}
+                        @change=${(event: Event) => this._toggleGooglePromotionDestination(dest, (event.target as HTMLInputElement).checked)}>
+                        ${dest}
+                      </uui-checkbox>
+                    `)}
+                  </div>
+                </umb-property-layout>
+              </div>
+            </uui-box>
+
+            <uui-box headline="Google Automatic Discounts">
+              <p class="hint">
+                Enable Google Automatic Discounts to include cost_of_goods_sold and auto_pricing_min_price
+                in your product feed. Google uses these to optimise product prices in Shopping ads.
+              </p>
+              <umb-property-layout
+                label="Enable Automatic Discounts"
+                description="When enabled, products with a Cost of Goods value will include pricing data for Google's automated discount system.">
+                <uui-toggle
+                  slot="editor"
+                  label="Enable automatic discounts"
+                  ?checked=${this._feed.autoDiscountConfig?.isEnabled ?? false}
+                  @change=${(event: Event) => this._setAutoDiscountField("isEnabled", (event.target as HTMLInputElement).checked)}>
+                  <uui-visually-hidden>Enable automatic discounts</uui-visually-hidden>
+                </uui-toggle>
+              </umb-property-layout>
+
+              ${this._feed.autoDiscountConfig?.isEnabled ? html`
+                <umb-property-layout
+                  label="Google Merchant ID"
+                  description="Your Google Merchant Center account ID. Used to validate discount tokens from Google Shopping ads."
+                  ?mandatory=${true}
+                  ?invalid=${!!this._validationErrors.googleMerchantId}>
+                  <uui-input
+                    slot="editor"
+                    label="Google Merchant ID"
+                    .value=${this._feed.autoDiscountConfig?.googleMerchantId ?? ""}
+                    @input=${(event: Event) => this._setAutoDiscountField("googleMerchantId", (event.target as HTMLInputElement).value)}
+                    placeholder="123456789">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Minimum Profit Margin %"
+                  description="The minimum percentage of profit margin to preserve per product. Google will never discount below: COGS + (profit margin x this %)."
+                  ?mandatory=${true}
+                  ?invalid=${!!this._validationErrors.minProfitMarginPercent}>
+                  <uui-input
+                    slot="editor"
+                    label="Minimum profit margin percentage"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    .value=${String(this._feed.autoDiscountConfig?.minProfitMarginPercent ?? 20)}
+                    @input=${(event: Event) => this._setAutoDiscountField("minProfitMarginPercent", parseFloat((event.target as HTMLInputElement).value) || 0)}
+                    placeholder="20">
+                  </uui-input>
+                </umb-property-layout>
+
+                <p class="hint">
+                  Products need a Cost of Goods value set. Google requires COGS to be between 5% and 95% of the product price.
+                </p>
+              ` : nothing}
+            </uui-box>
+          `
+        : html`
+            <uui-box headline="OpenAI Eligibility, Geo-Tagging & Variant Options">
+              <p class="hint">
+                Controls ChatGPT Shopping organic discovery, Instant Checkout eligibility, Ads eligibility, and OpenAI geo-tagging fields.
+              </p>
+              <div class="grid two-col-grid">
+                <umb-property-layout
+                  label="Eligible for Search (is_eligible_search)"
+                  description="Include items in organic ChatGPT Shopping discovery. Required when Instant Checkout is enabled.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Eligible for OpenAI search"
+                    ?checked=${options.openAi.isEligibleSearch}
+                    @change=${(event: Event) => this._setOpenAiOptionField("isEligibleSearch", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Eligible for OpenAI search</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Eligible for Instant Checkout (is_eligible_checkout)"
+                  description="Opt items into in-chat checkout. Requires Search Eligibility, Privacy Policy URL, and Terms of Service URL."
+                  ?invalid=${!!this._validationErrors.openAiCheckout}>
+                  <uui-toggle
+                    slot="editor"
+                    label="Eligible for OpenAI instant checkout"
+                    ?checked=${options.openAi.isEligibleCheckout}
+                    @change=${(event: Event) => this._setOpenAiOptionField("isEligibleCheckout", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Eligible for OpenAI instant checkout</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Eligible for OpenAI Ads (is_ads_eligible)"
+                  description="Optional flag controlling ChatGPT Ads Manager participation.">
+                  <uui-select
+                    slot="editor"
+                    label="OpenAI ads eligibility"
+                    .options=${triStateBoolOptions(options.openAi.isAdsEligible, "Yes (true)", "No (false)", "Omit field")}
+                    @change=${(event: Event) => {
+                      const v = (event.target as HTMLSelectElement).value;
+                      this._setOpenAiOptionField("isAdsEligible", v === "" ? null : v === "true");
+                    }}>
+                  </uui-select>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Store Origin Country (store_country)"
+                  description="2-letter ISO country code where your store operates (defaults to Store Settings country)."
+                  ?invalid=${!!this._validationErrors.storeCountry}>
+                  <uui-input
+                    slot="editor"
+                    label="Store country code"
+                    maxlength="2"
+                    .value=${options.openAi.storeCountry ?? ""}
+                    @input=${(event: Event) =>
+                      this._setOpenAiOptionField("storeCountry", (event.target as HTMLInputElement).value.toUpperCase() || null)}
+                    placeholder=${this._feed.countryCode}>
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  class="full-row"
+                  label="Target Countries (target_countries)"
+                  description="Comma-separated ISO 3166-1 alpha-2 country codes where items can be sold (leave blank to use primary Country above).">
+                  <uui-input
+                    slot="editor"
+                    label="Target countries"
+                    .value=${(options.openAi.targetCountries ?? []).join(", ")}
+                    @input=${(event: Event) => {
+                      const codes = (event.target as HTMLInputElement).value
+                        .split(",")
+                        .map((s) => s.trim().toUpperCase())
+                        .filter((s) => s.length > 0);
+                      this._setOpenAiOptionField("targetCountries", codes);
+                    }}
+                    placeholder=${`${this._feed.countryCode} (or e.g. US, CA, GB)`}>
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Emit variant_dict"
+                  description="Emit structured variant option key/value pairs (e.g. color, size) on multi-variant items.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Emit variant_dict"
+                    ?checked=${options.openAi.includeVariantDict}
+                    @change=${(event: Event) => this._setOpenAiOptionField("includeVariantDict", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Emit variant_dict</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Emit ads_metadata from Custom Labels"
+                  description="Serialize configured Custom Labels tab entries into OpenAI's ads_metadata JSON object.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Emit ads_metadata"
+                    ?checked=${options.openAi.includeAdsMetadata}
+                    @change=${(event: Event) => this._setOpenAiOptionField("includeAdsMetadata", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Emit ads_metadata</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Allow Arbitrary Custom Attributes"
+                  description="Allow custom merchant-defined attribute names beyond OpenAI's standard catalog fields.">
+                  <uui-toggle
+                    slot="editor"
+                    label="Allow arbitrary custom attributes"
+                    ?checked=${options.openAi.allowCustomAttributes}
+                    @change=${(event: Event) => this._setOpenAiOptionField("allowCustomAttributes", (event.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Allow arbitrary custom attributes</uui-visually-hidden>
+                  </uui-toggle>
+                </umb-property-layout>
+              </div>
+            </uui-box>
+
+            <uui-box headline="OpenAI Seller Identity & Return Policies">
+              <p class="hint">
+                Leave Seller URL, Privacy Policy, or Terms of Service blank to inherit automatically from Merchello Store Settings &amp; Policies.
+              </p>
+              <div class="grid two-col-grid">
+                <umb-property-layout label="Seller Name Override" description="Populates required seller_name (defaults to Store Name).">
+                  <uui-input
+                    slot="editor"
+                    label="Seller name"
+                    .value=${options.openAi.sellerName ?? ""}
+                    @input=${(event: Event) => this._setOpenAiOptionField("sellerName", (event.target as HTMLInputElement).value || null)}
+                    placeholder="Defaults to Store Name">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout label="Seller URL Override" description="Populates seller_url (defaults to Store Website URL).">
+                  <uui-input
+                    slot="editor"
+                    label="Seller URL"
+                    .value=${options.openAi.sellerUrl ?? ""}
+                    @input=${(event: Event) => this._setOpenAiOptionField("sellerUrl", (event.target as HTMLInputElement).value || null)}
+                    placeholder="https://example.com">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout label="Privacy Policy URL" description="Populates seller_privacy_policy (required for Instant Checkout; defaults to Store Policy).">
+                  <uui-input
+                    slot="editor"
+                    label="Seller privacy policy URL"
+                    .value=${options.openAi.sellerPrivacyPolicyUrl ?? ""}
+                    @input=${(event: Event) => this._setOpenAiOptionField("sellerPrivacyPolicyUrl", (event.target as HTMLInputElement).value || null)}
+                    placeholder="https://example.com/privacy">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout label="Terms of Service URL" description="Populates seller_tos (required for Instant Checkout; defaults to Store Terms).">
+                  <uui-input
+                    slot="editor"
+                    label="Seller terms of service URL"
+                    .value=${options.openAi.sellerTosUrl ?? ""}
+                    @input=${(event: Event) => this._setOpenAiOptionField("sellerTosUrl", (event.target as HTMLInputElement).value || null)}
+                    placeholder="https://example.com/terms">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout label="Accepts Returns (accepts_returns)" description="Tell ChatGPT whether items in this feed are eligible for returns.">
+                  <uui-select
+                    slot="editor"
+                    label="Accepts returns"
+                    .options=${triStateBoolOptions(options.openAi.acceptsReturns, "Yes (true)", "No (false)", "Omit field")}
+                    @change=${(event: Event) => {
+                      const v = (event.target as HTMLSelectElement).value;
+                      this._setOpenAiOptionField("acceptsReturns", v === "" ? null : v === "true");
+                    }}>
+                  </uui-select>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label="Return Window (Days)"
+                  description="Populates return_deadline_in_days (e.g. 30)."
+                  ?invalid=${!!this._validationErrors.returnDeadlineInDays}>
+                  <uui-input
+                    slot="editor"
+                    label="Return deadline in days"
+                    type="number"
+                    min="1"
+                    .value=${options.openAi.returnDeadlineInDays == null ? "" : String(options.openAi.returnDeadlineInDays)}
+                    @input=${(event: Event) => {
+                      const raw = (event.target as HTMLInputElement).value;
+                      this._setOpenAiOptionField("returnDeadlineInDays", raw === "" ? null : parseInt(raw, 10));
+                    }}
+                    placeholder="e.g. 30">
+                  </uui-input>
+                </umb-property-layout>
+
+                <umb-property-layout class="full-row" label="Return Policy URL" description="Public HTTPS URL to your returns & refunds policy page (return_policy).">
+                  <uui-input
+                    slot="editor"
+                    label="Return policy URL"
+                    .value=${options.openAi.returnPolicyUrl ?? ""}
+                    @input=${(event: Event) => this._setOpenAiOptionField("returnPolicyUrl", (event.target as HTMLInputElement).value || null)}
+                    placeholder="https://example.com/returns">
+                  </uui-input>
+                </umb-property-layout>
+              </div>
+            </uui-box>
+          `}
 
       ${!this._isNew
         ? html`
             <uui-box headline="Feed URLs">
-              <umb-property-layout label="Products Endpoint">
+              <umb-property-layout label=${`Products Endpoint (${formatExtension.toUpperCase()})`}>
                 <div slot="editor" class="url-row">
                   <uui-input label="Products endpoint URL" .value=${productsUrl} readonly></uui-input>
                   <uui-button
@@ -1428,21 +2466,45 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </div>
               </umb-property-layout>
 
-              <umb-property-layout label="Promotions Endpoint">
+              <umb-property-layout
+                label=${`Gzip Archive (${formatExtension.toUpperCase()}.GZ)`}
+                description=${isOpenAi
+                  ? "Compressed snapshot ready for OpenAI SFTP or bulk upload ingestion."
+                  : "Compressed archive of the generated product feed."}>
                 <div slot="editor" class="url-row">
-                  <uui-input label="Promotions endpoint URL" .value=${promotionsUrl} readonly></uui-input>
+                  <uui-input label="Gzip endpoint URL" .value=${gzipUrl} readonly></uui-input>
                   <uui-button
                     look="secondary"
                     compact
-                    label="Copy promotions URL"
-                    @click=${() => this._copyToClipboard(promotionsUrl, "Promotions URL copied.")}>
+                    label="Copy gzip URL"
+                    @click=${() => this._copyToClipboard(gzipUrl, "Gzip feed URL copied.")}>
                     Copy
                   </uui-button>
-                  <uui-button look="secondary" compact label="Open promotions URL" href=${promotionsUrl} target="_blank" rel="noopener">
-                    Open
+                  <uui-button look="secondary" compact label="Download gzip feed" href=${gzipUrl} target="_blank" rel="noopener">
+                    Download
                   </uui-button>
                 </div>
               </umb-property-layout>
+
+              ${supportsPromotions
+                ? html`
+                    <umb-property-layout label="Promotions Endpoint (XML)">
+                      <div slot="editor" class="url-row">
+                        <uui-input label="Promotions endpoint URL" .value=${promotionsUrl} readonly></uui-input>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Copy promotions URL"
+                          @click=${() => this._copyToClipboard(promotionsUrl, "Promotions URL copied.")}>
+                          Copy
+                        </uui-button>
+                        <uui-button look="secondary" compact label="Open promotions URL" href=${promotionsUrl} target="_blank" rel="noopener">
+                          Open
+                        </uui-button>
+                      </div>
+                    </umb-property-layout>
+                  `
+                : nothing}
             </uui-box>
 
             <uui-box headline="Generation Status">
@@ -1459,14 +2521,18 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     ${productsSnapshotStatus.label}
                   </uui-tag>
                 </div>
-                <div>
-                  <strong>Promotions snapshot:</strong>
-                  <uui-tag
-                    class=${promotionsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
-                    color=${promotionsSnapshotStatus.color}>
-                    ${promotionsSnapshotStatus.label}
-                  </uui-tag>
-                </div>
+                ${supportsPromotions
+                  ? html`
+                      <div>
+                        <strong>Promotions snapshot:</strong>
+                        <uui-tag
+                          class=${promotionsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
+                          color=${promotionsSnapshotStatus.color}>
+                          ${promotionsSnapshotStatus.label}
+                        </uui-tag>
+                      </div>
+                    `
+                  : nothing}
               </div>
 
               ${this._feed.lastGenerationError
@@ -1479,8 +2545,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 : nothing}
 
               <p class="hint">
-                Snapshots are cached XML outputs used for public feed responses and fallback behavior.
-                They are created during rebuild or when feed URLs are requested.
+                Snapshots are cached feed outputs used for public feed responses and fallback behavior.
+                They are created during rebuild, scheduled refresh, or when feed URLs are requested.
               </p>
             </uui-box>
           `
@@ -1529,11 +2595,33 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <code class="query-expression">${queryInfo.expression}</code>
 
             <div class="query-groups">
+              ${queryInfo.ruleLabels.length > 0
+                ? html`
+                    <section class="query-group">
+                      <strong>Eligibility &amp; Price Rules</strong>
+                      <div class="query-tag-list">
+                        ${queryInfo.ruleLabels.map((label) => html`<uui-tag class="warning-tag" color="warning">${label}</uui-tag>`)}
+                      </div>
+                    </section>
+                  `
+                : nothing}
+
+              ${queryInfo.warehouseNames.length > 0
+                ? html`
+                    <section class="query-group">
+                      <strong>Warehouses</strong>
+                      <div class="query-tag-list">
+                        ${queryInfo.warehouseNames.map((name) => html`<uui-tag class="warning-tag" color="warning">${name}</uui-tag>`)}
+                      </div>
+                    </section>
+                  `
+                : nothing}
+
               <section class="query-group">
                 <strong>Product Types</strong>
                 <div class="query-tag-list">
                   ${queryInfo.productTypeNames.length > 0
-                    ? queryInfo.productTypeNames.map((name) => html`<uui-tag color="warning">${name}</uui-tag>`)
+                    ? queryInfo.productTypeNames.map((name) => html`<uui-tag class="warning-tag" color="warning">${name}</uui-tag>`)
                     : html`<uui-tag color="positive">Any</uui-tag>`}
                 </div>
               </section>
@@ -1542,7 +2630,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 <strong>Collections</strong>
                 <div class="query-tag-list">
                   ${queryInfo.collectionNames.length > 0
-                    ? queryInfo.collectionNames.map((name) => html`<uui-tag color="warning">${name}</uui-tag>`)
+                    ? queryInfo.collectionNames.map((name) => html`<uui-tag class="warning-tag" color="warning">${name}</uui-tag>`)
                     : html`<uui-tag color="positive">Any</uui-tag>`}
                 </div>
               </section>
@@ -1561,7 +2649,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                           <div class="query-filter-group">
                             <span class="query-filter-group-name">${group.groupName}</span>
                             <div class="query-tag-list">
-                              ${group.valueNames.map((name) => html`<uui-tag color="warning">${name}</uui-tag>`)}
+                              ${group.valueNames.map((name) => html`<uui-tag class="warning-tag" color="warning">${name}</uui-tag>`)}
                             </div>
                           </div>
                         `)}
@@ -1737,8 +2825,154 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderSelectionTab(): unknown {
     if (!this._feed) return nothing;
+    const config = this._feed.filterConfig;
+    const selectedWarehouseIds = config.warehouseIds ?? [];
+    const warehouseTotal = this._warehouses.length;
+    const warehouseSelected = selectedWarehouseIds.length;
+    const allWarehousesSelected = warehouseTotal > 0 && warehouseSelected === warehouseTotal;
+    const warehouseStatus = warehouseSelected === 0
+      ? `0 of ${warehouseTotal} selected • No restriction (all warehouses)`
+      : `${warehouseSelected} of ${warehouseTotal} selected • OR logic (any selected warehouse)`;
 
     return html`
+      <uui-box headline="Eligibility, Price &amp; Warehouse Filters">
+        <p class="hint">
+          Narrow which variants are emitted into this feed based on stock, product type, sale status, store price range, or warehouse assignment.
+        </p>
+        <div class="grid two-col-grid market-toggle-row">
+          <umb-property-layout
+            label="Exclude Out-of-Stock Products"
+            description="Skip variants whose sellable stock is zero (scoped to the feed's target country when enabled).">
+            <uui-toggle
+              slot="editor"
+              label="Exclude out of stock products"
+              ?checked=${config.excludeOutOfStock}
+              @change=${(event: Event) => this._setRootFilterField("excludeOutOfStock", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Exclude out of stock products</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Exclude Digital Products"
+            description="Skip digital/downloadable products from this feed.">
+            <uui-toggle
+              slot="editor"
+              label="Exclude digital products"
+              ?checked=${config.excludeDigitalProducts}
+              @change=${(event: Event) => this._setRootFilterField("excludeDigitalProducts", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Exclude digital products</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Exclude Hidden from Search"
+            description="Skip products marked as hidden from storefront search/navigation.">
+            <uui-toggle
+              slot="editor"
+              label="Exclude hidden from search"
+              ?checked=${config.excludeHiddenFromSearch}
+              @change=${(event: Event) => this._setRootFilterField("excludeHiddenFromSearch", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Exclude hidden from search</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Only On-Sale Products"
+            description="Only emit variants that currently have a valid sale price lower than their previous price.">
+            <uui-toggle
+              slot="editor"
+              label="Only on sale products"
+              ?checked=${config.onlyOnSale}
+              @change=${(event: Event) => this._setRootFilterField("onlyOnSale", (event.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Only on sale products</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Minimum Price (Store Currency)"
+            description="Optional lower bound on variant price in store currency.">
+            <uui-input
+              slot="editor"
+              label="Minimum price"
+              type="number"
+              min="0"
+              step="0.01"
+              .value=${config.minPrice == null ? "" : String(config.minPrice)}
+              @input=${(event: Event) => {
+                const raw = (event.target as HTMLInputElement).value;
+                this._setRootFilterField("minPrice", raw === "" ? null : Number(raw));
+              }}
+              placeholder="No minimum">
+            </uui-input>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label="Maximum Price (Store Currency)"
+            description="Optional upper bound on variant price in store currency.">
+            <uui-input
+              slot="editor"
+              label="Maximum price"
+              type="number"
+              min="0"
+              step="0.01"
+              .value=${config.maxPrice == null ? "" : String(config.maxPrice)}
+              @input=${(event: Event) => {
+                const raw = (event.target as HTMLInputElement).value;
+                this._setRootFilterField("maxPrice", raw === "" ? null : Number(raw));
+              }}
+              placeholder="No maximum">
+            </uui-input>
+          </umb-property-layout>
+        </div>
+
+        ${warehouseTotal > 0
+          ? html`
+              <div class="warehouse-filter-section">
+                <h4>Warehouses</h4>
+                <div class="selection-toolbar">
+                  <div class="selection-meta">
+                    <span class="selection-count">${warehouseStatus}</span>
+                    <div class="selection-actions">
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label="Select all warehouses"
+                        ?disabled=${allWarehousesSelected}
+                        @click=${() =>
+                          this._setRootSelectionIds("warehouseIds", this._warehouses.map((w) => w.id))}>
+                        Select all
+                      </uui-button>
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label="Clear warehouses"
+                        ?disabled=${warehouseSelected === 0}
+                        @click=${() => this._setRootSelectionIds("warehouseIds", [])}>
+                        Clear
+                      </uui-button>
+                    </div>
+                  </div>
+                </div>
+                <div class="checkbox-grid">
+                  ${this._warehouses.map((warehouse) => {
+                    const checked = selectedWarehouseIds.includes(warehouse.id);
+                    const displayLabel = warehouse.code ? `${warehouse.name} (${warehouse.code})` : warehouse.name;
+                    return html`
+                      <uui-checkbox
+                        label=${displayLabel}
+                        ?checked=${checked}
+                        @change=${(event: Event) =>
+                          this._handleRootSelectionChange("warehouseIds", warehouse.id, (event.target as HTMLInputElement).checked)}>
+                        ${displayLabel}
+                      </uui-checkbox>
+                    `;
+                  })}
+                </div>
+              </div>
+            `
+          : nothing}
+      </uui-box>
+
       ${this._renderSelectionChecklist(
         this._feed.filterConfig,
         (id, selected) => this._handleRootSelectionChange("productTypeIds", id, selected),
@@ -2014,15 +3248,30 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderCustomLabelsTab(): unknown {
     if (!this._feed) return nothing;
+    const channelDescriptor = this._getActiveChannelDescriptor();
+    const isOpenAi = this._isOpenAiChannel();
+    const supportsCustomKeys = channelDescriptor?.customLabelsSupportCustomKeys ?? isOpenAi;
+    const headline = channelDescriptor?.customLabelsTitle || (isOpenAi ? "Ads Metadata (ads_metadata)" : "Custom Labels (0-4)");
+    const description = channelDescriptor?.customLabelsDescription || (isOpenAi
+      ? "Configure up to 5 key/value entries serialized into OpenAI's ads_metadata JSON object for ChatGPT Ads segmentation (e.g. best_seller, margin_tier, price_tier)."
+      : "Configure each Google custom label slot (custom_label_0 to custom_label_4) with a static value or dynamic resolver.");
 
     return html`
-      <uui-box headline="Custom Labels (0-4)">
+      <uui-box headline=${headline}>
+        <p class="hint">${description}</p>
         <p class="hint">
-          Configure each Google custom label slot with a static value or a resolver.
+          Resolver values are computed per product when the feed is generated (sales-based resolvers like <code>best-sellers</code> and <code>sales-rank</code> preload once per run).
         </p>
-        <p class="hint">
-          Resolver values are computed per product when feed XML is generated. Use static values when the same value applies to all products.
-        </p>
+        ${isOpenAi && !this._feed.options.openAi.includeAdsMetadata
+          ? html`
+              <div class="error-inline">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>
+                  "Emit ads_metadata from Custom Labels" is currently disabled on the General tab. Enable it there to include these values in the generated OpenAI feed.
+                </span>
+              </div>
+            `
+          : nothing}
       </uui-box>
 
       ${this._feed.customLabels.map((label) => {
@@ -2035,12 +3284,38 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         const resolverHelpText = this._getResolverHelpText(label.resolverAlias);
         const resolverArgsHelp = this._getResolverArgsHelpText(label.resolverAlias);
         const resolverArgsExample = this._getResolverArgsExample(label.resolverAlias);
+        const resolvedKey = label.key?.trim() || `custom_label_${label.slot}`;
+        const slotHeadline = supportsCustomKeys
+          ? `Slot ${label.slot} — ads_metadata["${resolvedKey}"]`
+          : `Custom Label ${label.slot} (g:custom_label_${label.slot})`;
 
         return html`
-          <uui-box headline=${`Custom Label ${label.slot}`}>
+          <uui-box headline=${slotHeadline}>
             ${error ? html`<p class="error-message">${error}</p>` : nothing}
 
             <div class="grid two-col-grid">
+              ${supportsCustomKeys
+                ? html`
+                    <umb-property-layout
+                      class="full-row"
+                      label="Metadata Key (ads_metadata)"
+                      description="JSON property key emitted inside ads_metadata. Leave blank to default to custom_label_${label.slot}.">
+                      <uui-input
+                        slot="editor"
+                        label="Ads metadata key"
+                        .value=${label.key ?? ""}
+                        maxlength="64"
+                        placeholder=${`custom_label_${label.slot} (e.g. best_seller, margin_tier)`}
+                        @input=${(event: Event) =>
+                          this._updateCustomLabel(label.slot, (item) => ({
+                            ...item,
+                            key: (event.target as HTMLInputElement).value || null,
+                          }))}>
+                      </uui-input>
+                    </umb-property-layout>
+                  `
+                : nothing}
+
               <umb-property-layout label="Source Type">
                 <uui-select
                   slot="editor"
@@ -2073,6 +3348,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     <umb-property-layout label="Static Value">
                       <uui-input
                         slot="editor"
+                        label="Static value"
                         .value=${label.staticValue ?? ""}
                         @input=${(event: Event) =>
                           this._updateCustomLabel(label.slot, (item) => ({
@@ -2124,8 +3400,17 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     `;
   }
 
+  private _setCustomAttributeMode(index: number, isCustom: boolean): void {
+    const next = [...this._customAttributeModes];
+    next[index] = isCustom;
+    this._customAttributeModes = next;
+  }
+
   private _renderCustomFieldsTab(): unknown {
     if (!this._feed) return nothing;
+    const isOpenAi = this._isOpenAiChannel();
+    const allowedAttributes = this._getAllowedAttributesForChannel();
+    const allowArbitrary = isOpenAi && this._feed.options.openAi.allowCustomAttributes;
 
     return html`
       <uui-box headline="Custom Fields">
@@ -2136,10 +3421,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           </uui-button>
         </div>
         <p class="hint">
-          Only attributes on the Google whitelist are accepted by the backend.
+          ${isOpenAi
+            ? "Map additional OpenAI Commerce attributes (such as material, color, size, age_group, gender, video_link, q_and_a, product_review_count) or custom merchant keys."
+            : "Map any supported Google Merchant Center attribute (such as product_highlight, product_detail, color, size, material, age_group, gender, shipping_label, and more). Overrides take precedence without creating duplicate XML elements."}
         </p>
         <p class="hint">
-          Resolver-based fields are calculated per product at generation time, while static fields use the same value for all products.
+          Resolver-based fields are calculated per product at generation time, while static fields apply to every product.
         </p>
       </uui-box>
 
@@ -2148,7 +3435,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <merchello-empty-state
               icon="icon-add"
               headline="No custom fields"
-              message="Add custom attributes for additional Google feed fields.">
+              message=${isOpenAi
+                ? "Add custom attributes to enrich your OpenAI product feed."
+                : "Add custom attributes for additional Google Merchant Center feed fields."}>
             </merchello-empty-state>
           `
         : html`
@@ -2163,11 +3452,37 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               const resolverHelpText = this._getResolverHelpText(field.resolverAlias);
               const resolverArgsHelp = this._getResolverArgsHelpText(field.resolverAlias);
               const resolverArgsExample = this._getResolverArgsExample(field.resolverAlias);
+              const descriptor = this._getAttributeDescriptor(field.attribute);
+              const normalizedAttr = field.attribute.trim().toLowerCase().replace(/[\s-]+/g, "_");
+              const isCustomMode =
+                this._customAttributeModes[index] === true ||
+                (normalizedAttr.length > 0 && !descriptor && allowedAttributes.length > 0);
+              const isRepeatable = descriptor?.isRepeatable ?? false;
+
+              const attributeOptions = [
+                {
+                  name: "Select attribute...",
+                  value: "",
+                  selected: !isCustomMode && !descriptor,
+                },
+                ...allowedAttributes.map((attr) => ({
+                  name: `${attr.name} — ${attr.category}${attr.isRepeatable ? " [repeatable]" : ""}`,
+                  value: attr.name,
+                  selected: !isCustomMode && descriptor?.name === attr.name,
+                })),
+                ...(allowArbitrary || isCustomMode
+                  ? [{
+                      name: "Custom attribute key...",
+                      value: "__custom__",
+                      selected: isCustomMode,
+                    }]
+                  : []),
+              ];
 
               return html`
                 <uui-box headline=${field.attribute ? field.attribute : `Custom Field ${index + 1}`}>
                   <div class="promotion-actions">
-                    <uui-button look="secondary" color="danger" compact @click=${() => this._removeCustomField(index)}>
+                    <uui-button look="secondary" color="danger" compact label="Remove custom field" @click=${() => this._removeCustomField(index)}>
                       Remove
                     </uui-button>
                   </div>
@@ -2176,17 +3491,68 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   ${resolverError ? html`<p class="error-message">${resolverError}</p>` : nothing}
 
                   <div class="grid two-col-grid">
-                    <umb-property-layout label="Attribute" ?mandatory=${true}>
-                      <uui-input
-                        slot="editor"
-                        .value=${field.attribute}
-                        @input=${(event: Event) =>
-                          this._updateCustomField(index, (item) => ({
-                            ...item,
-                            attribute: (event.target as HTMLInputElement).value,
-                          }))}
-                        placeholder="e.g. product_highlight">
-                      </uui-input>
+                    <umb-property-layout
+                      label="Attribute"
+                      description=${descriptor?.description ?? (isOpenAi ? "Choose a standard OpenAI attribute or a custom key." : "Choose a Google Merchant Center attribute.")}
+                      ?mandatory=${true}>
+                      ${allowedAttributes.length > 0
+                        ? html`
+                            <div slot="editor" class="attribute-editor">
+                              <uui-select
+                                label="Feed attribute"
+                                .options=${attributeOptions}
+                                @change=${(event: Event) => {
+                                  const selected = (event.target as HTMLSelectElement).value;
+                                  if (selected === "__custom__") {
+                                    this._setCustomAttributeMode(index, true);
+                                    if (descriptor) {
+                                      this._updateCustomField(index, (item) => ({ ...item, attribute: "" }));
+                                    }
+                                    return;
+                                  }
+                                  this._setCustomAttributeMode(index, false);
+                                  this._updateCustomField(index, (item) => ({ ...item, attribute: selected }));
+                                }}>
+                              </uui-select>
+                              ${isCustomMode
+                                ? html`
+                                    <uui-input
+                                      label="Custom attribute key"
+                                      .value=${field.attribute}
+                                      @input=${(event: Event) =>
+                                        this._updateCustomField(index, (item) => ({
+                                          ...item,
+                                          attribute: (event.target as HTMLInputElement).value,
+                                        }))}
+                                      placeholder="e.g. sustainability_rating">
+                                    </uui-input>
+                                  `
+                                : nothing}
+                              ${isRepeatable
+                                ? html`
+                                    <p class="hint">
+                                      Repeatable attribute: separate multiple values with newlines or use a multi-value resolver (e.g. <code>product-highlights</code>).
+                                      ${descriptor?.name === "product_detail"
+                                        ? " Format each line as Section:Attribute:Value."
+                                        : ""}
+                                    </p>
+                                  `
+                                : nothing}
+                            </div>
+                          `
+                        : html`
+                            <uui-input
+                              slot="editor"
+                              label="Attribute"
+                              .value=${field.attribute}
+                              @input=${(event: Event) =>
+                                this._updateCustomField(index, (item) => ({
+                                  ...item,
+                                  attribute: (event.target as HTMLInputElement).value,
+                                }))}
+                              placeholder=${isOpenAi ? "e.g. material" : "e.g. product_highlight"}>
+                            </uui-input>
+                          `}
                     </umb-property-layout>
 
                     <umb-property-layout label="Source Type">
@@ -2219,15 +3585,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                         `
                       : html`
                           <umb-property-layout label="Static Value">
-                            <uui-input
-                              slot="editor"
-                              .value=${field.staticValue ?? ""}
-                              @input=${(event: Event) =>
-                                this._updateCustomField(index, (item) => ({
-                                  ...item,
-                                  staticValue: (event.target as HTMLInputElement).value || null,
-                                }))}>
-                            </uui-input>
+                            ${isRepeatable
+                              ? html`
+                                  <uui-textarea
+                                    slot="editor"
+                                    label="Static value (one entry per line)"
+                                    .value=${field.staticValue ?? ""}
+                                    @input=${(event: Event) =>
+                                      this._updateCustomField(index, (item) => ({
+                                        ...item,
+                                        staticValue: (event.target as HTMLTextAreaElement).value || null,
+                                      }))}>
+                                  </uui-textarea>
+                                `
+                              : html`
+                                  <uui-input
+                                    slot="editor"
+                                    label="Static value"
+                                    .value=${field.staticValue ?? ""}
+                                    @input=${(event: Event) =>
+                                      this._updateCustomField(index, (item) => ({
+                                        ...item,
+                                        staticValue: (event.target as HTMLInputElement).value || null,
+                                      }))}>
+                                  </uui-input>
+                                `}
                           </umb-property-layout>
                         `}
 
@@ -2278,20 +3660,24 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderPreviewTab(): unknown {
     if (!this._feed) return nothing;
+    const supportsPromotions = this._supportsPromotions();
 
     if (this._isNew || !this._feed.id) {
       return html`
         <uui-box headline="Preview">
-          <p class="hint">Save this feed first, then preview diagnostics and sample output.</p>
+          <p class="hint">Save this feed first, then preview diagnostics and validate generated output.</p>
         </uui-box>
       `;
     }
 
     return html`
-      <uui-box headline="Preview & Diagnostics">
+      <uui-box headline="Preview &amp; Diagnostics">
         <div class="promotion-actions">
           <uui-button look="secondary" label="Refresh preview" ?disabled=${this._isPreviewLoading} @click=${this._handlePreview}>
             ${this._isPreviewLoading ? "Loading preview..." : "Refresh Preview"}
+          </uui-button>
+          <uui-button look="secondary" label="Validate feed" @click=${this._openValidationModal}>
+            Validate Feed
           </uui-button>
           <uui-button look="secondary" label="Rebuild feed now" ?disabled=${this._isRebuilding} @click=${this._handleRebuild}>
             ${this._isRebuilding ? "Rebuilding..." : "Rebuild Now"}
@@ -2305,10 +3691,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   <strong>Products:</strong>
                   <span>${this._preview.productItemCount}</span>
                 </div>
-                <div>
-                  <strong>Promotions:</strong>
-                  <span>${this._preview.promotionCount}</span>
-                </div>
+                ${supportsPromotions
+                  ? html`
+                      <div>
+                        <strong>Promotions:</strong>
+                        <span>${this._preview.promotionCount}</span>
+                      </div>
+                    `
+                  : nothing}
                 <div>
                   <strong>Warnings:</strong>
                   <span>${this._preview.warnings.length}</span>
@@ -2391,7 +3781,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     const activeTab = this._getActiveTab();
 
     if (activeTab === "selection") return this._renderSelectionTab();
-    if (activeTab === "promotions") return this._renderPromotionsTab();
+    if (activeTab === "promotions" && this._supportsPromotions()) return this._renderPromotionsTab();
     if (activeTab === "custom-labels") return this._renderCustomLabelsTab();
     if (activeTab === "custom-fields") return this._renderCustomFieldsTab();
     if (activeTab === "preview") return this._renderPreviewTab();
@@ -2400,19 +3790,25 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderTabs(): unknown {
     const activeTab = this._getActiveTab();
+    const supportsPromotions = this._supportsPromotions();
+    const customLabelsTabLabel = this._isOpenAiChannel() ? "Ads Metadata" : "Custom Labels";
     return html`
       <uui-tab-group slot="header">
-        <uui-tab label="General" href=${this._getTabHref("general")} ?active=${activeTab === "general"}>
+        <uui-tab label="General" href=${this._getTabHref("general")} ?active=${activeTab === "general" || (activeTab === "promotions" && !supportsPromotions)}>
           General
         </uui-tab>
         <uui-tab label="Selection" href=${this._getTabHref("selection")} ?active=${activeTab === "selection"}>
           Selection
         </uui-tab>
-        <uui-tab label="Promotions" href=${this._getTabHref("promotions")} ?active=${activeTab === "promotions"}>
-          Promotions
-        </uui-tab>
-        <uui-tab label="Custom Labels" href=${this._getTabHref("custom-labels")} ?active=${activeTab === "custom-labels"}>
-          Custom Labels
+        ${supportsPromotions
+          ? html`
+              <uui-tab label="Promotions" href=${this._getTabHref("promotions")} ?active=${activeTab === "promotions"}>
+                Promotions
+              </uui-tab>
+            `
+          : nothing}
+        <uui-tab label=${customLabelsTabLabel} href=${this._getTabHref("custom-labels")} ?active=${activeTab === "custom-labels"}>
+          ${customLabelsTabLabel}
         </uui-tab>
         <uui-tab label="Custom Fields" href=${this._getTabHref("custom-fields")} ?active=${activeTab === "custom-fields"}>
           Custom Fields
@@ -2482,6 +3878,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             @input=${(event: Event) => this._handleNameInput((event.target as HTMLInputElement).value)}
             placeholder=${this._isNew ? "Enter feed name..." : "Feed name"}>
           </uui-input>
+          <uui-tag color="default">
+            ${this._isOpenAiChannel() ? "OpenAI" : "Google"}
+          </uui-tag>
+          <uui-tag color="default">
+            ${(this._feed.format || "xml").toUpperCase()}
+          </uui-tag>
           <uui-tag color=${this._feed.isEnabled ? "positive" : "default"}>
             ${this._feed.isEnabled ? "Enabled" : "Disabled"}
           </uui-tag>
@@ -2518,6 +3920,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
           ${!this._isNew
             ? html`
+                <uui-button
+                  slot="actions"
+                  look="secondary"
+                  label="Validate feed"
+                  @click=${this._openValidationModal}>
+                  Validate
+                </uui-button>
                 <uui-button
                   slot="actions"
                   look="secondary"
@@ -2873,6 +4282,24 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     .resolver-help {
       margin: 0;
+    }
+
+    .warehouse-filter-section {
+      margin-top: var(--uui-size-space-5);
+      padding-top: var(--uui-size-space-4);
+      border-top: 1px solid var(--uui-color-border);
+    }
+
+    .warehouse-filter-section h4 {
+      margin: 0 0 var(--uui-size-space-2);
+      font-size: var(--uui-type-default-size);
+    }
+
+    .attribute-editor {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      width: 100%;
     }
 
     .resolver-panel {

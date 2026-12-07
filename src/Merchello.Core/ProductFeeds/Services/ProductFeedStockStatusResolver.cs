@@ -8,7 +8,7 @@ public class ProductFeedStockStatusResolver : IProductFeedValueResolver, IProduc
     public string Alias => "stock-status";
     public string Description => "Returns in_stock or out_of_stock based on purchasability and stock.";
     public string DisplayName => "Stock Status";
-    public string? HelpText => "Returns Google-compatible stock status based on purchasability and tracked inventory.";
+    public string? HelpText => "Returns feed-compatible stock status (in_stock or out_of_stock) based on purchasability and target-country warehouse stock.";
     public bool SupportsArgs => false;
     public string? ArgsHelpText => null;
     public string? ArgsExampleJson => null;
@@ -18,18 +18,13 @@ public class ProductFeedStockStatusResolver : IProductFeedValueResolver, IProduc
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        if (!context.Product.CanPurchase || !context.Product.AvailableForPurchase)
-        {
-            return Task.FromResult<string?>("out_of_stock");
-        }
+        var scopeToCountry = context.RunContext?.Options.ScopeStockToTargetCountry ?? true;
+        var availability = ProductFeedValueHelpers.ResolveAvailability(
+            context.Product,
+            context.ProductRoot,
+            context.Feed.CountryCode,
+            scopeToCountry);
 
-        var tracked = context.Product.ProductWarehouses.Where(x => x.TrackStock).ToList();
-        if (tracked.Count == 0)
-        {
-            return Task.FromResult<string?>("in_stock");
-        }
-
-        var hasStock = tracked.Any(x => (x.Stock - x.ReservedStock) > 0);
-        return Task.FromResult<string?>(hasStock ? "in_stock" : "out_of_stock");
+        return Task.FromResult<string?>(availability);
     }
 }

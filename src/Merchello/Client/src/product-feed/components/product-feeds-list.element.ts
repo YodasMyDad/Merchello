@@ -20,7 +20,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/pagination.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
-type FeedFilterTab = "all" | "enabled" | "disabled";
+type FeedFilterTab = "all" | "google-shopping" | "openai" | "enabled" | "disabled";
 type FeedHealthStatus = {
   label: string;
   color: "positive" | "warning" | "danger" | "default";
@@ -131,6 +131,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     return this._feeds.filter((feed) => {
       if (this._filterTab === "enabled" && !feed.isEnabled) return false;
       if (this._filterTab === "disabled" && feed.isEnabled) return false;
+      if (this._filterTab === "google-shopping" && feed.channel !== "google-shopping") return false;
+      if (this._filterTab === "openai" && feed.channel !== "openai") return false;
 
       if (!search) return true;
 
@@ -138,7 +140,9 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         feed.name.toLowerCase().includes(search) ||
         feed.slug.toLowerCase().includes(search) ||
         feed.countryCode.toLowerCase().includes(search) ||
-        feed.currencyCode.toLowerCase().includes(search)
+        feed.currencyCode.toLowerCase().includes(search) ||
+        (feed.channelLabel ?? feed.channel ?? "").toLowerCase().includes(search) ||
+        (feed.format ?? "").toLowerCase().includes(search)
       );
     });
   }
@@ -195,10 +199,13 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     } else {
       const productLabel = data.productItemCount === 1 ? "product" : "products";
       const promotionLabel = data.promotionCount === 1 ? "promotion" : "promotions";
+      const summary = feed.supportsPromotions
+        ? `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`
+        : `${data.productItemCount} ${productLabel} generated.`;
       this.#notificationContext?.peek("positive", {
         data: {
           headline: "Feed rebuilt",
-          message: `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`,
+          message: summary,
         },
       });
     }
@@ -328,13 +335,13 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       <merchello-empty-state
         icon="icon-rss"
         headline="No product feeds created"
-        message="Create a feed to publish Google Shopping product and promotion XML.">
+        message="Create a Google Shopping (XML) or OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV) feed.">
       </merchello-empty-state>
     `;
   }
 
   private _getFeedEndpointPath(feed: ProductFeedListItemDto): string {
-    return `/api/merchello/feeds/${feed.slug}.xml`;
+    return feed.endpointPath || `/api/merchello/feeds/${feed.slug}.${feed.format || "xml"}`;
   }
 
   private _getFeedHealthStatus(feed: ProductFeedListItemDto): FeedHealthStatus {
@@ -384,6 +391,16 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
             <span class="feed-slug">${feedPath}</span>
           </div>
         </uui-table-cell>
+        <uui-table-cell>
+          <div class="channel-tags">
+            <uui-tag color=${feed.channel === "openai" ? "default" : "positive"}>
+              ${feed.channelLabel || feed.channel}
+            </uui-tag>
+            <uui-tag color="default">
+              ${(feed.format || "xml").toUpperCase()}
+            </uui-tag>
+          </div>
+        </uui-table-cell>
         <uui-table-cell>${feed.countryCode}</uui-table-cell>
         <uui-table-cell>${feed.currencyCode}</uui-table-cell>
         <uui-table-cell>${feed.languageCode}</uui-table-cell>
@@ -399,14 +416,18 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
           <div class="snapshot-tags">
             <uui-tag
               color=${feed.hasProductSnapshot ? "positive" : "default"}
-              title="Products XML snapshot">
+              title="Products feed snapshot">
               ${feed.hasProductSnapshot ? "Products Ready" : "Products Missing"}
             </uui-tag>
-            <uui-tag
-              color=${feed.hasPromotionsSnapshot ? "positive" : "default"}
-              title="Promotions XML snapshot">
-              ${feed.hasPromotionsSnapshot ? "Promotions Ready" : "Promotions Missing"}
-            </uui-tag>
+            ${feed.supportsPromotions
+              ? html`
+                  <uui-tag
+                    color=${feed.hasPromotionsSnapshot ? "positive" : "default"}
+                    title="Promotions XML snapshot">
+                    ${feed.hasPromotionsSnapshot ? "Promotions Ready" : "Promotions Missing"}
+                  </uui-tag>
+                `
+              : nothing}
           </div>
         </uui-table-cell>
         <uui-table-cell>
@@ -470,6 +491,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         <uui-table>
           <uui-table-head>
             <uui-table-head-cell>Name</uui-table-head-cell>
+            <uui-table-head-cell>Channel &amp; Format</uui-table-head-cell>
             <uui-table-head-cell>Country</uui-table-head-cell>
             <uui-table-head-cell>Currency</uui-table-head-cell>
             <uui-table-head-cell>Lang</uui-table-head-cell>
@@ -498,7 +520,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                   type="search"
                   label="Search feeds"
                   .value=${this._search}
-                  placeholder="Search by name, slug, country, or currency"
+                  placeholder="Search by name, slug, channel, format, country, or currency"
                   @input=${this._onSearchInput}>
                   <uui-icon slot="prepend" name="icon-search"></uui-icon>
                   ${this._search
@@ -528,6 +550,18 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                 ?active=${this._filterTab === "all"}
                 @click=${() => this._setFilter("all")}>
                 All
+              </uui-tab>
+              <uui-tab
+                label="Google Shopping"
+                ?active=${this._filterTab === "google-shopping"}
+                @click=${() => this._setFilter("google-shopping")}>
+                Google Shopping
+              </uui-tab>
+              <uui-tab
+                label="OpenAI"
+                ?active=${this._filterTab === "openai"}
+                @click=${() => this._setFilter("openai")}>
+                OpenAI
               </uui-tab>
               <uui-tab
                 label="Enabled"
@@ -635,7 +669,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       color: var(--uui-color-text-alt);
     }
 
-    .snapshot-tags {
+    .snapshot-tags,
+    .channel-tags {
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-1);

@@ -2,6 +2,8 @@ namespace Merchello.Core.ProductFeeds.Dtos;
 
 public class ProductFeedValidationDto
 {
+    public string Channel { get; set; } = Constants.ProductFeedChannels.GoogleShopping;
+    public string Format { get; set; } = Constants.ProductFeedFormats.Xml;
     public int ProductItemCount { get; set; }
     public int PromotionCount { get; set; }
     public int WarningCount { get; set; }

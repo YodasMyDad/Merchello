@@ -88,7 +88,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 | `FulfilmentPollingJob` | `Fulfilment/Services/` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentCleanupJob` | `Fulfilment/Services/` | Purges old `FulfilmentSyncLog` / `FulfilmentWebhookLog` records |
 | `EmailAttachmentCleanupJob` | `Email/Services/` | Deletes orphaned temporary email attachment files |
-| `ProductFeedRefreshJob` | `ProductFeeds/Services/` | Rebuilds enabled Google Shopping product & promotion XML snapshots |
+| `ProductFeedRefreshJob` | `ProductFeeds/Services/` | Rebuilds enabled Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feed artifacts |
 | `ProductSyncWorkerJob` | `ProductSync/Services/` | Executes queued CSV product import/export runs |
 | `ProductSyncCleanupJob` | `ProductSync/Services/` | Cleans up expired product sync runs and stored CSV artifacts |
 | `PresenceCleanupHostedService` | `Merchello/Presence/Services/` | Sweeps stale SignalR backoffice editing-presence entries |

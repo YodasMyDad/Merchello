@@ -21,8 +21,10 @@ public interface IProductFeedService
     Task<string?> GetPromotionsXmlAsync(string slug, CancellationToken cancellationToken = default);
     Task<string?> GetProductsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
     Task<string?> GetPromotionsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+    Task<ProductFeedFileResult?> GetFeedFileAsync(string slug, string expectedFormat, CancellationToken cancellationToken = default) => Task.FromResult<ProductFeedFileResult?>(null);
 
     Task<List<ProductFeedResolverDescriptorDto>> GetResolversAsync(CancellationToken cancellationToken = default);
+    Task<ProductFeedMetadataDto> GetMetadataAsync(CancellationToken cancellationToken = default);
 
     Task<List<string>> GetAutoDiscountMerchantIdsAsync(CancellationToken cancellationToken = default);
 }

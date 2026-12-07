@@ -375,10 +375,14 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       return html`<p class="hint">Validation results will appear here.</p>`;
     }
 
+    const isGoogle = this._validation.channel !== "openai";
+    const channelLabel = isGoogle ? "Google Shopping" : "OpenAI";
+
     return html`
       <div class="summary-grid">
+        <div><strong>Channel:</strong> ${channelLabel} (${(this._validation.format || "xml").toUpperCase()})</div>
         <div><strong>Products:</strong> ${this._validation.productItemCount}</div>
-        <div><strong>Promotions:</strong> ${this._validation.promotionCount}</div>
+        ${isGoogle ? html`<div><strong>Promotions:</strong> ${this._validation.promotionCount}</div>` : nothing}
         <div><strong>Warnings:</strong> ${this._validation.warningCount}</div>
         <div><strong>Errors:</strong> ${this._validation.errorCount}</div>
       </div>
@@ -471,6 +475,17 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
             ${this._isLoadingIssues ? "Refreshing..." : "Refresh Validation"}
           </uui-button>
         </div>
+
+        ${validation.warnings.length > 0
+          ? html`
+              <div class="feed-warnings-box">
+                <strong>Feed-level warnings (${validation.warnings.length})</strong>
+                <ul>
+                  ${validation.warnings.map((warning) => html`<li>${warning}</li>`)}
+                </ul>
+              </div>
+            `
+          : nothing}
 
         <div class="issue-filters">
           <uui-button
@@ -725,6 +740,20 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
+    }
+
+    .feed-warnings-box {
+      margin: var(--uui-size-space-3) 0;
+      padding: var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-warning);
+      border-radius: var(--uui-border-radius);
+      background: color-mix(in srgb, var(--uui-color-warning) 10%, var(--uui-color-surface));
+      font-size: var(--uui-type-small-size);
+    }
+
+    .feed-warnings-box ul {
+      margin: var(--uui-size-space-2) 0 0;
+      padding-left: 20px;
     }
 
     .issue-filters {
