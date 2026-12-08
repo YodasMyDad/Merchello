@@ -50,6 +50,7 @@ import "@orders/components/payment-link-panel.element.js";
 import "@shared/components/line-item-identity.element.js";
 import "@shared/components/actions-dropdown.element.js";
 import "@shared/presence/editing-presence.element.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 
 @customElement("merchello-order-detail")
 export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
@@ -1309,6 +1310,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <span class="fulfillment-item-qty">${lineItem.quantity}</span>
         </div>
         <div class="fulfillment-item-total">${amountPrefix}${formatCurrency(lineItem.calculatedTotal, currencyCode, currencySymbol)}</div>
+        <merchello-order-line-actions-slot
+          invoiceId=${this._order?.id ?? ""}
+          lineItemId=${lineItem.id}
+          sku=${lineItem.sku || ""}
+          name=${lineItemName}
+          .quantity=${lineItem.quantity}>
+        </merchello-order-line-actions-slot>
       </div>
     `;
   }
@@ -2166,6 +2174,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 `}
               </div>
             </div>
+
+            <merchello-order-properties-slot
+              invoiceId=${order.id}>
+            </merchello-order-properties-slot>
           </div>
         </div>
         `}

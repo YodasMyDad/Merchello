@@ -34,7 +34,8 @@ export type SettingsTabKey =
   | "ucp"
   | "mcp"
   | "order-statuses"
-  | "document-templates";
+  | "document-templates"
+  | "config-sync";
 
 export interface RichTextEditorValue {
   markup: string;

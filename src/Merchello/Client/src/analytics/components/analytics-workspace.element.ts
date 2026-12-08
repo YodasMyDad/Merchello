@@ -23,6 +23,7 @@ import "@analytics/components/analytics-header.element.js";
 import "@analytics/components/analytics-kpi-card.element.js";
 import "@analytics/components/analytics-line-chart.element.js";
 import "@analytics/components/analytics-breakdown.element.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-analytics-workspace")
@@ -290,6 +291,12 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
             : html`
                 ${this._renderKpiCards()}
                 ${this._renderCharts()}
+                <merchello-analytics-widgets-slot
+                  .timeframe=${{
+                    startDate: this._formatDateForApi(this._dateRange.startDate),
+                    endDate: this._formatDateForApi(this._dateRange.endDate),
+                  }}>
+                </merchello-analytics-widgets-slot>
               `}
         </div>
       </umb-body-layout>

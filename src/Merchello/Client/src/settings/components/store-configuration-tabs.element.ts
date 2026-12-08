@@ -34,6 +34,7 @@ import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
 import "@settings/components/custom-order-statuses-tab.element.js";
 import "@settings/components/document-templates-tab.element.js";
+import "@settings/components/config-sync-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -166,6 +167,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this._activeTab = "order-statuses";
     } else if (tabParam === "document-templates") {
       this._activeTab = "document-templates";
+    } else if (tabParam === "config-sync") {
+      this._activeTab = "config-sync";
     }
 
     if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
@@ -1859,6 +1862,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
       case "document-templates":
         return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
+      case "config-sync":
+        return html`<merchello-config-sync-tab></merchello-config-sync-tab>`;
       default:
         return nothing;
     }
@@ -2188,6 +2193,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
           Document Templates
+        </uui-tab>
+        <uui-tab label="Config Sync" ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
+          Config Sync
         </uui-tab>
       </uui-tab-group>
 

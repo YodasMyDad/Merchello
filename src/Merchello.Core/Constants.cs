@@ -234,6 +234,11 @@ public static class Constants
             public const string Stripe = "stripe";
             public const string PayPal = "paypal";
             public const string Braintree = "braintree";
+            public const string Buckaroo = "buckaroo";
+            public const string NetsEasy = "nets-easy";
+            public const string Opayo = "opayo";
+            public const string Kustom = "kustom";
+            public const string Klarna = "klarna";
         }
 
         public static class MethodAliases

@@ -20,6 +20,7 @@ export default defineConfig({
       "@email": resolve(__dirname, "src/email"),
       "@entrypoints": resolve(__dirname, "src/entrypoints"),
       "@exchange-rate-providers": resolve(__dirname, "src/exchange-rate-providers"),
+      "@extensions": resolve(__dirname, "src/extensions"),
       "@filters": resolve(__dirname, "src/filters"),
       "@fulfilment-providers": resolve(__dirname, "src/fulfilment-providers"),
       "@gift-cards": resolve(__dirname, "src/gift-cards"),

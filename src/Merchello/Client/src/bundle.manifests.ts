@@ -101,3 +101,5 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...googleShoppingCategoryPickerPropertyEditor,
   ...dropdownLayoutPropertyContext,
 ];
+
+export * from "@extensions/index.js";

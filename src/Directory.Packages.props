@@ -30,6 +30,11 @@
     <PackageVersion Include="Umbraco.Automate.Testing" Version="$(UmbracoAutomatePackageVersion)" />
   </ItemGroup>
 
+  <!-- uSync v17 (companion package Umbraco.Community.Merchello.uSync) -->
+  <ItemGroup>
+    <PackageVersion Include="uSync.BackOffice" Version="[17.6.0, 18.0.0)" />
+  </ItemGroup>
+
   <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />

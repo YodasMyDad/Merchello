@@ -364,7 +364,7 @@ Follows `docs/internal/backoffice-ui.md` strictly (UUI/Umbraco primitives, group
 
 ---
 
-### Milestone P6 — Agency DevOps (`uSync`/`Deploy`), Testing Package, UI Extension Hooks & EU Gateways
+### Milestone P6 — Agency DevOps (`uSync`/`Deploy`), Testing Package, UI Extension Hooks & EU Gateways — *Implemented & Verified (`2.x`)*
 
 **Goal:** Remove the last agency-ecosystem friction points so Umbraco partners can adopt Merchello on any enterprise or Umbraco Cloud project with zero missing tooling.
 

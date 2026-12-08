@@ -724,6 +724,11 @@ import type {
   SearchIndexStatsDto,
   ProductBundleConfigDto,
 } from '@subscriptions/types/subscription.types.js';
+import type {
+  StoreConfigSnapshotDto,
+  ConfigSyncDiffResultDto,
+  ConfigSyncImportRequestDto,
+} from '@settings/types/config-sync.types.js';
 
 // Import localization types (Milestone P4)
 import type {
@@ -3879,4 +3884,13 @@ export const MerchelloApi = {
 
   getSearchIndexStats: () =>
     apiGet<SearchIndexStatsDto>('search-providers/stats'),
+
+  exportStoreConfig: () =>
+    apiGet<StoreConfigSnapshotDto>('config-sync/export'),
+
+  previewStoreConfigImport: (request: ConfigSyncImportRequestDto) =>
+    apiPost<ConfigSyncDiffResultDto>('config-sync/preview', request),
+
+  importStoreConfig: (request: ConfigSyncImportRequestDto) =>
+    apiPost<ConfigSyncDiffResultDto>('config-sync/import', request),
 };

@@ -22,6 +22,8 @@ using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
+using Merchello.Core.ConfigSync.Services;
+using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -510,6 +512,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
         builder.Services.AddScoped<IDocumentRazorViewRenderer, DocumentRazorViewRenderer>();
         builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();
+        builder.Services.AddScoped<IStoreConfigSyncService, StoreConfigSyncService>();
 
         // Front-End Rendering
         builder.Services.AddScoped<MerchelloPublishedElementFactory>();

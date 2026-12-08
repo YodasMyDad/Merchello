@@ -37,6 +37,7 @@
       "@email/*": [ "src/email/*" ],
       "@entrypoints/*": [ "src/entrypoints/*" ],
       "@exchange-rate-providers/*": [ "src/exchange-rate-providers/*" ],
+      "@extensions/*": [ "src/extensions/*" ],
       "@filters/*": [ "src/filters/*" ],
       "@fulfilment-providers/*": [ "src/fulfilment-providers/*" ],
       "@gift-cards/*": [ "src/gift-cards/*" ],

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Product>Merchello Testing</Product>
+    <PackageId>Umbraco.Community.Merchello.Testing</PackageId>
+    <Title>Merchello Testing Utilities</Title>
+    <Description>Fluent test builders (StoreBuilder, CustomerBuilder, ProductBuilder, BasketBuilder, InvoiceBuilder) and an isolated SQLite InMemoryMerchelloTestHost for unit-testing custom Merchello checkout rules, discount providers, price adjusters, tax calculators, and notification handlers.</Description>
+    <PackageTags>umbraco;umbraco-marketplace;ecommerce;commerce;merchello;testing;xunit;builders</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Moq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello.Core.Sqlite\Merchello.Core.Sqlite.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
