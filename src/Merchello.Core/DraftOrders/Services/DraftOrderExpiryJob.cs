@@ -1,4 +1,5 @@
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -87,13 +88,20 @@ public class DraftOrderExpiryJob(
 
     private async Task RunCycleAsync(CancellationToken ct)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var draftOrderService = scope.ServiceProvider.GetRequiredService<IDraftOrderService>();
-        var expiredCount = await draftOrderService.ProcessExpirationsAsync(ct);
-        if (expiredCount > 0)
-        {
-            logger.LogInformation("DraftOrderExpiryJob expired {Count} draft order(s).", expiredCount);
-        }
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(DraftOrderExpiryJob),
+            async (sp, _, token) =>
+            {
+                var draftOrderService = sp.GetRequiredService<IDraftOrderService>();
+                var expiredCount = await draftOrderService.ProcessExpirationsAsync(token);
+                if (expiredCount > 0)
+                {
+                    logger.LogInformation("DraftOrderExpiryJob expired {Count} draft order(s).", expiredCount);
+                }
+            },
+            ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

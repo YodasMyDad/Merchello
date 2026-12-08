@@ -10,6 +10,7 @@ namespace Merchello.Core.Webhooks.Models;
 public class OutboundDelivery
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// The type of delivery (Webhook or Email).

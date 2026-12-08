@@ -10,6 +10,7 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.DiscountNotifications;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.Data.Sqlite;
@@ -26,7 +27,8 @@ public class DiscountService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     DiscountFactory discountFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<DiscountService> logger) : IDiscountService
+    ILogger<DiscountService> logger,
+    IStoreContext? storeContext = null) : IDiscountService
 {
     private const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private const int SqliteLockRetryAttempts = 4;
@@ -43,6 +45,17 @@ public class DiscountService(
             var query = db.Discounts
                 .AsNoTracking()
                 .AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
+                        : query.Where(d => d.StoreId == sf.StoreId);
+                }
+            }
 
             // Apply filters
             if (parameters.Status.HasValue)
@@ -138,17 +151,31 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var direct = await db.Discounts
-                .AsNoTracking()
+            var discountQuery = db.Discounts.AsNoTracking().AsQueryable();
+            var poolQuery = db.DiscountCouponCodes.AsNoTracking().Include(c => c.Discount).AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    discountQuery = sf.IsDefaultStore
+                        ? discountQuery.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
+                        : discountQuery.Where(d => d.StoreId == sf.StoreId);
+                    poolQuery = sf.IsDefaultStore
+                        ? poolQuery.Where(c => c.StoreId == null || c.StoreId == sf.StoreId)
+                        : poolQuery.Where(c => c.StoreId == sf.StoreId);
+                }
+            }
+
+            var direct = await discountQuery
                 .FirstOrDefaultAsync(d => d.Code == normalizedCode, ct);
             if (direct != null)
             {
                 return direct;
             }
 
-            var poolCode = await db.DiscountCouponCodes
-                .AsNoTracking()
-                .Include(c => c.Discount)
+            var poolCode = await poolQuery
                 .FirstOrDefaultAsync(c => c.Code == normalizedCode, ct);
 
             if (poolCode == null ||
@@ -373,6 +400,7 @@ public class DiscountService(
             {
                 await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
+                    discount.StoreId ??= storeContext?.GetStampStoreId();
                     db.Discounts.Add(discount);
                     await db.SaveChangesAsync(ct);
                     return true;
@@ -824,17 +852,32 @@ public class DiscountService(
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
+        {
+            var query = db.Discounts
                 .AsNoTracking()
                 .Where(d =>
                     d.Method == DiscountMethod.Automatic &&
                     d.Status == DiscountStatus.Active &&
                     d.StartsAt <= now &&
-                    (d.EndsAt == null || d.EndsAt >= now))
+                    (d.EndsAt == null || d.EndsAt >= now));
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
+                        : query.Where(d => d.StoreId == sf.StoreId);
+                }
+            }
+
+            return await query
                 .OrderBy(d => d.Priority)
                 .ThenBy(d => d.DateCreated)
                 .ThenBy(d => d.Id)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+        });
         scope.Complete();
         return result;
     }

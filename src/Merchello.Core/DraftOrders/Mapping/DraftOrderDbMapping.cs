@@ -13,8 +13,18 @@ public class DraftOrderDbMapping : IEntityTypeConfiguration<DraftOrder>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         builder.Property(x => x.DraftNumber).IsRequired().HasMaxLength(50);
-        builder.HasIndex(x => x.DraftNumber).IsUnique();
+        builder.HasIndex(x => x.DraftNumber)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloDraftOrders_DraftNumber_Global");
+        builder.HasIndex(x => new { x.StoreId, x.DraftNumber })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloDraftOrders_StoreId_DraftNumber");
 
         builder.Property(x => x.Status).IsRequired();
         builder.HasIndex(x => x.Status);

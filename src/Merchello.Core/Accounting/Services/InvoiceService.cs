@@ -94,7 +94,8 @@ public class InvoiceService(
     ITaxService? taxService = null,
     IInvoiceNumberGenerator? invoiceNumberGenerator = null,
     IPaymentProviderManager? paymentProviderManager = null,
-    IWarehouseService? warehouseService = null) : IInvoiceService
+    IWarehouseService? warehouseService = null,
+    IStoreContext? storeContext = null) : IInvoiceService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -1379,6 +1380,14 @@ public class InvoiceService(
                 }
             }
 
+            // Stamp active StoreId onto invoice and child orders (null on unpersisted default store)
+            var stampStoreId = basket.StoreId ?? storeContext?.GetStampStoreId();
+            newInvoice.StoreId ??= stampStoreId;
+            foreach (var o in orders)
+            {
+                o.StoreId ??= newInvoice.StoreId;
+            }
+
             // Save invoice, orders, superseded cancellations, and discount usage atomically.
             db.Invoices.Add(newInvoice);
             await db.SaveChangesAsync(cancellationToken);
@@ -2555,6 +2564,17 @@ public class InvoiceService(
         {
             // Build base query
             IQueryable<Invoice> query = db.Invoices;
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(i => i.StoreId == null || i.StoreId == sf.StoreId)
+                        : query.Where(i => i.StoreId == sf.StoreId);
+                }
+            }
 
             if (parameters.NoTracking)
             {
@@ -4198,6 +4218,13 @@ public class InvoiceService(
                                 return OperationResult<CreateManualOrderResultDto>.Fail(
                                     $"Order creation cancelled: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
                             }
+                        }
+
+                        var manualStoreId = storeContext?.GetStampStoreId();
+                        invoice.StoreId ??= manualStoreId;
+                        foreach (var o in attemptOrders)
+                        {
+                            o.StoreId ??= invoice.StoreId;
                         }
 
                         db.Invoices.Add(invoice);

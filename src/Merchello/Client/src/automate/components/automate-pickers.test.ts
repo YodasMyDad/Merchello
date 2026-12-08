@@ -5,6 +5,7 @@ const getWarehousesListMock = vi.fn();
 const getCustomerSegmentsMock = vi.fn();
 const getProductFeedsMock = vi.fn();
 const getServerSideActionsMock = vi.fn();
+const getAccessibleStoresMock = vi.fn();
 
 vi.mock("@umbraco-cms/backoffice/lit-element", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
@@ -32,6 +33,7 @@ vi.mock("@api/merchello-api.js", () => ({
     getCustomerSegments: (...args: unknown[]) => getCustomerSegmentsMock(...args),
     getProductFeeds: (...args: unknown[]) => getProductFeedsMock(...args),
     getServerSideActions: (...args: unknown[]) => getServerSideActionsMock(...args),
+    getAccessibleStores: (...args: unknown[]) => getAccessibleStoresMock(...args),
   },
 }));
 
@@ -39,6 +41,7 @@ import { MerchelloAutomateWarehousePickerElement } from "@automate/components/wa
 import { MerchelloAutomateCustomerSegmentPickerElement } from "@automate/components/customer-segment-picker-property-editor.element.js";
 import { MerchelloAutomateProductFeedPickerElement } from "@automate/components/product-feed-picker-property-editor.element.js";
 import { MerchelloAutomateServerSideActionPickerElement } from "@automate/components/server-side-action-picker-property-editor.element.js";
+import { MerchelloAutomateStorePickerElement } from "@automate/components/store-picker-property-editor.element.js";
 
 function createConfig(map: Record<string, unknown>): UmbPropertyEditorConfigCollection {
   return {
@@ -196,5 +199,73 @@ describe("Merchello Automate custom propertyEditorUi pickers", () => {
     expect(select?.options?.map((o) => o.value)).toEqual(["", "example.export-erp"]);
     expect(select?.options?.[1].selected).toBe(true);
     expect(el.shadowRoot?.querySelector(".picker-hint")?.textContent).toContain("Pushes order payload to ERP.");
+  });
+
+  it("StorePicker loads accessible stores with default first and emits change on selection", async () => {
+    getAccessibleStoresMock.mockResolvedValue({
+      data: {
+        isMultiStore: true,
+        canSwitchStores: true,
+        canViewAllStores: true,
+        defaultStoreId: "store-default",
+        stores: [
+          {
+            id: "store-uk",
+            storeKey: "uk-flagship",
+            displayName: "UK Flagship",
+            storeCurrencyCode: "GBP",
+            storeCurrencySymbol: "£",
+            defaultShippingCountry: "GB",
+            storeMode: 0,
+            isDefault: false,
+            isActive: true,
+            sortOrder: 1,
+            domainCount: 1,
+            restrictCatalogToAssignedProducts: false,
+            restrictWarehousesToAssigned: false,
+            allowedUserGroupKeys: [],
+            dateCreatedUtc: "",
+            dateUpdatedUtc: "",
+          },
+          {
+            id: "store-default",
+            storeKey: "default",
+            displayName: "US Main",
+            storeCurrencyCode: "USD",
+            storeCurrencySymbol: "$",
+            defaultShippingCountry: "US",
+            storeMode: 1,
+            isDefault: true,
+            isActive: true,
+            sortOrder: 0,
+            domainCount: 0,
+            restrictCatalogToAssignedProducts: false,
+            restrictWarehousesToAssigned: false,
+            allowedUserGroupKeys: [],
+            dateCreatedUtc: "",
+            dateUpdatedUtc: "",
+          },
+        ],
+      },
+    });
+
+    const el = new MerchelloAutomateStorePickerElement();
+    el.config = createConfig({ allowEmpty: true, emptyLabel: "All stores" });
+    document.body.appendChild(el);
+    await vi.waitFor(() => expect(getAccessibleStoresMock).toHaveBeenCalledTimes(1));
+    await el.updateComplete;
+
+    const select = el.shadowRoot?.querySelector("uui-select") as SelectElementWithOptions | null;
+    expect(select?.getAttribute("label")).toBe("Merchello store");
+    expect(select?.options?.map((o) => o.value)).toEqual(["", "store-default", "store-uk"]);
+    expect(select?.options?.[1].name).toBe("US Main (default · USD)");
+
+    const changeSpy = vi.fn();
+    el.addEventListener("change", changeSpy);
+    select!.value = "store-uk";
+    select!.dispatchEvent(new Event("change"));
+
+    expect(el.value).toBe("store-uk");
+    expect(changeSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -12,6 +12,8 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
         builder.ToTable("merchelloOrders");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.HasOne(d => d.Invoice)
             .WithMany(p => p.Orders)

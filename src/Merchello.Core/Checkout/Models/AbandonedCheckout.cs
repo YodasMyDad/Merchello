@@ -13,6 +13,11 @@ public class AbandonedCheckout
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this abandoned checkout belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The ID of the basket that was abandoned.
     /// </summary>
     public Guid? BasketId { get; set; }

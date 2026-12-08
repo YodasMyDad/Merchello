@@ -9,6 +9,7 @@ namespace Merchello.Core.Accounting.Models;
 public class CustomOrderStatus
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// Unique machine-readable alias (e.g., "awaiting-engraving", "vip-qc").

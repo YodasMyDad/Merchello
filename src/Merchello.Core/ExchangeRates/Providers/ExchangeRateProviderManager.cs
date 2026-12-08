@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Shared.Reflection;
@@ -16,13 +19,13 @@ public class ExchangeRateProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<ExchangeRateProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IExchangeRateProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IExchangeRateProviderManager, IDisposable
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
-    private volatile IReadOnlyCollection<RegisteredExchangeRateProvider>? _cachedProviders;
-    private IServiceScope? _providerScope;
+    private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider>> _storeCaches = new();
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredExchangeRateProvider>> GetProvidersAsync(
@@ -30,10 +33,10 @@ public class ExchangeRateProviderManager(
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var cached = _cachedProviders;
-        if (cached != null)
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        if (_storeCaches.TryGetValue(cacheKey, out var cachedSlot))
         {
-            return cached;
+            return cachedSlot.Providers;
         }
 
         await _cacheLock.WaitAsync(cancellationToken);
@@ -41,25 +44,15 @@ public class ExchangeRateProviderManager(
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            cached = _cachedProviders;
-            if (cached != null)
+            if (_storeCaches.TryGetValue(cacheKey, out cachedSlot))
             {
-                return cached;
+                return cachedSlot.Providers;
             }
 
-            // Create a scope that lives as long as the cached providers
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredExchangeRateProvider> registeredProviders = [];
             try
             {
-                var providerInstances = extensionManager.GetInstances<IExchangeRateProvider>(
-                        predicate: null,
-                        useCaching: true,
-                        serviceProvider: newScope.ServiceProvider)
-                    .Where(p => p != null)
-                    .Cast<IExchangeRateProvider>()
-                    .ToList();
-
                 List<ExchangeRateProviderSetting> settings;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
@@ -67,9 +60,20 @@ public class ExchangeRateProviderManager(
                         await db.ProviderConfigurations
                             .OfType<ExchangeRateProviderSetting>()
                             .AsNoTracking()
+                            .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
                             .ToListAsync(cancellationToken));
                     scope.Complete();
                 }
+
+                var hasStoreOverrides = cacheKey != Guid.Empty && settings.Any(s => s.StoreId == cacheKey);
+
+                var providerInstances = extensionManager.GetInstances<IExchangeRateProvider>(
+                        predicate: null,
+                        useCaching: !hasStoreOverrides,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IExchangeRateProvider>()
+                    .ToList();
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
@@ -94,8 +98,7 @@ public class ExchangeRateProviderManager(
                         continue;
                     }
 
-                    var setting = settings.FirstOrDefault(s =>
-                        string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
 
                     try
                     {
@@ -122,9 +125,7 @@ public class ExchangeRateProviderManager(
                     registeredProviders.Add(new RegisteredExchangeRateProvider(provider, setting));
                 }
 
-                _providerScope?.Dispose();
-                _providerScope = newScope;
-                _cachedProviders = registeredProviders;
+                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider>(registeredProviders, newScope);
                 return registeredProviders;
             }
             catch
@@ -183,6 +184,8 @@ public class ExchangeRateProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -190,6 +193,7 @@ public class ExchangeRateProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
                 foreach (var setting in allSettings.Where(s => s.IsEnabled))
@@ -205,6 +209,7 @@ public class ExchangeRateProviderManager(
                 {
                     target = new ExchangeRateProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
@@ -258,6 +263,8 @@ public class ExchangeRateProviderManager(
         var json = new ExchangeRateProviderConfiguration(settings).ToJson();
         var protectedJson = ProtectSettingsJson(json);
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -265,6 +272,7 @@ public class ExchangeRateProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
                 var existing = allSettings.FirstOrDefault(s =>
@@ -274,6 +282,7 @@ public class ExchangeRateProviderManager(
                 {
                     db.ProviderConfigurations.Add(new ExchangeRateProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         SettingsJson = protectedJson,
                         IsEnabled = false,
@@ -358,9 +367,6 @@ public class ExchangeRateProviderManager(
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {
@@ -377,8 +383,13 @@ public class ExchangeRateProviderManager(
 
     private void DisposeProviders()
     {
-        var providers = Interlocked.Exchange(ref _cachedProviders, null);
-        DisposeProviderList(providers);
+        var slots = _storeCaches.Values.ToList();
+        _storeCaches.Clear();
+        foreach (var slot in slots)
+        {
+            DisposeProviderList(slot.Providers);
+            slot.ServiceScope.Dispose();
+        }
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredExchangeRateProvider>? providers)
@@ -414,9 +425,6 @@ public class ExchangeRateProviderManager(
         try
         {
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {

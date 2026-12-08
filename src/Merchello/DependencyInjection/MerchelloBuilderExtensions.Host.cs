@@ -5,6 +5,7 @@ using Merchello.Composers;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Extensions;
+using Merchello.Middleware;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -130,7 +131,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
-                postRouting: app => app.UseRateLimiter(),
+                postRouting: app =>
+                {
+                    app.UseMiddleware<MerchelloStoreContextMiddleware>();
+                    app.UseRateLimiter();
+                },
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));
 
         builder.Services.Configure<RazorViewEngineOptions>(options =>

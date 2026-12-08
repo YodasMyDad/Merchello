@@ -27,7 +27,15 @@ public class DocumentTemplateDbMapping : IEntityTypeConfiguration<DocumentTempla
             .IsRequired()
             .HasMaxLength(100);
 
-        builder.HasIndex(x => x.Alias).IsUnique();
+        builder.HasIndex(x => x.Alias)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloDocumentTemplates_Alias_Global");
+
+        builder.HasIndex(x => new { x.StoreId, x.Alias })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloDocumentTemplates_StoreId_Alias");
 
         builder.Property(x => x.Name)
             .IsRequired()

@@ -4,6 +4,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -22,10 +23,46 @@ public class PaymentWebhookController(
     IPaymentService paymentService,
     IInvoiceService invoiceService,
     IWebhookSecurityService webhookSecurityService,
-    ILogger<PaymentWebhookController> logger) : ControllerBase
+    ILogger<PaymentWebhookController> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
+
+    /// <summary>
+    /// Receive store-scoped webhook from payment provider (Multi-Store P3.4.2).
+    /// Resolves storeKey and enters store scope before loading provider credentials and verifying signature.
+    /// </summary>
+    [HttpPost("{providerAlias}/{storeKey}")]
+    [RequestSizeLimit(MaxWebhookPayloadBytes)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> HandleStoreScopedWebhook(
+        string providerAlias,
+        string storeKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (multiStoreService != null && storeContext != null)
+        {
+            var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
+            if (store == null || !store.IsActive)
+            {
+                logger.LogWarning("Payment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerAlias);
+                return NotFound($"Store '{storeKey}' not found.");
+            }
+
+            using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+            {
+                return await HandleWebhook(providerAlias, cancellationToken);
+            }
+        }
+
+        return await HandleWebhook(providerAlias, cancellationToken);
+    }
 
     /// <summary>
     /// Receive webhook from payment provider

@@ -65,7 +65,7 @@ Every PR across Milestones `P1`–`P6` MUST satisfy all seven constraints:
 | 8 | Customer Account Portal API + Drop-In `<merchello-account-portal>` & `<merchello-mini-cart>` | **P2 — Implemented** | New `CustomerAccountApiController` + `ICustomerAddressService` CRUD + opt-in Web Components | `merchelloCustomerAddresses` reused | Purely additive APIs & widgets | Completed in P2 ([customer-account-portal.md](customer-account-portal.md)) |
 | 9 | True Draft Orders / Backoffice Carts + Expiring Payment Links | **P2 — Implemented** | New `DraftOrder` entities/service/controller; existing `POST /orders/manual` untouched | New `merchelloDraftOrders*` tables (`AddMilestoneP2Features`) | Purely additive | Completed in P2 (extends roadmap §4.1) |
 | 10 | Composable Discount Rules (`ALL`/`ANY`/`FUNNEL`) + Pluggable `IDiscountRuleProvider` / `IPriceAdjuster` + Payment/Shipping/Country/Property Rules & Per-Currency Amounts | **P2 — Implemented** | New `ExtensionManager` interfaces; additive JSON cols + `merchelloDiscountCouponCodes` | Nullable `RuleTreeJson`, `CurrencyValuesJson`, `TieredConfigJson`, `IsBulkCodePool`, `RewardType` | `null` = existing discount evaluation | Completed in P2 (`AddMilestoneP2Features`) |
-| 11 | Multi-Store / Multi-Site (`StoreId` + Ambient `IStoreContext` + `Store Picker`) | **P3** | Ambient `IStoreContext` + companion `IMerchelloMultiStoreService`; zero existing signature breaks | New `merchelloStoreDomains` + nullable `StoreId` + filtered unique indexes | `"default"` store resolved automatically; hidden UI when 1 store | Extends roadmap §1.1 |
+| 11 | Multi-Store / Multi-Site (`StoreId` + Ambient `IStoreContext` + `Store Picker`) | **P3 — Implemented** | Ambient `IStoreContext` + companion `IMerchelloMultiStoreService`; zero existing signature breaks | Paired `AddMilestoneP3MultiStore` (`merchelloStoreDomains`/`Products`/`Warehouses`, nullable `StoreId`, filtered unique indexes) | `"default"` store resolved automatically; hidden UI when 1 store | Completed in P3 (extends roadmap §1.1) |
 | 12 | Tax-Inclusive (Gross) Base Catalog Pricing | **P4** | Additive `bool PricesIncludeTax = false` on RORO inputs & `TaxCalculationRequest` | Non-null `DEFAULT 0` on `MerchelloStore`/`Invoice`/`Basket` | `false` by default = identical NET math | Extends roadmap §1.3 |
 | 13 | Markets & Fixed Multi-Currency Price Lists (+ Member/Tier Pricing) | **P4** | New `IPriceListService` + optional pricing resolution inside `StorefrontContextService` | New `merchelloMarkets*` & `merchelloPriceLists*` tables | Falls back to live FX when no price list matches | Extends roadmap §1.2 |
 | 14 | Multi-Language / Localization (Catalog, URLs, Checkout, Emails, Backoffice) | **P4** | Additive `*Translation` tables + `ICheckoutLocalizationService`; base cols remain default culture | New `*Translation` tables + nullable `Culture` cols | Fallback to default culture = zero change on single-language sites | Extends roadmap §1.4 |
@@ -205,7 +205,7 @@ flowchart TD
 
 ---
 
-### Milestone P3 — Multi-Store Foundation (100% Non-Breaking Additive Architecture)
+### Milestone P3 — Multi-Store Foundation (100% Non-Breaking Additive Architecture) *(Implemented)*
 
 **Goal:** Match Umbraco Commerce's flagship multi-site / multi-store capability inside a single Umbraco installation without breaking a single existing `2.x`/`3.x` API or database!
 

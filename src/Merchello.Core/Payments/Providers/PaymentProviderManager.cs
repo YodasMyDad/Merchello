@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Data;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -23,49 +25,37 @@ public class PaymentProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<PaymentProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IPaymentProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IPaymentProviderManager, IDisposable
 {
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
-    private volatile IReadOnlyCollection<RegisteredPaymentProvider>? _cachedProviders;
-    private IServiceScope? _providerScope;
+    private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
     private bool _disposed;
 
     /// <inheritdoc />
     public async Task<IReadOnlyCollection<RegisteredPaymentProvider>> GetAvailableProvidersAsync(
         CancellationToken cancellationToken = default)
     {
-        // Fast path - volatile read ensures we see latest value
-        var cached = _cachedProviders;
-        if (cached != null)
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+
+        // Fast path - per-store isolated cache lookup
+        if (_storeCaches.TryGetValue(cacheKey, out var cachedSlot))
         {
-            return cached;
+            return cachedSlot.Providers;
         }
 
         // Thread-safe initialization using semaphore
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
-            // Double-check after acquiring lock
-            cached = _cachedProviders;
-            if (cached != null)
+            if (_storeCaches.TryGetValue(cacheKey, out cachedSlot))
             {
-                return cached;
+                return cachedSlot.Providers;
             }
 
-            // Create a scope that lives as long as the cached providers
-            _providerScope?.Dispose();
-            _providerScope = serviceScopeFactory.CreateScope();
+            var newScope = serviceScopeFactory.CreateScope();
 
-            // Discover all provider implementations from assemblies
-            var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
-                    predicate: null,
-                    useCaching: true,
-                    serviceProvider: _providerScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<IPaymentProvider>()
-                .ToList();
-
-            // Load all settings from database (including method settings for filtering)
+            // Load global + store-specific settings from database
             List<PaymentProviderSetting> settings;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
@@ -73,9 +63,21 @@ public class PaymentProviderManager(
                     await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .AsNoTracking()
+                        .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
                         .ToListAsync(cancellationToken));
                 scope.Complete();
             }
+
+            var hasStoreOverrides = cacheKey != Guid.Empty && settings.Any(s => s.StoreId == cacheKey);
+
+            // Discover fresh isolated provider implementations (useCaching: false when store overrides exist)
+            var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
+                    predicate: null,
+                    useCaching: !hasStoreOverrides,
+                    serviceProvider: newScope.ServiceProvider)
+                .Where(p => p != null)
+                .Cast<IPaymentProvider>()
+                .ToList();
 
             List<RegisteredPaymentProvider> registeredProviders = [];
             HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
@@ -99,11 +101,9 @@ public class PaymentProviderManager(
                     continue;
                 }
 
-                // Find matching setting from database
-                var setting = settings.FirstOrDefault(s =>
-                    string.Equals(s.ProviderAlias, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                // Store override wins over global default
+                var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
 
-                // Configure the provider with its settings
                 try
                 {
                     PaymentProviderConfiguration? configuration = null;
@@ -128,8 +128,7 @@ public class PaymentProviderManager(
                 registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
             }
 
-            // Thread-safe assignment - volatile write ensures visibility
-            _cachedProviders = registeredProviders;
+            _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
             return registeredProviders;
         }
         finally
@@ -258,6 +257,7 @@ public class PaymentProviderManager(
         }
 
         var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
+        var targetStoreId = setting.StoreId ?? ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -267,9 +267,21 @@ public class PaymentProviderManager(
                     .OfType<PaymentProviderSetting>()
                     .FirstOrDefaultAsync(s => s.Id == setting.Id, cancellationToken);
 
+                if (existing != null && existing.StoreId != targetStoreId)
+                {
+                    existing = await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .FirstOrDefaultAsync(
+                            s => s.StoreId == targetStoreId && s.ProviderKey == setting.ProviderKey,
+                            cancellationToken);
+                    if (existing == null)
+                    {
+                        setting.Id = GuidExtensions.NewSequentialGuid;
+                    }
+                }
+
                 if (existing != null)
                 {
-                    // Update existing
                     existing.DisplayName = setting.DisplayName;
                     existing.IsEnabled = setting.IsEnabled;
                     existing.IsTestMode = setting.IsTestMode;
@@ -277,13 +289,13 @@ public class PaymentProviderManager(
                     existing.Configuration = protectedConfiguration;
                     existing.SortOrder = setting.SortOrder;
                     existing.DateUpdated = DateTime.UtcNow;
+                    result.ResultObject = existing;
                 }
                 else
                 {
-                    // Check for duplicate alias
                     var duplicateAlias = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
-                        .AnyAsync(s => s.ProviderKey == setting.ProviderKey, cancellationToken);
+                        .AnyAsync(s => s.StoreId == targetStoreId && s.ProviderKey == setting.ProviderKey, cancellationToken);
 
                     if (duplicateAlias)
                     {
@@ -295,15 +307,15 @@ public class PaymentProviderManager(
                         return false;
                     }
 
-                    // Create new with encrypted SettingsJson
+                    setting.StoreId = targetStoreId;
                     setting.Configuration = protectedConfiguration;
                     setting.DateCreated = DateTime.UtcNow;
                     setting.DateUpdated = DateTime.UtcNow;
                     db.ProviderConfigurations.Add(setting);
+                    result.ResultObject = setting;
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
-                result.ResultObject = setting;
                 return true;
             });
             scope.Complete();
@@ -506,9 +518,6 @@ public class PaymentProviderManager(
         try
         {
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {
@@ -1458,9 +1467,13 @@ public class PaymentProviderManager(
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
+                const string giftCardProviderAlias = Constants.PaymentProviders.Aliases.GiftCard;
                 var existingKeys = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
-                    .Where(s => s.ProviderKey == manualProviderAlias || s.ProviderKey == zeroProviderAlias)
+                    .Where(s => s.StoreId == null &&
+                                (s.ProviderKey == manualProviderAlias ||
+                                 s.ProviderKey == zeroProviderAlias ||
+                                 s.ProviderKey == giftCardProviderAlias))
                     .Select(s => s.ProviderKey)
                     .ToListAsync(cancellationToken);
 
@@ -1510,7 +1523,6 @@ public class PaymentProviderManager(
                         zeroProviderAlias);
                 }
 
-                const string giftCardProviderAlias = Constants.PaymentProviders.Aliases.GiftCard;
                 if (!existingKeys.Contains(giftCardProviderAlias, StringComparer.OrdinalIgnoreCase))
                 {
                     var gcSetting = new PaymentProviderSetting
@@ -1551,21 +1563,33 @@ public class PaymentProviderManager(
     /// </summary>
     private void DisposeProviders()
     {
-        var providers = _cachedProviders;
-        if (providers == null) return;
+        var slots = _storeCaches.Values.ToList();
+        _storeCaches.Clear();
 
-        foreach (var registered in providers)
+        foreach (var slot in slots)
         {
-            if (registered.Provider is IDisposable disposable)
+            foreach (var registered in slot.Providers)
             {
-                try
+                if (registered.Provider is IDisposable disposable)
                 {
-                    disposable.Dispose();
+                    try
+                    {
+                        disposable.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
-                }
+            }
+
+            try
+            {
+                slot.ServiceScope.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Error disposing payment provider scope");
             }
         }
     }
@@ -1584,9 +1608,6 @@ public class PaymentProviderManager(
             _disposed = true;
 
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {

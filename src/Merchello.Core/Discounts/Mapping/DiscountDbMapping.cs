@@ -39,11 +39,19 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.Method)
             .IsRequired();
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         builder.Property(x => x.Code)
             .HasMaxLength(50);
         builder.HasIndex(x => x.Code)
             .IsUnique()
-            .HasFilter("[Code] IS NOT NULL");
+            .HasFilter("[Code] IS NOT NULL AND [StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloDiscounts_Code_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Code })
+            .IsUnique()
+            .HasFilter("[Code] IS NOT NULL AND [StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloDiscounts_StoreId_Code");
 
         // Value
         builder.Property(x => x.ValueType)

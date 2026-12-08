@@ -23,4 +23,11 @@ public interface IMerchelloAIToolAuthorizer
     /// Returns the authenticated backoffice user's key and display/username when available.
     /// </summary>
     (Guid? UserKey, string? UserName) GetCurrentUser() => (null, null);
+
+    /// <summary>
+    /// Evaluates whether the current authenticated backoffice user has access to a specific Merchello store.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task<bool> HasStoreAccessAsync(Guid storeId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(CanAccessMerchello());
 }

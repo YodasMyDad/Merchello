@@ -13,6 +13,8 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
 
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
         builder.Property(x => x.LineItems).ToJsonConversion(null);
         builder.Property(x => x.BillingAddress).ToJsonConversion(null);
         builder.Property(x => x.ShippingAddress).ToJsonConversion(null);

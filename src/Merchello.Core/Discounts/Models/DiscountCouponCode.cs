@@ -8,6 +8,7 @@ namespace Merchello.Core.Discounts.Models;
 public class DiscountCouponCode
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public Guid DiscountId { get; set; }
     public virtual Discount? Discount { get; set; }
 

@@ -47,7 +47,7 @@ The following capabilities have dedicated architectural blueprints in `docs/futu
 
 | # | Domain | Capability | Current Codebase Status (Verified on `v17/main`) | Priority & Target Track |
 | --- | --- | --- | --- | --- |
-| 1 | Pricing & Markets | Multi-Store / Multi-Site / Multi-Brand | `MerchelloStore.StoreKey` hardcoded `"default"` singleton | **P0 (`P3`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 1 | Pricing & Markets | Multi-Store / Multi-Site / Multi-Brand | **Implemented (`P3` — `2.x`)** (`IStoreContext`, `IMerchelloMultiStoreService`, `merchelloStoreDomains`/`Products`/`Warehouses`, per-store provider credential isolation, store-scoped webhooks, Backoffice Store Switcher & `StorePicker`) | **P0 (`P3`) — Implemented (`2.x` Non-Breaking)** |
 | 2 | Pricing & Markets | Markets & Fixed Multi-Currency Price Lists (+ Member/Tier Pricing) | Live FX conversion only (`IExchangeRateCache`) | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
 | 3 | Pricing & Markets | Tax-Inclusive Catalog Pricing (VAT/GST Gross Base) | DB prices are NET-only; `StripeTaxProvider` hardcodes `exclusive` | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
 | 4 | Pricing & Markets | Multi-Language Catalog, Routing, Checkout & Emails | Single-language entities, `ProductContentFinder`, checkout, and emails | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |

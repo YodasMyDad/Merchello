@@ -12,6 +12,8 @@ public class WebhookSubscriptionDbMapping : IEntityTypeConfiguration<WebhookSubs
         builder.ToTable("merchelloWebhookSubscriptions");
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.Name)
             .IsRequired()

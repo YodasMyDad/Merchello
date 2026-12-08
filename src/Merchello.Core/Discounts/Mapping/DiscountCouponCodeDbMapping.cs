@@ -12,8 +12,18 @@ public class DiscountCouponCodeDbMapping : IEntityTypeConfiguration<DiscountCoup
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         builder.Property(x => x.Code).IsRequired().HasMaxLength(64);
-        builder.HasIndex(x => x.Code).IsUnique();
+        builder.HasIndex(x => x.Code)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloDiscountCouponCodes_Code_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Code })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloDiscountCouponCodes_StoreId_Code");
 
         builder.Property(x => x.BatchName).HasMaxLength(100);
         builder.Property(x => x.MaxRedemptions).HasDefaultValue(1);

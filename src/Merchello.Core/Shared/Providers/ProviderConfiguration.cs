@@ -14,6 +14,11 @@ public abstract class ProviderConfiguration
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier. Null represents a Global/shared provider configuration inherited by all stores unless overridden.
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// Provider key/alias (unique per provider type).
     /// </summary>
     public string ProviderKey { get; set; } = string.Empty;

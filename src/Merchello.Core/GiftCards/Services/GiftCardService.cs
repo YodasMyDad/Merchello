@@ -24,7 +24,8 @@ public class GiftCardService(
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<MerchelloSettings> settings,
     ILogger<GiftCardService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IGiftCardService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IGiftCardService
 {
     private const string GenericInvalidCardMessage = "Gift card code or PIN is invalid, expired, or has no remaining balance.";
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> CardLocks = new();
@@ -73,6 +74,7 @@ public class GiftCardService(
             : await GenerateUniqueCodeAsync(parameters.CodePrefix ?? "GC-", cancellationToken);
 
         var card = giftCardFactory.Create(parameters, code, plainPin);
+        card.StoreId = storeContext?.GetStampStoreId();
         if (plainPin != null)
         {
             // Transiently carry plaintext PIN in memory only for initial response/email delivery (never persisted to DB).
@@ -203,6 +205,7 @@ public class GiftCardService(
                 card.ExtendedData["_TransientPin"] = plainPin;
             }
 
+            card.StoreId = storeContext?.GetStampStoreId();
             cards.Add(card);
         }
 
@@ -957,6 +960,17 @@ public class GiftCardService(
         var paged = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.GiftCards.AsNoTracking().AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(g => g.StoreId == null || g.StoreId == sf.StoreId)
+                        : query.Where(g => g.StoreId == sf.StoreId);
+                }
+            }
 
             if (parameters.Status.HasValue)
             {

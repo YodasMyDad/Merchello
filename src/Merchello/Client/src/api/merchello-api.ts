@@ -7,12 +7,14 @@ let apiConfig = {
   token: undefined as (() => Promise<string | undefined>) | undefined,
   baseUrl: '',
   credentials: 'same-origin' as RequestCredentials,
+  storeId: undefined as (() => string | undefined) | undefined,
 };
 
 export function setApiConfig(config: {
   token?: () => Promise<string | undefined>;
   baseUrl?: string;
   credentials?: RequestCredentials;
+  storeId?: () => string | undefined;
 }): void {
   apiConfig = { ...apiConfig, ...config };
 }
@@ -27,6 +29,14 @@ async function getHeaders(): Promise<HeadersInit> {
     const token = await apiConfig.token();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+
+  // Propagate active Backoffice store context when operating in multi-store mode
+  if (apiConfig.storeId) {
+    const storeId = apiConfig.storeId();
+    if (storeId && storeId.trim()) {
+      headers['X-Merchello-Store'] = storeId.trim();
     }
   }
 
@@ -786,6 +796,18 @@ import type {
   DraftPaymentLinkResultDto,
   ConvertDraftOrderDto,
 } from '@draft-orders/types/draft-order.types.js';
+import type {
+  AccessibleStoresResponseDto,
+  CreateStoreDto,
+  StoreDetailDto,
+  StoreDomainDto,
+  StoreDomainInputDto,
+  StoreProviderOverrideSummaryDto,
+  StoreSummaryDto,
+  UpdateStoreCatalogDto,
+  UpdateStoreMetadataDto,
+  UpdateStoreWarehousesDto,
+} from '@stores/types/store.types.js';
 
 // Import upsell types
 import type {
@@ -3609,4 +3631,47 @@ export const MerchelloApi = {
       return { error: error instanceof Error ? error : new Error(String(error)) };
     }
   },
+
+  // ============================================
+  // Multi-Store Management API
+  // ============================================
+
+  getAccessibleStores: () =>
+    apiGet<AccessibleStoresResponseDto>('stores/accessible'),
+
+  getStores: (includeInactive = true) =>
+    apiGet<StoreSummaryDto[]>(`stores?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getStore: (storeId: string) =>
+    apiGet<StoreDetailDto>(`stores/${encodeURIComponent(storeId)}`),
+
+  createStore: (request: CreateStoreDto) =>
+    apiPost<StoreSummaryDto>('stores', request),
+
+  updateStoreMetadata: (storeId: string, request: UpdateStoreMetadataDto) =>
+    apiPut<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
+
+  archiveStore: (storeId: string) =>
+    apiDelete(`stores/${encodeURIComponent(storeId)}`),
+
+  setStoreDomains: (storeId: string, domains: StoreDomainInputDto[]) =>
+    apiPut<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, domains),
+
+  setStoreCatalog: (storeId: string, request: UpdateStoreCatalogDto) =>
+    apiPut<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
+
+  setStoreWarehouses: (storeId: string, request: UpdateStoreWarehousesDto) =>
+    apiPut<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
+
+  getStoreProviderOverrides: (storeId: string) =>
+    apiGet<StoreProviderOverrideSummaryDto[]>(`stores/${encodeURIComponent(storeId)}/providers`),
+
+  revertProviderOverride: (storeId: string, providerType: string, providerKey: string) =>
+    apiDelete(`stores/${encodeURIComponent(storeId)}/providers/${encodeURIComponent(providerType)}/${encodeURIComponent(providerKey)}`),
+
+  getProductStores: (productRootId: string) =>
+    apiGet<string[]>(`products/${encodeURIComponent(productRootId)}/stores`),
+
+  updateProductStores: (productRootId: string, storeIds: string[]) =>
+    apiPut<void>(`products/${encodeURIComponent(productRootId)}/stores`, { storeIds }),
 };

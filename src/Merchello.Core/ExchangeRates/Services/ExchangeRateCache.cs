@@ -21,7 +21,8 @@ public class ExchangeRateCache(
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<ExchangeRateOptions> exchangeRateOptions,
     ILogger<ExchangeRateCache> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IExchangeRateCache
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IExchangeRateCache
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly ExchangeRateOptions _options = exchangeRateOptions.Value;
@@ -236,13 +237,18 @@ public class ExchangeRateCache(
 
     private async Task<ExchangeRateSnapshot?> TryLoadSnapshotFromDatabaseAsync(CancellationToken cancellationToken)
     {
+        var cacheKey = Shared.Providers.ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
         using var scope = efCoreScopeProvider.CreateScope();
-        var setting = await scope.ExecuteWithContextAsync(async db =>
+        var settings = await scope.ExecuteWithContextAsync(async db =>
             await db.ProviderConfigurations
                 .OfType<ExchangeRateProviderSetting>()
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.IsEnabled, cancellationToken));
+                .Where(s => s.IsEnabled && (s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey)))
+                .ToListAsync(cancellationToken));
         scope.Complete();
+
+        var setting = (cacheKey != Guid.Empty ? settings.FirstOrDefault(s => s.StoreId == cacheKey) : null)
+            ?? settings.FirstOrDefault(s => !s.StoreId.HasValue);
 
         if (setting == null || string.IsNullOrWhiteSpace(setting.LastRatesJson))
         {
@@ -272,6 +278,8 @@ public class ExchangeRateCache(
         var normalizedProviderKey = snapshot.ProviderAlias.Trim().ToLowerInvariant();
         var serializedSnapshot = JsonSerializer.Serialize(snapshot);
 
+        var targetStoreId = Shared.Providers.ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -279,16 +287,22 @@ public class ExchangeRateCache(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId || s.StoreId == null)
                     .ToListAsync(cancellationToken);
 
-                var targetSetting = allSettings.FirstOrDefault(s =>
+                var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
+                var targetSetting = scopedSettings.FirstOrDefault(s =>
                         string.Equals(s.ProviderKey, normalizedProviderKey, StringComparison.OrdinalIgnoreCase))
-                    ?? allSettings.FirstOrDefault(s => s.IsEnabled);
+                    ?? scopedSettings.FirstOrDefault(s => s.IsEnabled)
+                    ?? allSettings.FirstOrDefault(s =>
+                        !s.StoreId.HasValue && string.Equals(s.ProviderKey, normalizedProviderKey, StringComparison.OrdinalIgnoreCase))
+                    ?? allSettings.FirstOrDefault(s => !s.StoreId.HasValue && s.IsEnabled);
 
                 if (targetSetting == null)
                 {
                     targetSetting = new ExchangeRateProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedProviderKey,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
@@ -296,7 +310,7 @@ public class ExchangeRateCache(
                     };
                     db.ProviderConfigurations.Add(targetSetting);
                 }
-                else if (!allSettings.Any(s => s.IsEnabled))
+                else if (!allSettings.Any(s => s.StoreId == targetSetting.StoreId && s.IsEnabled))
                 {
                     targetSetting.IsEnabled = true;
                 }

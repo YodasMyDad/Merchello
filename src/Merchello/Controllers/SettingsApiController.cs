@@ -33,7 +33,8 @@ public class SettingsApiController(
     IMerchelloStoreSettingsService storeSettingsService,
     ILogger<SettingsApiController> logger,
     ICurrencyService? currencyService = null,
-    IInvoiceNumberGenerator? invoiceNumberGenerator = null) : MerchelloApiControllerBase
+    IInvoiceNumberGenerator? invoiceNumberGenerator = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -96,7 +97,7 @@ public class SettingsApiController(
         {
             Prefix = effectivePrefix,
             Template = effectiveTemplate,
-            StoreKey = "default",
+            StoreKey = storeContext?.CurrentStoreKey ?? "default",
             Sequence = Math.Max(1, sequence),
             UtcNow = DateTime.UtcNow
         });

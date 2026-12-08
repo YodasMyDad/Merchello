@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -122,9 +123,29 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task RunExpirationCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
-        await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(UnpaidInvoiceExpirationJob),
+            async (sp, _, token) =>
+            {
+                var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
+                var effectiveMaxAge = maxAge;
+                if (storeSettingsService != null)
+                {
+                    var hours = (await storeSettingsService.GetRuntimeSettingsAsync(token)).Checkout.UnpaidInvoiceExpirationHours;
+                    if (hours <= 0)
+                    {
+                        return;
+                    }
+
+                    effectiveMaxAge = TimeSpan.FromHours(hours);
+                }
+
+                var expirationService = sp.GetRequiredService<IUnpaidInvoiceExpirationService>();
+                await expirationService.ExpireUnpaidCheckoutInvoicesAsync(effectiveMaxAge, token);
+            },
+            ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

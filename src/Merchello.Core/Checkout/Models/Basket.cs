@@ -14,6 +14,11 @@ public class Basket
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this basket belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// If a customer is logged in then this will be the customers id
     /// </summary>
     public Guid? CustomerId { get; set; }

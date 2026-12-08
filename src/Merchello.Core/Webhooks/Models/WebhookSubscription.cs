@@ -9,6 +9,7 @@ namespace Merchello.Core.Webhooks.Models;
 public class WebhookSubscription
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// Display name for this subscription.

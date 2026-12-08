@@ -11,6 +11,7 @@ namespace Merchello.Core.DraftOrders.Models;
 public class DraftOrder
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public string DraftNumber { get; set; } = string.Empty;
     public DraftOrderStatus Status { get; set; } = DraftOrderStatus.Open;
 

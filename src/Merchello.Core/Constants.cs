@@ -174,6 +174,7 @@ public static class Constants
         public const string TaxRatePrefix = "merchello:tax-rate:";
         public const string GoogleShoppingTaxonomyPrefix = "merchello:products:google-shopping-taxonomy:";
         public const string StoreSettingsPrefix = "merchello:store-settings:";
+        public const string StoreDirectoryPrefix = "merchello:stores:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -186,6 +187,16 @@ public static class Constants
         public const string Tax = "merchello:tax";
         public const string GoogleShoppingTaxonomy = "merchello:products:google-shopping-taxonomy";
         public const string StoreSettings = "merchello:store-settings";
+        public const string StoreDirectory = "merchello:stores";
+    }
+
+    public static class MultiStore
+    {
+        public const string StoreHeaderName = "X-Merchello-Store";
+        public const string StoreQueryParam = "storeId";
+        public const string AllStoresScopeToken = "all";
+        public const string DefaultStoreKey = "default";
+        public const string StorePickerPropertyAlias = "merchelloStorePicker";
     }
 
     public static class PaymentProviders

@@ -41,7 +41,9 @@ public sealed class OrderCreatedTrigger(TriggerInfrastructure infrastructure)
             StoreCurrencyCode = notification.StoreCurrencyCode,
             ShippingCost = notification.ShippingCost,
             ItemCount = notification.ItemCount,
-            DateCreatedUtc = notification.DateCreatedUtc
+            DateCreatedUtc = notification.DateCreatedUtc,
+            StoreId = notification.StoreId,
+            StoreKey = notification.StoreKey
         };
 
         yield return CreateTriggerEvent(notification, output, notification.OrderId);
@@ -54,7 +56,8 @@ public sealed class OrderCreatedTrigger(TriggerInfrastructure infrastructure)
             return true;
         }
 
-        return MatchesOptionalGuid(settings.WarehouseId, output.WarehouseId)
+        return MatchesOptionalStore(settings.StoreId, output.StoreId)
+            && MatchesOptionalGuid(settings.WarehouseId, output.WarehouseId)
             && MatchesOptionalString(settings.SourceType, output.SourceType)
             && MatchesOptionalMinDecimal(settings.MinTotalInStoreCurrency, output.TotalInStoreCurrency);
     }

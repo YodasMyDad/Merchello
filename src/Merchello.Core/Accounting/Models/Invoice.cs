@@ -12,6 +12,11 @@ public class Invoice
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this invoice belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The customer who placed this order (required).
     /// Customers are auto-created during checkout based on billing email.
     /// </summary>

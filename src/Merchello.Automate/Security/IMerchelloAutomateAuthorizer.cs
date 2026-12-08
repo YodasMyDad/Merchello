@@ -43,4 +43,14 @@ public interface IMerchelloAutomateAuthorizer
         Guid paymentId,
         decimal? requestedAmount,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Verifies that <paramref name="serviceAccount"/> has per-store access to <paramref name="storeId"/> (Multi-Store P3).
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task<AutomationAuthorizationResult> AuthorizeStoreAccessAsync(
+        IUser? serviceAccount,
+        Guid storeId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(AutomationAuthorizationResult.Success);
 }

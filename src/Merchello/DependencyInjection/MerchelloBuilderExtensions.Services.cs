@@ -94,6 +94,7 @@ using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -436,6 +437,9 @@ internal static partial class MerchelloBuilderExtensions
 
         // Other Scoped
         builder.Services.AddScoped<DbSeeder>();
+        builder.Services.AddSingleton<MerchelloStoreFactory>();
+        builder.Services.AddScoped<IStoreContext, StoreContext>();
+        builder.Services.AddScoped<IMerchelloMultiStoreService, MerchelloMultiStoreService>();
         builder.Services.AddScoped<IMerchelloStoreSettingsService, MerchelloStoreSettingsService>();
         builder.Services.AddScoped<IStoreSetupService, StoreSetupService>();
         builder.Services.AddSingleton<IUpgradeStateStore, UpgradeStateStore>();

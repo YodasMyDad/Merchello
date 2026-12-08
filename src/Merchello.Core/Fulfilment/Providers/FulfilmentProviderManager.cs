@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Models;
@@ -23,24 +26,24 @@ public class FulfilmentProviderManager(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IOptions<FulfilmentSettings> settings,
     ILogger<FulfilmentProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IFulfilmentProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IFulfilmentProviderManager, IDisposable
 {
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
-    private volatile IReadOnlyCollection<RegisteredFulfilmentProvider>? _cachedProviders;
-    private IServiceScope? _providerScope;
+    private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredFulfilmentProvider>> _storeCaches = new();
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredFulfilmentProvider>> GetProvidersAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var cached = _cachedProviders;
-        if (cached != null)
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        if (_storeCaches.TryGetValue(cacheKey, out var cachedSlot))
         {
-            return cached;
+            return cachedSlot.Providers;
         }
 
         await _cacheLock.WaitAsync(cancellationToken);
@@ -48,25 +51,15 @@ public class FulfilmentProviderManager(
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            cached = _cachedProviders;
-            if (cached != null)
+            if (_storeCaches.TryGetValue(cacheKey, out cachedSlot))
             {
-                return cached;
+                return cachedSlot.Providers;
             }
 
-            // Create a scope that lives as long as the cached providers
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredFulfilmentProvider> registeredProviders = [];
             try
             {
-                var providerInstances = extensionManager.GetInstances<IFulfilmentProvider>(
-                        predicate: null,
-                        useCaching: true,
-                        serviceProvider: newScope.ServiceProvider)
-                    .Where(p => p != null)
-                    .Cast<IFulfilmentProvider>()
-                    .ToList();
-
                 List<FulfilmentProviderConfiguration> configurations;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
@@ -74,9 +67,20 @@ public class FulfilmentProviderManager(
                         await db.ProviderConfigurations
                             .OfType<FulfilmentProviderConfiguration>()
                             .AsNoTracking()
+                            .Where(c => c.StoreId == null || (cacheKey != Guid.Empty && c.StoreId == cacheKey))
                             .ToListAsync(cancellationToken));
                     scope.Complete();
                 }
+
+                var hasStoreOverrides = cacheKey != Guid.Empty && configurations.Any(c => c.StoreId == cacheKey);
+
+                var providerInstances = extensionManager.GetInstances<IFulfilmentProvider>(
+                        predicate: null,
+                        useCaching: !hasStoreOverrides,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IFulfilmentProvider>()
+                    .ToList();
 
                 HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
 
@@ -106,8 +110,7 @@ public class FulfilmentProviderManager(
                         continue;
                     }
 
-                    var configuration = configurations.FirstOrDefault(cfg =>
-                        string.Equals(cfg.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase));
+                    var configuration = ProviderStoreScopeHelper.SelectEffectiveSetting(configurations, metadata.Key, cacheKey);
 
                     try
                     {
@@ -128,9 +131,7 @@ public class FulfilmentProviderManager(
                     registeredProviders.Add(new RegisteredFulfilmentProvider(provider, configuration));
                 }
 
-                _providerScope?.Dispose();
-                _providerScope = newScope;
-                _cachedProviders = registeredProviders;
+                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredFulfilmentProvider>(registeredProviders, newScope);
                 return registeredProviders;
             }
             catch
@@ -191,6 +192,8 @@ public class FulfilmentProviderManager(
         var plaintextSettings = UnprotectSettingsJson(configuration.SettingsJson);
         var protectedSettings = ProtectSettingsJson(plaintextSettings);
 
+        var targetStoreId = configuration.StoreId ?? ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<FulfilmentProviderConfiguration> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -199,6 +202,7 @@ public class FulfilmentProviderManager(
             {
                 var allConfigs = await db.ProviderConfigurations
                     .OfType<FulfilmentProviderConfiguration>()
+                    .Where(c => c.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
                 var existing = allConfigs.FirstOrDefault(c => c.Id == configuration.Id)
@@ -219,7 +223,8 @@ public class FulfilmentProviderManager(
 
                 var entityToAdd = new FulfilmentProviderConfiguration
                 {
-                    Id = configuration.Id,
+                    Id = targetStoreId.HasValue ? Shared.Extensions.GuidExtensions.NewSequentialGuid : configuration.Id,
+                    StoreId = targetStoreId,
                     ProviderKey = normalizedKey,
                     DisplayName = configuration.DisplayName,
                     IsEnabled = configuration.IsEnabled,
@@ -372,8 +377,6 @@ public class FulfilmentProviderManager(
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
         }
         finally
         {
@@ -418,9 +421,13 @@ public class FulfilmentProviderManager(
 
     private void DisposeProviders()
     {
-        // Atomically exchange to prevent double-dispose if called concurrently
-        var providers = Interlocked.Exchange(ref _cachedProviders, null);
-        DisposeProviderList(providers);
+        var slots = _storeCaches.Values.ToList();
+        _storeCaches.Clear();
+        foreach (var slot in slots)
+        {
+            DisposeProviderList(slot.Providers);
+            slot.ServiceScope.Dispose();
+        }
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredFulfilmentProvider>? providers)
@@ -456,8 +463,6 @@ public class FulfilmentProviderManager(
         try
         {
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
         }
         finally
         {

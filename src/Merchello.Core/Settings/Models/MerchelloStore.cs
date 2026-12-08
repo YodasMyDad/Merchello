@@ -19,6 +19,20 @@ public class MerchelloStore
 
     public string StoreKey { get; set; } = "default";
 
+    public string DisplayName { get; set; } = string.Empty;
+
+    public bool IsDefault { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public bool RestrictCatalogToAssignedProducts { get; set; }
+
+    public bool RestrictWarehousesToAssigned { get; set; }
+
+    public List<Guid> AllowedUserGroupKeys { get; set; } = [];
+
     public StoreMode StoreMode { get; set; } = StoreMode.Simple;
 
     public Guid? DefaultWarehouseId { get; set; }
@@ -82,4 +96,10 @@ public class MerchelloStore
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 
     public DateTime DateUpdatedUtc { get; set; } = DateTime.UtcNow;
+
+    public ICollection<MerchelloStoreDomain> Domains { get; set; } = [];
+
+    public ICollection<MerchelloStoreProduct> StoreProducts { get; set; } = [];
+
+    public ICollection<MerchelloStoreWarehouse> StoreWarehouses { get; set; } = [];
 }

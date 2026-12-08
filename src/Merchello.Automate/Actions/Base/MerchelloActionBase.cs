@@ -1,3 +1,4 @@
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.Extensions.DependencyInjection;
@@ -118,5 +119,78 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
     {
         var key = context.ExecutionContext?.ServiceAccountKey ?? Guid.Empty;
         return key != Guid.Empty ? key : null;
+    }
+
+    /// <summary>
+    /// Runs an Automate action callback inside an explicit <see cref="IStoreContext"/> scope when an
+    /// optional StoreId or StoreKey is provided, ensuring <see cref="AsyncLocal{T}"/> flows downward into
+    /// all nested <see cref="IServiceScopeFactory"/> scopes.
+    /// </summary>
+    protected static async Task<ActionResult> RunInOptionalStoreScopeAsync(
+        IServiceProvider scopedServices,
+        string? storeIdOrKey,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(storeIdOrKey))
+        {
+            return await callback();
+        }
+
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (storeContext is null || multiStoreService is null)
+        {
+            return await callback();
+        }
+
+        var trimmed = storeIdOrKey.Trim();
+        var store = Guid.TryParse(trimmed, out var parsedId)
+            ? await multiStoreService.GetStoreByIdAsync(parsedId, cancellationToken)
+            : await multiStoreService.GetStoreByKeyAsync(trimmed, cancellationToken);
+
+        if (store is null)
+        {
+            return FailValidation($"Store '{trimmed}' was not found.");
+        }
+
+        using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+        {
+            return await callback();
+        }
+    }
+
+    /// <summary>
+    /// Enters an explicit <see cref="IStoreContext"/> scope when an Automate action specifies an optional StoreId or StoreKey.
+    /// Prefer <see cref="RunInOptionalStoreScopeAsync"/> when calling code that opens nested DI scopes.
+    /// </summary>
+    protected static async Task<(IDisposable? StoreScope, ActionResult? Failure)> EnterOptionalStoreScopeAsync(
+        IServiceProvider scopedServices,
+        string? storeIdOrKey,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(storeIdOrKey))
+        {
+            return (null, null);
+        }
+
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (storeContext is null || multiStoreService is null)
+        {
+            return (null, null);
+        }
+
+        var trimmed = storeIdOrKey.Trim();
+        var store = Guid.TryParse(trimmed, out var parsedId)
+            ? await multiStoreService.GetStoreByIdAsync(parsedId, cancellationToken)
+            : await multiStoreService.GetStoreByKeyAsync(trimmed, cancellationToken);
+
+        if (store is null)
+        {
+            return (null, FailValidation($"Store '{trimmed}' was not found."));
+        }
+
+        return (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault), null);
     }
 }

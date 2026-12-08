@@ -91,12 +91,13 @@ describe("Automate picker options utilities", () => {
     expect(deletedPreserved[3].selected).toBe(true);
   });
 
-  it("registers all four expected propertyEditorUi aliases", () => {
+  it("registers all five expected propertyEditorUi aliases", () => {
     expect(manifests.map((m) => m.alias)).toEqual([
       "Merchello.PropertyEditorUi.WarehousePicker",
       "Merchello.PropertyEditorUi.CustomerSegmentPicker",
       "Merchello.PropertyEditorUi.ProductFeedPicker",
       "Merchello.PropertyEditorUi.ServerSideActionPicker",
+      "Merchello.PropertyEditorUi.StorePicker",
     ]);
 
     for (const manifest of manifests) {

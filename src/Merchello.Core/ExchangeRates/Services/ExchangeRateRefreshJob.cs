@@ -5,6 +5,7 @@ using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
@@ -95,26 +96,52 @@ public class ExchangeRateRefreshJob(
 
     private async Task RefreshOnceAsync(CancellationToken cancellationToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var providerManager = scope.ServiceProvider.GetRequiredService<IExchangeRateProviderManager>();
-        var exchangeRateCache = scope.ServiceProvider.GetRequiredService<IExchangeRateCache>();
-        var notificationPublisher = scope.ServiceProvider.GetRequiredService<IMerchelloNotificationPublisher>();
+        var refreshedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var active = await providerManager.GetActiveProviderAsync(cancellationToken);
-        if (active == null)
-        {
-            logger.LogWarning("Exchange rate refresh skipped - no active provider configured.");
-            return;
-        }
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(ExchangeRateRefreshJob),
+            async (sp, _, ct) =>
+            {
+                var providerManager = sp.GetRequiredService<IExchangeRateProviderManager>();
+                var exchangeRateCache = sp.GetRequiredService<IExchangeRateCache>();
+                var notificationPublisher = sp.GetRequiredService<IMerchelloNotificationPublisher>();
 
-        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-        var runtimeCurrency = storeSettingsService != null
-            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
-            : null;
-        var baseCurrency = (!string.IsNullOrWhiteSpace(runtimeCurrency)
-            ? runtimeCurrency
-            : _settings.StoreCurrencyCode).Trim().ToUpperInvariant();
+                var active = await providerManager.GetActiveProviderAsync(ct);
+                if (active == null)
+                {
+                    logger.LogWarning("Exchange rate refresh skipped - no active provider configured.");
+                    return;
+                }
 
+                var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
+                var runtimeCurrency = storeSettingsService != null
+                    ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
+                    : null;
+                var baseCurrency = (!string.IsNullOrWhiteSpace(runtimeCurrency)
+                    ? runtimeCurrency
+                    : _settings.StoreCurrencyCode).Trim().ToUpperInvariant();
+
+                // Deduplicate identical (providerConfigId, baseCurrency) refreshes across stores sharing currency & provider
+                var dedupeKey = $"{active.Setting?.Id ?? Guid.Empty:N}:{baseCurrency}";
+                if (!refreshedKeys.Add(dedupeKey))
+                {
+                    return;
+                }
+
+                await RefreshStoreRatesAsync(active, baseCurrency, exchangeRateCache, notificationPublisher, ct);
+            },
+            cancellationToken);
+    }
+
+    private async Task RefreshStoreRatesAsync(
+        RegisteredExchangeRateProvider active,
+        string baseCurrency,
+        IExchangeRateCache exchangeRateCache,
+        IMerchelloNotificationPublisher notificationPublisher,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var result = await active.Provider.GetRatesAsync(baseCurrency, cancellationToken);

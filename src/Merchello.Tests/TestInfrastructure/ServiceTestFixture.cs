@@ -70,6 +70,9 @@ using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Processors;
+using Merchello.Core.Settings.Dtos;
+using Merchello.Core.Settings.Factories;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Tests.DataSync;
 using Merchello.Core.Email;
@@ -295,6 +298,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<DocumentTemplateFactory>();
         services.AddSingleton<GiftCardFactory>();
         services.AddSingleton<DraftOrderFactory>();
+        services.AddSingleton<MerchelloStoreFactory>();
 
         // Utilities
         services.AddSingleton<SlugHelper>();
@@ -314,6 +318,10 @@ public class ServiceTestFixture : IDisposable
             DownloadTokenSecret = "test-download-token-secret-32-chars"
         };
         services.AddSingleton(Options.Create(merchelloSettings));
+        services.AddSingleton<IOptionsMonitor<MerchelloSettings>>(
+            _ => Mock.Of<IOptionsMonitor<MerchelloSettings>>(m => m.CurrentValue == merchelloSettings));
+        services.AddScoped<IStoreContext, StoreContext>();
+        services.AddScoped<IMerchelloMultiStoreService, MerchelloMultiStoreService>();
 
         var upsellSettings = new UpsellSettings
         {
@@ -1151,6 +1159,31 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<CustomerAddress>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<CustomerAddress>>> func) => func(dbContext));
 
+                // Milestone P3 return types (Multi-Store Foundation)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<MerchelloStore>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<MerchelloStore>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<MerchelloStoreDomain>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<MerchelloStoreDomain>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Guid>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<Guid>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<StoreProviderOverrideSummaryDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<StoreProviderOverrideSummaryDto>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<PaymentProviderSetting>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<PaymentProviderSetting>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaymentProviderSetting?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<PaymentProviderSetting?>> func) => func(dbContext));
+
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ShippingOptionListItemDto>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<ShippingOptionListItemDto>>> func) => func(dbContext));
@@ -1598,6 +1631,31 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<CustomerAddress>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<CustomerAddress>>> func) => func(dbContext));
 
+                // Milestone P3 return types (Multi-Store Foundation)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<MerchelloStore>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<MerchelloStore>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<MerchelloStoreDomain>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<MerchelloStoreDomain>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Guid>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<Guid>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<StoreProviderOverrideSummaryDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<StoreProviderOverrideSummaryDto>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<PaymentProviderSetting>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<PaymentProviderSetting>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaymentProviderSetting?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<PaymentProviderSetting?>> func) => func(dbContext));
+
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
 
@@ -1642,6 +1700,7 @@ public class ServiceTestFixture : IDisposable
         DbContext = CreateDbContext();
         (_serviceProvider?.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
         UcpAgentProfileService.ClearCachesForTesting();
+        ResetStoreContext();
     }
 
     /// <summary>
@@ -1751,6 +1810,16 @@ public class ServiceTestFixture : IDisposable
 
         // Clear session state
         _mockHttpContextAccessor.ClearSession();
+        ResetStoreContext();
+    }
+
+    private void ResetStoreContext()
+    {
+        _mockHttpContextAccessor?.HttpContext?.Items.Remove(StoreContext.HttpContextItemKey);
+        if (_serviceProvider?.GetService<IStoreContext>() is StoreContext sc)
+        {
+            sc.SetStore(Guid.Empty, Core.Constants.MultiStore.DefaultStoreKey, isDefaultStore: true, isMultiStoreActive: false, isAllStoresScope: false);
+        }
     }
 
     private void SetupDefaultCacheService()
@@ -1795,6 +1864,22 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<IReadOnlyList<string>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<MerchelloStore>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<MerchelloStore>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<Guid>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<Guid>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

@@ -3,6 +3,7 @@ using System.Text;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -21,11 +22,47 @@ public class FulfilmentWebhookController(
     IFulfilmentProviderManager providerManager,
     IFulfilmentService fulfilmentService,
     ILogger<FulfilmentWebhookController> logger,
-    IRateLimiter? rateLimiter = null) : ControllerBase
+    IRateLimiter? rateLimiter = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
 {
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
     private const int MaxWebhooksPerMinute = 120;
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Receive store-scoped webhook from fulfilment provider (Multi-Store P3.4.2).
+    /// Resolves storeKey and enters store scope before loading provider credentials and verifying signature.
+    /// </summary>
+    [HttpPost("{providerKey}/{storeKey}")]
+    [RequestSizeLimit(MaxWebhookPayloadBytes)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> HandleStoreScopedWebhook(
+        string providerKey,
+        string storeKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (multiStoreService != null && storeContext != null)
+        {
+            var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
+            if (store == null || !store.IsActive)
+            {
+                logger.LogWarning("Fulfilment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerKey);
+                return NotFound($"Store '{storeKey}' not found.");
+            }
+
+            using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+            {
+                return await HandleWebhook(providerKey, cancellationToken);
+            }
+        }
+
+        return await HandleWebhook(providerKey, cancellationToken);
+    }
 
     /// <summary>
     /// Receive webhook from fulfilment provider (3PL).

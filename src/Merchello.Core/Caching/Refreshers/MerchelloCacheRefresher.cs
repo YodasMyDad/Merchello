@@ -123,6 +123,17 @@ public sealed class MerchelloCacheRefresher(
             return "merchello:upsells:";
         }
 
+        if (string.Equals(tag, Constants.CacheTags.StoreDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.StoreDirectoryPrefix;
+        }
+
+        // Store-partitioned tags follow merchello:s:{storeId:N}:{domain} or merchello:s:{storeId:N}
+        if (tag.StartsWith(StoreCacheKeyHelper.StorePrefixSegment, StringComparison.OrdinalIgnoreCase))
+        {
+            return tag.EndsWith(':') ? tag : $"{tag}:";
+        }
+
         return null;
     }
 }

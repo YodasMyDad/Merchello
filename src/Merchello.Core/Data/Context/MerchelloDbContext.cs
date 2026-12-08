@@ -152,8 +152,11 @@ public class MerchelloDbContext : DbContext
     // Search DbSets
     public DbSet<SearchProviderSetting> SearchProviderSettings => Set<SearchProviderSetting>();
 
-    // Store Settings DbSets
+    // Store Settings & Multi-Store DbSets
     public DbSet<MerchelloStore> MerchelloStores => Set<MerchelloStore>();
+    public DbSet<MerchelloStoreDomain> MerchelloStoreDomains => Set<MerchelloStoreDomain>();
+    public DbSet<MerchelloStoreProduct> MerchelloStoreProducts => Set<MerchelloStoreProduct>();
+    public DbSet<MerchelloStoreWarehouse> MerchelloStoreWarehouses => Set<MerchelloStoreWarehouse>();
 
     // Returns DbSets
     public DbSet<Return> Returns => Set<Return>();

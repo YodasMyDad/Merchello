@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +17,8 @@ namespace Merchello.Core.Accounting.Services;
 /// </summary>
 public partial class DocumentTemplateService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    DocumentTemplateFactory documentTemplateFactory) : IDocumentTemplateService
+    DocumentTemplateFactory documentTemplateFactory,
+    IStoreContext? storeContext = null) : IDocumentTemplateService
 {
     public const string InvoicePdfAlias = "invoice-pdf";
     public const string PackingSlipPdfAlias = "packing-slip-pdf";
@@ -42,11 +44,24 @@ public partial class DocumentTemplateService(
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             dbTemplates = await scope.ExecuteWithContextAsync(async db =>
-                await db.DocumentTemplates
-                    .AsNoTracking()
+            {
+                var query = db.DocumentTemplates.AsNoTracking().AsQueryable();
+                if (storeContext != null)
+                {
+                    var sf = storeContext.GetScopeFilter();
+                    if (!sf.IsAllStores)
+                    {
+                        query = sf.IsDefaultStore
+                            ? query.Where(t => t.StoreId == null || t.StoreId == sf.StoreId)
+                            : query.Where(t => t.StoreId == sf.StoreId);
+                    }
+                }
+
+                return await query
                     .OrderBy(t => t.SortOrder)
                     .ThenBy(t => t.Name)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+            });
             scope.Complete();
         }
 
@@ -140,10 +155,12 @@ public partial class DocumentTemplateService(
             isEnabled: parameters.IsEnabled,
             sortOrder: parameters.SortOrder);
 
+        entity.StoreId = storeContext?.GetStampStoreId();
+
         using var scope = efCoreScopeProvider.CreateScope();
         var created = await scope.ExecuteWithContextAsync(async db =>
         {
-            var exists = await db.DocumentTemplates.AnyAsync(t => t.Alias == entity.Alias, ct);
+            var exists = await db.DocumentTemplates.AnyAsync(t => t.Alias == entity.Alias && t.StoreId == entity.StoreId, ct);
             if (exists)
             {
                 result.AddErrorMessage($"A document template with alias '{entity.Alias}' already exists.");

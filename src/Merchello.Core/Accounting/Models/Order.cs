@@ -13,6 +13,11 @@ public class Order
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this order belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The invoice id
     /// </summary>
     public Guid InvoiceId { get; set; }

@@ -19,6 +19,33 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
 
         builder.HasIndex(x => x.StoreKey).IsUnique();
 
+        builder.Property(x => x.DisplayName)
+            .IsRequired()
+            .HasMaxLength(200)
+            .HasDefaultValue("");
+
+        builder.Property(x => x.IsDefault)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.IsActive)
+            .HasDefaultValue(true);
+
+        builder.Property(x => x.SortOrder)
+            .HasDefaultValue(0);
+
+        builder.Property(x => x.RestrictCatalogToAssignedProducts)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.RestrictWarehousesToAssigned)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.AllowedUserGroupKeys)
+            .HasColumnName("AllowedUserGroupKeysJson")
+            .ToJsonConversion(null);
+
+        builder.HasIndex(x => x.IsDefault);
+        builder.HasIndex(x => new { x.IsActive, x.SortOrder });
+
         builder.Property(x => x.StoreMode)
             .HasDefaultValue(StoreMode.Simple);
 

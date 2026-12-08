@@ -56,7 +56,8 @@ public class DraftOrderService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IInvoiceNumberGenerator? invoiceNumberGenerator = null,
     IPaymentService? paymentService = null,
-    IPdfService? pdfService = null) : IDraftOrderService
+    IPdfService? pdfService = null,
+    IStoreContext? storeContext = null) : IDraftOrderService
 {
     private readonly IInvoiceNumberGenerator _invoiceNumberGenerator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
 
@@ -91,6 +92,7 @@ public class DraftOrderService(
             dto.TaxExempt,
             createdBy);
 
+        draft.StoreId = storeContext?.GetStampStoreId();
         draft.SelectedShippingOptionId = dto.SelectedShippingOptionId;
         draft.ShippingName = dto.ShippingName?.Trim();
         draft.ShippingAmount = Math.Max(0m, currencyService.Round(dto.ShippingAmount, currencyCode));
@@ -269,6 +271,17 @@ public class DraftOrderService(
                 .Include(d => d.LineItems)
                 .AsSplitQuery()
                 .AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
+                        : query.Where(d => d.StoreId == sf.StoreId);
+                }
+            }
 
             if (parameters.Status.HasValue)
             {
@@ -563,6 +576,8 @@ public class DraftOrderService(
                     order.LineItems!.Add(discountLine);
                 }
 
+                invoice.StoreId = trackedDraft.StoreId ?? storeContext?.GetStampStoreId();
+                order.StoreId = invoice.StoreId;
                 invoice.Orders = [order];
                 db.Invoices.Add(invoice);
 

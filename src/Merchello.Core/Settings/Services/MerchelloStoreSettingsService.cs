@@ -37,10 +37,13 @@ public class MerchelloStoreSettingsService(
     IHttpContextAccessor httpContextAccessor,
     IMediaUrlResolver mediaUrlResolver,
     ILogger<MerchelloStoreSettingsService> logger,
-    IOptionsMonitor<ProtocolSettings>? protocolOptions = null) : IMerchelloStoreSettingsService
+    IOptionsMonitor<ProtocolSettings>? protocolOptions = null,
+    IStoreContext? storeContext = null) : IMerchelloStoreSettingsService
 {
     private const string DefaultStoreKey = "default";
     private const string ProtocolsCacheTag = "protocols";
+
+    private string GetActiveStoreKey() => NormalizeStoreKey(storeContext?.CurrentStoreKey);
     private const string DefaultOrderTermsCheckboxText =
         "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}";
 
@@ -62,8 +65,8 @@ public class MerchelloStoreSettingsService(
 
     public async Task<StoreConfigurationDto> GetStoreConfigurationAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(DefaultStoreKey, ct);
-        var isCurrencyLocked = await HasAnyInvoicesAsync(ct);
+        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
+        var isCurrencyLocked = await HasAnyInvoicesAsync(store, ct);
         return MapToConfigurationDto(store, isCurrencyLocked);
     }
 
@@ -72,7 +75,7 @@ public class MerchelloStoreSettingsService(
 
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -213,27 +216,26 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
-        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var normalizedStoreKey = GetActiveStoreKey();
+        var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
         var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
         var isCurrencyChanging = requestedCurrency != null &&
             !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
 
-        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
         {
             result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
             return result;
         }
 
-        // Single-store configuration always persists under the canonical default key
-        // so client payloads cannot create unreachable orphan rows.
-        const string normalizedStoreKey = DefaultStoreKey;
-
         var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, existingStore, ct);
         EnsureStoreSections(persisted);
 
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
         if (isCurrencyChanging)
         {
@@ -250,7 +252,7 @@ public class MerchelloStoreSettingsService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
 
         var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
             normalizedStoreKey,
@@ -332,7 +334,9 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(outcome.Store);
         outcome.Store.IsPersistedInDatabase = true;
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
 
         logger.LogInformation("Switched store mode to {StoreMode}", targetMode);
         result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
@@ -359,17 +363,17 @@ public class MerchelloStoreSettingsService(
         var normalizedCurrency = NormalizeCurrencyCode(parameters.StoreCurrencyCode)!;
         var normalizedCountry = NormalizeCountryCode(parameters.DefaultShippingCountry);
 
-        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var normalizedStoreKey = GetActiveStoreKey();
+        var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
         var isCurrencyChanging = !string.Equals(normalizedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
-        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
         {
             result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
             return result;
         }
 
-        const string normalizedStoreKey = DefaultStoreKey;
         var now = DateTime.UtcNow;
 
         var persisted = await ExecuteStoreWriteWithRetryAsync(
@@ -414,7 +418,9 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(persisted);
         persisted.IsPersistedInDatabase = true;
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
         if (isCurrencyChanging)
         {
@@ -435,7 +441,7 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<StoreConfigurationDto>> MarkSetupSkippedAsync(CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
         var now = DateTime.UtcNow;
 
         var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
@@ -480,7 +486,7 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<bool>> SetGettingStartedDismissedAsync(bool dismissed, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
         var resolvedStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var now = DateTime.UtcNow;
 
@@ -514,6 +520,14 @@ public class MerchelloStoreSettingsService(
                 PreserveAutoDetectedStoreState(store, resolvedStore, now);
                 ApplyConfiguration(configuration, store);
                 store.StoreKey = normalizedStoreKey;
+                if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    store.IsDefault = true;
+                }
+                if (string.IsNullOrWhiteSpace(store.DisplayName))
+                {
+                    store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName) ? normalizedStoreKey : store.StoreName;
+                }
                 store.DateUpdatedUtc = now;
                 return Task.CompletedTask;
             },
@@ -699,8 +713,9 @@ public class MerchelloStoreSettingsService(
                         existing.IsPersistedInDatabase = true;
                     }
 
-                    // Auto-detect existing upgraded/seeded stores when setup hasn't explicitly completed.
-                    if (existing == null || !existing.SetupCompleted)
+                    // Auto-detect existing upgraded/seeded stores ONLY for the default store when setup hasn't explicitly completed.
+                    if (string.Equals(normalized, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+                        (existing == null || !existing.SetupCompleted))
                     {
                         var warehouseIds = await db.Warehouses
                             .AsNoTracking()
@@ -807,13 +822,23 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<bool> HasAnyInvoicesAsync(CancellationToken ct)
+    private async Task<bool> HasAnyInvoicesAsync(MerchelloStore? store, CancellationToken ct)
     {
         try
         {
+            var isDefault = store == null ||
+                            store.IsDefault ||
+                            string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+            var storeId = store?.Id ?? Guid.Empty;
+
             using var scope = efCoreScopeProvider.CreateScope();
             var task = scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices.AsNoTracking().AnyAsync(ct));
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefault
+                        ? (i.StoreId == null || i.StoreId == storeId)
+                        : i.StoreId == storeId)
+                    .AnyAsync(ct));
             var hasInvoices = task != null && await task;
             scope.Complete();
             return hasInvoices;

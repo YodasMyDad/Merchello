@@ -4,6 +4,7 @@ using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -22,7 +23,8 @@ public class EmailConfigurationService(
     IEmailTemplateDiscoveryService templateDiscovery,
     IEmailAttachmentResolver attachmentResolver,
     ILogger<EmailConfigurationService> logger,
-    IEmailAttachmentStorageService? attachmentStorageService = null) : IEmailConfigurationService
+    IEmailAttachmentStorageService? attachmentStorageService = null,
+    IStoreContext? storeContext = null) : IEmailConfigurationService
 {
     public async Task<EmailConfiguration?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
@@ -65,6 +67,17 @@ public class EmailConfigurationService(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.EmailConfigurations.AsNoTracking().AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(x => x.StoreId == null || x.StoreId == sf.StoreId)
+                        : query.Where(x => x.StoreId == sf.StoreId);
+                }
+            }
 
             // Apply filters
             if (!string.IsNullOrWhiteSpace(parameters.Topic))
@@ -207,7 +220,8 @@ public class EmailConfigurationService(
             Description = parameters.Description,
             AttachmentAliases = attachmentAliases,
             DateCreated = DateTime.UtcNow,
-            DateModified = DateTime.UtcNow
+            DateModified = DateTime.UtcNow,
+            StoreId = storeContext?.GetStampStoreId()
         };
 
         using var scope = efCoreScopeProvider.CreateScope();

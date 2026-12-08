@@ -19,6 +19,7 @@ import {
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
+  MERCHELLO_STORES_ENTITY_TYPE,
   MERCHELLO_SUPPLIERS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
   MERCHELLO_WAREHOUSES_ENTITY_TYPE,
@@ -60,6 +61,19 @@ export const manifests: Array<UmbExtensionManifest> = [
   // Every sidebar group is gated on the exact union of its child items'
   // permissions so restricted roles never see empty group headings.
   // ============================================
+
+  // Pinned Multi-Store Switcher (auto-hidden when <= 1 active store exists)
+  {
+    type: "sectionSidebarApp",
+    alias: "Merchello.SidebarApp.StoreSwitcher",
+    name: "Merchello Store Switcher",
+    weight: 500,
+    element: () => import("@stores/components/store-switcher-sidebar.element.js"),
+    conditions: [
+      { alias: "Umb.Condition.SectionAlias", match: "Merchello.Section" },
+      { alias: "Merchello.Condition.MultiStore" },
+    ],
+  },
 
   // 1. Sales
   {
@@ -452,6 +466,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Store Settings",
       icon: "icon-settings",
       entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Stores",
+    name: "Stores Menu Item",
+    weight: 450,
+    meta: {
+      label: "Stores",
+      icon: "icon-globe-alt",
+      entityType: MERCHELLO_STORES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [

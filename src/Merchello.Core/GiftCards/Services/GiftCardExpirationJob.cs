@@ -1,4 +1,5 @@
 using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,13 +89,20 @@ public class GiftCardExpirationJob(
 
     private async Task RunCycleAsync(CancellationToken ct)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var giftCardService = scope.ServiceProvider.GetRequiredService<IGiftCardService>();
-        var expiredCount = await giftCardService.ProcessExpirationsAsync(expiringWarningDays: 7, ct);
-        if (expiredCount > 0)
-        {
-            logger.LogInformation("GiftCardExpirationJob expired {Count} gift card(s).", expiredCount);
-        }
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(GiftCardExpirationJob),
+            async (sp, _, token) =>
+            {
+                var giftCardService = sp.GetRequiredService<IGiftCardService>();
+                var expiredCount = await giftCardService.ProcessExpirationsAsync(expiringWarningDays: 7, token);
+                if (expiredCount > 0)
+                {
+                    logger.LogInformation("GiftCardExpirationJob expired {Count} gift card(s).", expiredCount);
+                }
+            },
+            ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

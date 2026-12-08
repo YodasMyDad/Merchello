@@ -14,6 +14,7 @@ public class Discount
     /// Unique identifier for the discount.
     /// </summary>
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     // =====================================================
     // Basic Info

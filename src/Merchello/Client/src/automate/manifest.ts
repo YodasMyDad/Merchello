@@ -54,4 +54,16 @@ export const manifests: ManifestPropertyEditorUi[] = [
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
     },
   },
+  {
+    type: "propertyEditorUi",
+    alias: "Merchello.PropertyEditorUi.StorePicker",
+    name: "Merchello Store Picker",
+    element: () => import("@automate/components/store-picker-property-editor.element.js"),
+    meta: {
+      label: "Merchello Store Picker",
+      icon: "icon-globe-alt",
+      group: "Merchello",
+      propertyEditorSchemaAlias: "Umbraco.Plain.String",
+    },
+  },
 ];

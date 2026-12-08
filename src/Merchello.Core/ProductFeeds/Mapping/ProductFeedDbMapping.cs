@@ -42,7 +42,16 @@ public class ProductFeedDbMapping : IEntityTypeConfiguration<ProductFeed>
         builder.Property(x => x.DateCreated).IsRequired();
         builder.Property(x => x.DateUpdated).IsRequired();
 
-        builder.HasIndex(x => x.Slug).IsUnique();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+        builder.HasIndex(x => x.Slug)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloProductFeeds_Slug_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Slug })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloProductFeeds_StoreId_Slug");
         builder.HasIndex(x => x.IsEnabled);
         builder.HasIndex(x => x.Channel);
     }

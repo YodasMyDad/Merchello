@@ -104,6 +104,9 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, order.Invoice, order.InvoiceId, cancellationToken);
             var (memberKey, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
+            var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+            var resolvedStoreId = order.StoreId ?? invoice?.StoreId ?? storeContext?.GetStampStoreId();
+            var resolvedStoreKey = storeContext?.CurrentStoreKey;
 
             await eventAggregator.PublishAsync(
                 new MerchelloAutomateOrderCreatedNotification
@@ -126,7 +129,9 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     ItemCount = order.LineItems?.Sum(li => li.Quantity) ?? 0,
                     DateCreatedUtc = order.DateCreated,
                     OriginRunId = origin?.RunId,
-                    OriginAutomationChain = origin?.AutomationChain
+                    OriginAutomationChain = origin?.AutomationChain,
+                    StoreId = resolvedStoreId,
+                    StoreKey = resolvedStoreKey
                 },
                 cancellationToken);
         }

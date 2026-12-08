@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,8 @@ public partial class CustomOrderStatusService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     CustomOrderStatusFactory customOrderStatusFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<CustomOrderStatusService> logger) : ICustomOrderStatusService
+    ILogger<CustomOrderStatusService> logger,
+    IStoreContext? storeContext = null) : ICustomOrderStatusService
 {
     [GeneratedRegex("^[a-z0-9][a-z0-9\\-_]{0,99}$", RegexOptions.Compiled)]
     private static partial Regex AliasRegex();
@@ -34,11 +36,24 @@ public partial class CustomOrderStatusService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomOrderStatuses
-                .AsNoTracking()
+        {
+            var query = db.CustomOrderStatuses.AsNoTracking().AsQueryable();
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
+                        : query.Where(s => s.StoreId == sf.StoreId);
+                }
+            }
+
+            return await query
                 .OrderBy(s => s.SortOrder)
                 .ThenBy(s => s.Name)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+        });
         scope.Complete();
         return items;
     }
@@ -66,9 +81,21 @@ public partial class CustomOrderStatusService(
         var normalized = alias.Trim().ToLowerInvariant();
         using var scope = efCoreScopeProvider.CreateScope();
         var item = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomOrderStatuses
-                .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Alias == normalized, ct));
+        {
+            var query = db.CustomOrderStatuses.AsNoTracking().Where(s => s.Alias == normalized);
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
+                        : query.Where(s => s.StoreId == sf.StoreId);
+                }
+            }
+
+            return await query.FirstOrDefaultAsync(ct);
+        });
         scope.Complete();
         return item;
     }
@@ -97,11 +124,13 @@ public partial class CustomOrderStatusService(
             parameters.TriggerEmailTopic,
             parameters.TriggerWebhookTopic);
 
+        entity.StoreId = storeContext?.GetStampStoreId();
+
         using var scope = efCoreScopeProvider.CreateScope();
         var created = await scope.ExecuteWithContextAsync(async db =>
         {
             var exists = await db.CustomOrderStatuses
-                .AnyAsync(s => s.Alias == entity.Alias, ct);
+                .AnyAsync(s => s.Alias == entity.Alias && s.StoreId == entity.StoreId, ct);
             if (exists)
             {
                 result.AddErrorMessage($"A custom order status with alias '{entity.Alias}' already exists.");

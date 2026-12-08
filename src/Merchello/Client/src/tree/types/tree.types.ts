@@ -45,3 +45,4 @@ export const MERCHELLO_NOTIFICATIONS_ENTITY_TYPE = "merchello-notifications";
 export const MERCHELLO_UPSELLS_ENTITY_TYPE = "merchello-upsells";
 export const MERCHELLO_GIFT_CARDS_ENTITY_TYPE = "merchello-gift-cards";
 export const MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE = "merchello-draft-orders";
+export const MERCHELLO_STORES_ENTITY_TYPE = "merchello-stores";

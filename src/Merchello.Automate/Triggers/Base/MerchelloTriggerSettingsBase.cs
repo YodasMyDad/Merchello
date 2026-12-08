@@ -12,6 +12,14 @@ namespace Merchello.Automate.Triggers.Base;
 public abstract class MerchelloTriggerSettingsBase : IAutomationOriginatedEventBehavior
 {
     [Field(
+        Label = "Store",
+        Description = "Optional Merchello store filter. Leave empty to match events from all stores.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        Group = "Filter",
+        SortOrder = 1)]
+    public string? StoreId { get; set; }
+
+    [Field(
         Label = "When triggered by another automation",
         Description = "Controls whether this trigger runs when the event was caused by an Automate workflow.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Dropdown,

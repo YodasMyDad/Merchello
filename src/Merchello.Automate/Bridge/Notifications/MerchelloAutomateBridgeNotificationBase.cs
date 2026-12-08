@@ -15,4 +15,14 @@ public abstract class MerchelloAutomateBridgeNotificationBase : INotification
     public Guid? OriginRunId { get; init; }
 
     public IReadOnlyList<Guid>? OriginAutomationChain { get; init; }
+
+    /// <summary>
+    /// Optional Merchello Store ID associated with the originating event (Multi-Store P3).
+    /// </summary>
+    public Guid? StoreId { get; init; }
+
+    /// <summary>
+    /// Optional Merchello StoreKey associated with the originating event (Multi-Store P3).
+    /// </summary>
+    public string? StoreKey { get; init; }
 }

@@ -6,6 +6,7 @@ namespace Merchello.Core.GiftCards.Models;
 public class GiftCard
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     // Card identification
     public string Code { get; set; } = string.Empty;

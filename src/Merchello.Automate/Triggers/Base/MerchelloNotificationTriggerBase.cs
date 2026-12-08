@@ -64,6 +64,21 @@ public abstract class MerchelloNotificationTriggerBase<TSettings, TOutput, TBrid
         return Guid.TryParse(filterValue.Trim(), out var expected) && expected == actualValue;
     }
 
+    /// <summary>
+    /// Matches an optional store filter (empty matches all stores for 100% single-store &amp; multi-store compatibility).
+    /// </summary>
+    protected static bool MatchesOptionalStore(string? filterStoreId, Guid? actualStoreId)
+    {
+        if (string.IsNullOrWhiteSpace(filterStoreId))
+        {
+            return true;
+        }
+
+        return Guid.TryParse(filterStoreId.Trim(), out var expected) &&
+               actualStoreId.HasValue &&
+               actualStoreId.Value == expected;
+    }
+
     protected static bool MatchesOptionalString(string? filterValue, string? actualValue)
     {
         if (string.IsNullOrWhiteSpace(filterValue))

@@ -76,7 +76,8 @@ public class CheckoutService(
     IAbandonedCheckoutService? abandonedCheckoutService = null,
     Lazy<ICheckoutDiscountService>? checkoutDiscountService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IPriceFreezerService? priceFreezerService = null) : ICheckoutService
+    IPriceFreezerService? priceFreezerService = null,
+    IStoreContext? storeContext = null) : ICheckoutService
 {
     private readonly ILocationsService _locationsService = locationsService ?? new NoopLocationsService();
     private readonly MerchelloSettings _settings = settings.Value;
@@ -662,6 +663,7 @@ public class CheckoutService(
                     {
                         if (isNewBasket)
                         {
+                            basket.StoreId ??= storeContext?.GetStampStoreId();
                             basket.ConcurrencyStamp = Guid.NewGuid().ToString();
                             db.Baskets.Add(basket);
                         }

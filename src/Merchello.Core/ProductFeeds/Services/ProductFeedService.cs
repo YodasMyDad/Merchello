@@ -7,6 +7,7 @@ using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Factories;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +29,8 @@ public class ProductFeedService(
     ILogger<ProductFeedService> logger,
     IOpenAiProductFeedGenerator? openAiProductFeedGenerator = null,
     IOptions<ProductFeedSettings>? productFeedSettings = null,
-    IHostEnvironment? hostEnvironment = null) : IProductFeedService
+    IHostEnvironment? hostEnvironment = null,
+    IStoreContext? storeContext = null) : IProductFeedService
 {
     private const string FeedCacheTagPrefix = "merchello:product-feeds:";
     private const string FeedCacheKeyPrefix = "merchello:product-feeds:";
@@ -81,8 +83,20 @@ public class ProductFeedService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var feeds = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>()
-                .AsNoTracking()
+        {
+            var query = db.Set<ProductFeed>().AsNoTracking().AsQueryable();
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(x => x.StoreId == null || x.StoreId == sf.StoreId)
+                        : query.Where(x => x.StoreId == sf.StoreId);
+                }
+            }
+
+            return await query
                 .OrderBy(x => x.Name)
                 .Select(x => new
                 {
@@ -101,7 +115,8 @@ public class ProductFeedService(
                     HasDbPromotionsSnapshot = x.LastSuccessfulPromotionsFeedXml != null && x.LastSuccessfulPromotionsFeedXml != "",
                     x.LastGenerationError
                 })
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+        });
         scope.Complete();
 
         return feeds.Select(feed =>
@@ -201,6 +216,7 @@ public class ProductFeedService(
                     channel,
                     format);
 
+                entity.StoreId = storeContext?.GetStampStoreId();
                 entity.IsEnabled = request.IsEnabled;
                 entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
                 entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
@@ -315,6 +331,7 @@ public class ProductFeedService(
 
                 entity.Name = request.Name.Trim();
                 entity.Slug = slug;
+                entity.StoreId = storeContext?.GetStampStoreId();
                 entity.IsEnabled = request.IsEnabled;
                 entity.Channel = channel;
                 entity.Format = format;

@@ -31,6 +31,7 @@ public static class MerchelloAutomateConstants
         public const string CustomerSegmentPicker = "Merchello.PropertyEditorUi.CustomerSegmentPicker";
         public const string ProductFeedPicker = "Merchello.PropertyEditorUi.ProductFeedPicker";
         public const string ServerSideActionPicker = "Merchello.PropertyEditorUi.ServerSideActionPicker";
+        public const string StorePicker = "Merchello.PropertyEditorUi.StorePicker";
     }
 
     public static class EditorConfigs

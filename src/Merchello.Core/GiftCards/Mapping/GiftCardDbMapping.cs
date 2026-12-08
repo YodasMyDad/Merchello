@@ -49,7 +49,16 @@ public class GiftCardDbMapping : IEntityTypeConfiguration<GiftCard>
             .OnDelete(DeleteBehavior.NoAction);
 
         // Indexes
-        builder.HasIndex(x => x.Code).IsUnique();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+        builder.HasIndex(x => x.Code)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloGiftCards_Code_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Code })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloGiftCards_StoreId_Code");
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.PurchasedByCustomerId);
         builder.HasIndex(x => x.IssuedToCustomerId);

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -29,7 +30,8 @@ public class WebhookService(
     IWebhookDispatcher dispatcher,
     IOptions<WebhookSettings> options,
     ILogger<WebhookService> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IWebhookService
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IWebhookService
 {
     private readonly WebhookSettings _settings = options.Value;
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -168,7 +170,8 @@ public class WebhookService(
             Headers = protectedHeaders,
             IsActive = true,
             DateCreated = DateTime.UtcNow,
-            DateUpdated = DateTime.UtcNow
+            DateUpdated = DateTime.UtcNow,
+            StoreId = storeContext?.GetStampStoreId()
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -394,6 +397,17 @@ public class WebhookService(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.WebhookSubscriptions.AsNoTracking().AsQueryable();
+
+            if (storeContext != null)
+            {
+                var sf = storeContext.GetScopeFilter();
+                if (!sf.IsAllStores)
+                {
+                    query = sf.IsDefaultStore
+                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
+                        : query.Where(s => s.StoreId == sf.StoreId);
+                }
+            }
 
             if (!string.IsNullOrWhiteSpace(parameters.Topic))
                 query = query.Where(s => s.Topic == parameters.Topic);

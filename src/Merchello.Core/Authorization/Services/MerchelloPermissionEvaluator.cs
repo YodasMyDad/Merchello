@@ -1,5 +1,6 @@
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Models.Membership.Permissions;
@@ -179,6 +180,42 @@ public sealed class MerchelloPermissionEvaluator(
         }
 
         return ResolveRefundCapFromGranularPermissions(group.GranularPermissions);
+    }
+
+    public bool HasStoreAccess(IUser? user, MerchelloStore store)
+    {
+        if (!HasSectionAccess(user))
+        {
+            return false;
+        }
+
+        var options = optionsMonitor.CurrentValue;
+        if (options.EnforcementMode == MerchelloAuthorizationEnforcementMode.LegacySectionOnly ||
+            (options.AdministratorsBypassGranularPermissions && IsAdministrator(user)))
+        {
+            return true;
+        }
+
+        if (store.AllowedUserGroupKeys == null || store.AllowedUserGroupKeys.Count == 0)
+        {
+            return true;
+        }
+
+        var userGroupKeys = user?.Groups?
+            .Select(g => g.Key)
+            .ToHashSet();
+
+        return userGroupKeys != null && store.AllowedUserGroupKeys.Any(userGroupKeys.Contains);
+    }
+
+    public IReadOnlyList<MerchelloStore> FilterAccessibleStores(IUser? user, IEnumerable<MerchelloStore> stores)
+    {
+        if (!HasSectionAccess(user))
+        {
+            return [];
+        }
+
+        return stores.Where(s => HasStoreAccess(user, s)).ToList();
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Umbraco.Automate.Core.Actions;
@@ -171,5 +172,44 @@ public sealed class MerchelloAutomateAuthorizer(
                 RequestedAmount = requestedAmount
             },
             cancellationToken);
+    }
+
+    public async Task<AutomationAuthorizationResult> AuthorizeStoreAccessAsync(
+        IUser? serviceAccount,
+        Guid storeId,
+        CancellationToken cancellationToken = default)
+    {
+        if (storeId == Guid.Empty)
+        {
+            return AutomationAuthorizationResult.Success;
+        }
+
+        if (serviceAccount is null)
+        {
+            return AutomationAuthorizationResult.Fail(
+                "No Umbraco Automate Workspace Service Account could be resolved for store authorization.");
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var evaluator = scope.ServiceProvider.GetService<IMerchelloPermissionEvaluator>();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+        if (evaluator is null || multiStoreService is null)
+        {
+            return AutomationAuthorizationResult.Success;
+        }
+
+        var store = await multiStoreService.GetStoreByIdAsync(storeId, cancellationToken);
+        if (store is null)
+        {
+            return AutomationAuthorizationResult.Fail($"Merchello store '{storeId}' was not found.");
+        }
+
+        if (!evaluator.HasStoreAccess(serviceAccount, store))
+        {
+            return AutomationAuthorizationResult.Fail(
+                $"Workspace Service Account '{serviceAccount.Username}' does not have access to store '{store.DisplayName}' ({store.StoreKey}).");
+        }
+
+        return AutomationAuthorizationResult.Success;
     }
 }

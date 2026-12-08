@@ -60,6 +60,7 @@
       "@setup/*": [ "src/setup/*" ],
       "@shared/*": [ "src/shared/*" ],
       "@shipping/*": [ "src/shipping/*" ],
+      "@stores/*": [ "src/stores/*" ],
       "@suppliers/*": [ "src/suppliers/*" ],
       "@tax/*": [ "src/tax/*" ],
       "@tree/*": [ "src/tree/*" ],
