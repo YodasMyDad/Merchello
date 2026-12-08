@@ -4,9 +4,35 @@ description: Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, and Claude Code
 
 # Built-In MCP Server
 
-Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, MCP protocol `2025-06-18`) at `/merchello/mcp` with full **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**.
+Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-06-18` and `2025-03-26`) at `/merchello/mcp` with full **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**.
 
 Merchants and developers can connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to their running Umbraco + Merchello store to inspect store health, run guided onboarding interviews, import messy supplier spreadsheets into DataSync, and stage safe store updates — while keeping every write guarded by Umbraco Backoffice approval and ensuring **no payment or provider secret ever touches an LLM**.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Store Settings AI & MCP Tab](../assets/screenshots/backoffice-mcp-settings.png){ loading=lazy }
+
+<figcaption><strong>Store Settings → AI &amp; MCP:</strong> Live self-test handshake (63 tools, 7 resources, 8 prompts), Quick Connect setup tabs, connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview?mcpAuthorize=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello OAuth 2.1 AI Application Consent Modal](../assets/screenshots/backoffice-mcp-oauth-consent.png){ loading=lazy }
+
+<figcaption><strong>OAuth 2.1 + PKCE Consent:</strong> Merchants review exact read scopes and opt-in write-staging scopes inside Umbraco Backoffice, automatically intersected with their live Umbraco User Group permissions.</figcaption>
+</figure>
+</div>
 
 ## Quick Start
 
@@ -97,10 +123,36 @@ Revoking a user's Umbraco permission or disconnecting an app takes effect on the
 4. **Typed human confirmation:** High-impact proposals require an explicit non-autofocused typed confirmation phrase (e.g., `APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `RELEASE FULFILMENT`).
 5. **Optimistic concurrency (`SnapshotHash`):** Underlying entity state is hashed at staging time and recomputed before commit; any drift returns `409 proposal_stale`.
 6. **Atomic single-use execution (CAS):** Execution transitions `Pending → Executing` via an atomic SQL `ExecuteUpdateAsync` compare-and-swap so concurrent double-clicks or replays cannot double-apply.
-7. **Short proposal TTL:** Pending proposals automatically expire (`DefaultProposalExpiryMinutes`, default 30 minutes).
-8. **Velocity & blast-radius caps:** Per-store hourly execution caps, daily record caps, explicit variant GUID lists (max 100 variants per bulk update, no wildcards), and 500-row / 5 MB DataSync import staging limits.
+7. **Short proposal TTL:** Pending proposals automatically expire (`Merchello:Mcp:ProposalTtlMinutes`, default `15` minutes).
+8. **Velocity & blast-radius caps:** Per-store hourly execution caps (`MaxExecutionsPerHour`, default `20`), daily record caps (`MaxAffectedRecordsPerDay`, default `500`), explicit variant GUID lists (max 100 variants per bulk update, no wildcards), and 500-row / 5 MB DataSync import staging limits.
 9. **Zero-secret provider handoff:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Provider secrets are entered exclusively into password inputs inside Umbraco Backoffice (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed back through MCP or audit logs.
 10. **Prompt-injection isolation & full auditability:** User-controlled strings (product names, customer names, order notes, CSV cells) returned from MCP tools and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. Every auth event, tool invocation, and proposal lifecycle transition is logged to `merchelloAuditTrailEntries`.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Review AI Proposal Diff Modal](../assets/screenshots/backoffice-mcp-proposal-diff.png){ loading=lazy }
+
+<figcaption><strong>Diff Preview &amp; Typed Confirmation:</strong> Every staged change shows exact before/after values and requires typing a non-autofocused confirmation phrase (such as <code>APPLY SETUP</code>) before atomic execution.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers?mcpHandoff=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Zero-Secret Provider Handoff Modal](../assets/screenshots/backoffice-mcp-provider-handoff.png){ loading=lazy }
+
+<figcaption><strong>Zero-Secret Provider Handoff:</strong> AI prepares non-sensitive settings and the webhook endpoint URL; merchants paste API keys and webhook secrets directly into Backoffice password inputs.</figcaption>
+</figure>
+</div>
 
 ## Scopes & Required Umbraco Permissions
 
@@ -158,6 +210,25 @@ Revoking a user's Umbraco permission or disconnecting an app takes effect on the
 - `daily_store_briefing` — Executive KPI, order, abandoned cart, and stock alert briefing
 - `catalog_health_audit` — Find missing images, missing warehouses, low stock, and unpublished products
 - `promotion_planner` — Design and stage discount/upsell campaigns for human approval
+
+## Infrastructure Settings (`appsettings.json`)
+
+Merchant-facing MCP toggles (`Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes`) are stored in Backoffice (**Store Settings → AI & MCP**). Deployment-level safety limits and the host kill-switch live under `"Merchello:Mcp"` in `appsettings.json` (see [Configuration Reference](../getting-started/configuration-reference.md#built-in-mcp-server-infrastructure-merchellomcp)):
+
+```json
+{
+  "Merchello": {
+    "Mcp": {
+      "AllowEnable": true,
+      "ProposalTtlMinutes": 15,
+      "AccessTokenTtlMinutes": 60,
+      "RefreshTokenTtlDays": 30,
+      "MaxExecutionsPerHour": 20,
+      "MaxAffectedRecordsPerDay": 500
+    }
+  }
+}
+```
 
 ## Troubleshooting
 

@@ -8,6 +8,9 @@ description: Pre-launch production checklist for Merchello stores covering curre
   Run through this checklist before pointing production traffic at your Merchello store. Most launch-day issues come from missed sandbox toggles, ephemeral ASP.NET Core Data Protection keys, or missing webhook secrets.
 </p>
 
+!!! tip "Automate pre-launch checks with Merchello MCP"
+    If you have connected Claude, ChatGPT, or an IDE assistant to Merchello's [Built-In MCP Server](../ai/mcp-server.md), run the `go_live_checklist` guided prompt to audit health checks, payment provider test modes, shipping, tax, and email configuration automatically before launch.
+
 ## 1. Store Configuration & Currency Lock
 
 - [ ] **Disable seed data:** Set `"Merchello:InstallSeedData": false` in production configuration and verify no sample products, customers, or test orders remain in the database.
@@ -31,6 +34,7 @@ openssl rand -hex 32
 ```
 
 - [ ] **Enforce HTTPS & check outbound URLs:** Outbound HTTP clients (webhooks, CSV product image imports, UCP) disable auto-redirects and block private/loopback IP ranges at connect time. Confirm all configured webhook endpoints use final `https://` URLs with no `301`/`302` hops.
+- [ ] **Review Built-In MCP Server access:** Under **Merchello > Settings > AI & MCP**, either keep MCP disabled if unused in production (or set `"Merchello:Mcp:AllowEnable": false` in production `appsettings.json`), or verify **Public Base URL** uses your production `https://` origin, remove temporary dev tunnels/test OAuth grants, and keep **Allow AI Write Proposals** scoped only to trusted operators.
 - [ ] **Headless / SPA deployments only:** Confirm `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` are set as needed, **Store Website URL** matches your SPA origin, and either a same-origin reverse proxy **or** explicit CORS (`AllowCredentials()`) + `"Merchello:Cookies": { "SameSite": "None" }` + `ConfigureApplicationCookie` is configured over HTTPS (see the [Headless & SPA Guide](./headless-spa-guide.md)).
 
 ## 3. Payments
@@ -57,7 +61,7 @@ openssl rand -hex 32
 ## 6. Backoffice Permissions & Health Checks
 
 - [ ] **Grant `Merchello` section access to non-Admin groups:** Administrators receive access automatically, but Editors, Store Managers, Fulfillment staff, and Management API service users must be granted **Merchello** (`Merchello.Section`) under **Settings > User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`).
-- [ ] **Run all Health Checks:** Open **Merchello > Health Checks** and run every built-in check (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`). Resolve all `Error` items and review every `Warning` (see [Health Checks](../health-checks/health-checks.md)).
+- [ ] **Run all Health Checks:** Open **Merchello > Health Checks** and run every built-in check (`store-configuration-readiness`, `v1-upgrade-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`). Resolve all `Error` items and review every `Warning` (see [Health Checks](../health-checks/health-checks.md)).
 - [ ] **Verify live end-to-end smoke test:** Place one low-value real order on production, verify the payment webhook marks the invoice **Paid**, confirm the confirmation page and email arrive cleanly, then issue a refund and inspect logs for zero warnings or errors.
 
 <figure class="merch-shot" markdown="1">
@@ -80,7 +84,7 @@ openssl rand -hex 32
 
     ---
 
-    Production `appsettings.json` recipe and all 14 settings sections.
+    Production `appsettings.json` recipe and all 18 settings sections.
 
 -   :material-credit-card-outline:{ .lg .middle .merch-icon } **[Built-in Payment Providers](../payments/payment-providers.md)**
 
@@ -98,6 +102,6 @@ openssl rand -hex 32
 
     ---
 
-    Schedules and monitoring for all 16 hosted background workers.
+    Schedules and monitoring for all 20 hosted background workers.
 
 </div>

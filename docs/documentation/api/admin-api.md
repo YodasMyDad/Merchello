@@ -85,6 +85,7 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
 | **Setup, Onboarding & Upgrade** | `/setup/*`, `/upgrade/*` | Initial Setup Wizard & Getting Started checklist (`SetupApiController`), plus v1 → v2 Upgrade Assistant auditing, user group access grants, `appsettings.json` import, legacy secret encryption, unpaid invoice handling, WorldPay/SFTP fixes, and secret generation (`UpgradeApiController`) |
 | **Permissions, Reporting & Settings** | `/permissions/current`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection, sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
+| **Built-In MCP & AI Proposals** | `/mcp/*`, `/mcp/proposals/*` *(plus public `/merchello/mcp`, `/merchello/oauth/*`, `/.well-known/oauth-*/merchello/*`)* | Backoffice MCP connection self-test, OAuth app grant revocation, scoped API key lifecycle, OAuth consent approval/denial (`McpAdminApiController`), and Backoffice-only guarded AI proposal review, CAS execution, zero-secret provider handoff completion, and cancellation (`McpProposalsApiController`) |
 | **Platform & Dev Tools** | `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Custom [Merchello Actions](../advanced/actions-system.md) (server-side, sidebar, download), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
 ---
@@ -101,6 +102,7 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 ## Related Guides
 
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Built-In MCP Server](../ai/mcp-server.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [OpenAPI / Swagger Documentation](openapi-swagger.md)
 - [Webhook API](webhook-api.md)

@@ -18,7 +18,7 @@ hide:
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
 
 <p class="merch-hero__lead">
-  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
+  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
 </p>
 
 <div class="merch-hero__actions">
@@ -167,6 +167,31 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
         </div>
         <img src="assets/screenshots/backoffice-upsells.png" alt="Merchello Upsells Workspace" loading="lazy" />
         <figcaption><strong>Conversion &amp; Growth Tools:</strong> Inline cross-sells, checkout order bumps, interstitials, post-purchase one-click offers, discounts, and segments.</figcaption>
+      </figure>
+    </div>
+
+=== ":material-robot-outline: Built-In MCP & AI Setup"
+
+    Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your running store over OAuth 2.1 + PKCE with 63 tools, 7 resources, and 8 guided prompts. Every write is staged as a diff-previewed Backoffice proposal, and payment secrets never touch an LLM.
+
+    <div class="merch-gallery">
+      <figure class="merch-shot">
+        <div class="merch-shot__chrome">
+          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+          <span class="merch-shot__zoom-hint">Click to zoom</span>
+        </div>
+        <img src="assets/screenshots/backoffice-mcp-settings.png" alt="Merchello Built-In MCP Server Settings and Diagnostics" loading="lazy" />
+        <figcaption><strong>Built-In MCP Server &amp; Diagnostics:</strong> One-click self-test (63 tools, 7 resources, 8 prompts), Quick Connect instructions, connected OAuth apps, scoped API keys, and staged proposal queue.</figcaption>
+      </figure>
+      <figure class="merch-shot">
+        <div class="merch-shot__chrome">
+          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+          <span class="merch-shot__zoom-hint">Click to zoom</span>
+        </div>
+        <img src="assets/screenshots/backoffice-mcp-proposal-diff.png" alt="Merchello Guarded AI Action Proposal Diff Review" loading="lazy" />
+        <figcaption><strong>Guarded AI Write Proposals:</strong> Field-level before/after diffs, optimistic concurrency checks, and typed Backoffice confirmation (<code>APPLY SETUP</code>) before anything changes in the database.</figcaption>
       </figure>
     </div>
 
@@ -333,8 +358,8 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     ---
 
-    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping &amp; OpenAI product feeds, and OpenAPI docs.
+    Built-in OAuth 2.1 MCP server (63 tools, guarded Backoffice proposals, zero-secret provider handoff), `llms.txt` &amp; Agent Skill, 12 `ExtensionManager` plugin interfaces, Umbraco.AI Copilot tools, UCP, Google/OpenAI product feeds, and OpenAPI docs.
 
-    [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [Backoffice UI](backoffice/backoffice-overview.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
+    [Built-In MCP Server](ai/mcp-server.md) &middot; [Developer Setup with AI](ai/developer-setup-with-ai.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
 
 </div>

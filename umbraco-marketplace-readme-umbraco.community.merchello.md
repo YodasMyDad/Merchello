@@ -1,6 +1,6 @@
 # Merchello
 
-**Enterprise ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** Umbraco's most full-featured ecommerce platform with an integrated Shopify-style checkout, native Umbraco.AI integration, and a pluggable provider architecture. Covers simple single-warehouse stores through to complex multi-warehouse, multi-currency sites.
+**Enterprise ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** Umbraco's most full-featured ecommerce platform with an integrated Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, native Umbraco.AI integration, and a pluggable provider architecture. Covers simple single-warehouse stores through to complex multi-warehouse, multi-currency sites.
 
 ## Full Documentation & Upgrade Guide
 
@@ -165,9 +165,18 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 
 Expose your store to AI agents. [UCP](https://ucp.dev/) is an open standard co-developed by Google, Shopify, Stripe, Visa, Mastercard and 25+ partners that lets AI agents browse products, build carts, and complete checkout on behalf of users. Merchello implements UCP `v2026-08-25` as a protocol adapter, including discovery manifest, catalog search/lookup, carts, persistent checkout sessions with idempotency, buyer consent, AP2 mandates, discount and shipping extensions, RFC 9421 request signing, signed order webhooks (ES256), and agent authentication.
 
+### Built-In MCP Server & Guarded AI Setup
+
+Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to your running store via Merchello's built-in **Streamable HTTP MCP server** (`/merchello/mcp`) with full **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys** (managed under **Merchello → Store Settings → AI & MCP**, off by default with an `appsettings.json` kill-switch):
+
+- **63 tools, 7 `merchello://store/*` resources, and 8 guided prompts** (`setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`)
+- **10-layer write guardrails:** MCP exposes only `stage_*` tools (zero direct deletes, refunds, GDPR erasures, RBAC edits, or auto-commits); every staged proposal opens a Backoffice diff modal requiring typed human confirmation, optimistic concurrency (`SnapshotHash`), atomic CAS execution, and live Umbraco RBAC intersection
+- **Zero-secret provider handoff:** Sensitive keys are hard-rejected on MCP input; merchants enter Stripe/PayPal/Braintree secrets directly in Backoffice password inputs encrypted via `IProviderSettingsProtector`
+- **Developer onboarding:** Machine-readable [`llms.txt`](https://YodasMyDad.github.io/Merchello/llms.txt) / [`llms-full.txt`](https://YodasMyDad.github.io/Merchello/llms-full.txt) and the installable [`skills/merchello-umbraco-setup/`](https://github.com/YodasMyDad/Merchello/tree/main/skills/merchello-umbraco-setup) Agent Skill designed to pair cleanly with `@umbraco-cms/mcp-dev`
+
 ### Umbraco.AI Integration
 
-Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) companion package for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support, including entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and the `MerchelloKnowledgeSet`. Core Merchello has zero runtime dependency on `Umbraco.AI`.
+Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) companion package for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support, including entity adapters, **18 permission-gated Copilot tools across 7 scopes** (15 read-only inspection/analytics/setup tools + 3 guarded Backoffice staging tools for store setup, DataSync catalog import, and zero-secret provider handoff), and the `MerchelloKnowledgeSet`. Core Merchello has zero runtime dependency on `Umbraco.AI`.
 
 ### Backoffice & Operations
 
@@ -177,7 +186,7 @@ Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/pa
 - **Granular RBAC & refund caps:** 18 native Umbraco User Group permission verbs (`Merchello.*`), store-currency Refund Caps (`MerchelloRefundCap`, per-refund or cumulative per-invoice), zero-breaking-change upgrade backfill, and non-admin privilege escalation guard
 - **Webhooks:** outbound webhooks with HMAC signing, retry queue, 39 event topics (including `customer.merged` and zero-PII `customer.erased`)
 - **Invoice reminders:** automated overdue invoice reminder sequences
-- **Health checks:** 5 built-in health checks for go-live configuration readiness and catalog diagnostics
+- **Health checks:** 6 built-in health checks for go-live configuration readiness, v1-to-v2 upgrade audits, and catalog diagnostics
 - **Rate limiting, clustering & security:** built-in endpoint rate limiting, Umbraco scheduling-node guards for clustered background jobs, automatic stale anonymous basket cleanup, Data Protection encryption at rest for provider and webhook secrets, and SSRF protection
 - **Order source tracking:** orders tagged by source (web, backoffice, API, POS, draft, UCP) for analytics
 

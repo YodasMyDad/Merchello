@@ -1,10 +1,10 @@
 ---
-description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 17 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 20 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 ---
 
 # Background Jobs
 
-Merchello registers **17 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` or `ServerRole.SchedulingPublisher`), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
+Merchello registers **20 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` or `ServerRole.SchedulingPublisher`), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
 
 ## Clustered / Load-Balanced Execution Guard
 
@@ -24,8 +24,11 @@ In load-balanced Umbraco deployments, `HostedServiceRuntimeGate.WaitForSchedulin
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
 | `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (`Merchello > Settings > Checkout`) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
 | `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feeds |
-| `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued CSV product import/export runs |
+| `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy CSV product import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
+| `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued DataSync multi-entity import/export runs (including AI-staged catalog sessions) |
+| `DataSyncCleanupJob` | Fixed `24h` | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and temporary CSV artifacts |
+| `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI action proposals and purges expired OAuth authorize requests, codes, tokens, and aged MCP audit entries |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (`Merchello > Settings > Store`) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`) | `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock |
 | `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout link or unpaid invoice |

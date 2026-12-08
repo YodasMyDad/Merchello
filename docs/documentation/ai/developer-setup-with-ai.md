@@ -98,6 +98,32 @@ Example `.cursor/mcp.json` pairing both servers:
 3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and click **Commit** (with 1-click **Revert**).
 4. Ask to configure Stripe/PayPal/Braintree via `setup_payment_provider` — Merchello stages non-sensitive settings and opens a Backoffice **Secure Provider Handoff** modal where you paste secret keys directly into Umbraco without ever sharing them with the LLM.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![AI-Staged Product Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
+
+<figcaption><strong>AI-Staged DataSync Imports:</strong> <code>stage_product_import</code> converts structured catalog drafts or messy CSVs into a validated Backoffice session ready for dry-run diff, Commit, and 1-click Revert.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers?mcpHandoff=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Zero-Secret Payment Provider Handoff](../assets/screenshots/backoffice-mcp-provider-handoff.png){ loading=lazy }
+
+<figcaption><strong>Zero-Secret Payment Setup:</strong> AI stages provider config and webhook URLs while merchants enter Stripe/PayPal/Braintree credentials directly inside Umbraco Backoffice.</figcaption>
+</figure>
+</div>
+
 ### 5. Scaffold Storefront Views or Headless SPA
 
 Use the Agent Skill templates (or `llms-full.txt`) to scaffold `Views/Products/Default.cshtml`, basket/mini-cart UI, and currency/country switchers backed by Merchello's single-source-of-truth services (`IStorefrontContextService`, `ICheckoutService`, `/api/merchello/storefront/*`, `/api/merchello/checkout/*`, and Umbraco Content Delivery API value converters).

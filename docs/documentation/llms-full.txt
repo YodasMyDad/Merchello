@@ -22,7 +22,7 @@ SOURCE: docs/documentation/index.md
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
 
 <p class="merch-hero__lead">
-  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
+  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
 </p>
 
 <div class="merch-hero__actions">
@@ -171,6 +171,31 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
         </div>
         <img src="assets/screenshots/backoffice-upsells.png" alt="Merchello Upsells Workspace" loading="lazy" />
         <figcaption><strong>Conversion &amp; Growth Tools:</strong> Inline cross-sells, checkout order bumps, interstitials, post-purchase one-click offers, discounts, and segments.</figcaption>
+      </figure>
+    </div>
+
+=== ":material-robot-outline: Built-In MCP & AI Setup"
+
+    Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your running store over OAuth 2.1 + PKCE with 63 tools, 7 resources, and 8 guided prompts. Every write is staged as a diff-previewed Backoffice proposal, and payment secrets never touch an LLM.
+
+    <div class="merch-gallery">
+      <figure class="merch-shot">
+        <div class="merch-shot__chrome">
+          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+          <span class="merch-shot__zoom-hint">Click to zoom</span>
+        </div>
+        <img src="assets/screenshots/backoffice-mcp-settings.png" alt="Merchello Built-In MCP Server Settings and Diagnostics" loading="lazy" />
+        <figcaption><strong>Built-In MCP Server &amp; Diagnostics:</strong> One-click self-test (63 tools, 7 resources, 8 prompts), Quick Connect instructions, connected OAuth apps, scoped API keys, and staged proposal queue.</figcaption>
+      </figure>
+      <figure class="merch-shot">
+        <div class="merch-shot__chrome">
+          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+          <span class="merch-shot__zoom-hint">Click to zoom</span>
+        </div>
+        <img src="assets/screenshots/backoffice-mcp-proposal-diff.png" alt="Merchello Guarded AI Action Proposal Diff Review" loading="lazy" />
+        <figcaption><strong>Guarded AI Write Proposals:</strong> Field-level before/after diffs, optimistic concurrency checks, and typed Backoffice confirmation (<code>APPLY SETUP</code>) before anything changes in the database.</figcaption>
       </figure>
     </div>
 
@@ -337,9 +362,9 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     ---
 
-    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping &amp; OpenAI product feeds, and OpenAPI docs.
+    Built-in OAuth 2.1 MCP server (63 tools, guarded Backoffice proposals, zero-secret provider handoff), `llms.txt` &amp; Agent Skill, 12 `ExtensionManager` plugin interfaces, Umbraco.AI Copilot tools, UCP, Google/OpenAI product feeds, and OpenAPI docs.
 
-    [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [Backoffice UI](backoffice/backoffice-overview.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
+    [Built-In MCP Server](ai/mcp-server.md) &middot; [Developer Setup with AI](ai/developer-setup-with-ai.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
 
 </div>
 
@@ -425,7 +450,7 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 11 read-only Copilot tools, and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
+Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 18 permission-gated Copilot tools across 7 scopes (15 read-only + 3 guarded Backoffice staging tools), and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
 
 === "Umbraco 17 LTS (v2.x)"
 
@@ -481,8 +506,8 @@ await app.RunAsync();
 ??? info "What `AddMerchello()` registers under the hood"
     `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent (duplicate calls are ignored) and wires up:
 
-    - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 14 `Merchello:*` configuration sections.
-    - **Services & factories:** All application services, 27 singleton domain factories, `ExtensionManager` (12 plugin interfaces), and outbound SSRF-safe `HttpClient`s.
+    - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 18 `Merchello:*` configuration sections (including `Merchello:Mcp` and `Merchello:DataSync`).
+    - **Services & factories:** All application services, singleton domain factories, `ExtensionManager` (12 plugin interfaces), built-in MCP server services (OAuth 2.1 + PKCE, scoped API keys, 63 MCP tools, 7 resources, 8 prompts, guarded proposal engine), and outbound SSRF-safe `HttpClient`s.
     - **Startup & security handlers:**
         1. `RunMerchMigration`: applies SQLite or SQL Server EF Core migrations.
         2. `EnsureBuiltInPaymentProvidersHandler`: ensures the Manual Payment provider is enabled so Purchase Order works immediately.
@@ -492,7 +517,7 @@ await app.RunAsync();
         6. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
         7. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
     - **Virtual routing:** Registers `ProductContentFinder` (when `EnableProductRendering` is `true`) for root-level product URLs and `CheckoutContentFinder` (when `EnableCheckout` is `true`) for `/checkout/*`.
-    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus 30 granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence hub (`MerchelloPresenceHub`), and 17 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
+    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence & DataSync progress hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and 20 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 
@@ -583,6 +608,9 @@ await app.RunAsync();
 
 !!! warning "Never install seed data in production"
     Keep `InstallSeedData` set to `false` in staging and production environments.
+
+!!! tip "Setting up or coding with Claude, ChatGPT, or Cursor?"
+    Merchello publishes machine-readable docs at `/llms.txt` and `/llms-full.txt`, ships an installable Agent Skill (`skills/merchello-umbraco-setup/`), and includes a **Built-In MCP Server** (`/merchello/mcp`) that can walk you through store setup, stage DataSync catalog imports, and guide zero-secret payment setup. See [Developer Setup with AI](../ai/developer-setup-with-ai.md) and [Built-In MCP Server](../ai/mcp-server.md).
 
 ## Next Steps
 
@@ -1193,8 +1221,8 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
 
 | Layer | Where You Configure It | What Belongs Here |
 | --- | --- | --- |
-| **Store & Merchant Settings** | **Umbraco Backoffice (`Merchello > Settings` & Setup Wizard)** (persisted in `MerchelloStore`) | Store identity (name, email, phone, logo, website URL, address), base currency, default shipping country, `DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple` / `Advanced`), policies & legal URLs, checkout branding/terms, email sender & theme, abandoned checkout & invoice reminder schedules, and UCP store toggles. |
-| **Infrastructure & Deployment Settings** | **`appsettings.json` / Environment Variables / Key Vault** (bound under `"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding & extensibility strategies, view locations, checkout session/expiration timeouts, cache/retry/worker tuning, and protocol TLS/version settings. |
+| **Store & Merchant Settings** | **Umbraco Backoffice (`Merchello > Settings` & Setup Wizard)** (persisted in `MerchelloStore`) | Store identity (name, email, phone, logo, website URL, address), base currency, default shipping country, `DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple` / `Advanced`), policies & legal URLs, checkout branding/terms, email sender & theme, abandoned checkout & invoice reminder schedules, UCP store toggles, and Built-In MCP server toggles/quotas. |
+| **Infrastructure & Deployment Settings** | **`appsettings.json` / Environment Variables / Key Vault** (bound under `"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding & extensibility strategies, view locations, checkout session/expiration timeouts, cache/retry/worker tuning, protocol TLS/version settings, and MCP host kill-switch/TTL/velocity caps. |
 
 !!! tip "Zero `appsettings.json` required to start"
     Fresh installs work out of the box with no `"Merchello"` section in `appsettings.json` at all. Complete the guided Setup Wizard on first entry to **Merchello** (or configure **Merchello > Settings** directly), and add `appsettings.json` keys only when customizing infrastructure behavior or providing secrets.
@@ -1411,13 +1439,31 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 | `Ucp:Version` | `"2026-08-25"` | UCP protocol version (`ProtocolVersions.CurrentUcpVersion`). |
 | `Ucp:SigningKeyRotationDays` | `90` | ES256 signing key rotation cadence. |
 
+## Built-In MCP Server Infrastructure (`Merchello:Mcp`)
+
+Bound from `"Merchello:Mcp"` to [McpOptions.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Mcp/Models/McpOptions.cs). Merchant-facing MCP toggles (`Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes`) are managed in **Merchello > Settings > AI & MCP** (see [Built-In MCP Server](../ai/mcp-server.md)):
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `AllowEnable` | `bool` | `true` | Deployment-level kill-switch. Set to `false` to keep `/merchello/mcp`, `/merchello/oauth/*`, and proposal execution disabled regardless of Backoffice toggles. |
+| `ProposalTtlMinutes` | `int` | `15` | Lifetime in minutes for pending AI action proposals before expiry. |
+| `AuthorizeRequestTtlMinutes` | `int` | `5` | Lifetime in minutes for pending OAuth 2.1 consent requests (`?mcpAuthorize=...`). |
+| `AuthCodeTtlSeconds` | `int` | `60` | Lifetime in seconds for single-use OAuth 2.1 authorization codes. |
+| `AccessTokenTtlMinutes` | `int` | `60` | OAuth 2.1 access token (`mch_mcp_*`) lifetime in minutes. |
+| `RefreshTokenTtlDays` | `int` | `30` | OAuth 2.1 refresh token (`mch_rt_*`) lifetime in days (rotated on each use). |
+| `MaxPayloadBytes` | `int` | `524288` | Maximum MCP JSON-RPC request payload size in bytes (512 KB). |
+| `MaxImportCsvBytes` | `int` | `5242880` | Maximum CSV payload size staged via `stage_product_import` (5 MB). |
+| `MaxExecutionsPerHour` | `int` | `20` | Maximum guarded AI proposals executed per store per hour. |
+| `MaxAffectedRecordsPerDay` | `int` | `500` | Maximum aggregate affected records across executed AI proposals per store per day. |
+
 ## Next Steps
 
 - [Headless & SPA Guide](./headless-spa-guide.md): running Merchello headless with Next.js, Nuxt, React, Vue, or Vite
 - [Store Settings & Modes](../store-configuration/store-settings.md): all backoffice-managed merchant settings, defaults, and Simple vs Advanced Mode
+- [Built-In MCP Server](../ai/mcp-server.md): OAuth 2.1 MCP setup, scopes, 10 write guardrails, and zero-secret provider handoff
 - [Go-Live Checklist](./go-live-checklist.md): production security, payment, shipping, tax, and health check verification
 - [Seed Data](./seed-data.md): local development sample data
-- [Background Jobs](../background-jobs/background-jobs.md): schedule, clustered node guards, and tuning for all 17 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedule, clustered node guards, and tuning for all 20 hosted workers
 
 ================================================================================
 TITLE: Headless & SPA Guide
@@ -2044,6 +2090,9 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
   Run through this checklist before pointing production traffic at your Merchello store. Most launch-day issues come from missed sandbox toggles, ephemeral ASP.NET Core Data Protection keys, or missing webhook secrets.
 </p>
 
+!!! tip "Automate pre-launch checks with Merchello MCP"
+    If you have connected Claude, ChatGPT, or an IDE assistant to Merchello's [Built-In MCP Server](../ai/mcp-server.md), run the `go_live_checklist` guided prompt to audit health checks, payment provider test modes, shipping, tax, and email configuration automatically before launch.
+
 ## 1. Store Configuration & Currency Lock
 
 - [ ] **Disable seed data:** Set `"Merchello:InstallSeedData": false` in production configuration and verify no sample products, customers, or test orders remain in the database.
@@ -2067,6 +2116,7 @@ openssl rand -hex 32
 ```
 
 - [ ] **Enforce HTTPS & check outbound URLs:** Outbound HTTP clients (webhooks, CSV product image imports, UCP) disable auto-redirects and block private/loopback IP ranges at connect time. Confirm all configured webhook endpoints use final `https://` URLs with no `301`/`302` hops.
+- [ ] **Review Built-In MCP Server access:** Under **Merchello > Settings > AI & MCP**, either keep MCP disabled if unused in production (or set `"Merchello:Mcp:AllowEnable": false` in production `appsettings.json`), or verify **Public Base URL** uses your production `https://` origin, remove temporary dev tunnels/test OAuth grants, and keep **Allow AI Write Proposals** scoped only to trusted operators.
 - [ ] **Headless / SPA deployments only:** Confirm `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` are set as needed, **Store Website URL** matches your SPA origin, and either a same-origin reverse proxy **or** explicit CORS (`AllowCredentials()`) + `"Merchello:Cookies": { "SameSite": "None" }` + `ConfigureApplicationCookie` is configured over HTTPS (see the [Headless & SPA Guide](./headless-spa-guide.md)).
 
 ## 3. Payments
@@ -2093,7 +2143,7 @@ openssl rand -hex 32
 ## 6. Backoffice Permissions & Health Checks
 
 - [ ] **Grant `Merchello` section access to non-Admin groups:** Administrators receive access automatically, but Editors, Store Managers, Fulfillment staff, and Management API service users must be granted **Merchello** (`Merchello.Section`) under **Settings > User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`).
-- [ ] **Run all Health Checks:** Open **Merchello > Health Checks** and run every built-in check (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`). Resolve all `Error` items and review every `Warning` (see [Health Checks](../health-checks/health-checks.md)).
+- [ ] **Run all Health Checks:** Open **Merchello > Health Checks** and run every built-in check (`store-configuration-readiness`, `v1-upgrade-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`). Resolve all `Error` items and review every `Warning` (see [Health Checks](../health-checks/health-checks.md)).
 - [ ] **Verify live end-to-end smoke test:** Place one low-value real order on production, verify the payment webhook marks the invoice **Paid**, confirm the confirmation page and email arrive cleanly, then issue a refund and inspect logs for zero warnings or errors.
 
 <figure class="merch-shot" markdown="1">
@@ -2116,7 +2166,7 @@ openssl rand -hex 32
 
     ---
 
-    Production `appsettings.json` recipe and all 14 settings sections.
+    Production `appsettings.json` recipe and all 18 settings sections.
 
 -   :material-credit-card-outline:{ .lg .middle .merch-icon } **[Built-in Payment Providers](../payments/payment-providers.md)**
 
@@ -2134,7 +2184,7 @@ openssl rand -hex 32
 
     ---
 
-    Schedules and monitoring for all 16 hosted background workers.
+    Schedules and monitoring for all 20 hosted background workers.
 
 </div>
 
@@ -2194,12 +2244,13 @@ Every merchant setting shares a **single canonical default** across the database
 | `LowStockThreshold` | `5` | Stock `<= threshold` (and `> 0`) is flagged as Low Stock across product listings, stock alerts, and low-stock notifications when no per-warehouse `ReorderPoint` is set. |
 | **Invoice Reminders** | `7d` before due, `7d` interval, `3` max, `24h` check | Automated payment reminder schedule for unpaid invoices with due dates. |
 
-### Policies, Checkout, Email & UCP Tabs
+### Policies, Checkout, Email, UCP & AI / MCP Tabs
 
 - **Policies:** Public **Terms & Conditions URL** and **Privacy Policy URL** (linked in the checkout footer and UCP sessions) plus rich-text **Terms Content** and **Privacy Content** rendered in checkout side-pane modals.
 - **Checkout:** Header banner/color, logo alignment/width, brand colors, heading/body fonts, `BillingPhoneRequired` (`true`), confirmation redirect URL, custom script URL, **Order Terms** checkbox (`ShowCheckbox: false`, `CheckboxRequired: false` by default), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails).
 - **Email:** `DefaultFromAddress`, `DefaultFromName` (formatted as `"Display Name" <address>` when set; blank sender falls back to Store Email then `null` for Umbraco SMTP `From`), and MJML email theme colors/font.
 - **UCP:** `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and the interactive UCP Flow Tester.
+- **AI & MCP:** Controls Merchello's built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false` by default), `AllowWriteProposals` (`false` by default), optional `PublicBaseUrl` override for reverse proxies or dev tunnels, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), live **Test MCP Connection** diagnostics, **Connected AI Apps** revocation, **Scoped API Keys**, and the **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md).
 
 !!! note "Configuration hygiene diagnostics"
     Once you save Backoffice Store Settings, Merchello's startup diagnostics (`LogStoreConfigurationDiagnosticsHandler`) and the built-in **Store Configuration & Go-Live Readiness** health check (`store-configuration-readiness` under **Merchello > Health Checks**) warn if redundant merchant keys still linger in `appsettings.json`.
@@ -2220,7 +2271,7 @@ Merchello adapts its backoffice UI to the complexity of your fulfilment model vi
 
 ### First-Run Setup Wizard
 
-- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided 5-step Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes. When `Merchello:InstallSeedData` is `true` (as in the Starter Site), Step 5 also offers an optional **Install sample store data** toggle to seed demo products, collections, customers, and sample orders automatically.
+- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided 5-step Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes — or click **Set up with AI** to jump directly to **Store Settings → AI & MCP** and run the guided onboarding interview with Claude, ChatGPT, or an IDE assistant. When `Merchello:InstallSeedData` is `true` (as in the Starter Site), Step 5 also offers an optional **Install sample store data** toggle to seed demo products, collections, customers, and sample orders automatically.
 - **Upgraded v1.x stores** that already have products, multiple warehouses, or suppliers are automatically detected by `MerchelloStoreSettingsService` and kept in **Advanced Mode** (`SetupCompleted = true`) so existing **Warehouses**, **Suppliers**, and **Fulfilment Providers** remain visible without interruption.
 
 <figure class="merch-shot" markdown="1">
@@ -2296,6 +2347,7 @@ public class DownloadHelper(IOptions<MerchelloSettings> options)
 ## Next Steps
 
 - [Backoffice UI Overview](../backoffice/backoffice-overview.md): tour of the Merchello section, workspaces, and pickers
+- [Built-In MCP Server](../ai/mcp-server.md): enable AI diagnostics, guarded setup proposals, and zero-secret provider handoffs
 - [Storefront Context](../storefront/storefront-context.md): display context, currency, and tax flags for views
 - [Configuration Reference](../getting-started/configuration-reference.md): `appsettings.json` infrastructure settings and recipes
 - [Countries and Regions](./countries-and-regions.md): locality catalog for shipping and tax
@@ -3157,8 +3209,29 @@ Keep these current limitations in mind:
 - **Variant option cap:** Shopify CSV supports at most 3 variant options (`Option1`–`Option3`); exporting a product with more than 3 variant options truncates to the first 3 with a `variant_options_truncated` warning.
 - **Variant extended data & metafields:** `Merchello:VariantExtendedDataJson` and `Metafield:*` values are not imported.
 
+## AI-Assisted Catalog Staging via Built-In MCP
+
+When Merchello's [Built-In MCP Server](../ai/mcp-server.md) is enabled with **Allow AI Write Proposals** turned on, AI assistants (Claude, ChatGPT, Cursor, Claude Code) can normalize messy supplier spreadsheets, Shopify exports, or plain-English product drafts into a validated Backoffice **DataSync Import Workbench** session without committing anything automatically:
+
+- `stage_product_import` converts structured product JSON or raw CSV (up to 500 rows / 5 MB) into a real `DataSyncSession`, runs full validation, and returns a direct Backoffice deep link (`/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={id}`).
+- `patch_datasync_session` and `apply_datasync_autofix` let the AI iteratively repair blocking validation issues on uncommitted sessions before handing over to you.
+- Committing the import (`POST /umbraco/api/v1/data-sync/sessions/{id}/commit`) is **Backoffice-only** — you inspect the spreadsheet grid and dry-run diff, click **Commit & Import Products**, and keep 1-click **Revert Run** safety afterward.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![AI-Staged Catalog Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
+
+<figcaption><strong>AI-Staged Import Workbench:</strong> Deep-linking a session staged by <code>stage_product_import</code> opens directly to Pre-Flight Issue Triage and the inline spreadsheet grid, ready for Dry-Run Diff and human Commit.</figcaption>
+</figure>
+
 ## Related Guides
 
+- [Built-In MCP Server](../ai/mcp-server.md): staging product imports and guided catalog audits with AI
 - [Products Overview](./products-overview.md): `ProductRoot`, `Product`, variants, and add-ons
 - [Inventory and Stock](./inventory-and-stock.md): assigning warehouses and managing stock after import
 - [Backoffice UI Development](../backoffice/backoffice-overview.md): extending the Merchello backoffice workspace
@@ -4653,9 +4726,35 @@ SOURCE: docs/documentation/ai/mcp-server.md
 
 # Built-In MCP Server
 
-Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, MCP protocol `2025-06-18`) at `/merchello/mcp` with full **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**.
+Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-06-18` and `2025-03-26`) at `/merchello/mcp` with full **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**.
 
 Merchants and developers can connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to their running Umbraco + Merchello store to inspect store health, run guided onboarding interviews, import messy supplier spreadsheets into DataSync, and stage safe store updates — while keeping every write guarded by Umbraco Backoffice approval and ensuring **no payment or provider secret ever touches an LLM**.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Store Settings AI & MCP Tab](../assets/screenshots/backoffice-mcp-settings.png){ loading=lazy }
+
+<figcaption><strong>Store Settings → AI &amp; MCP:</strong> Live self-test handshake (63 tools, 7 resources, 8 prompts), Quick Connect setup tabs, connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview?mcpAuthorize=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello OAuth 2.1 AI Application Consent Modal](../assets/screenshots/backoffice-mcp-oauth-consent.png){ loading=lazy }
+
+<figcaption><strong>OAuth 2.1 + PKCE Consent:</strong> Merchants review exact read scopes and opt-in write-staging scopes inside Umbraco Backoffice, automatically intersected with their live Umbraco User Group permissions.</figcaption>
+</figure>
+</div>
 
 ## Quick Start
 
@@ -4746,10 +4845,36 @@ Revoking a user's Umbraco permission or disconnecting an app takes effect on the
 4. **Typed human confirmation:** High-impact proposals require an explicit non-autofocused typed confirmation phrase (e.g., `APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `RELEASE FULFILMENT`).
 5. **Optimistic concurrency (`SnapshotHash`):** Underlying entity state is hashed at staging time and recomputed before commit; any drift returns `409 proposal_stale`.
 6. **Atomic single-use execution (CAS):** Execution transitions `Pending → Executing` via an atomic SQL `ExecuteUpdateAsync` compare-and-swap so concurrent double-clicks or replays cannot double-apply.
-7. **Short proposal TTL:** Pending proposals automatically expire (`DefaultProposalExpiryMinutes`, default 30 minutes).
-8. **Velocity & blast-radius caps:** Per-store hourly execution caps, daily record caps, explicit variant GUID lists (max 100 variants per bulk update, no wildcards), and 500-row / 5 MB DataSync import staging limits.
+7. **Short proposal TTL:** Pending proposals automatically expire (`Merchello:Mcp:ProposalTtlMinutes`, default `15` minutes).
+8. **Velocity & blast-radius caps:** Per-store hourly execution caps (`MaxExecutionsPerHour`, default `20`), daily record caps (`MaxAffectedRecordsPerDay`, default `500`), explicit variant GUID lists (max 100 variants per bulk update, no wildcards), and 500-row / 5 MB DataSync import staging limits.
 9. **Zero-secret provider handoff:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Provider secrets are entered exclusively into password inputs inside Umbraco Backoffice (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed back through MCP or audit logs.
 10. **Prompt-injection isolation & full auditability:** User-controlled strings (product names, customer names, order notes, CSV cells) returned from MCP tools and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. Every auth event, tool invocation, and proposal lifecycle transition is logged to `merchelloAuditTrailEntries`.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Review AI Proposal Diff Modal](../assets/screenshots/backoffice-mcp-proposal-diff.png){ loading=lazy }
+
+<figcaption><strong>Diff Preview &amp; Typed Confirmation:</strong> Every staged change shows exact before/after values and requires typing a non-autofocused confirmation phrase (such as <code>APPLY SETUP</code>) before atomic execution.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers?mcpHandoff=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Zero-Secret Provider Handoff Modal](../assets/screenshots/backoffice-mcp-provider-handoff.png){ loading=lazy }
+
+<figcaption><strong>Zero-Secret Provider Handoff:</strong> AI prepares non-sensitive settings and the webhook endpoint URL; merchants paste API keys and webhook secrets directly into Backoffice password inputs.</figcaption>
+</figure>
+</div>
 
 ## Scopes & Required Umbraco Permissions
 
@@ -4807,6 +4932,25 @@ Revoking a user's Umbraco permission or disconnecting an app takes effect on the
 - `daily_store_briefing` — Executive KPI, order, abandoned cart, and stock alert briefing
 - `catalog_health_audit` — Find missing images, missing warehouses, low stock, and unpublished products
 - `promotion_planner` — Design and stage discount/upsell campaigns for human approval
+
+## Infrastructure Settings (`appsettings.json`)
+
+Merchant-facing MCP toggles (`Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes`) are stored in Backoffice (**Store Settings → AI & MCP**). Deployment-level safety limits and the host kill-switch live under `"Merchello:Mcp"` in `appsettings.json` (see [Configuration Reference](../getting-started/configuration-reference.md#built-in-mcp-server-infrastructure-merchellomcp)):
+
+```json
+{
+  "Merchello": {
+    "Mcp": {
+      "AllowEnable": true,
+      "ProposalTtlMinutes": 15,
+      "AccessTokenTtlMinutes": 60,
+      "RefreshTokenTtlDays": 30,
+      "MaxExecutionsPerHour": 20,
+      "MaxAffectedRecordsPerDay": 500
+    }
+  }
+}
+```
 
 ## Troubleshooting
 
@@ -4924,6 +5068,32 @@ Example `.cursor/mcp.json` pairing both servers:
 2. Ask your AI assistant to run the `setup_new_store` prompt — it interviews you for currency, country, tax, and shipping, then returns a Backoffice review link where you inspect the diff and type `APPLY SETUP`.
 3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and click **Commit** (with 1-click **Revert**).
 4. Ask to configure Stripe/PayPal/Braintree via `setup_payment_provider` — Merchello stages non-sensitive settings and opens a Backoffice **Secure Provider Handoff** modal where you paste secret keys directly into Umbraco without ever sharing them with the LLM.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![AI-Staged Product Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
+
+<figcaption><strong>AI-Staged DataSync Imports:</strong> <code>stage_product_import</code> converts structured catalog drafts or messy CSVs into a validated Backoffice session ready for dry-run diff, Commit, and 1-click Revert.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers?mcpHandoff=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Zero-Secret Payment Provider Handoff](../assets/screenshots/backoffice-mcp-provider-handoff.png){ loading=lazy }
+
+<figcaption><strong>Zero-Secret Payment Setup:</strong> AI stages provider config and webhook URLs while merchants enter Stripe/PayPal/Braintree credentials directly inside Umbraco Backoffice.</figcaption>
+</figure>
+</div>
 
 ### 5. Scaffold Storefront Views or Headless SPA
 
@@ -6182,6 +6352,7 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
 | **Setup, Onboarding & Upgrade** | `/setup/*`, `/upgrade/*` | Initial Setup Wizard & Getting Started checklist (`SetupApiController`), plus v1 → v2 Upgrade Assistant auditing, user group access grants, `appsettings.json` import, legacy secret encryption, unpaid invoice handling, WorldPay/SFTP fixes, and secret generation (`UpgradeApiController`) |
 | **Permissions, Reporting & Settings** | `/permissions/current`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection, sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
+| **Built-In MCP & AI Proposals** | `/mcp/*`, `/mcp/proposals/*` *(plus public `/merchello/mcp`, `/merchello/oauth/*`, `/.well-known/oauth-*/merchello/*`)* | Backoffice MCP connection self-test, OAuth app grant revocation, scoped API key lifecycle, OAuth consent approval/denial (`McpAdminApiController`), and Backoffice-only guarded AI proposal review, CAS execution, zero-secret provider handoff completion, and cancellation (`McpProposalsApiController`) |
 | **Platform & Dev Tools** | `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Custom [Merchello Actions](../advanced/actions-system.md) (server-side, sidebar, download), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
 ---
@@ -6198,6 +6369,7 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 ## Related Guides
 
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Built-In MCP Server](../ai/mcp-server.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [OpenAPI / Swagger Documentation](openapi-swagger.md)
 - [Webhook API](webhook-api.md)

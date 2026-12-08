@@ -171,7 +171,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## API & Architecture - Operations
 
 - [Health Checks](https://YodasMyDad.github.io/Merchello/health-checks/health-checks/): Run built-in Merchello configuration and catalog health checks to detect go-live readiness issues, missing warehouses, unpublished variants, and missing product media.
-- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 17 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 20 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 - [Caching](https://YodasMyDad.github.io/Merchello/caching/caching/): Use Merchello's tag-based ICacheService cache-aside API and multi-server MerchelloCacheRefresher invalidation.
 
 ## API & Architecture - Architecture & Internals
