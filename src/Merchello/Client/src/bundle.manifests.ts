@@ -38,6 +38,7 @@ import { manifests as upsells } from "@upsells/manifest.js";
 import { manifests as settings } from "@settings/manifest.js";
 import { manifests as setup } from "@setup/manifest.js";
 import { manifests as stores } from "@stores/manifest.js";
+import { manifests as subscriptions } from "@subscriptions/manifest.js";
 import { manifests as productPicker } from "@shared/product-picker/manifest.js";
 import { manifests as collectionPickerPropertyEditor } from "@property-editors/collection-picker/manifest.js";
 import { manifests as productTypePickerPropertyEditor } from "@property-editors/product-type-picker/manifest.js";
@@ -90,6 +91,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...settings,
   ...setup,
   ...stores,
+  ...subscriptions,
   ...productPicker,
   ...collectionPickerPropertyEditor,
   ...productTypePickerPropertyEditor,

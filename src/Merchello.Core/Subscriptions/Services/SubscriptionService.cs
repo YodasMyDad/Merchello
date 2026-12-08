@@ -1,0 +1,985 @@
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Subscription;
+using Merchello.Core.Payments.Factories;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Factories;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
+using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Parameters;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Subscriptions.Services;
+
+public class SubscriptionService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    SubscriptionFactory subscriptionFactory,
+    InvoiceFactory invoiceFactory,
+    PaymentFactory paymentFactory,
+    IPaymentProviderManager paymentProviderManager,
+    ICurrencyService currencyService,
+    IExchangeRateCache exchangeRateCache,
+    IMerchelloNotificationPublisher notificationPublisher,
+    ILogger<SubscriptionService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : ISubscriptionService
+{
+    public async Task<SubscriptionPageDto> QueryAsync(SubscriptionQueryParameters parameters, CancellationToken ct = default)
+    {
+        var page = Math.Max(1, parameters.Page);
+        var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+        var filter = storeContext?.GetScopeFilter();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var result = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var query = db.Subscriptions
+                .AsNoTracking()
+                .Include(s => s.Customer)
+                .AsQueryable();
+
+            if (filter is { IsAllStores: false } sf)
+            {
+                var storeId = sf.StoreId;
+                query = sf.IsDefaultStore
+                    ? query.Where(s => s.StoreId == null || s.StoreId == storeId)
+                    : query.Where(s => s.StoreId == storeId);
+            }
+
+            if (parameters.Status.HasValue)
+            {
+                query = query.Where(s => s.Status == parameters.Status.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(parameters.PaymentProviderAlias))
+            {
+                var alias = parameters.PaymentProviderAlias.Trim().ToLowerInvariant();
+                query = query.Where(s => s.PaymentProviderAlias == alias);
+            }
+
+            if (parameters.CustomerId.HasValue && parameters.CustomerId.Value != Guid.Empty)
+            {
+                query = query.Where(s => s.CustomerId == parameters.CustomerId.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(parameters.Search))
+            {
+                var term = parameters.Search.Trim().ToLowerInvariant();
+                query = query.Where(s =>
+                    s.PlanName.ToLower().Contains(term) ||
+                    s.ProviderSubscriptionId.ToLower().Contains(term) ||
+                    (s.Customer != null && s.Customer.Email.ToLower().Contains(term)));
+            }
+
+            var totalCount = await query.CountAsync(ct);
+            var rows = await query
+                .OrderByDescending(s => s.DateCreated)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync(ct);
+
+            var items = rows.Select(MapListItem).ToList();
+            return new SubscriptionPageDto(items, totalCount, page, pageSize);
+        });
+        scope.Complete();
+        return result;
+    }
+
+    public async Task<Subscription?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        if (id == Guid.Empty) return null;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var sub = await scope.ExecuteWithContextAsync(async db =>
+            await db.Subscriptions
+                .AsNoTracking()
+                .Include(s => s.Customer)
+                .Include(s => s.Product)
+                .Include(s => s.SubscriptionInvoices!)
+                    .ThenInclude(si => si.Invoice)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(s => s.Id == id, ct));
+        scope.Complete();
+        return sub;
+    }
+
+    public async Task<SubscriptionDetailDto?> GetDetailByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        var sub = await GetByIdAsync(id, ct);
+        return sub == null ? null : MapDetail(sub);
+    }
+
+    public async Task<List<SubscriptionListItemDto>> GetByCustomerAsync(Guid customerId, CancellationToken ct = default)
+    {
+        if (customerId == Guid.Empty) return [];
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var rows = await scope.ExecuteWithContextAsync(async db =>
+            await db.Subscriptions
+                .AsNoTracking()
+                .Include(s => s.Customer)
+                .Where(s => s.CustomerId == customerId)
+                .OrderByDescending(s => s.DateCreated)
+                .ToListAsync(ct));
+        scope.Complete();
+        return rows.Select(MapListItem).ToList();
+    }
+
+    public async Task<SubscriptionMetricsDto> GetMetricsAsync(CancellationToken ct = default)
+    {
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+        var filter = storeContext?.GetScopeFilter();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var subs = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var query = db.Subscriptions.AsNoTracking().AsQueryable();
+            if (filter is { IsAllStores: false } sf)
+            {
+                var storeId = sf.StoreId;
+                query = sf.IsDefaultStore
+                    ? query.Where(s => s.StoreId == null || s.StoreId == storeId)
+                    : query.Where(s => s.StoreId == storeId);
+            }
+
+            return await query.ToListAsync(ct);
+        });
+        scope.Complete();
+
+        var mrr = 0m;
+        foreach (var s in subs.Where(x => x.Status == SubscriptionStatus.Active && !x.IsPaused))
+        {
+            var baseAmount = (s.AmountInStoreCurrency ?? s.Amount) * Math.Max(1, s.Quantity);
+            var intervalCount = Math.Max(1, s.BillingIntervalCount);
+            var monthlyEquivalent = s.BillingInterval switch
+            {
+                BillingInterval.Daily => (baseAmount * 30m) / intervalCount,
+                BillingInterval.Weekly => (baseAmount * 52m / 12m) / intervalCount,
+                BillingInterval.Monthly => baseAmount / intervalCount,
+                BillingInterval.Yearly => baseAmount / (12m * intervalCount),
+                _ => baseAmount / intervalCount
+            };
+            mrr += monthlyEquivalent;
+        }
+
+        return new SubscriptionMetricsDto
+        {
+            ActiveCount = subs.Count(s => s.Status == SubscriptionStatus.Active),
+            TrialingCount = subs.Count(s => s.Status == SubscriptionStatus.Trialing),
+            PastDueCount = subs.Count(s => s.Status == SubscriptionStatus.PastDue),
+            PausedCount = subs.Count(s => s.Status == SubscriptionStatus.Paused || s.IsPaused),
+            CancelledCount = subs.Count(s => s.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended),
+            MonthlyRecurringRevenueInStoreCurrency = currencyService.Round(mrr, storeCurrency),
+            StoreCurrencyCode = storeCurrency
+        };
+    }
+
+    public async Task<CrudResult<Subscription>> CreateSubscriptionAsync(CreateSubscriptionParameters parameters, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        if (parameters.CustomerId == Guid.Empty || parameters.ProductId == Guid.Empty)
+        {
+            result.AddErrorMessage("CustomerId and ProductId are required.");
+            return result;
+        }
+
+        if (string.IsNullOrWhiteSpace(parameters.PaymentProviderAlias))
+        {
+            result.AddErrorMessage("PaymentProviderAlias is required.");
+            return result;
+        }
+
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+
+        // Load customer & product in a short read scope (never hold scope open across gateway HTTP calls!)
+        string customerEmail;
+        string? customerName;
+        string productName;
+        decimal defaultAmount;
+        BillingInterval effectiveInterval;
+        int effectiveIntervalCount;
+        int? effectiveTrialDays;
+        string? configuredProviderPlanId;
+
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            var snapshot = await readScope.ExecuteWithContextAsync(async db =>
+            {
+                var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
+                var product = await db.Products.AsNoTracking().Include(p => p.ProductRoot).FirstOrDefaultAsync(p => p.Id == parameters.ProductId, ct);
+                return (Customer: customer, Product: product);
+            });
+            readScope.Complete();
+
+            if (snapshot.Customer == null)
+            {
+                result.AddErrorMessage("Customer not found.");
+                return result;
+            }
+
+            if (snapshot.Product == null)
+            {
+                result.AddErrorMessage("Product not found.");
+                return result;
+            }
+
+            customerEmail = snapshot.Customer.Email;
+            customerName = string.Join(" ", new[] { snapshot.Customer.FirstName, snapshot.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            productName = parameters.PlanName ?? snapshot.Product.Name ?? snapshot.Product.ProductRoot?.RootName ?? "Subscription";
+            defaultAmount = parameters.UnitAmount ?? snapshot.Product.Price;
+            effectiveInterval = parameters.BillingInterval ?? snapshot.Product.ProductRoot?.SubscriptionBillingInterval ?? BillingInterval.Monthly;
+            effectiveIntervalCount = Math.Max(1, parameters.BillingIntervalCount ?? snapshot.Product.ProductRoot?.SubscriptionBillingIntervalCount ?? 1);
+            effectiveTrialDays = parameters.TrialDays ?? snapshot.Product.ProductRoot?.SubscriptionTrialDays;
+
+            configuredProviderPlanId = parameters.ProviderPlanId;
+            if (string.IsNullOrWhiteSpace(configuredProviderPlanId) && snapshot.Product.ProductRoot?.ExtendedData != null)
+            {
+                var providerAliasLower = parameters.PaymentProviderAlias.Trim().ToLowerInvariant();
+                var extKey = providerAliasLower switch
+                {
+                    "stripe" => Constants.ExtendedDataKeys.StripePriceId,
+                    "paypal" => Constants.ExtendedDataKeys.PayPalPlanId,
+                    "braintree" => Constants.ExtendedDataKeys.BraintreePlanId,
+                    _ => null
+                };
+                if (extKey != null && snapshot.Product.ProductRoot.ExtendedData.TryGetValue(extKey, out var val))
+                {
+                    configuredProviderPlanId = val.UnwrapJsonElement()?.ToString();
+                }
+            }
+        }
+
+        var currency = string.IsNullOrWhiteSpace(parameters.CurrencyCode)
+            ? storeCurrency
+            : parameters.CurrencyCode.Trim().ToUpperInvariant();
+        var qty = Math.Max(1, parameters.Quantity);
+
+        decimal amountInStore = defaultAmount;
+        if (!string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var rate = await exchangeRateCache.GetRateAsync(currency, storeCurrency, ct);
+            if (rate.HasValue && rate.Value > 0m)
+            {
+                amountInStore = currencyService.Round(defaultAmount * rate.Value, storeCurrency);
+            }
+        }
+
+        // Delegate to companion ISubscriptionPaymentProvider if available on the selected payment provider
+        var providerAlias = parameters.PaymentProviderAlias.Trim().ToLowerInvariant();
+        var registered = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: false, ct);
+        ProviderSubscriptionResult? providerResult = null;
+        if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+        {
+            providerResult = await subProvider.CreateSubscriptionAsync(new CreateProviderSubscriptionRequest
+            {
+                CustomerId = parameters.CustomerId,
+                CustomerEmail = customerEmail,
+                CustomerName = customerName,
+                ProviderCustomerId = parameters.ProviderCustomerId,
+                ProviderPaymentMethodId = parameters.ProviderPaymentMethodId,
+                ProductId = parameters.ProductId,
+                PlanName = productName,
+                ProviderPlanId = configuredProviderPlanId,
+                UnitAmount = defaultAmount,
+                CurrencyCode = currency,
+                Quantity = qty,
+                BillingInterval = effectiveInterval,
+                BillingIntervalCount = effectiveIntervalCount,
+                TrialDays = effectiveTrialDays,
+                ReturnUrl = parameters.ReturnUrl,
+                CancelUrl = parameters.CancelUrl
+            }, ct);
+
+            if (!providerResult.Success)
+            {
+                result.AddErrorMessage(providerResult.ErrorMessage ?? $"Provider '{providerAlias}' failed to create subscription.");
+                return result;
+            }
+        }
+
+        var hasTrial = effectiveTrialDays.HasValue && effectiveTrialDays.Value > 0;
+        var trialEndsAt = providerResult?.TrialEndsAtUtc ?? (hasTrial ? DateTime.UtcNow.AddDays(effectiveTrialDays!.Value) : null);
+        var status = providerResult?.Status ?? (hasTrial ? SubscriptionStatus.Trialing : SubscriptionStatus.Active);
+
+        var subscription = subscriptionFactory.Create(
+            customerId: parameters.CustomerId,
+            productId: parameters.ProductId,
+            planName: productName,
+            paymentProviderAlias: providerAlias,
+            providerSubscriptionId: providerResult?.ProviderSubscriptionId ?? $"sub_{Guid.NewGuid():N}",
+            billingInterval: effectiveInterval,
+            billingIntervalCount: effectiveIntervalCount,
+            amount: defaultAmount,
+            currencyCode: currency,
+            quantity: qty,
+            storeId: storeContext?.GetStampStoreId(),
+            providerCustomerId: providerResult?.ProviderCustomerId ?? parameters.ProviderCustomerId,
+            providerPlanId: providerResult?.ProviderPlanId ?? configuredProviderPlanId,
+            savedPaymentMethodId: parameters.SavedPaymentMethodId,
+            amountInStoreCurrency: amountInStore,
+            status: status,
+            hasTrial: hasTrial,
+            trialEndsAt: trialEndsAt,
+            currentPeriodStart: providerResult?.CurrentPeriodStartUtc,
+            currentPeriodEnd: providerResult?.CurrentPeriodEndUtc,
+            nextBillingDate: providerResult?.NextBillingDateUtc);
+
+        if (!string.IsNullOrWhiteSpace(providerResult?.ApprovalRedirectUrl))
+        {
+            subscription.ExtendedData["ApprovalRedirectUrl"] = providerResult.ApprovalRedirectUrl;
+        }
+
+        var creatingNotification = new SubscriptionCreatingNotification(subscription);
+        await notificationPublisher.PublishCancelableAsync(creatingNotification, ct);
+        if (creatingNotification.Cancel)
+        {
+            result.AddErrorMessage(creatingNotification.CancelReason ?? "Subscription creation was cancelled.");
+            return result;
+        }
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.Subscriptions.Add(subscription);
+                if (parameters.InitialInvoiceId.HasValue && parameters.InitialInvoiceId.Value != Guid.Empty)
+                {
+                    db.SubscriptionInvoices.Add(subscriptionFactory.CreateSubscriptionInvoice(
+                        subscription.Id,
+                        parameters.InitialInvoiceId.Value,
+                        subscription.CurrentPeriodStart ?? DateTime.UtcNow,
+                        subscription.CurrentPeriodEnd ?? DateTime.UtcNow));
+                }
+
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        await notificationPublisher.PublishAsync(new SubscriptionCreatedNotification(subscription), ct);
+        result.ResultObject = subscription;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> CancelAsync(
+        Guid subscriptionId,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        var cancelling = new SubscriptionCancellingNotification(existing, cancelAtPeriodEnd, reason);
+        await notificationPublisher.PublishCancelableAsync(cancelling, ct);
+        if (cancelling.Cancel)
+        {
+            result.AddErrorMessage(cancelling.CancelReason ?? "Subscription cancellation was blocked.");
+            return result;
+        }
+
+        // Notify provider outside DB scope
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+        {
+            var providerRes = await subProvider.CancelSubscriptionAsync(existing.ProviderSubscriptionId, cancelAtPeriodEnd, reason, ct);
+            if (!providerRes.Success)
+            {
+                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to cancel subscription.");
+                return result;
+            }
+        }
+
+        Subscription? updated = null;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                if (sub == null) return null;
+
+                var now = DateTime.UtcNow;
+                sub.CancelAtPeriodEnd = cancelAtPeriodEnd;
+                sub.CancelledAt = now;
+                sub.CancellationReason = string.IsNullOrWhiteSpace(reason) ? sub.CancellationReason : reason.Trim();
+                if (!cancelAtPeriodEnd)
+                {
+                    sub.Status = SubscriptionStatus.Cancelled;
+                    sub.EndedAt = now;
+                    sub.NextBillingDate = null;
+                }
+                sub.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        await notificationPublisher.PublishAsync(new SubscriptionCancelledNotification(updated, cancelAtPeriodEnd, reason), ct);
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> PauseAsync(Guid subscriptionId, DateTime? resumeAtUtc = null, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is ISubscriptionPaymentProvider subProvider && subProvider.SubscriptionCapabilities.SupportsPause)
+        {
+            var providerRes = await subProvider.PauseSubscriptionAsync(existing.ProviderSubscriptionId, resumeAtUtc, ct);
+            if (!providerRes.Success)
+            {
+                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to pause subscription.");
+                return result;
+            }
+        }
+
+        Subscription? updated = null;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                if (sub == null) return null;
+
+                var now = DateTime.UtcNow;
+                sub.IsPaused = true;
+                sub.Status = SubscriptionStatus.Paused;
+                sub.PausedAt = now;
+                sub.ResumeAt = resumeAtUtc;
+                sub.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        await notificationPublisher.PublishAsync(new SubscriptionPausedNotification(updated, resumeAtUtc), ct);
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> ResumeAsync(Guid subscriptionId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is ISubscriptionPaymentProvider subProvider && subProvider.SubscriptionCapabilities.SupportsPause)
+        {
+            var providerRes = await subProvider.ResumeSubscriptionAsync(existing.ProviderSubscriptionId, ct);
+            if (!providerRes.Success)
+            {
+                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to resume subscription.");
+                return result;
+            }
+        }
+
+        Subscription? updated = null;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                if (sub == null) return null;
+
+                var now = DateTime.UtcNow;
+                sub.IsPaused = false;
+                sub.Status = SubscriptionStatus.Active;
+                sub.PausedAt = null;
+                sub.ResumeAt = null;
+                sub.CancelAtPeriodEnd = false;
+                sub.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        await notificationPublisher.PublishAsync(new SubscriptionResumedNotification(updated), ct);
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        if (quantity < 1)
+        {
+            result.AddErrorMessage("Quantity must be at least 1.");
+            return result;
+        }
+
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is ISubscriptionPaymentProvider subProvider && subProvider.SubscriptionCapabilities.SupportsQuantityChange)
+        {
+            var providerRes = await subProvider.UpdateSubscriptionQuantityAsync(existing.ProviderSubscriptionId, quantity, ct);
+            if (!providerRes.Success)
+            {
+                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update quantity.");
+                return result;
+            }
+        }
+
+        Subscription? updated = null;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                if (sub == null) return null;
+
+                sub.Quantity = quantity;
+                sub.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<string>> CreateCustomerPortalUrlAsync(Guid subscriptionId, string returnUrl, CancellationToken ct = default)
+    {
+        var result = new CrudResult<string>();
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        if (string.IsNullOrWhiteSpace(existing.ProviderCustomerId))
+        {
+            result.AddErrorMessage("Subscription does not have a provider customer identifier for billing portal access.");
+            return result;
+        }
+
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is not ISubscriptionPaymentProvider subProvider || !subProvider.SubscriptionCapabilities.SupportsCustomerPortal)
+        {
+            result.AddErrorMessage($"Provider '{existing.PaymentProviderAlias}' does not support a hosted billing portal.");
+            return result;
+        }
+
+        var portalRes = await subProvider.CreateCustomerPortalSessionAsync(existing.ProviderCustomerId, returnUrl, ct);
+        if (!portalRes.Success || string.IsNullOrWhiteSpace(portalRes.Url))
+        {
+            result.AddErrorMessage(portalRes.ErrorMessage ?? "Unable to create billing portal session.");
+            return result;
+        }
+
+        result.ResultObject = portalRes.Url;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> ProcessRenewalWebhookAsync(
+        string paymentProviderAlias,
+        SubscriptionWebhookData data,
+        string? transactionId = null,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(data.ProviderSubscriptionId))
+        {
+            result.AddErrorMessage("ProviderSubscriptionId is required for renewal webhook.");
+            return result;
+        }
+
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+        var prefix = runtime?.Merchello.InvoiceNumberPrefix ?? "INV-";
+
+        Subscription? renewedSub = null;
+        Invoice? renewalInvoice = null;
+        var duplicate = false;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var outcome = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions
+                    .Include(s => s.Customer)
+                    .FirstOrDefaultAsync(
+                        s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
+                        ct);
+                if (sub == null)
+                {
+                    return (Sub: (Subscription?)null, Inv: (Invoice?)null, IsDuplicate: false);
+                }
+
+                // Idempotency guard: skip duplicate provider renewal invoice IDs
+                if (!string.IsNullOrWhiteSpace(data.ProviderInvoiceId))
+                {
+                    var alreadyExists = await db.SubscriptionInvoices.AnyAsync(
+                        si => si.SubscriptionId == sub.Id && si.ProviderInvoiceId == data.ProviderInvoiceId,
+                        ct);
+                    if (alreadyExists)
+                    {
+                        return (Sub: sub, Inv: (Invoice?)null, IsDuplicate: true);
+                    }
+                }
+
+                var now = DateTime.UtcNow;
+                var periodStart = data.CurrentPeriodStartUtc ?? sub.CurrentPeriodEnd ?? now;
+                var periodEnd = data.CurrentPeriodEndUtc ?? SubscriptionFactory.ComputeNextPeriodDate(periodStart, sub.BillingInterval, sub.BillingIntervalCount);
+                var currency = string.IsNullOrWhiteSpace(data.CurrencyCode) ? sub.CurrencyCode : data.CurrencyCode.Trim().ToUpperInvariant();
+                var renewalTotal = data.Amount ?? (sub.Amount * Math.Max(1, data.Quantity ?? sub.Quantity));
+
+                var invoiceNumber = $"{prefix}SUB-{now:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+                var customerEmail = sub.Customer?.Email ?? string.Empty;
+                Address MakeAddr() => new() { Email = customerEmail, Name = sub.PlanName };
+
+                var inv = invoiceFactory.CreateManual(
+                    invoiceNumber: invoiceNumber,
+                    customerId: sub.CustomerId,
+                    billingAddress: MakeAddr(),
+                    shippingAddress: MakeAddr(),
+                    currencyCode: currency,
+                    subTotal: renewalTotal,
+                    tax: 0m,
+                    total: renewalTotal,
+                    authorName: $"Subscription Renewal ({alias})");
+                inv.StoreId = sub.StoreId;
+                inv.StoreCurrencyCode = storeCurrency;
+                inv.Source = new InvoiceSource
+                {
+                    Type = Constants.InvoiceSources.Api,
+                    DisplayName = "Subscription Renewal",
+                    SourceId = sub.Id.ToString(),
+                    SourceName = sub.PlanName,
+                    RecordedAtUtc = now
+                };
+
+                var payment = paymentFactory.CreatePayment(
+                    invoiceId: inv.Id,
+                    amount: renewalTotal,
+                    currencyCode: currency,
+                    storeCurrencyCode: storeCurrency,
+                    pricingExchangeRate: null,
+                    providerAlias: alias,
+                    transactionId: transactionId ?? data.ProviderInvoiceId ?? $"subinv_{Guid.NewGuid():N}",
+                    description: $"Subscription renewal: {sub.PlanName}");
+                inv.Payments ??= [];
+                inv.Payments.Add(payment);
+
+                db.Invoices.Add(inv);
+
+                var subInv = subscriptionFactory.CreateSubscriptionInvoice(
+                    sub.Id,
+                    inv.Id,
+                    periodStart,
+                    periodEnd,
+                    data.ProviderInvoiceId);
+                db.SubscriptionInvoices.Add(subInv);
+
+                sub.Status = SubscriptionStatus.Active;
+                sub.IsPaused = false;
+                sub.CurrentPeriodStart = periodStart;
+                sub.CurrentPeriodEnd = periodEnd;
+                sub.NextBillingDate = data.NextBillingDateUtc ?? periodEnd;
+                if (data.Quantity.HasValue && data.Quantity.Value > 0)
+                {
+                    sub.Quantity = data.Quantity.Value;
+                }
+                sub.DateUpdated = now;
+
+                await db.SaveChangesAsync(ct);
+                return (Sub: sub, Inv: inv, IsDuplicate: false);
+            });
+
+            renewedSub = outcome.Sub;
+            renewalInvoice = outcome.Inv;
+            duplicate = outcome.IsDuplicate;
+            scope.Complete();
+        }
+
+        if (renewedSub == null)
+        {
+            logger.LogWarning("Renewal webhook received for unknown subscription {Provider}:{SubId}", alias, data.ProviderSubscriptionId);
+            result.AddErrorMessage("Subscription not found for renewal webhook.");
+            return result;
+        }
+
+        if (!duplicate)
+        {
+            await notificationPublisher.PublishAsync(new SubscriptionRenewedNotification(renewedSub, renewalInvoice), ct);
+        }
+
+        result.ResultObject = renewedSub;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> ProcessPaymentFailedWebhookAsync(
+        string paymentProviderAlias,
+        SubscriptionWebhookData data,
+        string? reason = null,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        Subscription? updated = null;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(
+                    s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
+                    ct);
+                if (sub == null) return null;
+
+                sub.Status = SubscriptionStatus.PastDue;
+                sub.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        await notificationPublisher.PublishAsync(new SubscriptionPaymentFailedNotification(updated, reason), ct);
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<Subscription>> ProcessStatusWebhookAsync(
+        string paymentProviderAlias,
+        SubscriptionWebhookData data,
+        SubscriptionStatus targetStatus,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        Subscription? updated = null;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions.FirstOrDefaultAsync(
+                    s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
+                    ct);
+                if (sub == null) return null;
+
+                var now = DateTime.UtcNow;
+                sub.Status = targetStatus;
+                sub.IsPaused = targetStatus == SubscriptionStatus.Paused;
+                if (data.CancelAtPeriodEnd.HasValue) sub.CancelAtPeriodEnd = data.CancelAtPeriodEnd.Value;
+                if (data.CurrentPeriodStartUtc.HasValue) sub.CurrentPeriodStart = data.CurrentPeriodStartUtc;
+                if (data.CurrentPeriodEndUtc.HasValue) sub.CurrentPeriodEnd = data.CurrentPeriodEndUtc;
+                if (data.NextBillingDateUtc.HasValue) sub.NextBillingDate = data.NextBillingDateUtc;
+                if (targetStatus == SubscriptionStatus.Cancelled)
+                {
+                    sub.CancelledAt ??= now;
+                    if (!string.IsNullOrWhiteSpace(data.CancellationReason)) sub.CancellationReason = data.CancellationReason;
+                }
+                else if (targetStatus == SubscriptionStatus.Ended)
+                {
+                    sub.EndedAt ??= now;
+                    sub.NextBillingDate = null;
+                }
+
+                sub.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        switch (targetStatus)
+        {
+            case SubscriptionStatus.Cancelled:
+                await notificationPublisher.PublishAsync(new SubscriptionCancelledNotification(updated, updated.CancelAtPeriodEnd, data.CancellationReason), ct);
+                break;
+            case SubscriptionStatus.Paused:
+                await notificationPublisher.PublishAsync(new SubscriptionPausedNotification(updated), ct);
+                break;
+            case SubscriptionStatus.Active:
+                await notificationPublisher.PublishAsync(new SubscriptionResumedNotification(updated), ct);
+                break;
+            case SubscriptionStatus.Ended:
+                await notificationPublisher.PublishAsync(new SubscriptionEndedNotification(updated), ct);
+                break;
+        }
+
+        result.ResultObject = updated;
+        return result;
+    }
+
+    private static SubscriptionListItemDto MapListItem(Subscription s) =>
+        new()
+        {
+            Id = s.Id,
+            StoreId = s.StoreId,
+            CustomerId = s.CustomerId,
+            CustomerEmail = s.Customer?.Email ?? string.Empty,
+            CustomerName = s.Customer == null
+                ? string.Empty
+                : string.Join(" ", new[] { s.Customer.FirstName, s.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
+            ProductId = s.ProductId,
+            PlanName = s.PlanName,
+            PaymentProviderAlias = s.PaymentProviderAlias,
+            ProviderSubscriptionId = s.ProviderSubscriptionId,
+            Status = s.Status,
+            StatusLabel = s.Status.ToString(),
+            BillingInterval = s.BillingInterval,
+            BillingIntervalCount = s.BillingIntervalCount,
+            Amount = s.Amount,
+            CurrencyCode = s.CurrencyCode,
+            AmountInStoreCurrency = s.AmountInStoreCurrency,
+            Quantity = s.Quantity,
+            HasTrial = s.HasTrial,
+            TrialEndsAt = s.TrialEndsAt,
+            CurrentPeriodStart = s.CurrentPeriodStart,
+            CurrentPeriodEnd = s.CurrentPeriodEnd,
+            NextBillingDate = s.NextBillingDate,
+            CancelAtPeriodEnd = s.CancelAtPeriodEnd,
+            IsPaused = s.IsPaused,
+            DateCreated = s.DateCreated
+        };
+
+    private static SubscriptionDetailDto MapDetail(Subscription s)
+    {
+        var dto = new SubscriptionDetailDto
+        {
+            Id = s.Id,
+            StoreId = s.StoreId,
+            CustomerId = s.CustomerId,
+            CustomerEmail = s.Customer?.Email ?? string.Empty,
+            CustomerName = s.Customer == null
+                ? string.Empty
+                : string.Join(" ", new[] { s.Customer.FirstName, s.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
+            ProductId = s.ProductId,
+            PlanName = s.PlanName,
+            PaymentProviderAlias = s.PaymentProviderAlias,
+            ProviderSubscriptionId = s.ProviderSubscriptionId,
+            ProviderCustomerId = s.ProviderCustomerId,
+            ProviderPlanId = s.ProviderPlanId,
+            SavedPaymentMethodId = s.SavedPaymentMethodId,
+            Status = s.Status,
+            StatusLabel = s.Status.ToString(),
+            BillingInterval = s.BillingInterval,
+            BillingIntervalCount = s.BillingIntervalCount,
+            Amount = s.Amount,
+            CurrencyCode = s.CurrencyCode,
+            AmountInStoreCurrency = s.AmountInStoreCurrency,
+            Quantity = s.Quantity,
+            HasTrial = s.HasTrial,
+            TrialEndsAt = s.TrialEndsAt,
+            CurrentPeriodStart = s.CurrentPeriodStart,
+            CurrentPeriodEnd = s.CurrentPeriodEnd,
+            NextBillingDate = s.NextBillingDate,
+            CancelAtPeriodEnd = s.CancelAtPeriodEnd,
+            CancelledAt = s.CancelledAt,
+            EndedAt = s.EndedAt,
+            CancellationReason = s.CancellationReason,
+            IsPaused = s.IsPaused,
+            PausedAt = s.PausedAt,
+            ResumeAt = s.ResumeAt,
+            DateCreated = s.DateCreated,
+            DateUpdated = s.DateUpdated,
+            Invoices = (s.SubscriptionInvoices ?? [])
+                .OrderByDescending(si => si.DateCreated)
+                .Select(si => new SubscriptionInvoiceDto
+                {
+                    Id = si.Id,
+                    InvoiceId = si.InvoiceId,
+                    InvoiceNumber = si.Invoice?.InvoiceNumber,
+                    Total = si.Invoice?.Total,
+                    CurrencyCode = si.Invoice?.CurrencyCode,
+                    PeriodStart = si.PeriodStart,
+                    PeriodEnd = si.PeriodEnd,
+                    ProviderInvoiceId = si.ProviderInvoiceId,
+                    DateCreated = si.DateCreated
+                })
+                .ToList()
+        };
+        return dto;
+    }
+}

@@ -21,6 +21,7 @@ import {
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
   MERCHELLO_STORES_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_SUPPLIERS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
   MERCHELLO_WAREHOUSES_ENTITY_TYPE,
@@ -128,6 +129,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Draft Orders",
       icon: "icon-notepad",
       entityType: MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_SALES_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Subscriptions",
+    name: "Subscriptions Menu Item",
+    weight: 425,
+    meta: {
+      label: "Subscriptions",
+      icon: "icon-refresh",
+      entityType: MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [

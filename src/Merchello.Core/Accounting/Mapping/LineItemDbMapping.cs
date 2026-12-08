@@ -31,6 +31,8 @@ public class LineItemDbMapping : IEntityTypeConfiguration<LineItem>
                 v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
         builder.Property(x => x.TaxRate).HasPrecision(5, 2);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
         builder.HasOne(d => d.Order)
             .WithMany(p => p.LineItems)
             .HasForeignKey(d => d.OrderId)

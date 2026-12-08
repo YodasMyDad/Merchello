@@ -6,6 +6,9 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Payments.Providers.Braintree;
@@ -26,7 +29,7 @@ namespace Merchello.Core.Payments.Providers.Braintree;
 /// </remarks>
 public class BraintreePaymentProvider(
     ILogger<BraintreePaymentProvider> logger,
-    ICurrencyService? currencyService = null) : PaymentProviderBase
+    ICurrencyService? currencyService = null) : PaymentProviderBase, ISubscriptionPaymentProvider
 {
     private BraintreeGateway? _gateway;
     private string? _merchantId;
@@ -2394,5 +2397,124 @@ public class BraintreePaymentProvider(
             : null;
 
         return (settlementCurrency, settlementAmount, settlementRate);
+    }
+
+    // =========================================================================
+    // ISubscriptionPaymentProvider (Braintree Recurring Billing — Milestone P5.1)
+    // =========================================================================
+
+    public SubscriptionProviderCapabilities SubscriptionCapabilities { get; } = new()
+    {
+        SupportsSubscriptions = true,
+        SupportsPause = false,
+        SupportsQuantityChange = true,
+        SupportsCustomerPortal = false,
+        SupportsTrialPeriods = true,
+        SupportsCancelAtPeriodEnd = false
+    };
+
+    public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        if (string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId))
+            return ProviderSubscriptionResult.Failed("Braintree requires a vaulted PaymentMethodToken to create a subscription.");
+        if (string.IsNullOrWhiteSpace(request.ProviderPlanId))
+            return ProviderSubscriptionResult.Failed("Braintree PlanId (ProductRoot.ExtendedData['Braintree:PlanId']) is required.");
+
+        try
+        {
+            var btRequest = new global::Braintree.SubscriptionRequest
+            {
+                PaymentMethodToken = request.ProviderPaymentMethodId,
+                PlanId = request.ProviderPlanId,
+                Price = request.UnitAmount * Math.Max(1, request.Quantity),
+                HasTrialPeriod = request.TrialDays is > 0
+            };
+
+            if (request.TrialDays is > 0)
+            {
+                btRequest.TrialDuration = request.TrialDays.Value;
+                btRequest.TrialDurationUnit = global::Braintree.SubscriptionDurationUnit.DAY;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_merchantAccountId))
+            {
+                btRequest.MerchantAccountId = _merchantAccountId;
+            }
+
+            var res = await _gateway.Subscription.CreateAsync(btRequest);
+            if (!res.IsSuccess() || res.Target == null)
+            {
+                return ProviderSubscriptionResult.Failed(res.Message ?? "Braintree subscription creation failed.");
+            }
+
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: res.Target.Id,
+                status: MapBraintreeSubscriptionStatus(res.Target.Status),
+                providerPlanId: res.Target.PlanId,
+                currentPeriodStartUtc: res.Target.BillingPeriodStartDate,
+                currentPeriodEndUtc: res.Target.BillingPeriodEndDate,
+                nextBillingDateUtc: res.Target.NextBillingDate);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
+        string providerSubscriptionId,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        try
+        {
+            var res = await _gateway.Subscription.CancelAsync(providerSubscriptionId);
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled)
+                : ProviderSubscriptionResult.Failed(res.Message ?? "Braintree cancel failed.");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        try
+        {
+            var existing = await _gateway.Subscription.FindAsync(providerSubscriptionId);
+            if (existing == null) return ProviderSubscriptionResult.Failed("Braintree subscription not found.");
+
+            var unitPrice = existing.Price ?? 0m;
+            var res = await _gateway.Subscription.UpdateAsync(
+                providerSubscriptionId,
+                new global::Braintree.SubscriptionRequest { Price = unitPrice });
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, MapBraintreeSubscriptionStatus(res.Target?.Status))
+                : ProviderSubscriptionResult.Failed(res.Message ?? "Braintree subscription update failed.");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    private static Merchello.Core.Subscriptions.Models.SubscriptionStatus MapBraintreeSubscriptionStatus(global::Braintree.SubscriptionStatus? status)
+    {
+        if (status == global::Braintree.SubscriptionStatus.ACTIVE) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active;
+        if (status == global::Braintree.SubscriptionStatus.PAST_DUE) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.PastDue;
+        if (status == global::Braintree.SubscriptionStatus.CANCELED) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled;
+        if (status == global::Braintree.SubscriptionStatus.EXPIRED) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Ended;
+        return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active;
     }
 }

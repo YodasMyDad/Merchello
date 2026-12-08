@@ -101,6 +101,12 @@ public class MerchelloStore
 
     public MerchelloStoreMcpSettings Mcp { get; set; } = new();
 
+    /// <summary>
+    /// When true, Public Headless Storefront Catalog API endpoints require a valid X-Merchello-Api-Key header (P5.4).
+    /// Defaults to false so public headless storefronts work out of the box.
+    /// </summary>
+    public bool HeadlessCatalogRequireApiKey { get; set; }
+
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 
     public DateTime DateUpdatedUtc { get; set; } = DateTime.UtcNow;

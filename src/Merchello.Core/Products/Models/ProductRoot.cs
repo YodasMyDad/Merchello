@@ -171,6 +171,45 @@ public class ProductRoot
     public int? SubscriptionTrialDays { get; set; }
 
     /// <summary>
+    /// Publishing lifecycle status (Draft, Active, Archived). Defaults to Active (10) for upgraded catalogs (P5.3).
+    /// </summary>
+    public ProductStatus Status { get; set; } = ProductStatus.Active;
+
+    /// <summary>
+    /// Optional UTC timestamp when this product automatically becomes published/visible (P5.3).
+    /// </summary>
+    public DateTime? PublishAtUtc { get; set; }
+
+    /// <summary>
+    /// Optional UTC timestamp when this product automatically becomes unpublished/archived (P5.3).
+    /// </summary>
+    public DateTime? UnpublishAtUtc { get; set; }
+
+    /// <summary>
+    /// Returns true when this product is currently published and within its optional scheduling window.
+    /// </summary>
+    public bool IsCurrentlyPublished(DateTime? utcNow = null)
+    {
+        var now = utcNow ?? DateTime.UtcNow;
+        if (Status != ProductStatus.Active)
+        {
+            return false;
+        }
+
+        if (PublishAtUtc.HasValue && PublishAtUtc.Value > now)
+        {
+            return false;
+        }
+
+        if (UnpublishAtUtc.HasValue && UnpublishAtUtc.Value <= now)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Extended data dictionary for storing additional product metadata.
     /// Used for digital product settings, custom attributes, plugin data, etc.
     /// Keys should use Constants.ExtendedDataKeys for consistency.

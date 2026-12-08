@@ -184,6 +184,7 @@ public class MerchelloDbContext : DbContext
     // Subscription DbSets
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+    public DbSet<ProductBundleComponent> ProductBundleComponents => Set<ProductBundleComponent>();
 
     // MCP Server & Guarded Action Proposal DbSets
     public DbSet<McpOAuthClient> McpOAuthClients => Set<McpOAuthClient>();

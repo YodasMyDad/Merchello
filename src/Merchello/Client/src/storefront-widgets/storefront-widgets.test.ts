@@ -116,4 +116,68 @@ describe("Drop-in storefront web components", () => {
     expect(text).toContain("Merino Beanie");
     expect(text).toContain("$50.00");
   });
+
+  it("merchello-account-portal renders Subscriptions tab and displays customer subscriptions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/profile")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                customerId: "c-1",
+                email: "sub@example.com",
+                firstName: "Sub",
+                lastName: "User",
+                acceptsMarketing: false,
+                dateCreated: "2026-01-01T00:00:00Z",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.endsWith("/subscriptions")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: "sub-1",
+                  planName: "Monthly Coffee Box",
+                  paymentProviderAlias: "stripe",
+                  status: "Active",
+                  billingInterval: "Monthly",
+                  billingIntervalCount: 1,
+                  amount: 29.99,
+                  currencyCode: "USD",
+                  quantity: 1,
+                  cancelAtPeriodEnd: false,
+                  isPaused: false,
+                },
+              ]),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/orders")) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      }),
+    );
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    const tabs = Array.from(el.shadowRoot?.querySelectorAll("button.tab") ?? []);
+    const subTab = tabs.find((b) => b.textContent?.trim() === "Subscriptions") as HTMLButtonElement | undefined;
+    expect(subTab).toBeDefined();
+    subTab!.click();
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.textContent).toContain("Monthly Coffee Box");
+    expect(el.shadowRoot?.textContent).toContain("USD 29.99");
+  });
 });

@@ -47,3 +47,4 @@ export const MERCHELLO_GIFT_CARDS_ENTITY_TYPE = "merchello-gift-cards";
 export const MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE = "merchello-draft-orders";
 export const MERCHELLO_STORES_ENTITY_TYPE = "merchello-stores";
 export const MERCHELLO_MARKETS_ENTITY_TYPE = "merchello-markets";
+export const MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE = "merchello-subscriptions";

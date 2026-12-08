@@ -57,6 +57,31 @@ public class ProductOption
     public bool IsRequired { get; set; }
 
     /// <summary>
+    /// Input control type for non-variant personalization options (Select default, Text, TextArea, Date, Number, FileUpload) (P5.3).
+    /// </summary>
+    public OptionInputType InputType { get; set; } = OptionInputType.Select;
+
+    /// <summary>
+    /// Optional maximum text length for Text / TextArea personalization inputs (P5.3).
+    /// </summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>
+    /// Optional regular expression validation pattern for Text / TextArea / Number inputs (P5.3).
+    /// </summary>
+    public string? ValidationRegex { get; set; }
+
+    /// <summary>
+    /// Optional allowlisted file extensions (e.g. [".png",".jpg",".pdf"]) for FileUpload inputs (P5.3).
+    /// </summary>
+    public List<string>? AllowedFileExtensions { get; set; }
+
+    /// <summary>
+    /// Optional maximum upload file size in bytes for FileUpload inputs (P5.3).
+    /// </summary>
+    public long? MaxFileSizeBytes { get; set; }
+
+    /// <summary>
     /// Represents the collection of possible values for a product option.
     /// These values define specific variations of a product option, such as different colors or sizes.
     /// </summary>

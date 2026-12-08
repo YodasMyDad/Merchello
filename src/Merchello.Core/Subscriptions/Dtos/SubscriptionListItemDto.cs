@@ -1,0 +1,32 @@
+using Merchello.Core.Subscriptions.Models;
+
+namespace Merchello.Core.Subscriptions.Dtos;
+
+public class SubscriptionListItemDto
+{
+    public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
+    public Guid CustomerId { get; set; }
+    public string CustomerEmail { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public Guid ProductId { get; set; }
+    public string PlanName { get; set; } = string.Empty;
+    public string PaymentProviderAlias { get; set; } = string.Empty;
+    public string ProviderSubscriptionId { get; set; } = string.Empty;
+    public SubscriptionStatus Status { get; set; }
+    public string StatusLabel { get; set; } = string.Empty;
+    public BillingInterval BillingInterval { get; set; }
+    public int BillingIntervalCount { get; set; }
+    public decimal Amount { get; set; }
+    public string CurrencyCode { get; set; } = "USD";
+    public decimal? AmountInStoreCurrency { get; set; }
+    public int Quantity { get; set; }
+    public bool HasTrial { get; set; }
+    public DateTime? TrialEndsAt { get; set; }
+    public DateTime? CurrentPeriodStart { get; set; }
+    public DateTime? CurrentPeriodEnd { get; set; }
+    public DateTime? NextBillingDate { get; set; }
+    public bool CancelAtPeriodEnd { get; set; }
+    public bool IsPaused { get; set; }
+    public DateTime DateCreated { get; set; }
+}

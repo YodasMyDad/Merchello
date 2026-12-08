@@ -398,6 +398,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("CustomPropertiesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("datetime2");
 
@@ -453,6 +456,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid?>("ProductId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ProtectedExtendedDataJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("Quantity")
                         .HasColumnType("int");
 
@@ -503,6 +509,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid?>("CustomOrderStatusId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("CustomPropertiesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("datetime2");
 
@@ -551,6 +560,9 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<DateTime?>("ProcessingStartedDate")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("ProtectedExtendedDataJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime?>("QuotedAt")
                         .HasColumnType("datetime2");
@@ -1142,6 +1154,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("nvarchar(10)");
 
+                    b.Property<string>("CustomPropertiesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid?>("CustomerId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1173,6 +1188,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("ProtectedExtendedDataJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("Shipping")
                         .HasPrecision(18, 4)
@@ -4142,6 +4160,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<bool>("AvailableForPurchase")
                         .HasColumnType("bit");
 
+                    b.Property<int>("BundleFulfilmentMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("CanPurchase")
                         .HasColumnType("bit");
 
@@ -4172,6 +4195,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("Images")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsBundle")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -4270,6 +4298,49 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("AvailableForPurchase", "CanPurchase");
 
                     b.ToTable("merchelloProducts", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Products.Models.ProductBundleComponent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BundleProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ComponentProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsOptional")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<decimal?>("PriceAdjustment")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<int>("Quantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BundleProductId");
+
+                    b.HasIndex("ComponentProductId");
+
+                    b.HasIndex("BundleProductId", "ComponentProductId")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductBundleComponents", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductCollection", b =>
@@ -4406,6 +4477,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid>("ProductTypeId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("PublishAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("RootImages")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -4428,6 +4502,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(20)")
                         .HasDefaultValue("new");
 
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(10);
+
                     b.Property<int?>("SubscriptionBillingInterval")
                         .HasColumnType("int");
 
@@ -4440,6 +4519,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid>("TaxGroupId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("UnpublishAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("ViewAlias")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -4449,6 +4531,8 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("ProductTypeId");
 
                     b.HasIndex("RootUrl");
+
+                    b.HasIndex("Status");
 
                     b.HasIndex("TaxGroupId");
 
@@ -5055,6 +5139,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("HeadlessCatalogRequireApiKey")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("HomeTaxCountryCode")
                         .HasMaxLength(2)
                         .HasColumnType("nvarchar(2)");
@@ -5554,6 +5643,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<int>("BillingIntervalCount")
                         .HasColumnType("int");
 
+                    b.Property<bool>("CancelAtPeriodEnd")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("CancellationReason")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -5634,8 +5728,14 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime?>("ResumeAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("SavedPaymentMethodId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime?>("TrialEndsAt")
                         .HasColumnType("datetime2");
@@ -5651,6 +5751,8 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("ProductId");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
 
                     b.HasIndex("PaymentProviderAlias", "ProviderSubscriptionId")
                         .IsUnique();
@@ -5688,6 +5790,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("InvoiceId");
 
                     b.HasIndex("SubscriptionId");
+
+                    b.HasIndex("SubscriptionId", "ProviderInvoiceId")
+                        .IsUnique()
+                        .HasFilter("[ProviderInvoiceId] IS NOT NULL");
 
                     b.ToTable("merchelloSubscriptionInvoices", (string)null);
                 });
@@ -7084,6 +7190,25 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Navigation("ProductRoot");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Products.Models.ProductBundleComponent", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.Product", "BundleProduct")
+                        .WithMany("BundleComponents")
+                        .HasForeignKey("BundleProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Merchello.Core.Products.Models.Product", "ComponentProduct")
+                        .WithMany()
+                        .HasForeignKey("ComponentProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("BundleProduct");
+
+                    b.Navigation("ComponentProduct");
+                });
+
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductFilter", b =>
                 {
                     b.HasOne("Merchello.Core.Products.Models.ProductFilterGroup", "ParentGroup")
@@ -7500,6 +7625,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
             modelBuilder.Entity("Merchello.Core.Products.Models.Product", b =>
                 {
+                    b.Navigation("BundleComponents");
+
                     b.Navigation("ProductWarehouses");
                 });
 

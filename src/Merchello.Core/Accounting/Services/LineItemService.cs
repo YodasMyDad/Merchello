@@ -79,7 +79,14 @@ public class LineItemService(
         {
             var existingSignature = existingLineItem.GetAddonSelectionSignature() ?? string.Empty;
             var newSignature = newLineItem.GetAddonSelectionSignature() ?? string.Empty;
-            return string.Equals(existingSignature, newSignature, StringComparison.Ordinal);
+            if (!string.Equals(existingSignature, newSignature, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var existingCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(existingLineItem.CustomPropertiesJson);
+            var newCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(newLineItem.CustomPropertiesJson);
+            return string.Equals(existingCustomHash, newCustomHash, StringComparison.Ordinal);
         }
 
         return true;

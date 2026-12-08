@@ -58,7 +58,8 @@ public class OrdersApiController(
     IOrdersRequestMapper ordersRequestMapper,
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
     IOrderDocumentRenderer? orderDocumentRenderer = null,
-    IOrderExportRenderer? orderExportRenderer = null) : MerchelloApiControllerBase
+    IOrderExportRenderer? orderExportRenderer = null,
+    Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -1206,5 +1207,31 @@ public class OrdersApiController(
         }
 
         return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Downloads a customer-uploaded personalization file referenced by an opaque token on an order line item (P5.3).
+    /// Requires OrdersRead permission; files are never served from public wwwroot paths.
+    /// </summary>
+    [HttpGet("orders/custom-uploads/{token}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DownloadCustomLineItemUpload(
+        string token,
+        CancellationToken ct = default)
+    {
+        if (customLineItemFileService == null)
+        {
+            return NotFound("Custom file upload service is not registered.");
+        }
+
+        var file = await customLineItemFileService.ReadUploadAsync(token, ct);
+        if (file == null)
+        {
+            return NotFound("Custom upload not found.");
+        }
+
+        return File(file.Value.Content, file.Value.ContentType, file.Value.FileName);
     }
 }

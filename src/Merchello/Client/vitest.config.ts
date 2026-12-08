@@ -49,6 +49,7 @@ export default defineConfig({
       "@shared": resolve(__dirname, "src/shared"),
       "@shipping": resolve(__dirname, "src/shipping"),
       "@stores": resolve(__dirname, "src/stores"),
+      "@subscriptions": resolve(__dirname, "src/subscriptions"),
       "@suppliers": resolve(__dirname, "src/suppliers"),
       "@tax": resolve(__dirname, "src/tax"),
       "@tree": resolve(__dirname, "src/tree"),

@@ -26,5 +26,9 @@ public class SubscriptionInvoiceDbMapping : IEntityTypeConfiguration<Subscriptio
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(x => x.SubscriptionId);
+        builder.HasIndex(x => x.InvoiceId);
+        builder.HasIndex(x => new { x.SubscriptionId, x.ProviderInvoiceId })
+            .IsUnique()
+            .HasFilter("[ProviderInvoiceId] IS NOT NULL");
     }
 }

@@ -64,6 +64,7 @@ public class UcpCatalogService(
             IncludeSiblingVariants = true,
             IncludeProductWarehouses = true,
             IncludeProductRootWarehouses = true,
+            PublishedOnly = true,
             NoTracking = true
         };
 
@@ -392,7 +393,7 @@ public class UcpCatalogService(
             if (variant != null)
             {
                 var fullRoot = await productService.GetProductRoot(variant.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
-                if (fullRoot != null)
+                if (fullRoot != null && fullRoot.IsCurrentlyPublished())
                 {
                     var matchInRoot = fullRoot.Products.FirstOrDefault(p => p.Id == variant.Id) ?? variant;
                     return (fullRoot, matchInRoot, "exact");
@@ -401,7 +402,7 @@ public class UcpCatalogService(
 
             // Try as ProductRoot ID
             var root = await productService.GetProductRoot(guid, includeProducts: true, includeWarehouses: true, ct);
-            if (root != null && root.Products.Count > 0)
+            if (root != null && root.IsCurrentlyPublished() && root.Products.Count > 0)
             {
                 var featured = root.Products.FirstOrDefault(p => p.Default && p.AvailableForPurchase && p.CanPurchase)
                                ?? root.Products.FirstOrDefault(p => p.Default)
@@ -412,7 +413,7 @@ public class UcpCatalogService(
 
         // Try as root URL handle
         var byHandle = await productService.GetByRootUrlAsync(id, ct);
-        if (byHandle != null && byHandle.Products.Count > 0)
+        if (byHandle != null && byHandle.IsCurrentlyPublished() && byHandle.Products.Count > 0)
         {
             var featured = byHandle.Products.FirstOrDefault(p => p.Default) ?? byHandle.Products.First();
             return (byHandle, featured, "featured");
@@ -425,6 +426,7 @@ public class UcpCatalogService(
             AmountPerPage = 10,
             AllVariants = true,
             IncludeProductWarehouses = true,
+            PublishedOnly = true,
             NoTracking = true
         }, ct);
 
@@ -433,7 +435,7 @@ public class UcpCatalogService(
         if (skuMatch != null)
         {
             var fullRoot = await productService.GetProductRoot(skuMatch.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
-            if (fullRoot != null)
+            if (fullRoot != null && fullRoot.IsCurrentlyPublished())
             {
                 var matchInRoot = fullRoot.Products.FirstOrDefault(p => p.Id == skuMatch.Id) ?? skuMatch;
                 return (fullRoot, matchInRoot, "exact");

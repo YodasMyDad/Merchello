@@ -716,6 +716,14 @@ import type {
   PriceListEntryDto,
   UpsertPriceListEntryDto,
 } from '@markets/types/market.types.js';
+import type {
+  SubscriptionDetailDto,
+  SubscriptionMetricsDto,
+  SubscriptionPageDto,
+  SearchProviderInfoDto,
+  SearchIndexStatsDto,
+  ProductBundleConfigDto,
+} from '@subscriptions/types/subscription.types.js';
 
 // Import localization types (Milestone P4)
 import type {
@@ -3811,4 +3819,64 @@ export const MerchelloApi = {
       `localization/emails/${encodeURIComponent(emailConfigurationId)}/translations/${encodeURIComponent(culture)}`,
       dto,
     ),
+
+  // ============================================
+  // Subscriptions, Bundles & Search Providers API (Milestone P5)
+  // ============================================
+
+  getSubscriptions: (params?: {
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    customerId?: string;
+    paymentProviderAlias?: string;
+    search?: string;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<SubscriptionPageDto>(`subscriptions${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getSubscription: (id: string) =>
+    apiGet<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}`),
+
+  getSubscriptionMetrics: () =>
+    apiGet<SubscriptionMetricsDto>('subscriptions/metrics'),
+
+  pauseSubscription: (id: string, resumeAtUtc?: string | null) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/pause`, { resumeAtUtc: resumeAtUtc ?? null }),
+
+  resumeSubscription: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/resume`),
+
+  cancelSubscription: (id: string, body?: { cancelAtPeriodEnd?: boolean; reason?: string | null }) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/cancel`, {
+      cancelAtPeriodEnd: body?.cancelAtPeriodEnd ?? true,
+      reason: body?.reason ?? null,
+    }),
+
+  updateSubscriptionQuantity: (id: string, quantity: number) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
+
+  getProductBundleConfig: (productId: string, warehouseId?: string) =>
+    apiGet<ProductBundleConfigDto>(
+      `products/${encodeURIComponent(productId)}/bundle-components${warehouseId ? `?warehouseId=${encodeURIComponent(warehouseId)}` : ''}`,
+    ),
+
+  saveProductBundleConfig: (productId: string, body: unknown) =>
+    apiPut<ProductBundleConfigDto>(`products/${encodeURIComponent(productId)}/bundle-components`, body),
+
+  getSearchProviders: () =>
+    apiGet<SearchProviderInfoDto[]>('search-providers'),
+
+  activateSearchProvider: (key: string) =>
+    apiPut<{ activated: string }>(`search-providers/${encodeURIComponent(key)}/activate`),
+
+  saveSearchProviderSettings: (key: string, configuration: Record<string, string | null>) =>
+    apiPut<{ saved: string }>(`search-providers/${encodeURIComponent(key)}/settings`, { configuration }),
+
+  rebuildSearchIndex: () =>
+    apiPost<SearchIndexStatsDto>('search-providers/rebuild'),
+
+  getSearchIndexStats: () =>
+    apiGet<SearchIndexStatsDto>('search-providers/stats'),
 };

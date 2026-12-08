@@ -255,6 +255,7 @@ export class CheckoutEngine extends EventTarget {
       currencyDecimalPlaces: dto.currencyDecimalPlaces ?? 2,
       orderTerms: initial.orderTerms,
       acceptedTerms: false,
+      acceptedRecurringBilling: false,
       storeName: initial.storeName || "Store",
       culture: initial.culture || "en",
       strings: initial.strings ?? {},
@@ -480,6 +481,14 @@ export class CheckoutEngine extends EventTarget {
     );
   }
 
+  public get hasSubscriptionItems(): boolean {
+    return this._state.basket.lineItems.some((li) => Boolean(li.isSubscription));
+  }
+
+  public get subscriptionLineItems() {
+    return this._state.basket.lineItems.filter((li) => Boolean(li.isSubscription));
+  }
+
   public get canSubmit(): boolean {
     const s = this._state;
     if (
@@ -519,6 +528,10 @@ export class CheckoutEngine extends EventTarget {
     }
 
     if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
+      return false;
+    }
+
+    if (this.hasSubscriptionItems && !s.acceptedRecurringBilling) {
       return false;
     }
 
@@ -1834,6 +1847,11 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ acceptedTerms: accepted });
   }
 
+  public setAcceptedRecurringBilling(accepted: boolean): void {
+    this._clearError("acceptedRecurringBilling");
+    this._patch({ acceptedRecurringBilling: accepted });
+  }
+
   public toggleMobileSummary(): void {
     this._patch({ isMobileSummaryExpanded: !this._state.isMobileSummaryExpanded });
   }
@@ -2166,6 +2184,10 @@ export class CheckoutEngine extends EventTarget {
 
     if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
       errors.acceptedTerms = "You must agree to the terms and conditions to place your order.";
+    }
+
+    if (this.hasSubscriptionItems && !s.acceptedRecurringBilling) {
+      errors.acceptedRecurringBilling = "You must authorize recurring subscription billing to place this order.";
     }
 
     let generalError = "";

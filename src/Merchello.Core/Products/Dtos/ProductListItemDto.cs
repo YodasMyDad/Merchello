@@ -67,4 +67,13 @@ public class ProductListItemDto
     /// Only populated when querying by WarehouseId.
     /// </summary>
     public int? PriorityOrder { get; set; }
+
+    /// <summary>Publishing lifecycle status (Draft, Active, Archived) (P5.3).</summary>
+    public ProductStatus Status { get; set; } = ProductStatus.Active;
+
+    /// <summary>Whether this product is a recurring subscription product (P5.1).</summary>
+    public bool IsSubscriptionProduct { get; set; }
+
+    /// <summary>Whether this variant is configured as a product bundle (P5.2).</summary>
+    public bool IsBundle { get; set; }
 }

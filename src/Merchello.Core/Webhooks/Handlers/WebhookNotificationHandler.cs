@@ -13,6 +13,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -89,7 +90,14 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<DraftOrderCreatedNotification>,
       INotificationAsyncHandler<DraftOrderLinkSentNotification>,
       INotificationAsyncHandler<DraftOrderConvertedNotification>,
-      INotificationAsyncHandler<DraftOrderExpiredNotification>
+      INotificationAsyncHandler<DraftOrderExpiredNotification>,
+      INotificationAsyncHandler<SubscriptionCreatedNotification>,
+      INotificationAsyncHandler<SubscriptionRenewedNotification>,
+      INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<SubscriptionPausedNotification>,
+      INotificationAsyncHandler<SubscriptionResumedNotification>,
+      INotificationAsyncHandler<SubscriptionEndedNotification>
 {
     private readonly WebhookSettings _settings = options.Value;
 
@@ -802,6 +810,83 @@ public class WebhookNotificationHandler(
             notification.DraftOrder.DraftNumber,
             Status = notification.DraftOrder.Status.ToString()
         }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    #endregion
+
+    #region Subscriptions
+
+    public Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCreated, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Subscription.Amount,
+            notification.Subscription.CurrencyCode,
+            notification.Subscription.CustomerId,
+            notification.Subscription.DateCreated
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionRenewed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            InvoiceId = notification.RenewalInvoice?.Id,
+            notification.Subscription.Amount,
+            notification.Subscription.CurrencyCode,
+            notification.Subscription.CurrentPeriodEnd
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaymentFailed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            Reason = notification.FailureReason
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCancelled, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Reason,
+            notification.Subscription.CancelAtPeriodEnd
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaused, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionResumed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionEnded, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
 
     #endregion
 

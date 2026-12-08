@@ -417,6 +417,19 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICatalogLocalizationService, CatalogLocalizationService>();
         builder.Services.AddScoped<ICheckoutLocalizationService, CheckoutLocalizationService>();
 
+        // Subscriptions, Bundles, Product Adapters, Custom Uploads, Search & Headless Catalog (P5)
+        builder.Services.AddSingleton<Core.Subscriptions.Factories.SubscriptionFactory>();
+        builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
+        builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
+        builder.Services.AddSingleton<Core.Products.Factories.ProductBundleFactory>();
+        builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductBundleService, Core.Products.Services.ProductBundleService>();
+        builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductAdapter, Core.Products.Services.DefaultDatabaseProductAdapter>();
+        builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductPricingResolver, Core.Products.Services.DefaultProductPricingResolver>();
+        builder.Services.AddScoped<Core.Checkout.Services.Interfaces.ICustomLineItemFileService, Core.Checkout.Services.CustomLineItemFileService>();
+        builder.Services.AddSingleton<Core.Search.Providers.Interfaces.ISearchProviderManager, Core.Search.Providers.SearchProviderManager>();
+        builder.Services.AddScoped<Core.Search.Services.Interfaces.IProductSearchService, Core.Search.Services.ProductSearchService>();
+        builder.Services.AddScoped<Core.Storefront.Services.Interfaces.IStorefrontCatalogService, Core.Storefront.Services.StorefrontCatalogService>();
+
         // Exchange Rates
         builder.Services.AddScoped<IExchangeRateProviderManager, ExchangeRateProviderManager>();
         builder.Services.AddScoped<IExchangeRateCache, ExchangeRateCache>();

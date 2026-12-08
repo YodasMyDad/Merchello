@@ -19,4 +19,9 @@ public class AddToBasketDto
     /// Selected add-on options (non-variant options with price adjustments)
     /// </summary>
     public List<Merchello.Core.Shared.Dtos.AddonSelectionDto> Addons { get; set; } = [];
+
+    /// <summary>
+    /// Optional customer-supplied custom personalization properties (engraving, custom dates, upload tokens) (P5.3).
+    /// </summary>
+    public Dictionary<string, string>? CustomProperties { get; set; }
 }

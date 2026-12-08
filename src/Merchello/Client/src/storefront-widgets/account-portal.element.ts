@@ -93,7 +93,23 @@ export interface PortalSavedMethod {
   isExpired: boolean;
 }
 
-type PortalTab = "orders" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
+export interface PortalSubscription {
+  id: string;
+  planName: string;
+  paymentProviderAlias: string;
+  status: string;
+  billingInterval: string;
+  billingIntervalCount: number;
+  amount: number;
+  currencyCode: string;
+  quantity: number;
+  cancelAtPeriodEnd: boolean;
+  isPaused: boolean;
+  nextBillingDate?: string | null;
+  currentPeriodEnd?: string | null;
+}
+
+type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
 @customElement("merchello-account-portal")
 export class MerchelloAccountPortalElement extends LitElement {
@@ -118,6 +134,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _giftCards: PortalGiftCard[] = [];
   @state() private _downloads: PortalDownload[] = [];
   @state() private _paymentMethods: PortalSavedMethod[] = [];
+  @state() private _subscriptions: PortalSubscription[] = [];
 
   // Profile edit fields
   @state() private _firstName = "";
@@ -168,6 +185,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
       await Promise.all([
         this._loadOrders(),
+        this._loadSubscriptions(),
         this._loadAddresses(),
         this._loadGiftCards(),
         this._loadDownloads(),
@@ -240,6 +258,53 @@ export class MerchelloAccountPortalElement extends LitElement {
     const res = await fetch(this._url("/payment-methods"), { credentials: "include" });
     if (res.ok) {
       this._paymentMethods = (await res.json()) as PortalSavedMethod[];
+    }
+  }
+
+  private async _loadSubscriptions(): Promise<void> {
+    const res = await fetch(this._url("/subscriptions"), { credentials: "include" });
+    if (res.ok) {
+      this._subscriptions = (await res.json()) as PortalSubscription[];
+    }
+  }
+
+  private async _subscriptionAction(id: string, action: "pause" | "resume" | "cancel"): Promise<void> {
+    this._statusMessage = "";
+    this._errorMessage = "";
+    const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`), {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
+    });
+    if (!res.ok) {
+      this._errorMessage = `Unable to ${action} subscription.`;
+      return;
+    }
+    this._statusMessage =
+      action === "pause"
+        ? "Subscription paused."
+        : action === "resume"
+          ? "Subscription resumed."
+          : "Subscription scheduled to cancel at end of billing period.";
+    await this._loadSubscriptions();
+  }
+
+  private async _openBillingPortal(id: string): Promise<void> {
+    this._errorMessage = "";
+    const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/portal`), {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ returnUrl: window.location.href }),
+    });
+    if (!res.ok) {
+      this._errorMessage = "Billing portal is not available for this payment provider.";
+      return;
+    }
+    const data = (await res.json()) as { portalUrl?: string };
+    if (data.portalUrl) {
+      window.location.assign(data.portalUrl);
     }
   }
 
@@ -344,6 +409,7 @@ export class MerchelloAccountPortalElement extends LitElement {
             ${(
               [
                 ["orders", "Orders"],
+                ["subscriptions", "Subscriptions"],
                 ["addresses", "Addresses"],
                 ["profile", "Profile"],
                 ["gift-cards", "Gift Cards"],
@@ -369,6 +435,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
         <section class="panel">
           ${this._activeTab === "orders" ? this._renderOrders() : nothing}
+          ${this._activeTab === "subscriptions" ? this._renderSubscriptions() : nothing}
           ${this._activeTab === "addresses" ? this._renderAddresses() : nothing}
           ${this._activeTab === "profile" ? this._renderProfile() : nothing}
           ${this._activeTab === "gift-cards" ? this._renderGiftCards() : nothing}
@@ -562,6 +629,45 @@ export class MerchelloAccountPortalElement extends LitElement {
           `,
         )}
       </ul>
+    `;
+  }
+
+  private _renderSubscriptions() {
+    if (this._subscriptions.length === 0) {
+      return html`<p class="muted">You do not have any active subscriptions.</p>`;
+    }
+    return html`
+      <div class="cards">
+        ${this._subscriptions.map(
+          (sub) => html`
+            <article class="card">
+              <div class="card-row">
+                <strong>${sub.planName}</strong>
+                <strong>${sub.currencyCode} ${sub.amount.toFixed(2)}</strong>
+              </div>
+              <p class="muted">
+                Status: ${sub.status} • Qty ${sub.quantity}
+                ${sub.nextBillingDate ? ` • Next billing ${new Date(sub.nextBillingDate).toLocaleDateString()}` : ""}
+                ${sub.cancelAtPeriodEnd ? " • Cancels at period end" : ""}
+              </p>
+              <div class="actions">
+                ${sub.status === "Active"
+                  ? html`<button type="button" class="btn" @click=${() => void this._subscriptionAction(sub.id, "pause")}>Pause</button>`
+                  : nothing}
+                ${sub.status === "Paused"
+                  ? html`<button type="button" class="btn primary" @click=${() => void this._subscriptionAction(sub.id, "resume")}>Resume</button>`
+                  : nothing}
+                ${sub.status !== "Cancelled" && sub.status !== "Ended"
+                  ? html`
+                      <button type="button" class="btn" @click=${() => void this._openBillingPortal(sub.id)}>Manage Billing</button>
+                      <button type="button" class="btn danger" @click=${() => void this._subscriptionAction(sub.id, "cancel")}>Cancel</button>
+                    `
+                  : nothing}
+              </div>
+            </article>
+          `,
+        )}
+      </div>
     `;
   }
 

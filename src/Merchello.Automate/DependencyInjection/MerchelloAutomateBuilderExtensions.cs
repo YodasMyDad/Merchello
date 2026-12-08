@@ -15,6 +15,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Umbraco.Automate.Extensions;
@@ -104,6 +105,9 @@ public static class MerchelloAutomateBuilderExtensions
         builder.AddNotificationAsyncHandler<GiftCardRedeemedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<SubscriptionCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<SubscriptionRenewedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<SubscriptionCancelledNotification, MerchelloAutomateNotificationBridgeHandler>();
     }
 
     private sealed class MerchelloAutomateRegistrationMarker;

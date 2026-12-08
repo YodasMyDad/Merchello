@@ -89,4 +89,31 @@ public class UpdateProductRootDto
     /// </summary>
     [MaxLength(200)]
     public string? ViewAlias { get; set; }
+
+    /// <summary>Optional publishing lifecycle status update (Draft, Active, Archived) (P5.3).</summary>
+    public Merchello.Core.Products.Models.ProductStatus? Status { get; set; }
+
+    /// <summary>Optional scheduled UTC publish date update (P5.3).</summary>
+    public DateTime? PublishAtUtc { get; set; }
+
+    /// <summary>When true, clears PublishAtUtc (P5.3).</summary>
+    public bool ClearPublishAtUtc { get; set; }
+
+    /// <summary>Optional scheduled UTC unpublish date update (P5.3).</summary>
+    public DateTime? UnpublishAtUtc { get; set; }
+
+    /// <summary>When true, clears UnpublishAtUtc (P5.3).</summary>
+    public bool ClearUnpublishAtUtc { get; set; }
+
+    /// <summary>Optional subscription product toggle (P5.1).</summary>
+    public bool? IsSubscriptionProduct { get; set; }
+
+    /// <summary>Optional subscription billing interval (P5.1).</summary>
+    public Merchello.Core.Subscriptions.Models.BillingInterval? SubscriptionBillingInterval { get; set; }
+
+    /// <summary>Optional subscription billing interval count (P5.1).</summary>
+    public int? SubscriptionBillingIntervalCount { get; set; }
+
+    /// <summary>Optional subscription free trial days (P5.1).</summary>
+    public int? SubscriptionTrialDays { get; set; }
 }

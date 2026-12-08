@@ -57,6 +57,10 @@ export interface CheckoutLineItemDto {
   imageUrl?: string | null;
   isAutoAdded?: boolean;
   autoAddedByUpsellRuleId?: string | null;
+  customProperties?: Record<string, string> | null;
+  isSubscription?: boolean;
+  subscriptionBillingInterval?: string | null;
+  subscriptionBillingIntervalCount?: number | null;
 }
 
 export interface AppliedDiscountDto {
@@ -592,6 +596,7 @@ export interface CheckoutEngineState {
   currencyDecimalPlaces: number;
   orderTerms: OrderTermsConfig;
   acceptedTerms: boolean;
+  acceptedRecurringBilling: boolean;
   storeName: string;
   culture: string;
   strings: Record<string, string>;

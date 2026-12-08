@@ -19,6 +19,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -86,7 +87,10 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
       INotificationAsyncHandler<GiftCardCreatedNotification>,
       INotificationAsyncHandler<GiftCardRedeemedNotification>,
       INotificationAsyncHandler<DraftOrderCreatedNotification>,
-      INotificationAsyncHandler<DraftOrderConvertedNotification>
+      INotificationAsyncHandler<DraftOrderConvertedNotification>,
+      INotificationAsyncHandler<SubscriptionCreatedNotification>,
+      INotificationAsyncHandler<SubscriptionRenewedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>
 {
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
     {
@@ -1631,6 +1635,117 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(DraftOrderConvertedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionCreated, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateSubscriptionCreatedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    ProductId = sub.ProductId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    Status = sub.Status.ToString(),
+                    BillingInterval = sub.BillingInterval.ToString(),
+                    BillingIntervalCount = sub.BillingIntervalCount,
+                    Amount = sub.Amount,
+                    CurrencyCode = sub.CurrencyCode,
+                    Quantity = sub.Quantity,
+                    NextBillingDateUtc = sub.NextBillingDate,
+                    DateCreatedUtc = sub.DateCreated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionCreatedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionRenewed, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateSubscriptionRenewedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    RenewalInvoiceId = notification.RenewalInvoice?.Id,
+                    RenewalInvoiceNumber = notification.RenewalInvoice?.InvoiceNumber,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    Amount = sub.Amount,
+                    CurrencyCode = sub.CurrencyCode,
+                    NextBillingDateUtc = sub.NextBillingDate,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionRenewedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionCancelled, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateSubscriptionCancelledNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    CancelAtPeriodEnd = notification.CancelAtPeriodEnd,
+                    Reason = notification.Reason,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionCancelledNotification));
         }
     }
 

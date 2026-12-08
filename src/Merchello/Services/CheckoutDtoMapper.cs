@@ -69,6 +69,18 @@ public class CheckoutDtoMapper(
                     ? parsedAutoAddId
                     : (Guid?)null;
 
+                var customProps = li.GetCustomProperties();
+                var isSubscription = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var isSubObj) &&
+                                     string.Equals(isSubObj.UnwrapJsonElement()?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+                var subInterval = isSubscription && li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingInterval, out var subIntObj)
+                    ? subIntObj.UnwrapJsonElement()?.ToString()
+                    : null;
+                int? subIntervalCount = isSubscription &&
+                                        li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingIntervalCount, out var subCntObj) &&
+                                        int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt)
+                    ? parsedSubCnt
+                    : null;
+
                 return new CheckoutLineItemDto
                 {
                     Id = li.Id,
@@ -102,7 +114,11 @@ public class CheckoutDtoMapper(
                     ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                     ImageUrl = imageUrlObj.UnwrapJsonElement()?.ToString(),
                     IsAutoAdded = autoAddRuleId.HasValue,
-                    AutoAddedByUpsellRuleId = autoAddRuleId
+                    AutoAddedByUpsellRuleId = autoAddRuleId,
+                    CustomProperties = customProps.Count > 0 ? customProps : null,
+                    IsSubscription = isSubscription,
+                    SubscriptionBillingInterval = subInterval,
+                    SubscriptionBillingIntervalCount = subIntervalCount
                 };
             })
             .ToList();

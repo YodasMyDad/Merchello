@@ -1274,6 +1274,21 @@ public class ProductService(
                 x.ProductRoot.ProductRootWarehouses.Any(prw => prw.WarehouseId == parameters.WarehouseId.Value));
         }
 
+        if (parameters.Status.HasValue)
+        {
+            var status = parameters.Status.Value;
+            baseQuery = baseQuery.Where(x => x.ProductRoot.Status == status);
+        }
+
+        if (parameters.PublishedOnly)
+        {
+            var nowUtc = DateTime.UtcNow;
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.Status == ProductStatus.Active &&
+                (x.ProductRoot.PublishAtUtc == null || x.ProductRoot.PublishAtUtc <= nowUtc) &&
+                (x.ProductRoot.UnpublishAtUtc == null || x.ProductRoot.UnpublishAtUtc > nowUtc));
+        }
+
         return baseQuery;
     }
 
@@ -1596,7 +1611,10 @@ public class ProductService(
                     ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
                     CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
                     ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
-                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct
+                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                    Status = p.ProductRoot.Status,
+                    IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                    IsBundle = p.IsBundle
                 })
                 .AsNoTracking()
                 .ToListAsync(cancellationToken);
@@ -1776,6 +1794,23 @@ public class ProductService(
             {
                 productRoot.ShoppingFeedCondition = NormalizeShoppingFeedCondition(request.ShoppingFeedCondition);
             }
+
+            if (request.Status.HasValue)
+            {
+                productRoot.Status = request.Status.Value;
+            }
+            if (request.PublishAtUtc.HasValue)
+            {
+                productRoot.PublishAtUtc = request.PublishAtUtc;
+            }
+            if (request.UnpublishAtUtc.HasValue)
+            {
+                productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+            }
+            productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct;
+            productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
+            productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
+            productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
 
             if (!string.IsNullOrWhiteSpace(elementTypeAlias))
             {
@@ -2057,6 +2092,15 @@ public class ProductService(
                 productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
             }
             if (request.ViewAlias != null) productRoot.ViewAlias = request.ViewAlias;
+            if (request.Status.HasValue) productRoot.Status = request.Status.Value;
+            if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
+            else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = request.PublishAtUtc;
+            if (request.ClearUnpublishAtUtc) productRoot.UnpublishAtUtc = null;
+            else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+            if (request.IsSubscriptionProduct.HasValue) productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct.Value;
+            if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
+            if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
+            if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
 
             // Update tax group
             if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
@@ -2723,6 +2767,11 @@ public class ProductService(
                 option.IsVariant = optionRequest.IsVariant;
                 option.IsMultiSelect = optionRequest.IsVariant ? false : optionRequest.IsMultiSelect;
                 option.IsRequired = optionRequest.IsVariant ? false : optionRequest.IsRequired;
+                option.InputType = optionRequest.IsVariant ? OptionInputType.Select : optionRequest.InputType;
+                option.MaxLength = optionRequest.IsVariant ? null : optionRequest.MaxLength;
+                option.ValidationRegex = optionRequest.IsVariant ? null : optionRequest.ValidationRegex;
+                option.AllowedFileExtensions = optionRequest.IsVariant ? null : optionRequest.AllowedFileExtensions;
+                option.MaxFileSizeBytes = optionRequest.IsVariant ? null : optionRequest.MaxFileSizeBytes;
 
                 // Handle values
                 var requestValueIds = optionRequest.Values.Where(v => v.Id.HasValue).Select(v => v.Id!.Value).ToHashSet();
@@ -3265,7 +3314,14 @@ public class ProductService(
             AvailableShippingOptions = MapToShippingOptionExclusionDtos(productRoot),
             ElementProperties = DeserializeElementProperties(productRoot.ElementPropertyData),
             ElementTypeAlias = productRoot.ElementTypeAlias,
-            ViewAlias = productRoot.ViewAlias
+            ViewAlias = productRoot.ViewAlias,
+            Status = productRoot.Status,
+            PublishAtUtc = productRoot.PublishAtUtc,
+            UnpublishAtUtc = productRoot.UnpublishAtUtc,
+            IsSubscriptionProduct = productRoot.IsSubscriptionProduct,
+            SubscriptionBillingInterval = productRoot.SubscriptionBillingInterval,
+            SubscriptionBillingIntervalCount = productRoot.SubscriptionBillingIntervalCount,
+            SubscriptionTrialDays = productRoot.SubscriptionTrialDays
         };
     }
 
@@ -3429,6 +3485,11 @@ public class ProductService(
             IsVariant = option.IsVariant,
             IsMultiSelect = option.IsMultiSelect,
             IsRequired = option.IsRequired,
+            InputType = option.InputType,
+            MaxLength = option.MaxLength,
+            ValidationRegex = option.ValidationRegex,
+            AllowedFileExtensions = option.AllowedFileExtensions,
+            MaxFileSizeBytes = option.MaxFileSizeBytes,
             Values = option.ProductOptionValues.OrderBy(v => v.SortOrder).Select(MapToProductOptionValueDto).ToList()
         };
     }

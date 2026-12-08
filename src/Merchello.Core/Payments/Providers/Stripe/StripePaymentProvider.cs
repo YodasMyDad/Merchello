@@ -2,6 +2,9 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Stripe;
 using Stripe.Checkout;
@@ -24,7 +27,7 @@ namespace Merchello.Core.Payments.Providers.Stripe;
 /// </remarks>
 public class StripePaymentProvider(
     ICurrencyService currencyService,
-    ILogger<StripePaymentProvider> logger) : PaymentProviderBase
+    ILogger<StripePaymentProvider> logger) : PaymentProviderBase, ISubscriptionPaymentProvider
 {
     private StripeClient? _client;
     private string? _webhookSecret;
@@ -2595,4 +2598,273 @@ public class StripePaymentProvider(
         "unionpay" => "UnionPay",
         _ => brand ?? "Card"
     };
+
+    // =========================================================================
+    // ISubscriptionPaymentProvider (Stripe Billing — Milestone P5.1)
+    // =========================================================================
+
+    public SubscriptionProviderCapabilities SubscriptionCapabilities { get; } = new()
+    {
+        SupportsSubscriptions = true,
+        SupportsPause = true,
+        SupportsQuantityChange = true,
+        SupportsCustomerPortal = true,
+        SupportsTrialPeriods = true,
+        SupportsCancelAtPeriodEnd = true
+    };
+
+    public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct = default)
+    {
+        if (_client == null)
+        {
+            return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        }
+
+        try
+        {
+            var customerId = !string.IsNullOrWhiteSpace(request.ProviderCustomerId)
+                ? request.ProviderCustomerId
+                : await GetOrCreateStripeCustomerAsync(request.CustomerId, request.CustomerEmail, request.CustomerName, ct);
+
+            var intervalStr = request.BillingInterval switch
+            {
+                BillingInterval.Daily => "day",
+                BillingInterval.Weekly => "week",
+                BillingInterval.Yearly => "year",
+                _ => "month"
+            };
+
+            SubscriptionItemOptions itemOption;
+            if (!string.IsNullOrWhiteSpace(request.ProviderPlanId))
+            {
+                itemOption = new SubscriptionItemOptions { Price = request.ProviderPlanId, Quantity = Math.Max(1, request.Quantity) };
+            }
+            else
+            {
+                var productSvc = new global::Stripe.ProductService(_client);
+                var stripeProduct = await productSvc.CreateAsync(
+                    new global::Stripe.ProductCreateOptions { Name = request.PlanName },
+                    cancellationToken: ct);
+                itemOption = new SubscriptionItemOptions
+                {
+                    Quantity = Math.Max(1, request.Quantity),
+                    PriceData = new SubscriptionItemPriceDataOptions
+                    {
+                        Currency = request.CurrencyCode.Trim().ToLowerInvariant(),
+                        UnitAmount = ConvertToStripeAmount(request.UnitAmount, request.CurrencyCode),
+                        Product = stripeProduct.Id,
+                        Recurring = new SubscriptionItemPriceDataRecurringOptions
+                        {
+                            Interval = intervalStr,
+                            IntervalCount = Math.Max(1, request.BillingIntervalCount)
+                        }
+                    }
+                };
+            }
+
+            var options = new SubscriptionCreateOptions
+            {
+                Customer = customerId,
+                DefaultPaymentMethod = string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId) ? null : request.ProviderPaymentMethodId,
+                Items = [itemOption],
+                TrialPeriodDays = request.TrialDays is > 0 ? request.TrialDays : null,
+                Metadata = new Dictionary<string, string>(request.Metadata)
+                {
+                    ["merchelloCustomerId"] = request.CustomerId.ToString(),
+                    ["merchelloProductId"] = request.ProductId.ToString()
+                }
+            };
+
+            var subService = new global::Stripe.SubscriptionService(_client);
+            var created = await subService.CreateAsync(options, cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: created.Id,
+                status: MapStripeSubscriptionStatus(created.Status),
+                providerCustomerId: customerId,
+                providerPlanId: created.Items?.Data?.FirstOrDefault()?.Price?.Id ?? request.ProviderPlanId,
+                currentPeriodStartUtc: created.StartDate,
+                trialEndsAtUtc: created.TrialEnd,
+                cancelAtPeriodEnd: created.CancelAtPeriodEnd);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Stripe CreateSubscriptionAsync failed for customer {CustomerId}", request.CustomerId);
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
+        string providerSubscriptionId,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(_client);
+            global::Stripe.Subscription sub;
+            if (cancelAtPeriodEnd)
+            {
+                sub = await subService.UpdateAsync(
+                    providerSubscriptionId,
+                    new SubscriptionUpdateOptions
+                    {
+                        CancelAtPeriodEnd = true,
+                        CancellationDetails = string.IsNullOrWhiteSpace(reason)
+                            ? null
+                            : new SubscriptionCancellationDetailsOptions { Comment = reason }
+                    },
+                    cancellationToken: ct);
+            }
+            else
+            {
+                sub = await subService.CancelAsync(providerSubscriptionId, cancellationToken: ct);
+            }
+
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: sub.Id,
+                status: MapStripeSubscriptionStatus(sub.Status),
+                cancelAtPeriodEnd: sub.CancelAtPeriodEnd);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> PauseSubscriptionAsync(
+        string providerSubscriptionId,
+        DateTime? resumeAtUtc = null,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(_client);
+            var sub = await subService.UpdateAsync(
+                providerSubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    PauseCollection = new SubscriptionPauseCollectionOptions
+                    {
+                        Behavior = "void",
+                        ResumesAt = resumeAtUtc
+                    }
+                },
+                cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(sub.Id, SubscriptionStatus.Paused);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> ResumeSubscriptionAsync(
+        string providerSubscriptionId,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(_client);
+            var sub = await subService.UpdateAsync(
+                providerSubscriptionId,
+                new SubscriptionUpdateOptions { PauseCollection = new SubscriptionPauseCollectionOptions(), CancelAtPeriodEnd = false },
+                cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(sub.Id, MapStripeSubscriptionStatus(sub.Status));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(_client);
+            var current = await subService.GetAsync(providerSubscriptionId, cancellationToken: ct);
+            var firstItem = current.Items?.Data?.FirstOrDefault();
+            if (firstItem == null) return ProviderSubscriptionResult.Failed("Stripe subscription has no items.");
+
+            var updated = await subService.UpdateAsync(
+                providerSubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    Items = [new SubscriptionItemOptions { Id = firstItem.Id, Quantity = Math.Max(1, quantity) }]
+                },
+                cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(updated.Id, MapStripeSubscriptionStatus(updated.Status));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> GetProviderSubscriptionAsync(
+        string providerSubscriptionId,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(_client);
+            var sub = await subService.GetAsync(providerSubscriptionId, cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(
+                sub.Id,
+                MapStripeSubscriptionStatus(sub.Status),
+                providerCustomerId: sub.CustomerId,
+                cancelAtPeriodEnd: sub.CancelAtPeriodEnd);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderPortalSessionResult> CreateCustomerPortalSessionAsync(
+        string providerCustomerId,
+        string returnUrl,
+        CancellationToken ct = default)
+    {
+        if (_client == null) return ProviderPortalSessionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var portalService = new global::Stripe.BillingPortal.SessionService(_client);
+            var session = await portalService.CreateAsync(
+                new global::Stripe.BillingPortal.SessionCreateOptions
+                {
+                    Customer = providerCustomerId,
+                    ReturnUrl = returnUrl
+                },
+                cancellationToken: ct);
+            return ProviderPortalSessionResult.Succeeded(session.Url);
+        }
+        catch (Exception ex)
+        {
+            return ProviderPortalSessionResult.Failed(ex.Message);
+        }
+    }
+
+    private static SubscriptionStatus MapStripeSubscriptionStatus(string? status) =>
+        status?.ToLowerInvariant() switch
+        {
+            "trialing" => SubscriptionStatus.Trialing,
+            "active" => SubscriptionStatus.Active,
+            "past_due" => SubscriptionStatus.PastDue,
+            "paused" => SubscriptionStatus.Paused,
+            "canceled" => SubscriptionStatus.Cancelled,
+            "unpaid" or "incomplete_expired" => SubscriptionStatus.Unpaid,
+            _ => SubscriptionStatus.Active
+        };
 }

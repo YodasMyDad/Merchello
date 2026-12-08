@@ -125,6 +125,21 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderExpiredNotification, WebhookNotificationHandler>();
+        // Subscriptions (P5.1)
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionRenewedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPaymentFailedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, WebhookNotificationHandler>();
+
+        // =====================================================
+        // Search Index Synchronization Handlers (P5.4)
+        // =====================================================
+        builder.AddNotificationAsyncHandler<ProductCreatedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductSavedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
 
         // =====================================================
         // Gift Card Purchase Fulfilment Handlers

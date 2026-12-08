@@ -259,9 +259,13 @@ internal sealed class ProductFeedCatalogPipeline(
         using var batchScope = efCoreScopeProvider.CreateScope();
         var batch = await batchScope.ExecuteWithContextAsync(async db =>
         {
+            var nowUtc = DateTime.UtcNow;
             IQueryable<Product> query = db.Products
                 .AsNoTracking()
-                .Where(p => !p.RemoveFromFeed);
+                .Where(p => !p.RemoveFromFeed &&
+                            p.ProductRoot.Status == ProductStatus.Active &&
+                            (p.ProductRoot.PublishAtUtc == null || p.ProductRoot.PublishAtUtc <= nowUtc) &&
+                            (p.ProductRoot.UnpublishAtUtc == null || p.ProductRoot.UnpublishAtUtc > nowUtc));
 
             if (filterConfig.ProductTypeIds.Count > 0)
             {

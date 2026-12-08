@@ -329,7 +329,7 @@ Follows `docs/internal/backoffice-ui.md` strictly (UUI/Umbraco primitives, group
 
 ---
 
-### Milestone P5 — Multi-Gateway Subscriptions, Bundles, Product Lifecycle, Adapters & Headless Catalog
+### Milestone P5 — Multi-Gateway Subscriptions, Bundles, Product Lifecycle, Adapters & Headless Catalog — *Implemented (`2.x`)*
 
 **Goal:** Close every remaining catalog, recurring-revenue, and headless gap — and **beat** Umbraco Commerce on subscriptions (multi-gateway vs. Stripe-only) and bundles (true component warehouse inventory).
 

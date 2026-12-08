@@ -61,4 +61,18 @@ public class StorefrontLineItemDto
     /// The upsell rule ID that auto-added this item, if applicable.
     /// </summary>
     public Guid? AutoAddedByUpsellRuleId { get; set; }
+
+    /// <summary>
+    /// Customer-supplied personalization properties (P5.3). Never includes server-only ProtectedExtendedData.
+    /// </summary>
+    public Dictionary<string, string>? CustomProperties { get; set; }
+
+    /// <summary>True when this line item represents a recurring subscription product (P5.1).</summary>
+    public bool IsSubscription { get; set; }
+
+    /// <summary>Recurring billing interval label when IsSubscription is true (P5.1).</summary>
+    public string? SubscriptionBillingInterval { get; set; }
+
+    /// <summary>Recurring billing interval count when IsSubscription is true (P5.1).</summary>
+    public int? SubscriptionBillingIntervalCount { get; set; }
 }

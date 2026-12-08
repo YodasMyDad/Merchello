@@ -19,6 +19,7 @@ using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
@@ -45,7 +46,8 @@ public class StorefrontApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IMemberManager? memberManager = null,
     IMarketService? marketService = null,
-    ICheckoutLocalizationService? checkoutLocalizationService = null) : ControllerBase
+    ICheckoutLocalizationService? checkoutLocalizationService = null,
+    ICustomLineItemFileService? customLineItemFileService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -72,7 +74,8 @@ public class StorefrontApiController(
         {
             ProductId = request.ProductId,
             Quantity = request.Quantity,
-            Addons = request.Addons.ToList()
+            Addons = request.Addons.ToList(),
+            CustomProperties = request.CustomProperties
         }, ct);
 
         if (!result.Success)
@@ -525,6 +528,45 @@ public class StorefrontApiController(
             basket,
             displayContext,
             await GetStoreCurrencySymbolAsync(ct)));
+    }
+
+    /// <summary>
+    /// Uploads a customer personalization file (e.g. artwork for engraving/printing) into opaque non-executable storage (P5.3).
+    /// Returns an opaque file token to pass in <c>CustomProperties</c> when adding to basket.
+    /// </summary>
+    [HttpPost("custom-uploads")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("downloads")]
+    [RequestSizeLimit(10_485_760)]
+    [ProducesResponseType<Merchello.Core.Checkout.Models.CustomFileUploadResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UploadCustomLineItemFile(
+        IFormFile file,
+        CancellationToken ct = default)
+    {
+        if (customLineItemFileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Custom file upload service is not registered.");
+        }
+
+        if (file == null || file.Length == 0)
+        {
+            return BadRequest("A non-empty file is required.");
+        }
+
+        await using var stream = file.OpenReadStream();
+        var result = await customLineItemFileService.SaveUploadAsync(
+            stream,
+            file.FileName,
+            allowedExtensions: null,
+            maxFileSizeBytes: null,
+            ct);
+
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+
+        return Ok(result);
     }
 
     #endregion

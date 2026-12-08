@@ -23,6 +23,8 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
         builder.Property(x => x.MarketId).IsRequired(false);
         builder.Property(x => x.Culture).HasMaxLength(20);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
         builder.Property(x => x.AdjustedSubTotal).HasPrecision(18, 4);
         builder.Property(x => x.Discount).HasPrecision(18, 4);
         builder.Property(x => x.SubTotal).HasPrecision(18, 4);

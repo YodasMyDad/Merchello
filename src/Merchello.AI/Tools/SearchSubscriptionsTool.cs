@@ -1,0 +1,92 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Authorization;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Parameters;
+using Microsoft.Extensions.DependencyInjection;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Searches recurring customer subscriptions and returns MRR summary metrics (P5.1).
+/// Singleton-safe: resolves all scoped services inside <see cref="IServiceScopeFactory"/>.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.SearchSubscriptions,
+    "Search Subscriptions",
+    ScopeId = MerchelloAIConstants.ToolScopes.OrdersRead,
+    Tags = ["merchello", "subscriptions", "recurring", "mrr", "orders"])]
+public sealed class SearchSubscriptionsTool(
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<SearchSubscriptionsArgs>
+{
+    public override string Description =>
+        "Searches recurring customer subscriptions (status, provider, billing interval, next billing date) and returns active MRR summary metrics.";
+
+    protected override async Task<object> ExecuteAsync(
+        SearchSubscriptionsArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
+        if (!authorizer.HasPermission(MerchelloPermissions.Orders.Read))
+        {
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
+        }
+
+        var subscriptionService = scope.ServiceProvider.GetService<ISubscriptionService>();
+        if (subscriptionService == null)
+        {
+            return new { totalCount = 0, items = Array.Empty<object>() };
+        }
+
+        SubscriptionStatus? parsedStatus = null;
+        if (!string.IsNullOrWhiteSpace(args.Status) &&
+            Enum.TryParse<SubscriptionStatus>(args.Status.Trim(), ignoreCase: true, out var statusVal))
+        {
+            parsedStatus = statusVal;
+        }
+
+        var page = await subscriptionService.QueryAsync(new SubscriptionQueryParameters
+        {
+            Status = parsedStatus,
+            PaymentProviderAlias = args.ProviderAlias,
+            Search = args.Search,
+            Page = 1,
+            PageSize = Math.Clamp(args.PageSize, 1, 50)
+        }, cancellationToken);
+
+        var metrics = await subscriptionService.GetMetricsAsync(cancellationToken);
+
+        return new
+        {
+            totalCount = page.TotalItems,
+            metrics = new
+            {
+                metrics.ActiveCount,
+                metrics.TrialingCount,
+                metrics.PastDueCount,
+                metrics.PausedCount,
+                metrics.CancelledCount,
+                metrics.MonthlyRecurringRevenueInStoreCurrency,
+                metrics.StoreCurrencyCode
+            },
+            items = page.Items.Select(s => new
+            {
+                s.Id,
+                s.PlanName,
+                s.CustomerEmail,
+                status = s.StatusLabel,
+                s.PaymentProviderAlias,
+                interval = $"{s.BillingIntervalCount} {s.BillingInterval}",
+                s.Amount,
+                s.CurrencyCode,
+                s.Quantity,
+                s.NextBillingDate,
+                s.CancelAtPeriodEnd,
+                s.IsPaused
+            }).ToList()
+        };
+    }
+}

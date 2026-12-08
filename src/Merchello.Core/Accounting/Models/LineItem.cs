@@ -147,4 +147,15 @@ public class LineItem
     /// General use extended data, for storing data related to this line item
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Customer-supplied personalization properties for this line item (JSON object).
+    /// Distinct property hashes prevent identical-SKU basket lines from merging (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties for this line item (JSON object). NEVER exposed on public storefront/checkout DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
 }

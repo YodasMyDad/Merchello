@@ -1,0 +1,231 @@
+using Merchello.Core.Storefront.Dtos.Catalog;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Parameters;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Api.Common.Attributes;
+
+namespace Merchello.Controllers;
+
+/// <summary>
+/// Public Headless Storefront Catalog &amp; Search API for SPA / Next.js / Nuxt / Astro / mobile storefronts (P5.4).
+/// Honors <c>X-Merchello-Store</c>, <c>Accept-Language</c>, Market pricing, published lifecycle visibility,
+/// and optional store-level <c>X-Merchello-Api-Key</c> authentication.
+/// </summary>
+[ApiController]
+[Route("api/merchello/storefront/catalog")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
+public class StorefrontCatalogApiController(
+    IStorefrontCatalogService catalogService) : ControllerBase
+{
+    private const string ApiKeyHeaderName = "X-Merchello-Api-Key";
+
+    [HttpGet("products")]
+    [ProducesResponseType<CatalogProductPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetProducts(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 24,
+        [FromQuery] string? q = null,
+        [FromQuery] Guid? collectionId = null,
+        [FromQuery] Guid? productTypeId = null,
+        [FromQuery] string? productTypeAlias = null,
+        [FromQuery] List<Guid>? filterIds = null,
+        [FromQuery] decimal? minPrice = null,
+        [FromQuery] decimal? maxPrice = null,
+        [FromQuery] bool? inStockOnly = null,
+        [FromQuery] string sortBy = "name-asc",
+        [FromQuery] string? culture = null,
+        [FromQuery] string? currency = null,
+        [FromQuery] string? country = null,
+        CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var result = await catalogService.GetProductsAsync(new CatalogQueryParameters
+        {
+            Page = page,
+            PageSize = pageSize,
+            Query = q,
+            CollectionId = collectionId,
+            ProductTypeId = productTypeId,
+            ProductTypeAlias = productTypeAlias,
+            FilterIds = filterIds,
+            MinPrice = minPrice,
+            MaxPrice = maxPrice,
+            InStockOnly = inStockOnly,
+            SortBy = sortBy,
+            Culture = ResolveCulture(culture),
+            CurrencyCode = currency,
+            CountryCode = country
+        }, ct);
+
+        return Ok(result);
+    }
+
+    [HttpGet("products/{*slugOrId}")]
+    [ProducesResponseType<CatalogProductDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetProduct(
+        string slugOrId,
+        [FromQuery] string? culture = null,
+        [FromQuery] string? currency = null,
+        [FromQuery] string? country = null,
+        CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var product = await catalogService.GetProductAsync(slugOrId, ResolveCulture(culture), currency, country, ct);
+        if (product == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(product);
+    }
+
+    [HttpGet("collections")]
+    [ProducesResponseType<List<CatalogCollectionDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetCollections(CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+        return Ok(await catalogService.GetCollectionsAsync(ct));
+    }
+
+    [HttpGet("collections/{slug}/products")]
+    [ProducesResponseType<CatalogProductPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCollectionProducts(
+        string slug,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 24,
+        [FromQuery] string? q = null,
+        [FromQuery] decimal? minPrice = null,
+        [FromQuery] decimal? maxPrice = null,
+        [FromQuery] bool? inStockOnly = null,
+        [FromQuery] string sortBy = "name-asc",
+        [FromQuery] string? culture = null,
+        [FromQuery] string? currency = null,
+        [FromQuery] string? country = null,
+        CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var result = await catalogService.GetCollectionProductsAsync(slug, new CatalogQueryParameters
+        {
+            Page = page,
+            PageSize = pageSize,
+            Query = q,
+            MinPrice = minPrice,
+            MaxPrice = maxPrice,
+            InStockOnly = inStockOnly,
+            SortBy = sortBy,
+            Culture = ResolveCulture(culture),
+            CurrencyCode = currency,
+            CountryCode = country
+        }, ct);
+
+        return result == null ? NotFound() : Ok(result);
+    }
+
+    [HttpGet("product-types")]
+    [ProducesResponseType<List<CatalogProductTypeDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetProductTypes(CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+        return Ok(await catalogService.GetProductTypesAsync(ct));
+    }
+
+    [HttpGet("filters")]
+    [ProducesResponseType<List<CatalogFilterGroupDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetFilters(CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+        return Ok(await catalogService.GetFiltersAsync(ct));
+    }
+
+    [HttpGet("search")]
+    [ProducesResponseType<CatalogSearchResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Search(
+        [FromQuery] string? q = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 24,
+        [FromQuery] Guid? collectionId = null,
+        [FromQuery] Guid? productTypeId = null,
+        [FromQuery] List<Guid>? filterIds = null,
+        [FromQuery] decimal? minPrice = null,
+        [FromQuery] decimal? maxPrice = null,
+        [FromQuery] bool? inStockOnly = null,
+        [FromQuery] string sortBy = "relevance",
+        [FromQuery] string? culture = null,
+        [FromQuery] string? currency = null,
+        [FromQuery] string? country = null,
+        CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var result = await catalogService.SearchAsync(new CatalogQueryParameters
+        {
+            Query = q,
+            Page = page,
+            PageSize = pageSize,
+            CollectionId = collectionId,
+            ProductTypeId = productTypeId,
+            FilterIds = filterIds,
+            MinPrice = minPrice,
+            MaxPrice = maxPrice,
+            InStockOnly = inStockOnly,
+            SortBy = sortBy,
+            Culture = ResolveCulture(culture),
+            CurrencyCode = currency,
+            CountryCode = country
+        }, ct);
+
+        return Ok(result);
+    }
+
+    [HttpGet("search/suggest")]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Suggest(
+        [FromQuery] string q,
+        [FromQuery] int maxResults = 8,
+        [FromQuery] string? culture = null,
+        CancellationToken ct = default)
+    {
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+        return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
+    }
+
+    private Task<bool> IsAuthorizedAsync(CancellationToken ct)
+    {
+        var headerVal = Request?.Headers.TryGetValue(ApiKeyHeaderName, out var vals) == true
+            ? vals.FirstOrDefault()
+            : null;
+        return catalogService.IsAuthorizedRequestAsync(headerVal, ct);
+    }
+
+    private string? ResolveCulture(string? explicitCulture)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitCulture))
+        {
+            return explicitCulture.Trim();
+        }
+
+        var acceptLanguage = Request?.Headers.AcceptLanguage.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(acceptLanguage))
+        {
+            return null;
+        }
+
+        var primary = acceptLanguage.Split(',')[0].Split(';')[0].Trim();
+        return string.IsNullOrWhiteSpace(primary) || primary == "*" ? null : primary;
+    }
+}

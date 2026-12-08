@@ -5,6 +5,8 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -28,7 +30,8 @@ public class PdfOrderDocumentRenderer(
     IDocumentTemplateService documentTemplateService,
     IOptions<MerchelloSettings> settings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IDocumentRazorViewRenderer? razorViewRenderer = null) : IOrderDocumentRenderer
+    IDocumentRazorViewRenderer? razorViewRenderer = null,
+    IProductBundleService? productBundleService = null) : IOrderDocumentRenderer
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -114,8 +117,9 @@ public class PdfOrderDocumentRenderer(
         }
 
         var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
+        var bundleLookup = await BuildBundleExplosionLookupAsync([invoice], ct);
         using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}");
-        DrawPackingSlipPage(document, invoice, order, warehouseNames, storeName, storeAddress, hidePrices, pageNumber: 1, totalPages: 1);
+        DrawPackingSlipPage(document, invoice, order, warehouseNames, storeName, storeAddress, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
 
         return new RenderedDocumentResult
         {
@@ -194,10 +198,11 @@ public class PdfOrderDocumentRenderer(
         }
 
         var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
+        var bundleLookup = await BuildBundleExplosionLookupAsync(orderedInvoices, ct);
 
         if (string.Equals(effectiveAlias, DocumentTemplateService.PickListPdfAlias, StringComparison.OrdinalIgnoreCase))
         {
-            return RenderPickListPdf(orderedInvoices, warehouseNames, storeName, storeAddress);
+            return RenderPickListPdf(orderedInvoices, warehouseNames, storeName, storeAddress, bundleLookup);
         }
 
         if (string.Equals(effectiveAlias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase))
@@ -223,7 +228,8 @@ public class PdfOrderDocumentRenderer(
                     storeAddress,
                     hidePrices: parameters.HidePrices,
                     pageNumber: i + 1,
-                    totalPages: slipPairs.Count);
+                    totalPages: slipPairs.Count,
+                    bundleLookup);
             }
 
             var slipFileName = orderedInvoices.Count == 1
@@ -385,7 +391,8 @@ public class PdfOrderDocumentRenderer(
         string? storeAddress,
         bool hidePrices,
         int pageNumber,
-        int totalPages)
+        int totalPages,
+        Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
     {
         var (page, graphics) = pdfService.AddPage(document);
         using (graphics)
@@ -438,13 +445,31 @@ public class PdfOrderDocumentRenderer(
                     new("Qty", 60, PdfTextAlignment.Right)
                 };
 
-                var rows = itemList.Select(item => new[]
+                var rows = new List<string[]>();
+                foreach (var item in itemList)
                 {
-                    "[ ]",
-                    Truncate(item.Sku ?? string.Empty, 24),
-                    Truncate(item.Name ?? "Item", 55),
-                    item.Quantity.ToString(CultureInfo.InvariantCulture)
-                }).ToList();
+                    rows.Add([
+                        "[ ]",
+                        Truncate(item.Sku ?? string.Empty, 24),
+                        Truncate(item.Name ?? "Item", 55),
+                        item.Quantity.ToString(CultureInfo.InvariantCulture)
+                    ]);
+
+                    if (item.ProductId.HasValue &&
+                        bundleLookup != null &&
+                        bundleLookup.TryGetValue(item.ProductId.Value, out var comps))
+                    {
+                        foreach (var comp in comps)
+                        {
+                            rows.Add([
+                                "[ ]",
+                                Truncate($"  > {comp.ComponentSku}", 24),
+                                Truncate($"  Component: {comp.ComponentName}", 55),
+                                (comp.ComponentQuantityPerBundle * item.Quantity).ToString(CultureInfo.InvariantCulture)
+                            ]);
+                        }
+                    }
+                }
 
                 y = pdfService.DrawTable(graphics, y, columns, rows, leftX);
             }
@@ -483,7 +508,8 @@ public class PdfOrderDocumentRenderer(
         List<Invoice> invoices,
         Dictionary<Guid, string> warehouseNames,
         string storeName,
-        string? storeAddress)
+        string? storeAddress,
+        Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
     {
         var warehouseGroups = invoices
             .SelectMany(inv => (inv.Orders ?? []).Select(ord => new { Invoice = inv, Order = ord }))
@@ -509,11 +535,25 @@ public class PdfOrderDocumentRenderer(
                 pdfService.DrawText(graphics, $"Orders Included ({invoiceNumbers.Count}): {Truncate(string.Join(", ", invoiceNumbers), 85)}", leftX, y);
                 y += 22;
 
-                var pickRows = group
+                var explodedPickItems = group
                     .SelectMany(x => (x.Order.LineItems ?? [])
                         .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
-                        .Select(li => new { li.Sku, li.Name, li.Quantity, x.Invoice.InvoiceNumber }))
-                    .GroupBy(x => new { Sku = x.Sku ?? string.Empty, Name = x.Name ?? "Item" })
+                        .SelectMany(li =>
+                        {
+                            if (li.ProductId.HasValue &&
+                                bundleLookup != null &&
+                                bundleLookup.TryGetValue(li.ProductId.Value, out var comps) &&
+                                comps.Count > 0)
+                            {
+                                return comps.Select(c => (Sku: c.ComponentSku, Name: c.ComponentName, Quantity: c.ComponentQuantityPerBundle * li.Quantity, x.Invoice.InvoiceNumber));
+                            }
+
+                            return [(Sku: li.Sku ?? string.Empty, Name: li.Name ?? "Item", Quantity: li.Quantity, x.Invoice.InvoiceNumber)];
+                        }))
+                    .ToList();
+
+                var pickRows = explodedPickItems
+                    .GroupBy(x => new { x.Sku, x.Name })
                     .OrderBy(g => g.Key.Sku, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(g => g.Key.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(g => new[]
@@ -538,10 +578,7 @@ public class PdfOrderDocumentRenderer(
                 y = pdfService.DrawTable(graphics, y, columns, pickRows, leftX);
                 y += 16;
 
-                var totalPickUnits = group
-                    .SelectMany(x => x.Order.LineItems ?? [])
-                    .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
-                    .Sum(li => li.Quantity);
+                var totalPickUnits = explodedPickItems.Sum(x => x.Quantity);
                 pdfService.DrawText(graphics, $"Total Units to Pick: {totalPickUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
                 pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow);
@@ -641,10 +678,38 @@ public class PdfOrderDocumentRenderer(
         return value[..(maxLength - 1)] + "…";
     }
 
-    private static string SanitizeFileName(string value)
+    private async Task<Dictionary<Guid, List<BundleExplosionLine>>> BuildBundleExplosionLookupAsync(
+        List<Invoice> invoices,
+        CancellationToken ct)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(value.Select(c => invalid.Contains(c) ? '-' : c).ToArray());
-        return string.IsNullOrWhiteSpace(cleaned) ? "document" : cleaned;
+        var lookup = new Dictionary<Guid, List<BundleExplosionLine>>();
+        if (productBundleService == null)
+        {
+            return lookup;
+        }
+
+        var productIds = invoices
+            .SelectMany(i => i.Orders ?? [])
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.ProductId.HasValue && li.LineItemType == LineItemType.Product)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        foreach (var productId in productIds)
+        {
+            var exploded = await productBundleService.ExplodeBundleAsync(productId, 1, ct);
+            if (exploded.Count > 0)
+            {
+                lookup[productId] = exploded;
+            }
+        }
+
+        return lookup;
     }
+
+    private static string SanitizeFileName(string value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? "document"
+            : new string(value.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c).ToArray());
 }

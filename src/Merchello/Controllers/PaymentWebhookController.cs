@@ -5,6 +5,8 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -25,7 +27,8 @@ public class PaymentWebhookController(
     IWebhookSecurityService webhookSecurityService,
     ILogger<PaymentWebhookController> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ISubscriptionService? subscriptionService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -494,6 +497,76 @@ public class PaymentWebhookController(
                         result.TransactionId,
                         result.OriginalTransactionId,
                         disputeResult.ResultObject?.Id);
+                }
+                break;
+
+            case WebhookEventType.SubscriptionRenewed:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    var renewal = await subscriptionService.ProcessRenewalWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        result.TransactionId,
+                        cancellationToken);
+                    if (!renewal.Success)
+                    {
+                        return renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.";
+                    }
+                }
+                break;
+
+            case WebhookEventType.SubscriptionPaymentFailed:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    await subscriptionService.ProcessPaymentFailedWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        result.Reason,
+                        cancellationToken);
+                }
+                break;
+
+            case WebhookEventType.SubscriptionCancelled:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    await subscriptionService.ProcessStatusWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        SubscriptionStatus.Cancelled,
+                        cancellationToken);
+                }
+                break;
+
+            case WebhookEventType.SubscriptionPaused:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    await subscriptionService.ProcessStatusWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        SubscriptionStatus.Paused,
+                        cancellationToken);
+                }
+                break;
+
+            case WebhookEventType.SubscriptionResumed:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    await subscriptionService.ProcessStatusWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        SubscriptionStatus.Active,
+                        cancellationToken);
+                }
+                break;
+
+            case WebhookEventType.SubscriptionEnded:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    await subscriptionService.ProcessStatusWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        SubscriptionStatus.Ended,
+                        cancellationToken);
                 }
                 break;
 

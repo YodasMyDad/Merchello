@@ -167,6 +167,16 @@ public class Order
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];
 
+    /// <summary>
+    /// Customer-supplied custom order properties (JSON object, e.g. gift notes) (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties (JSON object). Stripped from all public storefront/checkout/account DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
+
     // Fulfilment Provider Tracking
 
     /// <summary>

@@ -220,6 +220,45 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         <!-- Order Terms & Conditions -->
         ${s.orderTerms.showCheckbox ? this._renderOrderTerms() : nothing}
 
+        <!-- Recurring Subscription Billing Disclosure & Mandatory Consent (P5.1) -->
+        ${this.engine.hasSubscriptionItems
+          ? html`
+              <div
+                class="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm text-gray-800"
+                data-testid="subscription-recurring-consent"
+              >
+                <p class="font-semibold text-gray-900 mb-1">Recurring Subscription Summary</p>
+                <ul class="list-disc pl-5 text-xs text-gray-700 space-y-1 mb-3">
+                  ${this.engine.subscriptionLineItems.map(
+                    (li) => html`
+                      <li>
+                        <strong>${li.productRootName || li.name}</strong> —
+                        ${li.formattedDisplayLineTotal || li.formattedLineTotal}
+                        billed every ${li.subscriptionBillingIntervalCount ?? 1}
+                        ${(li.subscriptionBillingInterval || "Monthly").toLowerCase()}
+                      </li>
+                    `,
+                  )}
+                </ul>
+                <label class="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    .checked=${s.acceptedRecurringBilling}
+                    @change=${(e: Event) =>
+                      this.engine.setAcceptedRecurringBilling((e.target as HTMLInputElement).checked)}
+                    class="mt-0.5 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
+                  />
+                  <span class="text-xs text-gray-700">
+                    I authorize recurring charges according to the subscription schedule shown above until I cancel in my account portal.
+                  </span>
+                </label>
+                ${s.errors.acceptedRecurringBilling
+                  ? html`<p role="alert" class="mt-2 text-xs text-red-600">${s.errors.acceptedRecurringBilling}</p>`
+                  : nothing}
+              </div>
+            `
+          : nothing}
+
         <!-- Desktop Pay Now Button (hidden when Widget adapter owns the CTA like PayPal) -->
         ${!this.engine.isWidgetOwnedSubmit
           ? html`

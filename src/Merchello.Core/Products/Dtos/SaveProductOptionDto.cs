@@ -22,5 +22,10 @@ public class SaveProductOptionDto
     public bool IsVariant { get; set; }
     public bool IsMultiSelect { get; set; } = true;
     public bool IsRequired { get; set; }
+    public Merchello.Core.Products.Models.OptionInputType InputType { get; set; } = Merchello.Core.Products.Models.OptionInputType.Select;
+    public int? MaxLength { get; set; }
+    public string? ValidationRegex { get; set; }
+    public List<string>? AllowedFileExtensions { get; set; }
+    public long? MaxFileSizeBytes { get; set; }
     public List<SaveOptionValueDto> Values { get; set; } = [];
 }

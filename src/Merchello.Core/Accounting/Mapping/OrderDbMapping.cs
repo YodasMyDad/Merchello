@@ -47,6 +47,8 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
         builder.Property(x => x.CancellationReason).HasMaxLength(1000);
         builder.Property(x => x.InternalNotes).HasMaxLength(2000);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
 
         // Fulfilment provider fields
         builder.Property(x => x.FulfilmentProviderConfigurationId).IsRequired(false);

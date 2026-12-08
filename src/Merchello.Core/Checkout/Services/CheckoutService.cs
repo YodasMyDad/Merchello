@@ -467,12 +467,17 @@ public class CheckoutService(
             }
 
             var anonSignature = anonProduct.GetAddonSelectionSignature() ?? string.Empty;
+            var anonCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(anonProduct.CustomPropertiesJson);
             var existingProduct = userBasket.LineItems.FirstOrDefault(li =>
                 li.LineItemType == LineItemType.Product &&
                 li.ProductId.HasValue &&
                 li.ProductId == anonProduct.ProductId &&
                 string.Equals(li.Sku, anonProduct.Sku, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(li.GetAddonSelectionSignature() ?? string.Empty, anonSignature, StringComparison.Ordinal));
+                string.Equals(li.GetAddonSelectionSignature() ?? string.Empty, anonSignature, StringComparison.Ordinal) &&
+                string.Equals(
+                    CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson),
+                    anonCustomHash,
+                    StringComparison.Ordinal));
 
             if (existingProduct != null)
             {
@@ -768,6 +773,11 @@ public class CheckoutService(
             return AddProductWithAddonsResult.Failed("Product not found");
         }
 
+        if (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished())
+        {
+            return AddProductWithAddonsResult.Failed("This product is not currently available for purchase");
+        }
+
         // Check if product is available for purchase
         // Note: Stock validation happens at order submission time via IInventoryService.
         // The AvailableForPurchase flag reflects current stock availability status.
@@ -776,13 +786,26 @@ public class CheckoutService(
             return AddProductWithAddonsResult.Failed("This product is currently out of stock");
         }
 
-        var addonOptions = product.ProductRoot?.ProductOptions
+        var nonVariantOptions = product.ProductRoot?.ProductOptions
             .Where(po => !po.IsVariant)
             .ToList() ?? [];
+        var addonOptions = nonVariantOptions
+            .Where(po => po.InputType == Merchello.Core.Products.Models.OptionInputType.Select)
+            .ToList();
+        var customInputOptions = nonVariantOptions
+            .Where(po => po.InputType != Merchello.Core.Products.Models.OptionInputType.Select)
+            .ToList();
+
         var (normalizedAddons, addonValidationError) = ValidateAddonSelections(addonOptions, parameters.Addons);
         if (!string.IsNullOrWhiteSpace(addonValidationError))
         {
             return AddProductWithAddonsResult.Failed(addonValidationError);
+        }
+
+        var (canonicalCustomProps, customPropsError) = ValidateCustomInputOptions(customInputOptions, parameters.CustomProperties);
+        if (!string.IsNullOrWhiteSpace(customPropsError))
+        {
+            return AddProductWithAddonsResult.Failed(customPropsError);
         }
 
         // Create the main product line item
@@ -791,6 +814,30 @@ public class CheckoutService(
         if (!string.IsNullOrEmpty(addonSelectionSignature))
         {
             productLineItem.ExtendedData[Constants.ExtendedDataKeys.AddonSelectionSignature] = addonSelectionSignature;
+        }
+
+        if (canonicalCustomProps != null)
+        {
+            productLineItem.CustomPropertiesJson = canonicalCustomProps;
+            var customHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(canonicalCustomProps);
+            if (!string.IsNullOrEmpty(customHash))
+            {
+                productLineItem.ExtendedData[Constants.ExtendedDataKeys.CustomPropertiesHash] = customHash;
+            }
+        }
+
+        if (product.ProductRoot?.IsSubscriptionProduct == true)
+        {
+            productLineItem.ExtendedData[Constants.ExtendedDataKeys.IsSubscription] = true;
+            if (product.ProductRoot.SubscriptionBillingInterval.HasValue)
+            {
+                productLineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionBillingInterval] =
+                    product.ProductRoot.SubscriptionBillingInterval.Value.ToString();
+            }
+            productLineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionBillingIntervalCount] =
+                product.ProductRoot.SubscriptionBillingIntervalCount ?? 1;
+            productLineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTrialDays] =
+                product.ProductRoot.SubscriptionTrialDays ?? 0;
         }
 
         // Add main product to basket
@@ -810,6 +857,7 @@ public class CheckoutService(
             return AddProductWithAddonsResult.Failed("Failed to retrieve basket after adding product");
         }
 
+        var expectedCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(productLineItem.CustomPropertiesJson);
         var persistedProductLineItem = basketAfterProductAdd.LineItems
             .Where(li =>
                 li.LineItemType == LineItemType.Product &&
@@ -818,6 +866,10 @@ public class CheckoutService(
                 string.Equals(
                     li.GetAddonSelectionSignature() ?? string.Empty,
                     addonSelectionSignature ?? string.Empty,
+                    StringComparison.Ordinal) &&
+                string.Equals(
+                    CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson),
+                    expectedCustomHash,
                     StringComparison.Ordinal))
             .OrderByDescending(li => li.DateUpdated)
             .FirstOrDefault();
@@ -3500,6 +3552,80 @@ public class CheckoutService(
         }
 
         return (normalizedSelections, null);
+    }
+
+    private static (string? CanonicalJson, string? ErrorMessage) ValidateCustomInputOptions(
+        IReadOnlyCollection<Merchello.Core.Products.Models.ProductOption> customInputOptions,
+        Dictionary<string, string>? submittedProperties)
+    {
+        var props = submittedProperties != null
+            ? new Dictionary<string, string>(submittedProperties, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var opt in customInputOptions)
+        {
+            var key = !string.IsNullOrWhiteSpace(opt.Alias) ? opt.Alias.Trim() : (opt.Name?.Trim() ?? opt.Id.ToString("N"));
+            var label = string.IsNullOrWhiteSpace(opt.Name) ? key : opt.Name.Trim();
+
+            var found = props.TryGetValue(key, out var rawVal);
+            if (!found && !string.IsNullOrWhiteSpace(opt.Name))
+            {
+                found = props.TryGetValue(opt.Name.Trim(), out rawVal);
+            }
+
+            var value = rawVal?.Trim() ?? string.Empty;
+            if (opt.IsRequired && string.IsNullOrEmpty(value))
+            {
+                return (null, $"Please provide a value for required option '{label}'.");
+            }
+
+            if (string.IsNullOrEmpty(value))
+            {
+                continue;
+            }
+
+            if (opt.MaxLength.HasValue && opt.MaxLength.Value > 0 && value.Length > opt.MaxLength.Value)
+            {
+                return (null, $"'{label}' exceeds the maximum length of {opt.MaxLength.Value} characters.");
+            }
+
+            if (opt.InputType == Merchello.Core.Products.Models.OptionInputType.Number &&
+                !decimal.TryParse(value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _))
+            {
+                return (null, $"'{label}' must be a valid number.");
+            }
+
+            if (opt.InputType == Merchello.Core.Products.Models.OptionInputType.Date &&
+                !DateTime.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+            {
+                return (null, $"'{label}' must be a valid date.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(opt.ValidationRegex))
+            {
+                try
+                {
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(
+                        value,
+                        opt.ValidationRegex,
+                        System.Text.RegularExpressions.RegexOptions.None,
+                        TimeSpan.FromMilliseconds(100)))
+                    {
+                        return (null, $"'{label}' is not in the required format.");
+                    }
+                }
+                catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+                {
+                    return (null, $"'{label}' could not be validated.");
+                }
+                catch (ArgumentException)
+                {
+                    // Ignore malformed merchant regex rather than crashing storefront checkout
+                }
+            }
+        }
+
+        return (CustomAndProtectedPropertiesExtensions.SerializeCanonical(props), null);
     }
 
     /// <inheritdoc />

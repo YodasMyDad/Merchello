@@ -6,6 +6,8 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Api.Common.Attributes;
@@ -27,7 +29,8 @@ public class CustomerAccountApiController(
     ICustomerAccountService customerAccountService,
     ICustomerAddressService customerAddressService,
     ISavedPaymentMethodService? savedPaymentMethodService = null,
-    IDigitalProductService? digitalProductService = null) : ControllerBase
+    IDigitalProductService? digitalProductService = null,
+    ISubscriptionService? subscriptionService = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -327,6 +330,117 @@ public class CustomerAccountApiController(
         }).ToList();
 
         return Ok(dtos);
+    }
+
+    // =========================================================================
+    // Customer Self-Service Subscriptions (P5.1)
+    // =========================================================================
+
+    [HttpGet("subscriptions")]
+    [ProducesResponseType<List<SubscriptionListItemDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetSubscriptions(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return Ok(new List<SubscriptionListItemDto>());
+
+        var subs = await subscriptionService.GetByCustomerAsync(customer.Id, ct);
+        return Ok(subs);
+    }
+
+    [HttpGet("subscriptions/{id:guid}")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSubscription(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return NotFound();
+
+        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
+        if (detail == null || detail.CustomerId != customer.Id) return NotFound();
+        return Ok(detail);
+    }
+
+    [HttpPost("subscriptions/{id:guid}/cancel")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelSubscription(Guid id, [FromBody] CancelSubscriptionDto? dto = null, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.CancelAsync(id, dto?.CancelAtPeriodEnd ?? true, dto?.Reason, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to cancel subscription." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPost("subscriptions/{id:guid}/pause")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> PauseSubscription(Guid id, [FromBody] PauseSubscriptionDto? dto = null, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.PauseAsync(id, dto?.ResumeAtUtc, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to pause subscription." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPost("subscriptions/{id:guid}/resume")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResumeSubscription(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.ResumeAsync(id, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to resume subscription." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPost("subscriptions/{id:guid}/portal")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CreateSubscriptionPortalSession(Guid id, [FromBody] CreatePortalSessionDto? dto = null, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var returnUrl = string.IsNullOrWhiteSpace(dto?.ReturnUrl)
+            ? $"{Request.Scheme}://{Request.Host}/account"
+            : dto.ReturnUrl.Trim();
+        var res = await subscriptionService.CreateCustomerPortalUrlAsync(id, returnUrl, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to open billing portal." });
+        return Ok(new { url = res.ResultObject });
     }
 
     private async Task<Customer?> GetCurrentCustomerAsync(CancellationToken ct)

@@ -114,6 +114,9 @@ public static class MerchelloAutomateConstants
         public const string GiftCardRedeemed = "merchello.giftCardRedeemed";
         public const string DraftOrderCreated = "merchello.draftOrderCreated";
         public const string DraftOrderConverted = "merchello.draftOrderConverted";
+        public const string SubscriptionCreated = "merchello.subscriptionCreated";
+        public const string SubscriptionRenewed = "merchello.subscriptionRenewed";
+        public const string SubscriptionCancelled = "merchello.subscriptionCancelled";
     }
 
     public static class ActionAliases
@@ -146,5 +149,7 @@ public static class MerchelloAutomateConstants
         public const string RegenerateDownloadLinks = "merchello.regenerateDownloadLinks";
         public const string IssueGiftCard = "merchello.issueGiftCard";
         public const string CreateDraftOrderPaymentLink = "merchello.createDraftOrderPaymentLink";
+        public const string CancelSubscription = "merchello.cancelSubscription";
+        public const string PauseSubscription = "merchello.pauseSubscription";
     }
 }

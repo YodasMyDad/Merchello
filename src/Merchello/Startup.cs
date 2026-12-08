@@ -95,6 +95,7 @@ public static class Startup
         var discountRuleProviderType = typeof(IDiscountRuleProvider);
         var priceAdjusterType = typeof(IPriceAdjuster);
         var amountAdjusterType = typeof(IAmountAdjuster);
+        var searchProviderType = typeof(Merchello.Core.Search.Providers.Interfaces.ISearchProvider);
 
         HashSet<Assembly> discoveredAssemblies = [];
 
@@ -130,7 +131,8 @@ public static class Startup
                      importSourceAdapterType.IsAssignableFrom(t) ||
                      discountRuleProviderType.IsAssignableFrom(t) ||
                      priceAdjusterType.IsAssignableFrom(t) ||
-                     amountAdjusterType.IsAssignableFrom(t)));
+                     amountAdjusterType.IsAssignableFrom(t) ||
+                     searchProviderType.IsAssignableFrom(t)));
 
                 if (hasProviders)
                 {

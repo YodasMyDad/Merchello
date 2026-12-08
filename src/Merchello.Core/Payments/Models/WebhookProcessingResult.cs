@@ -1,3 +1,5 @@
+using Merchello.Core.Subscriptions.Models;
+
 namespace Merchello.Core.Payments.Models;
 
 /// <summary>
@@ -106,6 +108,11 @@ public class WebhookProcessingResult
     public bool AlreadyProcessed { get; init; }
 
     /// <summary>
+    /// Normalized subscription lifecycle payload for Subscription* webhook events (P5.1).
+    /// </summary>
+    public SubscriptionWebhookData? SubscriptionData { get; init; }
+
+    /// <summary>
     /// Creates a successful result.
     /// </summary>
     public static WebhookProcessingResult Successful(
@@ -124,7 +131,8 @@ public class WebhookProcessingResult
         string? reason = null,
         string? disputeOutcome = null,
         bool isAuthorizedOnly = false,
-        bool isCumulativeRefundAmount = false) => new()
+        bool isCumulativeRefundAmount = false,
+        SubscriptionWebhookData? subscriptionData = null) => new()
     {
         Success = true,
         EventType = eventType,
@@ -142,7 +150,8 @@ public class WebhookProcessingResult
         Reason = reason,
         DisputeOutcome = disputeOutcome,
         IsAuthorizedOnly = isAuthorizedOnly,
-        IsCumulativeRefundAmount = isCumulativeRefundAmount
+        IsCumulativeRefundAmount = isCumulativeRefundAmount,
+        SubscriptionData = subscriptionData
     };
 
     /// <summary>

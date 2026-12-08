@@ -77,6 +77,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             DependantLineItemSku = source.DependantLineItemSku,
             FrozenUnitPrice = source.FrozenUnitPrice,
             PriceFrozenAtUtc = source.PriceFrozenAtUtc,
+            CustomPropertiesJson = source.CustomPropertiesJson,
+            ProtectedExtendedDataJson = source.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
@@ -202,6 +204,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             DependantLineItemSku = basketLineItem.DependantLineItemSku,
             FrozenUnitPrice = basketLineItem.FrozenUnitPrice,
             PriceFrozenAtUtc = basketLineItem.PriceFrozenAtUtc,
+            CustomPropertiesJson = basketLineItem.CustomPropertiesJson,
+            ProtectedExtendedDataJson = basketLineItem.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(basketLineItem.ExtendedData)
         };
     }
@@ -233,6 +237,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             TaxRate = addonItem.TaxRate,
             TaxGroupId = addonItem.TaxGroupId,
             DependantLineItemSku = addonItem.DependantLineItemSku,
+            CustomPropertiesJson = addonItem.CustomPropertiesJson,
+            ProtectedExtendedDataJson = addonItem.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(addonItem.ExtendedData)
         };
     }
@@ -296,6 +302,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = source.IsTaxable,
             TaxRate = source.TaxRate,
             DependantLineItemSku = source.DependantLineItemSku,
+            CustomPropertiesJson = source.CustomPropertiesJson,
+            ProtectedExtendedDataJson = source.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
@@ -342,6 +350,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = quantity,
             Amount = source.Amount,
             LineItemType = source.LineItemType,
+            CustomPropertiesJson = source.CustomPropertiesJson,
             ExtendedData = source.ExtendedData != null
                 ? new Dictionary<string, object>(source.ExtendedData)
                 : []

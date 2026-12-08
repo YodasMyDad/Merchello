@@ -1,0 +1,343 @@
+using Merchello.Core.Data;
+using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Microsoft.EntityFrameworkCore;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Products.Services;
+
+public class ProductBundleService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    ProductBundleFactory bundleFactory) : IProductBundleService
+{
+    public async Task<ProductBundleConfigDto?> GetBundleConfigAsync(
+        Guid productId,
+        Guid? warehouseId = null,
+        CancellationToken ct = default)
+    {
+        if (productId == Guid.Empty) return null;
+
+        Product? product;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            product = await scope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .Include(p => p.BundleComponents)
+                        .ThenInclude(c => c.ComponentProduct)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(p => p.Id == productId, ct));
+            scope.Complete();
+        }
+
+        if (product == null) return null;
+
+        var components = product.BundleComponents
+            .OrderBy(c => c.SortOrder)
+            .ThenBy(c => c.ComponentProduct?.Sku)
+            .Select(c => new ProductBundleComponentDto
+            {
+                Id = c.Id,
+                BundleProductId = c.BundleProductId,
+                ComponentProductId = c.ComponentProductId,
+                ComponentName = c.ComponentProduct?.Name ?? string.Empty,
+                ComponentSku = c.ComponentProduct?.Sku ?? string.Empty,
+                ComponentPrice = c.ComponentProduct?.Price ?? 0m,
+                ComponentCostOfGoods = c.ComponentProduct?.CostOfGoods ?? 0m,
+                Quantity = c.Quantity,
+                IsOptional = c.IsOptional,
+                PriceAdjustment = c.PriceAdjustment,
+                SortOrder = c.SortOrder
+            })
+            .ToList();
+
+        var cogs = components
+            .Where(c => !c.IsOptional)
+            .Sum(c => c.ComponentCostOfGoods * c.Quantity);
+
+        int? computedStock = null;
+        if (product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents && warehouseId.HasValue)
+        {
+            computedStock = await CalculateBundleAvailableStockAsync(productId, warehouseId.Value, ct);
+        }
+
+        return new ProductBundleConfigDto
+        {
+            ProductId = product.Id,
+            IsBundle = product.IsBundle,
+            FulfilmentMode = product.BundleFulfilmentMode,
+            ComputedComponentCogs = cogs,
+            ComputedAvailableStock = computedStock,
+            Components = components
+        };
+    }
+
+    public async Task<CrudResult<ProductBundleConfigDto>> SaveBundleConfigAsync(
+        Guid productId,
+        SaveProductBundleConfigDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ProductBundleConfigDto>();
+        if (productId == Guid.Empty)
+        {
+            result.AddErrorMessage("ProductId is required.");
+            return result;
+        }
+
+        var normalizedInputs = (dto.Components ?? [])
+            .Where(c => c.ComponentProductId != Guid.Empty && c.Quantity > 0)
+            .GroupBy(c => c.ComponentProductId)
+            .Select((g, idx) =>
+            {
+                var first = g.First();
+                return new ProductBundleComponentInputDto
+                {
+                    ComponentProductId = g.Key,
+                    Quantity = g.Sum(x => x.Quantity),
+                    IsOptional = first.IsOptional,
+                    PriceAdjustment = first.PriceAdjustment,
+                    SortOrder = first.SortOrder != 0 ? first.SortOrder : idx
+                };
+            })
+            .ToList();
+
+        if (normalizedInputs.Any(c => c.ComponentProductId == productId))
+        {
+            result.AddErrorMessage("A bundle cannot contain itself as a component.");
+            return result;
+        }
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var ok = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var product = await db.Products
+                    .Include(p => p.BundleComponents)
+                    .FirstOrDefaultAsync(p => p.Id == productId, ct);
+                if (product == null)
+                {
+                    result.AddErrorMessage("Product not found.");
+                    return false;
+                }
+
+                if (normalizedInputs.Count > 0)
+                {
+                    var componentIds = normalizedInputs.Select(c => c.ComponentProductId).ToList();
+                    var existingComponents = await db.Products
+                        .AsNoTracking()
+                        .Where(p => componentIds.Contains(p.Id))
+                        .ToListAsync(ct);
+
+                    if (existingComponents.Count != componentIds.Count)
+                    {
+                        result.AddErrorMessage("One or more bundle component products were not found.");
+                        return false;
+                    }
+
+                    // Guard against circular bundle graphs (A -> B -> A)
+                    if (await WouldCreateCycleAsync(db, productId, componentIds, ct))
+                    {
+                        result.AddErrorMessage("Circular bundle dependency detected: a component references this bundle.");
+                        return false;
+                    }
+                }
+
+                product.IsBundle = dto.IsBundle;
+                product.BundleFulfilmentMode = dto.FulfilmentMode;
+
+                if (product.BundleComponents.Count > 0)
+                {
+                    db.ProductBundleComponents.RemoveRange(product.BundleComponents);
+                }
+
+                foreach (var comp in normalizedInputs)
+                {
+                    db.ProductBundleComponents.Add(bundleFactory.CreateComponent(
+                        productId,
+                        comp.ComponentProductId,
+                        comp.Quantity,
+                        comp.IsOptional,
+                        comp.PriceAdjustment,
+                        comp.SortOrder));
+                }
+
+                // Roll up component COGS onto bundle when ExplodeComponents is active and components exist
+                if (dto.IsBundle && normalizedInputs.Count > 0)
+                {
+                    var compIds = normalizedInputs.Where(c => !c.IsOptional).Select(c => c.ComponentProductId).ToList();
+                    if (compIds.Count > 0)
+                    {
+                        var costMap = await db.Products
+                            .AsNoTracking()
+                            .Where(p => compIds.Contains(p.Id))
+                            .ToDictionaryAsync(p => p.Id, p => p.CostOfGoods, ct);
+                        var totalCogs = normalizedInputs
+                            .Where(c => !c.IsOptional)
+                            .Sum(c => costMap.GetValueOrDefault(c.ComponentProductId, 0m) * c.Quantity);
+                        if (totalCogs > 0m)
+                        {
+                            product.CostOfGoods = totalCogs;
+                        }
+                    }
+                }
+
+                product.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+
+            if (!ok) return result;
+            scope.Complete();
+        }
+
+        result.ResultObject = await GetBundleConfigAsync(productId, ct: ct);
+        return result;
+    }
+
+    public async Task<int> CalculateBundleAvailableStockAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var available = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var requiredComponents = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Where(c => c.BundleProductId == bundleProductId && !c.IsOptional)
+                .ToListAsync(ct);
+
+            if (requiredComponents.Count == 0)
+            {
+                return 0;
+            }
+
+            var compIds = requiredComponents.Select(c => c.ComponentProductId).Distinct().ToList();
+            var stockRows = await db.ProductWarehouses
+                .AsNoTracking()
+                .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
+                .ToDictionaryAsync(pw => pw.ProductId, ct);
+
+            var floorMin = int.MaxValue;
+            foreach (var comp in requiredComponents)
+            {
+                if (!stockRows.TryGetValue(comp.ComponentProductId, out var pw))
+                {
+                    return 0;
+                }
+
+                if (!pw.TrackStock)
+                {
+                    continue;
+                }
+
+                var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock);
+                var kitsPossible = compAvail / Math.Max(1, comp.Quantity);
+                if (kitsPossible < floorMin)
+                {
+                    floorMin = kitsPossible;
+                }
+            }
+
+            return floorMin;
+        });
+        scope.Complete();
+        return available;
+    }
+
+    public async Task<decimal> CalculateBundleCogsAsync(Guid bundleProductId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var cogs = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var comps = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Include(c => c.ComponentProduct)
+                .Where(c => c.BundleProductId == bundleProductId && !c.IsOptional)
+                .ToListAsync(ct);
+            return comps.Sum(c => (c.ComponentProduct?.CostOfGoods ?? 0m) * Math.Max(1, c.Quantity));
+        });
+        scope.Complete();
+        return cogs;
+    }
+
+    public async Task<List<BundleExplosionLine>> ExplodeBundleAsync(
+        Guid bundleProductId,
+        int bundleQuantity,
+        CancellationToken ct = default)
+    {
+        if (bundleProductId == Guid.Empty || bundleQuantity <= 0)
+        {
+            return [];
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var lines = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var product = await db.Products
+                .AsNoTracking()
+                .Include(p => p.BundleComponents)
+                    .ThenInclude(c => c.ComponentProduct)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(p => p.Id == bundleProductId, ct);
+
+            if (product is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
+            {
+                return [];
+            }
+
+            return product.BundleComponents
+                .Where(c => !c.IsOptional && c.ComponentProduct != null)
+                .OrderBy(c => c.SortOrder)
+                .Select(c => new BundleExplosionLine(
+                    BundleProductId: product.Id,
+                    ComponentProductId: c.ComponentProductId,
+                    ComponentSku: c.ComponentProduct!.Sku ?? string.Empty,
+                    ComponentName: c.ComponentProduct!.Name ?? string.Empty,
+                    ComponentQuantityPerBundle: Math.Max(1, c.Quantity),
+                    TotalQuantity: Math.Max(1, c.Quantity) * bundleQuantity,
+                    UnitCostOfGoods: c.ComponentProduct!.CostOfGoods))
+                .ToList();
+        });
+        scope.Complete();
+        return lines;
+    }
+
+    private static async Task<bool> WouldCreateCycleAsync(
+        MerchelloDbContext db,
+        Guid targetBundleId,
+        List<Guid> initialComponentIds,
+        CancellationToken ct)
+    {
+        var visited = new HashSet<Guid> { targetBundleId };
+        var queue = new Queue<Guid>(initialComponentIds);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!visited.Add(current))
+            {
+                if (current == targetBundleId) return true;
+                continue;
+            }
+
+            var childIds = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Where(c => c.BundleProductId == current)
+                .Select(c => c.ComponentProductId)
+                .ToListAsync(ct);
+
+            foreach (var childId in childIds)
+            {
+                if (childId == targetBundleId) return true;
+                queue.Enqueue(childId);
+            }
+        }
+
+        return false;
+    }
+}

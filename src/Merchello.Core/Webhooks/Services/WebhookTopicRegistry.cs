@@ -426,6 +426,64 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Description = "Triggered when a draft order payment link expires and reserved stock is released",
             Category = "Orders",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Expired"}"""
+        },
+
+        // Subscriptions (P5.1)
+        [Constants.WebhookTopics.SubscriptionCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionCreated,
+            DisplayName = "Subscription Created",
+            Description = "Triggered when a recurring subscription is created",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active","amount":29.99,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionRenewed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionRenewed,
+            DisplayName = "Subscription Renewed",
+            Description = "Triggered when a recurring subscription billing cycle renews and generates an invoice",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":29.99,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionPaymentFailed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionPaymentFailed,
+            DisplayName = "Subscription Payment Failed",
+            Description = "Triggered when a subscription renewal charge fails",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"PastDue","reason":"Card declined"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionCancelled] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionCancelled,
+            DisplayName = "Subscription Cancelled",
+            Description = "Triggered when a subscription is cancelled",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Cancelled","reason":"Customer requested"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionPaused] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionPaused,
+            DisplayName = "Subscription Paused",
+            Description = "Triggered when a subscription is paused",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Paused"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionResumed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionResumed,
+            DisplayName = "Subscription Resumed",
+            Description = "Triggered when a paused subscription resumes active billing",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionEnded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionEnded,
+            DisplayName = "Subscription Ended",
+            Description = "Triggered when a subscription reaches the end of its lifecycle",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Ended"}"""
         }
     };
 

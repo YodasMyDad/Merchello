@@ -106,6 +106,12 @@ public class ProductContentFinder(
             return false;
         }
 
+        if (!productRoot.IsCurrentlyPublished())
+        {
+            logger.LogDebug("ProductRoot {ProductRootId} is not currently published (Status={Status})", productRoot.Id, productRoot.Status);
+            return false;
+        }
+
         // Resolve variant
         Product? selectedVariant = null;
         if (!string.IsNullOrEmpty(variantUrl))

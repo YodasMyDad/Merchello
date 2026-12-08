@@ -153,6 +153,16 @@ public class Basket
     public List<PriceAdjustment> AppliedPriceAdjustments { get; set; } = [];
 
     /// <summary>
+    /// Customer-supplied custom checkout/order properties (JSON object, e.g. gift notes, delivery instructions) (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties (JSON object). NEVER exposed on public storefront or checkout DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
+
+    /// <summary>
     /// Total quantity of items in the basket (sum of all line item quantities).
     /// </summary>
     public int ItemCount => LineItems.Sum(li => li.Quantity);
