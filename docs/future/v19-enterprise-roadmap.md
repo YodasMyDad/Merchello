@@ -1,19 +1,22 @@
-# Merchello 4.x (Umbraco v19 / .NET 11) Enterprise Backend Roadmap
+# Merchello Enterprise Backend Roadmap (Pre-v19 Parity Track + 4.x / v19)
 
-Architectural roadmap capturing the remaining enterprise ecommerce backend capabilities (benchmarked against Shopify / Shopify Plus) targeted for **Merchello 4.x** on **`v19/main`** (**Umbraco v19 / .NET 11**).
+Architectural roadmap capturing Merchello's **Priority 0 Umbraco Commerce Parity & Superiority Track** (targeting non-breaking `2.x` / `3.x` minor releases **before Umbraco v19**) followed by the remaining enterprise ecommerce backend capabilities (benchmarked against Shopify / Shopify Plus) targeted for **Merchello `4.x`** on **`v19/main`** (**Umbraco v19 / .NET 11**).
 
-See also: [Planned Features Index](README.md), [Architecture](../internal/architecture.md), [Services & APIs](../internal/services-and-apis.md), [Events, Jobs & Caching](../internal/events-jobs-caching.md), [EF Core & Migrations](../internal/ef-core-and-migrations.md), [Backoffice UI](../internal/backoffice-ui.md).
+> **Priority Override (Non-Breaking Pre-v19 Mandate):** Bringing Merchello up to and exceeding **100% of Umbraco Commerce's capabilities** is the **#1 roadmap priority above everything else**. All 24 parity capabilities are designed to ship **before v19 without breaking changes** on `v17/main` (`2.x`) and `v18/main` (`3.x`). See the detailed milestone-by-milestone engineering plan in [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md).
+
+See also: [Umbraco Commerce Parity Plan (P0)](umbraco-commerce-parity-plan.md), [Planned Features Index](README.md), [Architecture](../internal/architecture.md), [Services & APIs](../internal/services-and-apis.md), [Events, Jobs & Caching](../internal/events-jobs-caching.md), [EF Core & Migrations](../internal/ef-core-and-migrations.md), [Backoffice UI](../internal/backoffice-ui.md).
 
 ---
 
 ## Release Scope & Completed Baseline
 
-### Target Milestone
-- **Branch / Version:** `v19/main` -> **Merchello `4.x`** targeting **Umbraco v19** and **.NET 11**.
-- **Scope Boundary:** Backend domain models, persistence (SQLite + SQL Server), factories, services, providers, notifications, background jobs, backoffice APIs, headless storefront/M2M APIs, and backoffice Lit UI. Storefront presentation (such as customer account portal views) remains the responsibility of site builders consuming Merchello's backend APIs.
+### Target Milestones
+- **Priority 0 — Pre-v19 Umbraco Commerce Parity Track (`v17/main` -> `2.x`, `v18/main` -> `3.x`):** Strictly **additive, zero-breaking-change** minor releases (Milestones `P1`–`P7`, concluding with a full human-first documentation & positioning revamp) documented in [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md).
+- **Post-Parity — Enterprise Plus Track (`v19/main` -> `4.x`, Umbraco v19 / .NET 11):** Remaining Shopify Plus-tier backend differentiators (Waves 1–3 below) that go beyond Umbraco Commerce.
+- **Scope Boundary:** Backend domain models, persistence (SQLite + SQL Server), factories, services, providers, notifications, background jobs, backoffice APIs, headless storefront/M2M APIs, backoffice Lit UI, and opt-in drop-in storefront Web Components (`<merchello-checkout>`, `<merchello-account-portal>`, `<merchello-mini-cart>`). Full bespoke storefront themes remain the responsibility of site builders consuming Merchello's APIs.
 
 ### Already Completed in Merchello `2.x` (`v17/main`) — Do Not Re-Implement
-The initial gap audit identified six "half-wired" backend integrity gaps. All six are **already shipped in `2.x`** (`v17/main`) and serve as the baseline for `4.x`:
+The following eight capabilities are **already shipped in `2.x`** (`v17/main`) and serve as the verified baseline:
 
 1. **Manual Payment Capture (`Authorize -> Capture / Void`)** — `PaymentCaptureStatus`, `InvoicePaymentStatus.Authorized`, `CapturePaymentAsync`, `VoidAuthorizationAsync`, provider `VoidPaymentAsync`, backoffice capture/void UI, notifications & handlers.
 2. **Inbound Payment Webhook Reconciliation** — `RecordWebhookRefundAsync`, `RecordPaymentDisputeAsync`, `RecordPaymentFailureAsync`, `PaymentDisputeOrderHoldHandler`, and enriched provider webhook handlers (Stripe, Braintree, PayPal, Mollie, Quickpay, Revolut, WorldPay).
@@ -21,56 +24,85 @@ The initial gap audit identified six "half-wired" backend integrity gaps. All si
 4. **Multi-Node / Load-Balanced Background Job Safety** — Umbraco `IServerRoleAccessor` (`SchedulingPublisher` / `Single`) guards in `HostedServiceRuntimeGate` and across all clustered `BackgroundService` jobs.
 5. **Anonymous Basket Cleanup Job** — `IBasketCleanupService`, `BasketCleanupService`, and `BasketCleanupJob` purging stale rows from `merchelloBaskets`.
 6. **Immutable Inventory Movement Ledger & Stock Operations** — `merchelloInventoryMovements` (`InventoryMovement`, `InventoryMovementType`, `InventoryMovementFactory`), warehouse stock adjustment/transfer/movement-history APIs, and backoffice Inventory tab.
+7. **Granular Role-Based Access Control (RBAC) & Anti-Split Refund Caps** *(formerly item #24)* — 18 native Umbraco User Group permission verbs (`MerchelloPermissions` + `MerchelloAuthorizationPolicies.*` + `BackofficeControllerAuthorizationCoverageTests`), native `MerchelloRefundCap` (`IGranularPermission` with per-invoice cumulative anti-split enforcement via `IRefundAuthorizationService`), `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, and `IMerchelloAIToolAuthorizer` enforcement.
+8. **GDPR / Privacy Compliance & Customer Lifecycle Operations** *(formerly item #25)* — Manual `POST /customers` & guarded `DELETE /customers/{id}` (`CustomersApiController`), Art. 15/20 portable JSON DSAR export (`IDsarExportContributor`), 24-table Right-to-Erasure anonymization (`ICustomerPrivacyService.EraseCustomerAsync` preserving statutory financial/tax integrity + revoking vaulted cards + optional Umbraco Member deletion), and atomic Customer Merge (`ICustomerMergeService` with token re-signing).
 
 ### Companion Blueprints Already in `docs/future/`
-The following capabilities already have dedicated architectural blueprints in `docs/future/` and complement (rather than duplicate) this document for the `4.x` cycle:
+The following capabilities have dedicated architectural blueprints in `docs/future/` (note the **four promoted into the Pre-v19 `2.x`/`3.x` Parity Track**):
 
-| Blueprint | Focus |
-| --- | --- |
-| [gift-cards.md](gift-cards.md) | Digital, physical, and store-credit gift cards (`merchelloGiftCards`, `merchelloGiftCardTransactions`) |
-| [subscriptions.md](subscriptions.md) | Provider-managed recurring billing (`merchelloSubscriptions`, `merchelloSubscriptionInvoices`) |
-| [returns-rma.md](returns-rma.md) | Line-item RMA workflow, condition grading, restocking, refunds, exchanges (`merchelloReturns*`) |
-| [audit-trail.md](audit-trail.md) | Immutable compliance audit trail driven by notifications (`merchelloAuditTrailEntries`) |
-| [product-search.md](product-search.md) | Pluggable full-text/faceted product search (`ISearchProvider`, `merchelloSearchProviderSettings`) |
-| [rate-limiting-v2.md](rate-limiting-v2.md) | Centralized config-driven HTTP rate limiting + distributed Redis backend |
-| [customer-account-portal.md](customer-account-portal.md) | Member-authenticated storefront backend APIs (order history/tracking, saved addresses CRUD, profile, reorder) |
+| Blueprint | Track & Target | Focus |
+| --- | --- | --- |
+| [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md) | **P0 — Pre-v19 (`2.x`/`3.x`, Non-Breaking)** | Master non-breaking execution plan (Milestones `P1`–`P7`) covering all 24 Umbraco Commerce parity gaps + full Documentation & Positioning Revamp |
+| [gift-cards.md](gift-cards.md) | **P0 (`P2`) — Pre-v19 (`2.x`/`3.x`)** | Digital, physical, and store-credit gift cards (`merchelloGiftCards`, `merchelloGiftCardTransactions`) |
+| [customer-account-portal.md](customer-account-portal.md) | **P0 (`P2`) — Pre-v19 (`2.x`/`3.x`)** | Member-authenticated storefront backend APIs (order history/tracking, saved addresses CRUD, profile, reorder) + drop-in `<merchello-account-portal>` & `<merchello-mini-cart>` |
+| [subscriptions.md](subscriptions.md) | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x`)** | Multi-gateway provider-managed recurring billing & mixed carts (`merchelloSubscriptions`, `merchelloSubscriptionInvoices`) |
+| [product-search.md](product-search.md) | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x`)** | Pluggable full-text/faceted product search (`ISearchProvider`, `merchelloSearchProviderSettings`) powering Headless Catalog API |
+| [returns-rma.md](returns-rma.md) | **Post-Parity (`4.x` / `v19/main`)** | Line-item RMA workflow, condition grading, restocking, refunds, exchanges (`merchelloReturns*`) |
+| [audit-trail.md](audit-trail.md) | **Post-Parity (`4.x` / `v19/main`)** | Immutable compliance audit trail driven by notifications (`merchelloAuditTrailEntries` — already written by MCP & Customer Privacy/Merge) |
+| [rate-limiting-v2.md](rate-limiting-v2.md) | **Post-Parity (`4.x` / `v19/main`)** | Centralized config-driven HTTP rate limiting + distributed Redis backend |
 
 ---
 
-## Summary Matrix (30 Capabilities)
+## Summary Matrix (43 Capabilities — Pre-v19 Parity + Post-Parity Enterprise)
 
-| # | Domain | Capability | Current Codebase Status (Verified on `v17/main`) | Priority Wave |
+| # | Domain | Capability | Current Codebase Status (Verified on `v17/main`) | Priority & Target Track |
 | --- | --- | --- | --- | --- |
-| 1 | Pricing & Markets | Multi-Store / Multi-Site / Multi-Brand | `MerchelloStore.StoreKey` hardcoded `"default"` singleton | Wave 1 (Foundation) |
-| 2 | Pricing & Markets | Markets & Fixed Multi-Currency Price Lists | Live FX conversion only (`IExchangeRateCache`) | Wave 2 |
-| 3 | Pricing & Markets | Tax-Inclusive Catalog Pricing (VAT/GST Gross Base) | DB prices are NET-only; `StripeTaxProvider` hardcodes `exclusive` | Wave 2 |
-| 4 | Pricing & Markets | Multi-Language Catalog, Routing & Emails | Single-language entities, `ProductContentFinder`, and emails | Wave 2 |
-| 5 | Pricing & Markets | Cross-Border Duties & Import Taxes (DDP / Landed Cost) | `Product.HsCode` exists; no `CountryOfOrigin` or duties engine | Wave 3 |
-| 6 | Catalog | Product Status (`Draft`/`Active`/`Archived`) & Scheduled Publishing | Only variant-level `AvailableForPurchase`/`CanPurchase` | Wave 1 |
-| 7 | Catalog | Automated / Smart Collections | `ProductCollection` is manual assignment only | Wave 2 |
-| 8 | Catalog | Product Bundles / Kits / Multipacks | No bundle/BOM entity or component stock deduction | Wave 2 |
-| 9 | Catalog | First-Class Product Tags & Vendor, Cloning & Bulk Edit | Tags/Vendor only in `ExtendedData`; no clone/bulk APIs | Wave 1 |
-| 10 | Catalog | Automatic 301 URL Redirects & Virtual Product Sitemap | Updating `ProductRoot.RootUrl` causes 404s; no product sitemap | Wave 1 |
-| 11 | Inventory | Extended Inventory States (`Incoming`/`Unavailable`) & Cycle Counts | `Stock` + `ReservedStock` + `merchelloInventoryMovements` live (`2.x`) | Wave 2 |
-| 12 | Inventory | Backorders & Pre-Orders ("Continue Selling Out of Stock") | `OrderStatus.AwaitingStock` enum exists (`DbSeeder`-only) | Wave 1 |
-| 13 | Inventory | Purchase Orders (Inbound Supplier Replenishment) | `Supplier`, `ReorderPoint`, `ReorderQuantity` exist; no PO workflow | Wave 2 |
-| 14 | Inventory | Local Pickup (BOPIS / Click & Collect) & Local Delivery | Flat-rate and parcel shipping carriers only | Wave 2 |
-| 15 | Orders & Fulfilment | True Draft Orders / Quotes | `CreateManualOrderAsync` creates live `Invoice` + `Order` immediately | Wave 1 |
-| 16 | Orders & Fulfilment | In-House Shipping Label Purchase, Customs & Carrier Tracking Sync | Shipping providers quote rates only (`IShippingProvider`) | Wave 2 |
-| 17 | Orders & Fulfilment | Printable Backoffice Documents (Invoice PDFs, Packing Slips, Pick Lists) | `IPdfService` only used for Statements & email attachments | Wave 1 |
-| 18 | Orders & Fulfilment | Order Tags, Archiving, Bulk Actions, Holds & Warehouse Reassignment | No order tags, archive state, bulk ops, hold reasons, or rerouting | Wave 1 |
-| 19 | Orders & Fulfilment | Checkout Order Notes, Gift Messages & Free-Text Line-Item Properties | `ShipBobFulfilmentProvider` reads `ExtendedData` keys; no first-class fields | Wave 2 |
-| 20 | Discounts & Credits | Bulk Unique Single-Use Coupon Code Sets | `Discount.Code` holds a single code per discount | Wave 1 |
-| 21 | Discounts & Credits | Tiered / Volume Discounts | Single threshold/value per discount | Wave 2 |
-| 22 | Discounts & Credits | First-Order Eligibility & Channel/Market Scoping | Customer/segment eligibility only | Wave 2 |
-| 23 | Discounts & Credits | Native Store Credit Wallet | Only planned as `GiftCardType.StoreCredit` in `gift-cards.md` | Wave 2 |
-| 24 | Enterprise / Plus | Granular Role-Based Access Control (RBAC) | Single `SectionAccessMerchello` policy across all endpoints | Wave 1 (Foundation) |
-| 25 | Enterprise / Plus | GDPR / Privacy Compliance & Customer Lifecycle Ops | No DSAR export, erasure/anonymize, merge, or `POST`/`DELETE` customer | Wave 1 |
-| 26 | Enterprise / Plus | Enterprise B2B (Companies, Price Lists/MOQ, Credit Holds, VAT, Deposits) | Customer-level terms + soft `CreditLimit` + `TaxExempt` (`2.x`) | Wave 3 |
-| 27 | Enterprise / Plus | Fraud Prevention & Risk Rules Engine | `Payment.RiskScore` & `Customer.IsFlagged` stored; dispute hold only | Wave 2 |
-| 28 | Enterprise / Plus | Financial & Operational Reporting Depth + Exports | 6 high-level endpoints in `ReportingApiController` | Wave 1 |
-| 29 | Enterprise / Plus | Scoped M2M API Keys, Headless Storefront Catalog API & Growth Hooks | OpenIddict backoffice auth only; `StorefrontApiController` has no catalog browse | Wave 2 |
-| 30 | Enterprise / Plus | Merchant Workflow Automation Engine (Shopify Flow Equivalent) | 150+ domain notifications & `IMerchelloAction` exist; no rule engine | Wave 3 |
+| 1 | Pricing & Markets | Multi-Store / Multi-Site / Multi-Brand | `MerchelloStore.StoreKey` hardcoded `"default"` singleton | **P0 (`P3`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 2 | Pricing & Markets | Markets & Fixed Multi-Currency Price Lists (+ Member/Tier Pricing) | Live FX conversion only (`IExchangeRateCache`) | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 3 | Pricing & Markets | Tax-Inclusive Catalog Pricing (VAT/GST Gross Base) | DB prices are NET-only; `StripeTaxProvider` hardcodes `exclusive` | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 4 | Pricing & Markets | Multi-Language Catalog, Routing, Checkout & Emails | Single-language entities, `ProductContentFinder`, checkout, and emails | **P0 (`P4`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 5 | Pricing & Markets | Cross-Border Duties & Import Taxes (DDP / Landed Cost) | `Product.HsCode` exists; no `CountryOfOrigin` or duties engine | Post-Parity Wave 3 (`4.x`) |
+| 6 | Catalog | Product Status (`Draft`/`Active`/`Archived`) & Scheduled Publishing | Only variant-level `AvailableForPurchase`/`CanPurchase` | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 7 | Catalog | Automated / Smart Collections | `ProductCollection` is manual assignment only | Post-Parity Wave 2 (`4.x`) |
+| 8 | Catalog | Product Bundles / Kits / Multipacks | No bundle/BOM entity or component stock deduction | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 9 | Catalog | First-Class Product Tags & Vendor, Cloning & Bulk Edit | Tags/Vendor only in `ExtendedData`; no clone/bulk APIs | Post-Parity Wave 1 (`4.x`) |
+| 10 | Catalog | Automatic 301 URL Redirects & Virtual Product Sitemap | Updating `ProductRoot.RootUrl` causes 404s; no product sitemap | Post-Parity Wave 1 (`4.x`) |
+| 11 | Inventory | Extended Inventory States (`Incoming`/`Unavailable`) & Cycle Counts | `Stock` + `ReservedStock` + `merchelloInventoryMovements` live (`2.x`) | Post-Parity Wave 2 (`4.x`) |
+| 12 | Inventory | Backorders & Pre-Orders ("Continue Selling Out of Stock") | `OrderStatus.AwaitingStock` enum exists (`DbSeeder`-only) | Post-Parity Wave 1 (`4.x`) |
+| 13 | Inventory | Purchase Orders (Inbound Supplier Replenishment) | `Supplier`, `ReorderPoint`, `ReorderQuantity` exist; no PO workflow | Post-Parity Wave 2 (`4.x`) |
+| 14 | Inventory | Local Pickup (BOPIS / Click & Collect) & Local Delivery | Flat-rate and parcel shipping carriers only | Post-Parity Wave 2 (`4.x`) |
+| 15 | Orders & Fulfilment | True Draft Orders / Backoffice Carts & Quotes (with Expiring Payment Links) | `CreateManualOrderAsync` creates live `Invoice` + `Order` immediately | **P0 (`P2`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 16 | Orders & Fulfilment | In-House Shipping Label Purchase, Customs & Carrier Tracking Sync | Shipping providers quote rates only (`IShippingProvider`) | Post-Parity Wave 2 (`4.x`) |
+| 17 | Orders & Fulfilment | Printable Backoffice Documents (Invoice PDFs, Packing Slips, Pick Lists) | `IPdfService` only used for Statements & email attachments | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 18 | Orders & Fulfilment | Order Tags, Archiving, Bulk Order Operations, Holds & Warehouse Reassignment | No order tags, archive state, bulk ops, hold reasons, or rerouting | Post-Parity Wave 1 (`4.x`) |
+| 19 | Orders & Fulfilment | Checkout Order Notes, Gift Messages & Free-Text Line-Item Properties | `ShipBobFulfilmentProvider` reads `ExtendedData` keys; no first-class fields | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 20 | Discounts & Credits | Bulk Unique Single-Use Coupon Code Sets | `Discount.Code` holds a single code per discount | **P0 (`P2`) / Wave 1** *(can ride P2 discount update)* |
+| 21 | Discounts & Credits | Tiered / Volume Discounts | Single threshold/value per discount | **P0 (`P2`) / Wave 2** *(can ride P2 discount update)* |
+| 22 | Discounts & Credits | First-Order Eligibility & Channel/Market Scoping | Customer/segment eligibility only | Post-Parity Wave 2 (`4.x`) |
+| 23 | Discounts & Credits | Native Store Credit Wallet | Planned as `GiftCardType.StoreCredit` in `gift-cards.md` (P2) | Post-Parity Wave 2 (`4.x`) |
+| 24 | Enterprise / Plus | Granular Role-Based Access Control (RBAC) & Anti-Split Refund Caps | **Shipped in `2.x`** (`MerchelloPermissions`, `MerchelloRefundCap`) | **Completed (`2.x`)** |
+| 25 | Enterprise / Plus | GDPR / Privacy Compliance & Customer Lifecycle Ops (DSAR, Erasure, Merge, CRUD) | **Shipped in `2.x`** (`ICustomerPrivacyService`, `ICustomerMergeService`) | **Completed (`2.x`)** |
+| 26 | Enterprise / Plus | Enterprise B2B (Companies, Price Lists/MOQ, Credit Holds, VAT VIES, Deposits) | Customer-level terms + soft `CreditLimit` + `TaxExempt` (`2.x`) | Post-Parity Wave 3 (`4.x`) |
+| 27 | Enterprise / Plus | Fraud Prevention & Risk Rules Engine | `Payment.RiskScore` & `Customer.IsFlagged` stored; dispute hold only | Post-Parity Wave 2 (`4.x`) |
+| 28 | Enterprise / Plus | Financial & Operational Reporting Depth + Exports | 6 high-level endpoints in `ReportingApiController` | Post-Parity Wave 1 (`4.x`) |
+| 29 | Enterprise / Plus | Scoped M2M API Keys, **Public Headless Storefront Catalog API** & Growth Hooks | `StorefrontApiController` has no catalog browse; M2M keys MCP-only | **Catalog API: P0 (`P5`) Pre-v19**; M2M/Waitlist/CAPI: Wave 2 (`4.x`) |
+| 30 | Enterprise / Plus | Merchant Workflow Automation Engine (Shopify Flow Equivalent) | 168+ domain notifications & `IMerchelloAction` exist; no rule engine | Post-Parity Wave 3 (`4.x`) |
+| 31 | **UC Parity (P0)** | **Zero-Value (`$0`) Checkout** (100%-discounted / free / gift-card-covered orders) | `CheckoutPaymentsOrchestrationService` requires an enabled payment provider | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 32 | **UC Parity (P0)** | **Order-Value & Item-Quantity Shipping Rate Tiers** | `FlatRateShippingProvider` supports destination + weight + postcode only | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 33 | **UC Parity (P0)** | **Payment Method Fees / Surcharges** (fixed/`%` + tax class) | `PaymentMethodSetting` has no fee/surcharge properties | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 34 | **UC Parity (P0)** | **Composable Discount Rules (`ALL`/`ANY`/`FUNNEL`), Pluggable Rules & Per-Currency Amounts** | Fixed discount rule schema; no Payment/Shipping/Property rules or `IPriceAdjuster` | **P0 (`P2`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 35 | **UC Parity (P0)** | **Custom Order Sub-Statuses / Workflow Labels** (names, colors, triggers) | Fixed 10-state `OrderStatus` enum | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 36 | **UC Parity (P0)** | **Store Calculation Controls** (`Unit`/`Line`/`Total` Rounding, Origin Tax Source, Metric/Imperial, Cart Price Freezing, Pluggable `IInvoiceNumberGenerator`) | Fixed rounding, destination-only tax, metric-only UI, live basket pricing, prefix-only numbering | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 37 | **UC Parity (P0)** | **Customizable Razor Print & Export Template Engine** (single & bulk) | No merchant-configurable Print/Export template registry | **P0 (`P1`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 38 | **UC Parity (P0)** | **External Product Adapter (`IProductAdapter`) & Dynamic Pricing Hook** | Catalog strictly bound to Merchello DB tables | **P0 (`P5`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 39 | **UC Parity (P0)** | **Agency Config Sync (`Umbraco.Community.Merchello.uSync`, Deploy Connector & JSON Export/Import)** | No Deploy or uSync serializers for Merchello config tables | **P0 (`P6`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 40 | **UC Parity (P0)** | **Drop-In Storefront Components (`<merchello-account-portal>` & `<merchello-mini-cart>`)** | Drop-in `<merchello-checkout>` exists; no drop-in portal or mini-cart widget | **P0 (`P2`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 41 | **UC Parity (P0)** | **Additional European Payment Providers** (Buckaroo, Nets, Opayo, Kustom, Standalone Klarna) | 10 built-in providers (Stripe, Braintree, PayPal, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Manual/PO) | **P0 (`P6`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 42 | **UC Parity (P0)** | **Backoffice UI Extension Manifests & Protected Properties** (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`, server-only `ProtectedExtendedData`) | `IMerchelloAction` exists; no custom analytics widget, line action, or server-only property guard | **P0 (`P5`/`P6`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+| 43 | **UC Parity (P0)** | **Public Testing Utilities Package (`Umbraco.Community.Merchello.Testing`)** | Internal `Merchello.Tests` only; no agency mock-builder NuGet | **P0 (`P6`) — Pre-v19 (`2.x`/`3.x` Non-Breaking)** |
+
+---
+
+## Part 0: Umbraco Commerce Parity Additions (Priority 0 — Pre-v19 `2.x` / `3.x`, Non-Breaking)
+
+Items **#31–#43** above were added directly from the Umbraco Commerce competitive audit and are fully architected alongside promoted items (**#1–#4, #6, #8, #15, #17, #19, #29 Catalog API**, plus [gift-cards.md](gift-cards.md), [customer-account-portal.md](customer-account-portal.md), [subscriptions.md](subscriptions.md), and [product-search.md](product-search.md)) in **[umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md)**.
+
+Key non-breaking design rules for all Pre-v19 Parity work (Milestones `P1`–`P6`):
+- **Additive-only migrations** (SQLite + SQL Server via `.\scripts\add-migration.ps1`), using paired filtered unique indexes for `StoreId` scoping and backward-compatible SQL defaults (`ProductRoot.Status = 10`, `PricesIncludeTax = 0`, `FreezeBasketPrices = 0`).
+- **Zero breaking C# interface or constructor signatures** — evolve contracts via C# Default Interface Methods (DIMs), companion interfaces (`IMerchelloMultiStoreService`, `ISubscriptionPaymentProvider`), or optional properties on RORO parameter/request models.
+- **Ambient `IStoreContext`** defaulting to `"default"` so existing single-store code and UI behave identically after upgrade.
+
+See [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md) for full entity schemas, API contracts, provider designs, and verification gates for **#31–#43**.
 
 ---
 
@@ -290,32 +322,13 @@ The following capabilities already have dedicated architectural blueprints in `d
 
 ## Part 6: Enterprise / Shopify Plus Backend Capabilities
 
-### 6.1 Granular Role-Based Access Control (RBAC)
-- **Current State:** `src/Merchello/Authorization/MerchelloAuthorizationPolicies.cs` defines a single all-or-nothing policy (`SectionAccessMerchello`). Any backoffice user with Merchello section access can issue unlimited refunds, export customer PII, delete orders, and edit payment/tax provider credentials.
-- **Target Architecture (`4.x`):**
-  - Define granular commerce permission constants mapped to Umbraco User Groups (persisted in `MerchelloRolePermission` keyed by Umbraco `UserGroupKey` + optional `StoreId` scope):
-    - **Catalog:** `catalog.read`, `catalog.write`, `catalog.delete`, `catalog.pricing.write`, `catalog.inventory.adjust`
-    - **Orders & Fulfilment:** `orders.read`, `orders.create`, `orders.edit`, `orders.cancel`, `orders.delete`, `fulfilment.manage`, `fulfilment.labels.purchase`
-    - **Payments:** `payments.capture`, `payments.void`, `payments.refund` + **`MaxRefundAmountInStoreCurrency`** per group (requiring supervisor approval or higher role above cap)
-    - **Discounts & Marketing:** `discounts.read`, `discounts.write`, `upsells.write`, `feeds.manage`
-    - **Customers & Privacy:** `customers.read`, `customers.write`, `customers.export_pii`, `customers.gdpr_erase`
-    - **Reporting & Audit:** `reports.read`, `reports.financial.read`, `audit.read`
-    - **Settings & Integrations:** `settings.store.write`, `settings.providers.write`, `settings.webhooks.write`, `settings.apikeys.manage`, `settings.rbac.manage`
-  - Register corresponding ASP.NET Core authorization policies on every backoffice controller action and enforce the same capability checks inside `IMerchelloAIToolAuthorizer` (`Umbraco.Community.Merchello.AI`) so AI tools never bypass user RBAC.
-  - Expose `GET /umbraco/api/v1/auth/permissions` returning the current user's resolved permission set so the Lit backoffice hides/disables restricted actions cleanly (UX-only; backend remains sole authority).
-  - Default Umbraco `admin` group to full commerce permissions automatically on upgrade so existing installations never lock themselves out.
+### 6.1 Granular Role-Based Access Control (RBAC) — **Completed in `2.x`**
+- **Implemented (`2.x`):** Shipped natively on Umbraco User Groups via `MerchelloPermissions` (18 granular `Merchello.*` verbs), `MerchelloAuthorizationPolicies.*` + `MerchelloPermissionAuthorizationHandler` + `IMerchelloPermissionEvaluator` (verified by `BackofficeControllerAuthorizationCoverageTests`), native `MerchelloRefundCap` (`IGranularPermission` with per-invoice cumulative anti-split enforcement via `IRefundAuthorizationService`), `EnsureMerchelloPermissionsHandler` backfill, `MerchelloUserGroupPrivilegeGuardHandler`, and `IMerchelloAIToolAuthorizer` enforcement.
+- **Pre-v19 Follow-Up (`P3` Multi-Store):** Add optional per-store access restriction in Umbraco User Group settings (empty = access to all stores, preserving `2.x` behavior) and add new policy verbs only as new subsystems (`GiftCards`, `DraftOrders`, `Subscriptions`) ship.
 
-### 6.2 GDPR / Privacy Compliance & Customer Lifecycle Operations
-- **Current State:** `src/Merchello/Controllers/CustomersApiController.cs` provides read/update/statement endpoints only — no manual `POST /customers`, `DELETE /customers/{id}`, DSAR data export, erasure/anonymization, or customer merge.
-- **Target Architecture (`4.x`):**
-  - **Manual Lifecycle Endpoints:** `POST /umbraco/api/v1/customers` (create customer manually) and `DELETE /umbraco/api/v1/customers/{id:guid}` (only allowed if customer has zero invoices; otherwise directs staff to GDPR Anonymize).
-  - **DSAR Data Export (Right of Access):** `POST /umbraco/api/v1/customers/{id:guid}/gdpr/export` — generates a signed/downloadable JSON (+ optional ZIP) bundle aggregating `Customer`, `CustomerAddress`, `Invoice`/`Order`/`Shipment`/`Payment` (excluding secrets/tokens), `AbandonedCheckout`, `SavedPaymentMethod` (brand/last4 only), `DigitalDownload`, `StoreCreditTransaction`, `OutboundDelivery` logs, and `AuditTrailEntry` references; logs `AuditAction.Exported`.
-  - **Customer Erasure / Anonymization (Right to be Forgotten):** `POST /umbraco/api/v1/customers/{id:guid}/gdpr/anonymize` — transactional service (`ICustomerPrivacyService.AnonymizeCustomerAsync`):
-    - Revokes and deletes vaulted `SavedPaymentMethod`s at payment providers.
-    - Scrubs PII on `Customer`, `CustomerAddress`, `Basket`, `AbandonedCheckout`, `Invoice` billing/shipping address snapshots, `Order` notes, and `OutboundDelivery` recipient/payload columns using deterministic anonymized placeholders (`"Anonymized Customer"`, `anon-{hash}@erased.invalid`).
-    - **Preserves statutory financial/tax integrity:** invoice numbers, dates, line items, currency, net/tax/total amounts, country/region tax codes, and payment ledger amounts remain intact for accounting & tax audits.
-    - Publishes `CustomerAnonymizedNotification` so custom extensions/search indexes purge customer PII.
-  - **Customer Merge (Deduplication):** `POST /umbraco/api/v1/customers/merge` (`SourceCustomerId` -> `TargetCustomerId`) — repoints invoices, addresses, saved payment methods, store credit, digital downloads, tags, and segments atomically inside `EFCoreScope`, marking/removing the source duplicate.
+### 6.2 GDPR / Privacy Compliance & Customer Lifecycle Operations — **Completed in `2.x`**
+- **Implemented (`2.x`):** Shipped via `CustomersApiController` (`POST /customers`, guarded `DELETE /customers/{id}` requiring zero financial/legal history), `ICustomerPrivacyService` (privacy footprint summary, Art. 15/20 portable JSON DSAR export via extensible `IDsarExportContributor`, and 24-table Right-to-Erasure anonymization preserving statutory financial/tax totals + revoking vaulted cards + deleting disk email attachments + optional Umbraco Member deletion), and `ICustomerMergeService` (atomic merge with conflict strategies, unique-index deduplication, and `DownloadLinkFactory.ReSignToken()`).
+- **Pre-v19 / `4.x` Follow-Up:** Extend `IDsarExportContributor`, erasure scrubbing, and customer merge whenever new customer-linked tables ship (Gift Cards `P2`, Draft Orders `P2`, Subscriptions `P5`, Returns/Store Credit `4.x`).
 
 ### 6.3 Enterprise B2B (Companies, Catalogs, Credit Enforcement, VAT & Deposits)
 - **Current State:** Customer-level `HasAccountTerms`, `PaymentTermsDays`, `CreditLimit` (soft warning only), `PurchaseOrder`, `StatementService`, and `TaxExempt` / `TaxExemptionNumber` (wired in `2.x`).
@@ -393,27 +406,35 @@ The following capabilities already have dedicated architectural blueprints in `d
 
 ---
 
-## Recommended Implementation Sequencing for `v19/main` (`4.x`)
+## Recommended Implementation Sequencing (Priority 0 Pre-v19 → Post-Parity `4.x`)
 
-To minimize schema churn and avoid retrofitting cross-cutting concerns twice, build in three dependency-ordered waves:
+### Priority 0 — Pre-v19 Umbraco Commerce Parity & Superiority (`v17/main` `2.x` & `v18/main` `3.x`, Zero Breaking Changes)
+**Must be completed BEFORE all remaining `4.x` (`v19/main`) waves.** Full engineering details live in [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md):
+- **Milestone P1:** Zero-Value (`$0`) Checkout (#31), Order-Value & Quantity Shipping Tiers (#32), Payment Method Fees (#33), Store Calculation Controls / Rounding / Origin Tax / Metric-Imperial / Price Freezing / `IInvoiceNumberGenerator` (#36), Custom Order Sub-Statuses (#35), Printable Backoffice PDFs + Customizable Print/Export Templates (#17, #37).
+- **Milestone P2:** Gift Cards ([gift-cards.md](gift-cards.md)), Customer Account Portal + `<merchello-account-portal>` + `<merchello-mini-cart>` ([customer-account-portal.md](customer-account-portal.md), #40), True Draft Orders / Backoffice Carts with Expiring Payment Links (#15), Composable Discount Rule Engine (`ALL`/`ANY`/`FUNNEL`, pluggable rules, per-currency amounts, #34; optionally bundling Bulk Coupons #20 & Tiered Discounts #21).
+- **Milestone P3:** Multi-Store Foundation (`StoreId` + Ambient `IStoreContext` + Filtered Unique Indexes + `Store Picker`, #1).
+- **Milestone P4:** Tax-Inclusive Gross Pricing (#3), Markets & Fixed Multi-Currency / Member-Tier Price Lists (#2), Multi-Language Catalog/Routing/Checkout/Emails/Backoffice (#4).
+- **Milestone P5:** Multi-Gateway Subscriptions & Mixed Carts ([subscriptions.md](subscriptions.md)), Product Bundles (#8), Product Publishing Lifecycle (#6), External `IProductAdapter` / Dynamic Pricing & Custom Line-Item Inputs + Protected Properties (#19, #38, #42), Public Headless Storefront Catalog API + Pluggable Search (#29 Catalog API, [product-search.md](product-search.md)).
+- **Milestone P6:** `Umbraco.Community.Merchello.uSync` / Deploy Connector / Core JSON Config Sync (#39), `Umbraco.Community.Merchello.Testing` (#43), Backoffice UI Extension Manifests (#42), Additional European Payment Gateways (#41).
+- **Milestone P7:** Ground-up Documentation Architecture Revamp (`mkdocs.yml` redesign, human-first "Why Merchello?" & migration positioning, fresh screenshots, Marketplace/NuGet README sync, `llms.txt`/skills refresh, and `docs/internal/` update — `mkdocs build --strict`).
 
-### Wave 1 — Platform Foundations & Highest Immediate Commercial Impact
-1. **Granular RBAC** ([6.1](#61-granular-role-based-access-control-rbac)) — establish capability policies before adding new admin APIs and M2M keys.
-2. **Multi-Store Foundation** ([1.1](#11-multi-store--multi-site--multi-brand)) — introduce `IStoreContext` and `StoreId` scoping before Markets, Localization, Draft Orders, and Store Credit tables are created.
-3. **Financial & Operational Reporting + Exports** ([6.5](#65-financial--operational-reporting-depth--exports)) and **Printable Backoffice Documents** ([4.3](#43-printable-backoffice-documents-invoice-pdfs-packing-slips-warehouse-pick-lists)) — unlock immediate value from data already captured in `2.x`.
-4. **GDPR Compliance & Customer Lifecycle Ops** ([6.2](#62-gdpr--privacy-compliance--customer-lifecycle-operations)) + **Audit Trail** ([audit-trail.md](audit-trail.md)).
-5. **Catalog & Order Essentials:** Product Status/Scheduling ([2.1](#21-product-lifecycle-status-draft--active--archived--scheduled-publishing)), First-Class Tags/Vendor + Cloning/Bulk Edit ([2.4](#24-first-class-product-tags--vendor-product-cloning--bulk-editing)), 301 Redirects + Product Sitemap ([2.5](#25-automatic-301-url-redirects--virtual-product-sitemap)), Backorders/Pre-Orders ([3.2](#32-backorders--pre-orders-continue-selling-when-out-of-stock)), Draft Orders ([4.1](#41-true-draft-orders--quotes)), Order Tags/Archiving/Bulk/Holds/Reassignment ([4.4](#44-order-tags-archiving-bulk-order-operations-fulfilment-holds--warehouse-reassignment)), and Bulk Unique Coupon Codes ([5.1](#51-bulk-unique-single-use-coupon-code-sets)).
+---
 
-### Wave 2 — Core Shopify Feature Parity & Headless Ecosystem
-1. **Pricing & Internationalization:** Markets & Fixed Price Lists ([1.2](#12-markets--fixed-multi-currency-price-lists)), Tax-Inclusive Catalog Pricing ([1.3](#13-tax-inclusive-catalog-pricing-vat--gst-included-base-prices)), Multi-Language Catalog/Routing/Emails ([1.4](#14-multi-language-catalog-routing--transactional-emails)).
-2. **Catalog & Inventory Depth:** Automated Collections ([2.2](#22-automated--smart-collections)), Product Bundles ([2.3](#23-product-bundles--kits--multipacks)), Extended Inventory States & Cycle Counts ([3.1](#31-extended-inventory-states-incoming--unavailable--cycle-count-workflows)), Purchase Orders ([3.3](#33-purchase-orders-inbound-supplier-replenishment)), Local Pickup/Delivery ([3.4](#34-local-pickup-bopis--click--collect--local-delivery)).
-3. **Fulfilment, Promotions & Protection:** In-House Carrier Labels & Tracking Sync ([4.2](#42-in-house-shipping-label-purchase-customs-forms--carrier-tracking-sync)), Checkout Notes/Gift Messages/Custom Line Properties ([4.5](#45-checkout-order-notes-gift-messages--free-text-line-item-properties)), Tiered & Scoped Discounts ([5.2](#52-tiered--volume-discounts), [5.3](#53-first-order-eligibility--channelmarket-scoping)), Native Store Credit Wallet ([5.4](#54-native-store-credit-wallet)), Fraud Rules Engine ([6.4](#64-fraud-prevention--risk-rules-engine)).
-4. **APIs & Existing Blueprints:** M2M API Keys + Headless Storefront Catalog API + Back-in-Stock + CAPI ([6.6](#66-scoped-m2m-admin-api-keys-headless-storefront-catalog-api--growth-hooks)), plus completing [returns-rma.md](returns-rma.md), [gift-cards.md](gift-cards.md), [subscriptions.md](subscriptions.md), [product-search.md](product-search.md), [customer-account-portal.md](customer-account-portal.md), and [rate-limiting-v2.md](rate-limiting-v2.md).
+### Post-Parity Wave 1 (`4.x` / `v19/main`) — Commercial Operations & Reporting Depth
+*(Note: Granular RBAC #24 and GDPR/Customer Lifecycle #25 are already shipped in `2.x`; Multi-Store #1, Draft Orders #15, Printable Docs #17, and Product Status #6 are completed in Priority 0 above.)*
+1. **Financial & Operational Reporting + Exports** ([6.5](#65-financial--operational-reporting-depth--exports)) — unlock deep margin/tax/FX reconciliation from data already captured in `2.x`.
+2. **Full Compliance Audit Trail** ([audit-trail.md](audit-trail.md)) — expand existing `merchelloAuditTrailEntries` into a domain-wide notification handler + Backoffice viewer.
+3. **Catalog & Order Operational Essentials:** First-Class Tags/Vendor + Cloning/Bulk Edit ([2.4](#24-first-class-product-tags--vendor-product-cloning--bulk-editing)), 301 Redirects + Product Sitemap ([2.5](#25-automatic-301-url-redirects--virtual-product-sitemap)), Backorders/Pre-Orders ([3.2](#32-backorders--pre-orders-continue-selling-when-out-of-stock)), and Order Tags/Archiving/Bulk/Holds/Reassignment ([4.4](#44-order-tags-archiving-bulk-order-operations-fulfilment-holds--warehouse-reassignment)).
 
-### Wave 3 — Enterprise / Shopify Plus Differentiators
-1. **Enterprise B2B Suite** ([6.3](#63-enterprise-b2b-companies-catalogs-credit-enforcement-vat--deposits)) — builds cleanly on Wave 1 Multi-Store/Drafts/Holds and Wave 2 Price Lists.
-2. **Cross-Border Duties / Landed Cost (DDP)** ([1.5](#15-cross-border-duties--import-taxes-ddp--landed-cost)) — builds cleanly on Wave 2 Markets and Carrier Customs Labels.
-3. **Merchant Workflow Automation Engine** ([6.7](#67-merchant-workflow-automation-engine-shopify-flow-equivalent)) — leverages all Wave 1–3 notifications, tags, holds, and `IMerchelloAction` plugins.
+### Post-Parity Wave 2 (`4.x` / `v19/main`) — Shopify Plus Operations & Growth Depth
+1. **Catalog & Inventory Depth:** Automated Collections ([2.2](#22-automated--smart-collections)), Extended Inventory States & Cycle Counts ([3.1](#31-extended-inventory-states-incoming--unavailable--cycle-count-workflows)), Purchase Orders ([3.3](#33-purchase-orders-inbound-supplier-replenishment)), Local Pickup/Delivery ([3.4](#34-local-pickup-bopis--click--collect--local-delivery)).
+2. **Fulfilment, Promotions & Protection:** In-House Carrier Labels & Tracking Sync ([4.2](#42-in-house-shipping-label-purchase-customs-forms--carrier-tracking-sync)), First-Order & Channel/Market Discount Scoping ([5.3](#53-first-order-eligibility--channelmarket-scoping)), Native Store Credit Wallet ([5.4](#54-native-store-credit-wallet)), Fraud Rules Engine ([6.4](#64-fraud-prevention--risk-rules-engine)).
+3. **Enterprise APIs & Blueprints:** Scoped M2M Admin API Keys + Back-in-Stock Waitlist + Server-Side CAPI ([6.6](#66-scoped-m2m-admin-api-keys-headless-storefront-catalog-api--growth-hooks)), plus [returns-rma.md](returns-rma.md) and [rate-limiting-v2.md](rate-limiting-v2.md).
+
+### Post-Parity Wave 3 (`4.x` / `v19/main`) — Enterprise / Shopify Plus Differentiators
+1. **Enterprise B2B Suite** ([6.3](#63-enterprise-b2b-companies-catalogs-credit-enforcement-vat--deposits)) — builds cleanly on Priority 0 Multi-Store, Drafts, and Price Lists.
+2. **Cross-Border Duties / Landed Cost (DDP)** ([1.5](#15-cross-border-duties--import-taxes-ddp--landed-cost)) — builds cleanly on Priority 0 Markets and Wave 2 Carrier Customs Labels.
+3. **Merchant Workflow Automation Engine** ([6.7](#67-merchant-workflow-automation-engine-shopify-flow-equivalent)) — leverages all domain notifications, tags, holds, and `IMerchelloAction` plugins.
 
 ---
 
