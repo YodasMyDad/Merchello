@@ -7,6 +7,8 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { applyStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -23,8 +25,13 @@ import {
   getOutstandingListHref,
   getProductsListHref,
   getStoreSettingsHref,
+  getStoreSettingsMcpHref,
   navigateToOrderDetail,
 } from "@shared/utils/navigation.js";
+import type { McpProposalListItemDto } from "@mcp/types/mcp.types.js";
+import { MERCHELLO_MCP_OAUTH_CONSENT_MODAL } from "@mcp/modals/mcp-oauth-consent-modal.token.js";
+import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
+import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import type {
   DashboardStatsDto,
   OrderClickEventDetail,
@@ -37,6 +44,8 @@ import type { UpgradeStatusDto } from "@upgrade/types/upgrade.types.js";
 import "@orders/components/order-table.element.js";
 import "@setup/components/store-setup-wizard.element.js";
 import "@upgrade/components/upgrade-assistant.element.js";
+
+const handledOAuthAuthorizeIds = new Set<string>();
 
 @customElement("merchello-overview-dashboard")
 export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElement) {
@@ -56,11 +65,27 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   @state() private _canReadCatalog = false;
   @state() private _canReadSettings = false;
   @state() private _canWriteSettings = false;
+  @state() private _pendingProposals: McpProposalListItemDto[] = [];
+  @state() private _pendingProposalsTotal = 0;
 
+  #modalManager?: UmbModalManagerContext;
+  #pendingOAuthRequestId: string | null = null;
   #isConnected = false;
   #isApplyingOwnSettings = false;
   #unsubscribeSettings?: () => void;
   #unsubscribePermissions?: () => void;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+      if (this.#pendingOAuthRequestId && this.#modalManager) {
+        const requestId = this.#pendingOAuthRequestId;
+        this.#pendingOAuthRequestId = null;
+        void this._openOAuthConsentModal(requestId);
+      }
+    });
+  }
 
   private readonly _recentOrderColumns: OrderColumnKey[] = [
     "invoiceNumber",
@@ -152,6 +177,75 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
     if (this.#isConnected) {
       this._isLoading = false;
+      void this._loadPendingProposals();
+      this._checkOAuthAuthorizeQueryParam();
+    }
+  }
+
+  private _checkOAuthAuthorizeQueryParam(): void {
+    const params = new URLSearchParams(window.location.search);
+    const requestId = params.get("mcpAuthorize")?.trim();
+    if (!requestId || handledOAuthAuthorizeIds.has(requestId)) return;
+
+    handledOAuthAuthorizeIds.add(requestId);
+
+    if (this.#modalManager) {
+      void this._openOAuthConsentModal(requestId);
+    } else {
+      this.#pendingOAuthRequestId = requestId;
+    }
+  }
+
+  private async _openOAuthConsentModal(requestId: string): Promise<void> {
+    if (!this.#modalManager) return;
+    await this.updateComplete;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (!this.#isConnected || !this.#modalManager) return;
+
+    const modalContext = this.#modalManager.open(this, MERCHELLO_MCP_OAUTH_CONSENT_MODAL, {
+      data: { requestId },
+    });
+    let redirected = false;
+    try {
+      const value = await modalContext?.onSubmit();
+      redirected = Boolean(value?.redirectUrl);
+    } catch {
+      // Cancelled
+    } finally {
+      if (!redirected && this.#isConnected) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has("mcpAuthorize")) {
+          params.delete("mcpAuthorize");
+          const nextSearch = params.toString();
+          const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+          window.history.replaceState({}, "", nextUrl);
+        }
+      }
+    }
+  }
+
+  private async _loadPendingProposals(): Promise<void> {
+    const { data } = await MerchelloApi.getMcpProposals({ status: "Pending", page: 1, pageSize: 5 });
+    if (!this.#isConnected) return;
+    this._pendingProposals = data?.items ?? [];
+    this._pendingProposalsTotal = data?.totalItems ?? this._pendingProposals.length;
+  }
+
+  private async _openPendingProposal(proposal: McpProposalListItemDto): Promise<void> {
+    if (!this.#modalManager) return;
+    const modalContext =
+      proposal.mode === "ProviderSecretHandoff"
+        ? this.#modalManager.open(this, MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL, { data: { proposalId: proposal.id } })
+        : this.#modalManager.open(this, MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL, { data: { proposalId: proposal.id } });
+
+    try {
+      await modalContext?.onSubmit();
+      if (this.#isConnected) {
+        await this._loadPendingProposals();
+        await this._refreshSetupStatusOnly();
+      }
+    } catch {
+      // Cancelled
     }
   }
 
@@ -311,6 +405,55 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     `;
   }
 
+  private _renderPendingProposalsBannerCard() {
+    if (this._pendingProposals.length === 0) {
+      return nothing;
+    }
+
+    return html`
+      <uui-box class="mcp-proposals-banner" data-testid="overview-pending-proposals-banner">
+        <div slot="headline" class="checklist-header-left">
+          <umb-icon name="icon-wand"></umb-icon>
+          <span>Pending AI Proposals</span>
+          <span class="mcp-warning-pill">
+            ${formatNumber(this._pendingProposalsTotal, 0)} awaiting approval
+          </span>
+        </div>
+        <div slot="header-actions" class="checklist-header-actions">
+          ${this._canReadSettings
+            ? html`
+                <uui-button look="secondary" compact label="Open AI and MCP settings" href=${getStoreSettingsMcpHref()}>
+                  AI &amp; MCP Settings
+                </uui-button>
+              `
+            : nothing}
+        </div>
+        <div class="pending-proposal-list">
+          ${this._pendingProposals.map(
+            (proposal) => html`
+              <div class="pending-proposal-row">
+                <div class="pending-proposal-info">
+                  <strong>${proposal.title}</strong>
+                  <span class="pending-proposal-summary">${proposal.summary}</span>
+                </div>
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  compact
+                  label=${proposal.mode === "ProviderSecretHandoff"
+                    ? `Enter keys and save ${proposal.title}`
+                    : `Review and apply ${proposal.title}`}
+                  @click=${() => void this._openPendingProposal(proposal)}>
+                  ${proposal.mode === "ProviderSecretHandoff" ? "Enter Keys & Save" : "Review & Apply"}
+                </uui-button>
+              </div>
+            `,
+          )}
+        </div>
+      </uui-box>
+    `;
+  }
+
   private _renderGettingStartedCard() {
     const status = this._setupStatus;
     if (!status || status.gettingStartedDismissed || status.checklist.length === 0) {
@@ -333,6 +476,13 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
         ${this._canWriteSettings
           ? html`
               <div slot="header-actions" class="checklist-header-actions">
+                <uui-button
+                  look="secondary"
+                  compact
+                  label="Set up with Claude or ChatGPT"
+                  href=${getStoreSettingsMcpHref()}>
+                  Set up with Claude / ChatGPT
+                </uui-button>
                 <uui-button
                   look="secondary"
                   compact
@@ -493,6 +643,8 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             : nothing}
 
           ${this._canReadSettings ? this._renderUpgradeBannerCard() : nothing}
+
+          ${this._renderPendingProposalsBannerCard()}
 
           ${this._canReadOrders && this._orderStats
             ? html`
@@ -698,6 +850,48 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     .ops-triage-card:hover {
       border-color: var(--uui-color-interactive);
       box-shadow: var(--uui-shadow-depth-1);
+    }
+
+    .mcp-warning-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+    }
+
+    .pending-proposal-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+    }
+
+    .pending-proposal-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+    }
+
+    .pending-proposal-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .pending-proposal-summary {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
     }
 
     .ops-triage-card:focus-visible {

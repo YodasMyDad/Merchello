@@ -39,6 +39,7 @@
       "@fulfilment-providers/*": [ "src/fulfilment-providers/*" ],
       "@health-checks/*": [ "src/health-checks/*" ],
       "@localization/*": [ "src/localization/*" ],
+      "@mcp/*": [ "src/mcp/*" ],
       "@notifications/*": [ "src/notifications/*" ],
       "@orders/*": [ "src/orders/*" ],
       "@outstanding/*": [ "src/outstanding/*" ],

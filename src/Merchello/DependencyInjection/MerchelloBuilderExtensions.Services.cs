@@ -216,6 +216,9 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<TaxGroupFactory>();
         builder.Services.AddSingleton<WarehouseFactory>();
 
+        // MCP Server & Guarded Action Proposals
+        builder.AddMerchelloMcp();
+
         // =====================================================
         // Services (Scoped - use DbContext)
         // =====================================================

@@ -199,6 +199,8 @@ nav:
       - Reporting and Analytics: reporting/reporting-overview.md
       - Product Feeds (Google & OpenAI): product-feeds/product-feeds-overview.md
       - Universal Commerce Protocol: ucp/ucp-overview.md
+      - Built-In MCP Server: ai/mcp-server.md
+      - Developer Setup with AI: ai/developer-setup-with-ai.md
       - Umbraco.AI Integration: ai/umbraco-ai.md
 
   - Extending:

@@ -23,6 +23,7 @@ using Merchello.Core.Data.Interfaces;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Models;
@@ -154,6 +155,14 @@ public class MerchelloDbContext : DbContext
     // Subscription DbSets
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+
+    // MCP Server & Guarded Action Proposal DbSets
+    public DbSet<McpOAuthClient> McpOAuthClients => Set<McpOAuthClient>();
+    public DbSet<McpOAuthAuthorizeRequest> McpOAuthAuthorizeRequests => Set<McpOAuthAuthorizeRequest>();
+    public DbSet<McpOAuthAuthorizationCode> McpOAuthAuthorizationCodes => Set<McpOAuthAuthorizationCode>();
+    public DbSet<McpOAuthGrant> McpOAuthGrants => Set<McpOAuthGrant>();
+    public DbSet<McpApiKey> McpApiKeys => Set<McpApiKey>();
+    public DbSet<McpActionProposal> McpActionProposals => Set<McpActionProposal>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

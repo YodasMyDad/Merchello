@@ -4,6 +4,7 @@ import {
   html,
   nothing,
   customElement,
+  query,
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
@@ -25,9 +26,14 @@ import type {
   RichTextEditorValue,
   SettingsTabKey,
   StoreConfigurationDto,
+  StoreConfigurationMcpDto,
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
+import "@mcp/components/mcp-settings-tab.element.js";
+import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
+import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
+import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
@@ -58,6 +64,8 @@ const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
   extensionBuyerConsent: false,
   extensionAp2Mandates: false,
 };
+
+const handledDeepLinkProposalIds = new Set<string>();
 
 @customElement("merchello-store-configuration-tabs")
 export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitElement) {
@@ -90,9 +98,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _isSwitchingMode = false;
 
+  @query("merchello-mcp-settings-tab")
+  private _mcpSettingsTab?: MerchelloMcpSettingsTabElement;
+
   readonly #dataTypeRepository = new UmbDataTypeDetailRepository(this);
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #pendingDeepLinkProposalId: string | null = null;
 
   constructor() {
     super();
@@ -108,13 +120,74 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     });
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
+      if (this.#pendingDeepLinkProposalId && this.#modalManager) {
+        const proposalId = this.#pendingDeepLinkProposalId;
+        this.#pendingDeepLinkProposalId = null;
+        void this._openDeepLinkProposal(proposalId);
+      }
     });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    this._applyQueryParams();
     void this._loadConfiguration();
+  }
+
+  private _applyQueryParams(): void {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab")?.trim().toLowerCase();
+    const proposalId = params.get("mcpProposal")?.trim();
+
+    if (tabParam === "mcp" || proposalId) {
+      this._activeTab = "mcp";
+    }
+
+    if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
+      handledDeepLinkProposalIds.add(proposalId);
+
+      if (this.#modalManager) {
+        void this._openDeepLinkProposal(proposalId);
+      } else {
+        this.#pendingDeepLinkProposalId = proposalId;
+      }
+    }
+  }
+
+  private async _openDeepLinkProposal(proposalId: string): Promise<void> {
+    if (!this.#modalManager) return;
+    const { data } = await MerchelloApi.getMcpProposal(proposalId);
+    if (!this.isConnected || !this.#modalManager) return;
+
+    await this.updateComplete;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (!this.isConnected || !this.#modalManager) return;
+
+    const modalContext =
+      data?.mode === "ProviderSecretHandoff"
+        ? this.#modalManager.open(this, MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL, { data: { proposalId } })
+        : this.#modalManager.open(this, MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL, { data: { proposalId } });
+
+    try {
+      await modalContext?.onSubmit();
+      if (this.isConnected) {
+        await this._mcpSettingsTab?.refreshData();
+        await this._loadConfiguration();
+      }
+    } catch {
+      // Cancelled
+    } finally {
+      if (this.isConnected) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has("mcpProposal")) {
+          params.delete("mcpProposal");
+          const nextSearch = params.toString();
+          const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+          window.history.replaceState({}, "", nextUrl);
+        }
+      }
+    }
   }
 
   override disconnectedCallback(): void {
@@ -263,6 +336,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._errorMessage = null;
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
+    void this._mcpSettingsTab?.refreshData();
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Settings saved",
@@ -1584,6 +1658,33 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _handleMcpConfigChange(e: CustomEvent<StoreConfigurationMcpDto>): void {
+    if (!this._configuration) return;
+    this._configuration = {
+      ...this._configuration,
+      mcp: e.detail,
+    };
+  }
+
+  private _renderMcpTab(): unknown {
+    const mcp: StoreConfigurationMcpDto = this._configuration!.mcp ?? {
+      enabled: false,
+      allowWriteProposals: false,
+      publicBaseUrl: null,
+      dailyToolCallQuota: 2000,
+      defaultRateLimitPerMinute: 60,
+      allowedScopes: [],
+    };
+
+    return html`
+      <merchello-mcp-settings-tab
+        .mcpConfig=${mcp}
+        .canWriteSettings=${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+        @mcp-config-change=${this._handleMcpConfigChange}>
+      </merchello-mcp-settings-tab>
+    `;
+  }
+
   private _renderCurrentTab(): unknown {
     switch (this._activeTab) {
       case "store":
@@ -1596,6 +1697,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderEmailTab();
       case "ucp":
         return this._renderUcpTab();
+      case "mcp":
+        return this._renderMcpTab();
       default:
         return nothing;
     }
@@ -1644,6 +1747,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         <uui-tab label="Email" ?active=${this._activeTab === "email"} @click=${() => (this._activeTab = "email")}>Email</uui-tab>
         <uui-tab .label=${this._t("merchello_settingsUcpTab", "UCP")} ?active=${this._activeTab === "ucp"} @click=${() => (this._activeTab = "ucp")}>
           ${this._t("merchello_settingsUcpTab", "UCP")}
+        </uui-tab>
+        <uui-tab label="AI &amp; MCP" ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
+          AI &amp; MCP
         </uui-tab>
       </uui-tab-group>
 

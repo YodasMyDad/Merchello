@@ -5,6 +5,7 @@ import type {
   StoreConfigurationEmailDto,
   StoreConfigurationEmailThemeDto,
   StoreConfigurationInvoiceRemindersDto,
+  StoreConfigurationMcpDto,
   StoreConfigurationOrderTermsDto,
   StoreConfigurationPoliciesDto,
   StoreConfigurationStorePanelDto,
@@ -22,9 +23,10 @@ export type {
   StoreConfigurationEmailDto,
   StoreConfigurationEmailThemeDto,
   StoreConfigurationUcpDto,
+  StoreConfigurationMcpDto,
 };
 
-export type SettingsTabKey = "store" | "policies" | "checkout" | "email" | "ucp";
+export type SettingsTabKey = "store" | "policies" | "checkout" | "email" | "ucp" | "mcp";
 
 export interface RichTextEditorValue {
   markup: string;

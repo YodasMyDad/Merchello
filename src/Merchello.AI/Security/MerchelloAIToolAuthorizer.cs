@@ -48,4 +48,16 @@ public sealed class MerchelloAIToolAuthorizer(
 
         return CanAccessMerchello();
     }
+
+    public (Guid? UserKey, string? UserName) GetCurrentUser()
+    {
+        var user = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        if (user is null)
+        {
+            return (null, null);
+        }
+
+        var name = !string.IsNullOrWhiteSpace(user.Username) ? user.Username : user.Name;
+        return (user.Key, name);
+    }
 }

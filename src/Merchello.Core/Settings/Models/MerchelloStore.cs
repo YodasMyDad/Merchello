@@ -65,6 +65,8 @@ public class MerchelloStore
 
     public MerchelloStoreEmailSettings Email { get; set; } = new();
 
+    public MerchelloStoreMcpSettings Mcp { get; set; } = new();
+
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 
     public DateTime DateUpdatedUtc { get; set; } = DateTime.UtcNow;

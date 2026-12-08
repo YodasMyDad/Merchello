@@ -22,6 +22,7 @@ export default defineConfig({
       "@fulfilment-providers": resolve(__dirname, "src/fulfilment-providers"),
       "@health-checks": resolve(__dirname, "src/health-checks"),
       "@localization": resolve(__dirname, "src/localization"),
+      "@mcp": resolve(__dirname, "src/mcp"),
       "@notifications": resolve(__dirname, "src/notifications"),
       "@orders": resolve(__dirname, "src/orders"),
       "@outstanding": resolve(__dirname, "src/outstanding"),

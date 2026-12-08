@@ -5,6 +5,7 @@ using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Email;
+using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Settings.Dtos;
@@ -75,6 +76,7 @@ public class MerchelloStoreSettingsService(
         var emailThemeSection = emailSection.Theme ?? new MerchelloStoreEmailThemeSettings();
         var policiesSection = store.Policies ?? new MerchelloStorePoliciesSettings();
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
+        var mcpSection = store.Mcp ?? new MerchelloStoreMcpSettings();
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
             policiesSection.TermsUrl,
@@ -173,7 +175,8 @@ public class MerchelloStoreSettingsService(
             Email = email,
             Protocols = effectiveProtocols,
             Policies = runtimePolicies,
-            Ucp = runtimeUcp
+            Ucp = runtimeUcp,
+            Mcp = CloneMcpSettings(mcpSection)
         };
     }
 
@@ -808,6 +811,7 @@ public class MerchelloStoreSettingsService(
         var email = store.Email ?? new MerchelloStoreEmailSettings();
         var theme = email.Theme ?? new MerchelloStoreEmailThemeSettings();
         var ucp = store.Ucp;
+        var mcp = store.Mcp ?? new MerchelloStoreMcpSettings();
         var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
@@ -931,6 +935,15 @@ public class MerchelloStoreSettingsService(
                 ExtensionBuyerConsent = ucp?.ExtensionBuyerConsent ?? effectiveProtocols.Ucp.Extensions.BuyerConsent,
                 ExtensionAp2Mandates = ucp?.ExtensionAp2Mandates ?? effectiveProtocols.Ucp.Extensions.Ap2Mandates,
                 WebhookTimeoutSeconds = ucp?.WebhookTimeoutSeconds ?? effectiveProtocols.Ucp.WebhookTimeoutSeconds
+            },
+            Mcp = new StoreConfigurationMcpDto
+            {
+                Enabled = mcp.Enabled,
+                AllowWriteProposals = mcp.AllowWriteProposals,
+                PublicBaseUrl = NullIfWhiteSpace(mcp.PublicBaseUrl),
+                DailyToolCallQuota = mcp.DailyToolCallQuota > 0 ? mcp.DailyToolCallQuota : 2000,
+                DefaultRateLimitPerMinute = mcp.DefaultRateLimitPerMinute > 0 ? mcp.DefaultRateLimitPerMinute : 60,
+                AllowedScopes = mcp.AllowedScopes is { Count: > 0 } ? [.. mcp.AllowedScopes] : []
             }
         };
     }
@@ -1161,6 +1174,35 @@ public class MerchelloStoreSettingsService(
                 result.AddErrorMessage($"UCP webhook timeout must be between {MinWebhookTimeoutSeconds} and {MaxWebhookTimeoutSeconds} seconds.");
             }
         }
+
+        var mcp = configuration.Mcp;
+        if (mcp != null)
+        {
+            var mcpPublicBaseUrl = NullIfWhiteSpace(mcp.PublicBaseUrl);
+            if (mcpPublicBaseUrl != null && !IsValidAbsoluteHttpUrl(mcpPublicBaseUrl))
+            {
+                result.AddErrorMessage("MCP public base URL must be a valid HTTP or HTTPS URL.");
+            }
+
+            if (mcp.DailyToolCallQuota is < 1 or > 1_000_000)
+            {
+                result.AddErrorMessage("MCP daily tool call quota must be between 1 and 1,000,000.");
+            }
+
+            if (mcp.DefaultRateLimitPerMinute is < 1 or > 10_000)
+            {
+                result.AddErrorMessage("MCP rate limit per minute must be between 1 and 10,000.");
+            }
+
+            if (mcp.AllowedScopes is { Count: > 0 })
+            {
+                var (_, invalidScopes) = McpScopes.ParseAndValidate(mcp.AllowedScopes);
+                if (invalidScopes.Count > 0)
+                {
+                    result.AddErrorMessage($"Unknown MCP scope(s): {string.Join(", ", invalidScopes)}.");
+                }
+            }
+        }
     }
 
     private static bool IsValidEmailAddress(string value)
@@ -1335,6 +1377,20 @@ public class MerchelloStoreSettingsService(
                 ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor
             }
         };
+
+        if (configuration.Mcp != null)
+        {
+            var (validScopes, _) = McpScopes.ParseAndValidate(configuration.Mcp.AllowedScopes);
+            store.Mcp = new MerchelloStoreMcpSettings
+            {
+                Enabled = configuration.Mcp.Enabled,
+                AllowWriteProposals = configuration.Mcp.AllowWriteProposals,
+                PublicBaseUrl = NullIfWhiteSpace(configuration.Mcp.PublicBaseUrl),
+                DailyToolCallQuota = Math.Clamp(configuration.Mcp.DailyToolCallQuota, 1, 1_000_000),
+                DefaultRateLimitPerMinute = Math.Clamp(configuration.Mcp.DefaultRateLimitPerMinute, 1, 10_000),
+                AllowedScopes = [.. validScopes]
+            };
+        }
     }
 
     private static LogoPosition ParseLogoPosition(string? value)
@@ -1598,6 +1654,24 @@ public class MerchelloStoreSettingsService(
         };
     }
 
+    private static MerchelloStoreMcpSettings CloneMcpSettings(MerchelloStoreMcpSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreMcpSettings();
+        }
+
+        return new MerchelloStoreMcpSettings
+        {
+            Enabled = source.Enabled,
+            AllowWriteProposals = source.AllowWriteProposals,
+            PublicBaseUrl = NullIfWhiteSpace(source.PublicBaseUrl),
+            DailyToolCallQuota = source.DailyToolCallQuota > 0 ? source.DailyToolCallQuota : 2000,
+            DefaultRateLimitPerMinute = source.DefaultRateLimitPerMinute > 0 ? source.DefaultRateLimitPerMinute : 60,
+            AllowedScopes = source.AllowedScopes is { Count: > 0 } ? [.. source.AllowedScopes] : []
+        };
+    }
+
     private static void EnsureStoreSections(MerchelloStore store)
     {
         store.Ucp ??= new MerchelloStoreUcpSettings();
@@ -1608,6 +1682,8 @@ public class MerchelloStoreSettingsService(
         store.AbandonedCheckout ??= new MerchelloStoreAbandonedCheckoutSettings();
         store.Email ??= new MerchelloStoreEmailSettings();
         store.Email.Theme ??= new MerchelloStoreEmailThemeSettings();
+        store.Mcp ??= new MerchelloStoreMcpSettings();
+        store.Mcp.AllowedScopes ??= [];
     }
 
     private string? ResolveRuntimeWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)

@@ -227,13 +227,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncSessionDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -257,7 +260,6 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
@@ -278,13 +280,16 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -297,13 +302,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncSessionDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -336,19 +344,21 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -366,13 +376,16 @@ public class DataSyncService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -402,19 +415,21 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -565,13 +580,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncRunDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -583,7 +601,6 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Staged file is missing or expired. Please upload the file again.");
             return result;
         }
@@ -591,7 +608,6 @@ public class DataSyncService(
         var validation = await validator.ValidateAsync(session.EntityType, document, mappings, options, cancellationToken);
         if (!validation.IsValid)
         {
-            scope.Complete();
             result.AddErrorMessage($"Cannot start import while {validation.ErrorCount} blocking validation error(s) remain. Fix errors inline or apply an auto-fix first.");
             return result;
         }
@@ -600,14 +616,17 @@ public class DataSyncService(
         session.Status = DataSyncSessionStatus.Committed;
         session.DateUpdatedUtc = DateTime.UtcNow;
 
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncRuns.Add(run);
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncRuns.Add(run);
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         // Wake the background worker immediately (<50ms latency)
         queueSignal.Signal(run.Id);

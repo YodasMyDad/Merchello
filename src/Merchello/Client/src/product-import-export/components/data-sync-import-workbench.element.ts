@@ -137,6 +137,29 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     super.connectedCallback();
     this.#isConnected = true;
     this._loadReferenceData();
+    void this._loadDeepLinkedSession();
+  }
+
+  private async _loadDeepLinkedSession(): Promise<void> {
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = params.get("sessionId")?.trim();
+    if (!sessionId || this._session?.id === sessionId) return;
+
+    const { data, error } = await MerchelloApi.getDataSyncSession(sessionId);
+    if (!this.#isConnected) return;
+
+    if (error || !data) {
+      this._errorMessage = error?.message ?? "Failed to load staged import session.";
+      return;
+    }
+
+    this._session = data;
+    this._entityType = data.entityType;
+    this._adapterAlias = data.sourceAdapterAlias;
+    this._step = 3;
+    this._pendingCellEdits = new Map();
+    this.#studioContext?.setActiveSession(data);
+    await Promise.all([this._loadPresets(data.entityType), this._loadGrid()]);
   }
 
   override disconnectedCallback(): void {

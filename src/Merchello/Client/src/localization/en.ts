@@ -82,5 +82,9 @@ export default {
     "merchello-analytics-readDescription": "Query store configuration, revenue, order volume, and sales performance analytics.",
     "merchello-discounts-readLabel": "Merchello Discounts (Read)",
     "merchello-discounts-readDescription": "Inspect active, scheduled, and expired promotional discounts and voucher codes.",
+    "merchello-setup-readLabel": "Merchello Setup & Diagnostics (Read)",
+    "merchello-setup-readDescription": "Inspect store setup checklist progress, health checks, and configured providers (with secrets masked).",
+    "merchello-setup-stageLabel": "Merchello Setup & Import Staging",
+    "merchello-setup-stageDescription": "Stage store setup proposals, zero-secret provider handoffs, and uncommitted DataSync product imports for human review in Backoffice.",
   },
 } as UmbLocalizationDictionary;

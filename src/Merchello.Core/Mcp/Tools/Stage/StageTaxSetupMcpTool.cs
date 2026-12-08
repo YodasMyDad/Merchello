@@ -1,0 +1,33 @@
+using System.Text.Json;
+using Merchello.Core.Authorization;
+using Merchello.Core.Mcp.Models;
+using Merchello.Core.Mcp.Protocol;
+using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services.Interfaces;
+
+namespace Merchello.Core.Mcp.Tools.Stage;
+
+public class StageTaxSetupMcpTool(IMcpProposalService proposalService) : IMcpTool
+{
+    public string Name => "stage_tax_setup";
+
+    public string Description =>
+        "Stages creation or updates of tax groups, regional tax rates, shipping tax overrides, and non-sensitive manual tax provider settings for human review and APPLY TAX confirmation in Backoffice.";
+
+    public string RequiredScope => McpScopes.SetupStage;
+
+    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Write];
+
+    public bool IsStageTool => true;
+
+    public string InputSchemaJson =>
+        """{"type":"object","properties":{"taxGroups":{"type":"array","items":{"type":"object","required":["name","taxPercentage"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100},"rates":{"type":"array","items":{"type":"object","required":["countryCode","taxPercentage"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"taxPercentage":{"type":"number","minimum":0,"maximum":100}}}}}}},"shippingTaxOverrides":{"type":"array","items":{"type":"object","required":["countryCode"],"properties":{"countryCode":{"type":"string"},"regionCode":{"type":"string"},"shippingTaxGroupId":{"type":"string"},"shippingTaxGroupName":{"type":"string"}}}},"manualProviderSettings":{"type":"object","properties":{"activateManualProvider":{"type":"boolean"},"isShippingTaxable":{"type":"boolean"},"shippingTaxGroupId":{"type":"string"},"shippingTaxGroupName":{"type":"string"}}}}}""";
+
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    public Task<McpToolResult> ExecuteAsync(
+        McpToolExecutionContext context,
+        JsonElement arguments,
+        CancellationToken ct = default) =>
+        McpStageToolHelper.StageAsync(proposalService, McpActionKind.TaxSetup, context, arguments, ct);
+}

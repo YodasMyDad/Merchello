@@ -16,8 +16,8 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
    - Provides `en` localization labels and descriptions for Merchello's AI tool scopes.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
    - Registers 6 backend `IAIEntityAdapter` implementations (including Product Type subtypes for Prompt scoping).
-   - Auto-registers 5 read-only `AIToolScopeBase` tool scopes and 11 permission-gated read-only `AIToolBase` commerce tools for Copilot & Agents.
-   - Auto-registers the `MerchelloKnowledgeSet` (`AIKnowledgeSetBase`) supplying Merchello's domain model, pricing/multi-currency, and SEO authoring guidance to LLMs on demand.
+   - Auto-registers 7 `AIToolScopeBase` tool scopes and 18 permission-gated `AIToolBase` commerce tools for Copilot & Agents (15 read-only + 3 opt-in guarded write-staging tools sharing Merchello's Backoffice Proposal Review UI).
+   - Auto-registers the `MerchelloKnowledgeSet` (`AIKnowledgeSetBase`) supplying Merchello's domain model, pricing/multi-currency, SEO authoring, and guarded setup/DataSync/zero-secret provider handoff guidance to LLMs on demand.
 
 ## Installation & Version Compatibility
 
@@ -56,15 +56,17 @@ No manual `Program.cs` wiring is needed; `MerchelloAIComposer` automatically reg
 
 ## Built-in Copilot Tools & Tool Scopes
 
-All Merchello tools are **read-only**, follow the `merchello_*` naming convention, and authorize every call through `IMerchelloAIToolAuthorizer`—verifying both `Merchello.Section` access **and** the matching granular `Merchello.*` permission verb from the user's Umbraco User Groups (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)):
+All Merchello tools follow the `merchello_*` naming convention and authorize every call through `IMerchelloAIToolAuthorizer`—verifying both `Merchello.Section` access **and** the matching granular `Merchello.*` permission verb from the user's Umbraco User Groups (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)). The 3 opt-in staging tools in `merchello-setup-stage` delegate directly to `IMcpProposalService` / `IDataSyncService` (`CredentialKind = "copilot"`), so every staged change goes through the exact same Backoffice approval modal and 10 guardrail layers as the [Built-In MCP Server](./mcp-server.md):
 
 | Scope ID | Required Permission | Tools |
 | --- | --- | --- |
 | `merchello-analytics-read` | `Merchello.Reports.Read` | `merchello_get_store_overview`, `merchello_get_sales_analytics` |
-| `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` *(falls back to Store `LowStockThreshold`, default `5`, when per-warehouse `ReorderPoint` is unset)* |
+| `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts`, `merchello_get_datasync_overview` |
 | `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts` |
 | `merchello-customers-read` | `Merchello.Customers.Read` | `merchello_search_customers`, `merchello_get_customer` *(also checks `Merchello.Orders.Read` before returning `recentOrders`)* |
 | `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_discounts` |
+| `merchello-setup-read` | `Merchello.Settings.Read` *(or `Providers.Manage` for providers)* | `merchello_get_setup_status`, `merchello_get_health_checks`, `merchello_get_providers_overview` |
+| `merchello-setup-stage` | `Merchello.Settings.Write` / `Catalog.Write` / `Providers.Manage` | `merchello_stage_store_setup`, `merchello_stage_product_import`, `merchello_stage_provider_handoff` |
 
 Because Merchello read scopes are not restricted to a single entity type, editors can ask Copilot commerce questions from any workspace (for example, summarizing top products while authoring an Umbraco CMS landing page).
 
@@ -78,6 +80,8 @@ Because Merchello read scopes are not restricted to a single entity type, editor
 
 ## Related Guides
 
+- [Built-In MCP Server](./mcp-server.md)
+- [Developer Setup with AI](./developer-setup-with-ai.md)
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
 - [Backoffice Overview](../backoffice/backoffice-overview.md)
 - [Products Overview](../products/products-overview.md)

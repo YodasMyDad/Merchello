@@ -587,6 +587,18 @@ export function getStoreSettingsHref(): string {
   return getMerchelloWorkspaceHref(ROOT_ENTITY_TYPE, "edit/root");
 }
 
+export function getStoreSettingsMcpHref(): string {
+  return `${getStoreSettingsHref()}?tab=mcp`;
+}
+
+export function getStoreSettingsProposalHref(proposalId: string): string {
+  return `${getStoreSettingsHref()}?tab=mcp&mcpProposal=${encodeURIComponent(proposalId)}`;
+}
+
+export function getProviderHandoffHref(proposalId: string): string {
+  return `${getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, "edit/providers")}?mcpHandoff=${encodeURIComponent(proposalId)}`;
+}
+
 export function getSimpleShippingHref(): string {
   return getMerchelloWorkspaceHref(SHIPPING_ENTITY_TYPE, "edit/shipping");
 }
