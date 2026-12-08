@@ -26,7 +26,7 @@ Run [scripts/upgrade-v1-to-v2.ps1](https://github.com/YodasMyDad/Merchello/blob/
 
 # Optional: apply safe local source fixes (bumps Merchello 1.x PackageReferences
 # and adds missing --color-*-rgb CSS custom properties in Views/Checkout/_Layout.cshtml)
-.\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore -ApplyFixes -TargetVersion 2.3.0
+.\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore -ApplyFixes -TargetVersion 2.4.0
 ```
 
 It inspects:
@@ -73,6 +73,16 @@ All 6 packages in a release line ship together in lockstep:
 - `Umbraco.Community.Merchello.AI` *(optional companion package for Umbraco.AI)*
 - `Umbraco.Community.Merchello.StarterSite` *(.NET project template)*
 
+### Highlights in `v2.4.0` & `v3.4.0` *(Zero Breaking Changes)*
+
+Upgrading from `2.x` → `2.4.0` (Umbraco 17 LTS) or `3.x` → `3.4.0` (Umbraco 18) is **100% backwards-compatible**:
+
+- **Built-In MCP Server & Guarded AI Setup:** Streamable HTTP JSON-RPC 2.0 MCP server at `/merchello/mcp` (off by default) with OAuth 2.1 + PKCE (`S256`) + RFC 7591 Dynamic Client Registration, Scoped API Keys, 63 tools (43 read + 20 `stage_*`), 7 `merchello://store/*` resources, 8 guided prompts, 10-layer Backoffice proposal review guardrails, zero-secret provider handoff, expanded `Umbraco.Community.Merchello.AI` (18 tools across 7 scopes), and `llms.txt` / Agent Skill onboarding.
+- **Backoffice UI/UX Overhaul:** Umbraco v17/v18 parity polish across dashboards, workspaces, tables, modals, and store operations, plus mode-aware copy and smooth Setup Wizard navigation.
+- **Interactive v1 → v2 Upgrade Assistant & Fresh-Install Accuracy:** Pre-flight CLI scanner (`scripts/upgrade-v1-to-v2.ps1`) and 4-step Backoffice Upgrade Assistant with clean fresh-install detection so brand-new v2/v3 stores never see false-positive v1 upgrade prompts.
+- **EF Core & Dual-Provider Hardening:** Hardened `EFCoreScope` lifetimes, SQLite lock resilience, concurrency token rotation, Roslyn architecture analyzers (`MERCH028`/`MERCH029`), and automatic dual-provider migration `HardenSchemaConstraintsAndIndexes`.
+- **Starter Site Template Polish:** Clean `appsettings.Development.json` emitted automatically by `dotnet new merchello-starter` with Serilog console logging and Umbraco Debug mode enabled.
+
 ### Highlights in `v2.3.0` & `v3.3.0` *(Zero Breaking Changes)*
 
 Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 18) is **100% backwards-compatible**:
@@ -106,10 +116,10 @@ Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 
 2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
 3. **Update NuGet packages:**
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 2.3.0
+   dotnet add package Umbraco.Community.Merchello --version 2.4.0
    # Optional: Umbraco.AI integration (install alongside Umbraco.AI >= 17.9.0)
-   dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+   dotnet add package Umbraco.AI --version 17.*
+   dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
    ```
 4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
 5. **Review required configuration before first boot:**
@@ -230,10 +240,10 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
 2. Upgrade Merchello packages from `2.x` to **`3.x`**:
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 3.3.0
+   dotnet add package Umbraco.Community.Merchello --version 3.4.0
    # If using Umbraco.AI:
-   dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
+   dotnet add package Umbraco.AI --version 18.*
+   dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
    ```
 3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0`. No destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**

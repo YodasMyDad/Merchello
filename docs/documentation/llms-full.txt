@@ -243,8 +243,8 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     Includes a complete Umbraco project with Merchello pre-wired, sample Razor views (Home, Category, Product, Basket), 8 ViewComponents, and uSync starter content.
 
     ```bash
-    # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+    # Umbraco 17 LTS (use 3.4.0 for Umbraco 18)
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -253,12 +253,12 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     Adds the Merchello backoffice section, shared EF Core tables/migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views; you build your own Home, Category, Product, and Basket views.
 
     ```bash
-    # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
-    dotnet add package Umbraco.Community.Merchello --version 2.3.0
+    # Umbraco 17 LTS (use 3.4.0 / Umbraco.AI 18.* for Umbraco 18)
+    dotnet add package Umbraco.Community.Merchello --version 2.4.0
 
     # Optional: Native Umbraco.AI Copilot tools, entity adapters & knowledge set
-    dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+    dotnet add package Umbraco.AI --version 17.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
     ```
 
     Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
@@ -416,8 +416,8 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 
 | Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
 | --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.3.0` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.3.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.4.0` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.4.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
     Merchello automatically detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes for user groups, settings import, secret encryption, and providers. Run the pre-flight CLI scanner (`.\scripts\upgrade-v1-to-v2.ps1`) before building and see the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md).
@@ -429,14 +429,14 @@ Scaffolds a complete working store mirroring [src/Merchello.Site](https://github
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
     dotnet new merchello-starter -n MyStore
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@3.3.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@3.4.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -455,21 +455,21 @@ Install `Umbraco.Community.Merchello` matching your Umbraco major version. If yo
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 2.3.0
+    dotnet add package Umbraco.Community.Merchello --version 2.4.0
 
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
-    dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
+    dotnet add package Umbraco.AI --version 17.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 3.3.0
+    dotnet add package Umbraco.Community.Merchello --version 3.4.0
 
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
-    dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
+    dotnet add package Umbraco.AI --version 18.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
     ```
 
 ### Register in `Program.cs`
@@ -5001,8 +5001,8 @@ Point your AI coding assistant at Merchello's published `llms.txt` or install th
 Ask your coding agent to install the matching Merchello package (`2.x` for Umbraco 17 LTS, `3.x` for Umbraco 18) and wire `.AddMerchello()` in `Program.cs`:
 
 ```bash
-# Umbraco 17 LTS (use 3.x for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello --version 2.3.0
+# Umbraco 17 LTS (use 3.4.0 for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello --version 2.4.0
 ```
 
 ```csharp
@@ -5141,13 +5141,13 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
 Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
 
 ```bash
-# Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
-dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+# Umbraco 17 LTS (use Umbraco.AI 18.* and Merchello.AI 3.4.0 for Umbraco 18)
+dotnet add package Umbraco.AI --version 17.*
+dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
 
-# Optional Umbraco.AI add-ons
-dotnet add package Umbraco.AI.Prompt
-dotnet add package Umbraco.AI.Agent.Copilot
+# Optional Umbraco.AI add-ons (match your Umbraco major version)
+dotnet add package Umbraco.AI.Prompt --version 17.*
+dotnet add package Umbraco.AI.Agent.Copilot --version 17.*
 ```
 
 !!! note "Install `Umbraco.AI` alongside `Umbraco.Community.Merchello.AI`"

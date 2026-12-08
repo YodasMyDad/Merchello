@@ -28,11 +28,11 @@ If you're starting a new store from scratch, this is the path you want. It gets 
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
 dotnet new merchello-starter -n MyStore
 
 # Umbraco 18 (Merchello v3)
-dotnet new install Umbraco.Community.Merchello.StarterSite@3.3.0
+dotnet new install Umbraco.Community.Merchello.StarterSite@3.4.0
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -56,14 +56,14 @@ This installs everything Merchello needs behind the scenes, the backoffice secti
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet add package Umbraco.Community.Merchello --version 2.3.0
+dotnet add package Umbraco.Community.Merchello --version 2.4.0
 
 # Umbraco 18 (Merchello v3)
-dotnet add package Umbraco.Community.Merchello --version 3.3.0
+dotnet add package Umbraco.Community.Merchello --version 3.4.0
 
-# Optional: Native Umbraco.AI integration (install alongside Umbraco.AI; match 2.x / 3.x)
-dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+# Optional: Native Umbraco.AI integration (match Umbraco 17.* / 18.* and Merchello 2.x / 3.x)
+dotnet add package Umbraco.AI --version 17.*
+dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
 ```
 
 Wire Merchello into the Umbraco builder in `Program.cs`:

@@ -25,12 +25,12 @@ Install `Umbraco.Community.Merchello.AI` matching your Merchello major version a
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+dotnet add package Umbraco.AI --version 17.*
+dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
 
 # Umbraco 18 (Merchello v3)
-dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
+dotnet add package Umbraco.AI --version 18.*
+dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
 ```
 
 No extra startup registration is required. `MerchelloAIComposer` automatically registers the adapters and authorization services via Umbraco's `IComposer` discovery, and Umbraco.AI auto-discovers the tools, scopes, and knowledge set.
