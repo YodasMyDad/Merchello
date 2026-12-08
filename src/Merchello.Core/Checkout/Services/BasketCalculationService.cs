@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
@@ -45,7 +46,8 @@ public class BasketCalculationService(
     IShippingProviderManager? shippingProviderManager = null,
     ICustomerService? customerService = null,
     IPaymentProviderManager? paymentProviderManager = null,
-    IWarehouseService? warehouseService = null) : IBasketCalculationService
+    IWarehouseService? warehouseService = null,
+    IPriceAdjusterPipeline? priceAdjusterPipeline = null) : IBasketCalculationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -74,6 +76,7 @@ public class BasketCalculationService(
             basket.IsTaxEstimated = false;
             basket.TaxEstimationReason = null;
             basket.AvailableShippingQuotes = [];
+            basket.AppliedPriceAdjustments = [];
             basket.Errors = basket.Errors.Where(e => !e.IsShippingError).ToList();
             return;
         }
@@ -265,6 +268,7 @@ public class BasketCalculationService(
             basket.TaxEstimationReason = orchestrationResult.ProviderResult.IsEstimated
                 ? orchestrationResult.ProviderResult.EstimationReason
                 : null;
+            await ApplyAdjusterPipelineAsync(basket, currencyCode, resolvedCountryCode, stateCode, cancellationToken);
             return;
         }
 
@@ -344,6 +348,74 @@ public class BasketCalculationService(
         basket.TaxEstimationReason = orchestrationResult.IsEstimated
             ? orchestrationResult.EstimationReason
             : null;
+        await ApplyAdjusterPipelineAsync(basket, currencyCode, resolvedCountryCode, stateCode, cancellationToken);
+    }
+
+    private async Task ApplyAdjusterPipelineAsync(
+        Basket basket,
+        string currencyCode,
+        string? countryCode,
+        string? regionCode,
+        CancellationToken cancellationToken)
+    {
+        basket.AppliedPriceAdjustments = [];
+        if (priceAdjusterPipeline == null)
+        {
+            return;
+        }
+
+        var priceContext = new PriceAdjusterContext
+        {
+            Basket = basket,
+            CurrencyCode = currencyCode,
+            CountryCode = countryCode,
+            RegionCode = regionCode,
+            SubTotal = basket.SubTotal,
+            Shipping = basket.Shipping,
+            Tax = basket.Tax,
+            PaymentFee = basket.PaymentFee ?? 0m,
+            Total = basket.Total
+        };
+
+        var priceAdjustments = await priceAdjusterPipeline.ApplyPriceAdjustersAsync(priceContext, cancellationToken);
+        if (priceAdjustments.Count > 0)
+        {
+            basket.AppliedPriceAdjustments.AddRange(priceAdjustments);
+            var netPriceDelta = currencyService.Round(priceAdjustments.Sum(a => a.Amount), currencyCode);
+            if (netPriceDelta < 0m)
+            {
+                var credit = Math.Min(Math.Abs(netPriceDelta), basket.AdjustedSubTotal);
+                basket.Discount = currencyService.Round(basket.Discount + credit, currencyCode);
+                basket.AdjustedSubTotal = Math.Max(0m, currencyService.Round(basket.AdjustedSubTotal - credit, currencyCode));
+                basket.Total = Math.Max(0m, currencyService.Round(basket.Total - credit, currencyCode));
+            }
+            else if (netPriceDelta > 0m)
+            {
+                basket.AdjustedSubTotal = currencyService.Round(basket.AdjustedSubTotal + netPriceDelta, currencyCode);
+                basket.Total = currencyService.Round(basket.Total + netPriceDelta, currencyCode);
+            }
+        }
+
+        var amountContext = new PriceAdjusterContext
+        {
+            Basket = basket,
+            CurrencyCode = currencyCode,
+            CountryCode = countryCode,
+            RegionCode = regionCode,
+            SubTotal = basket.SubTotal,
+            Shipping = basket.Shipping,
+            Tax = basket.Tax,
+            PaymentFee = basket.PaymentFee ?? 0m,
+            Total = basket.Total
+        };
+
+        var amountAdjustments = await priceAdjusterPipeline.ApplyAmountAdjustersAsync(amountContext, cancellationToken);
+        if (amountAdjustments.Count > 0)
+        {
+            basket.AppliedPriceAdjustments.AddRange(amountAdjustments);
+            var netAmountDelta = currencyService.Round(amountAdjustments.Sum(a => a.Amount), currencyCode);
+            basket.Total = Math.Max(0m, currencyService.Round(basket.Total + netAmountDelta, currencyCode));
+        }
     }
 
     /// <inheritdoc />

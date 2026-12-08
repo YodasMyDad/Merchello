@@ -1,0 +1,342 @@
+using Merchello.Core.Customers.Dtos;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Dtos;
+using Merchello.Core.DigitalProducts.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Services.Parameters;
+using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Services.Interfaces;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.Security;
+
+namespace Merchello.Controllers;
+
+/// <summary>
+/// Member-authenticated storefront self-service portal API (/api/merchello/account/*).
+/// Intentionally omits [Authorize] so headless/SPA callers receive 401 JSON instead of HTML login redirects.
+/// </summary>
+[ApiController]
+[Route("api/merchello/account")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
+public class CustomerAccountApiController(
+    IMemberManager memberManager,
+    ICustomerService customerService,
+    ICustomerAccountService customerAccountService,
+    ICustomerAddressService customerAddressService,
+    ISavedPaymentMethodService? savedPaymentMethodService = null,
+    IDigitalProductService? digitalProductService = null) : ControllerBase
+{
+    [HttpGet("profile")]
+    [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetProfile(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var profile = await customerAccountService.GetProfileAsync(customer.Id, ct);
+        return profile == null ? NotFound() : Ok(profile);
+    }
+
+    [HttpPut("profile")]
+    [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> UpdateProfile([FromBody] UpdateCustomerProfileDto dto, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var result = await customerAccountService.UpdateProfileAsync(customer.Id, dto, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to update profile." });
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpGet("orders")]
+    [ProducesResponseType<CustomerOrderHistoryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetOrders(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var history = await customerAccountService.GetOrderHistoryAsync(customer.Id, page, pageSize, ct);
+        return Ok(history);
+    }
+
+    [HttpGet("orders/{id:guid}")]
+    [ProducesResponseType<CustomerOrderDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetOrderDetail(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var detail = await customerAccountService.GetOrderDetailAsync(customer.Id, id, ct);
+        return detail == null ? NotFound() : Ok(detail);
+    }
+
+    [HttpPost("orders/{id:guid}/reorder")]
+    [ProducesResponseType<CustomerReorderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Reorder(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var result = await customerAccountService.ReorderAsync(customer.Id, id, ct);
+        if (!result.Success && string.Equals(result.Message, "Order not found.", StringComparison.OrdinalIgnoreCase))
+        {
+            return NotFound();
+        }
+
+        return Ok(result);
+    }
+
+    [HttpGet("addresses")]
+    [ProducesResponseType<List<CustomerAddressDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetAddresses(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var addresses = await customerAddressService.GetByCustomerIdAsync(customer.Id, ct);
+        return Ok(addresses);
+    }
+
+    [HttpGet("addresses/{id:guid}")]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetAddress(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var address = await customerAddressService.GetByIdAsync(customer.Id, id, ct);
+        return address == null ? NotFound() : Ok(address);
+    }
+
+    [HttpPost("addresses")]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> CreateAddress([FromBody] CreateCustomerAddressDto dto, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var result = await customerAddressService.CreateAsync(customer.Id, dto, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to save address." });
+        }
+
+        return CreatedAtAction(nameof(GetAddress), new { id = result.ResultObject.Id }, result.ResultObject);
+    }
+
+    [HttpPut("addresses/{id:guid}")]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateAddress(Guid id, [FromBody] UpdateCustomerAddressDto dto, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var result = await customerAddressService.UpdateAsync(customer.Id, id, dto, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var msg = result.Messages.FirstOrDefault()?.Message ?? "Unable to update address.";
+            if (msg.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound();
+            }
+
+            return BadRequest(new { error = msg });
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpPost("addresses/{id:guid}/set-default")]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetDefaultAddress(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var result = await customerAddressService.SetDefaultAsync(customer.Id, id, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpDelete("addresses/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteAddress(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var deleted = await customerAddressService.DeleteAsync(customer.Id, id, ct);
+        return deleted ? NoContent() : NotFound();
+    }
+
+    [HttpGet("gift-cards")]
+    [ProducesResponseType<List<CustomerGiftCardSummaryDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetGiftCards(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var cards = await customerAccountService.GetGiftCardsAsync(customer.Id, customer.Email, ct);
+        return Ok(cards);
+    }
+
+    [HttpGet("downloads")]
+    [ProducesResponseType<List<DownloadLinkDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetDownloads(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (digitalProductService == null)
+        {
+            return Ok(new List<DownloadLinkDto>());
+        }
+
+        var links = await digitalProductService.GetCustomerDownloadsAsync(new GetCustomerDownloadsParameters
+        {
+            CustomerId = customer.Id
+        }, ct);
+
+        var now = DateTime.UtcNow;
+        var dtos = links.Select(l => new DownloadLinkDto
+        {
+            Id = l.Id,
+            FileName = l.FileName,
+            DownloadUrl = $"/api/merchello/downloads/{l.Token}",
+            ExpiresUtc = l.ExpiresUtc,
+            ProductName = l.FileName,
+            MaxDownloads = l.MaxDownloads,
+            DownloadCount = l.DownloadCount,
+            RemainingDownloads = l.MaxDownloads.HasValue ? Math.Max(0, l.MaxDownloads.Value - l.DownloadCount) : null,
+            LastDownloadUtc = l.LastDownloadUtc,
+            IsExpired = l.ExpiresUtc.HasValue && l.ExpiresUtc.Value <= now,
+            IsDownloadLimitReached = l.MaxDownloads.HasValue && l.DownloadCount >= l.MaxDownloads.Value
+        }).ToList();
+
+        return Ok(dtos);
+    }
+
+    [HttpGet("payment-methods")]
+    [ProducesResponseType<List<StorefrontSavedMethodDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetPaymentMethods(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (savedPaymentMethodService == null)
+        {
+            return Ok(new List<StorefrontSavedMethodDto>());
+        }
+
+        var methods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(customer.Id, ct);
+        var now = DateTime.UtcNow;
+        var dtos = methods.Select(m => new StorefrontSavedMethodDto
+        {
+            Id = m.Id,
+            ProviderAlias = m.ProviderAlias,
+            MethodType = m.MethodType,
+            CardBrand = m.CardBrand,
+            Last4 = m.Last4,
+            ExpiryFormatted = m.ExpiryMonth.HasValue && m.ExpiryYear.HasValue
+                ? $"{m.ExpiryMonth.Value:D2}/{m.ExpiryYear.Value % 100:D2}"
+                : null,
+            IsExpired = m.ExpiryMonth.HasValue && m.ExpiryYear.HasValue &&
+                (m.ExpiryYear.Value < now.Year || (m.ExpiryYear.Value == now.Year && m.ExpiryMonth.Value < now.Month)),
+            DisplayLabel = m.DisplayLabel,
+            IsDefault = m.IsDefault
+        }).ToList();
+
+        return Ok(dtos);
+    }
+
+    private async Task<Customer?> GetCurrentCustomerAsync(CancellationToken ct)
+    {
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return null;
+        }
+
+        return await customerService.GetByMemberKeyAsync(member.Key, ct);
+    }
+}

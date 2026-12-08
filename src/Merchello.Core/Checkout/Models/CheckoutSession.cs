@@ -1,3 +1,4 @@
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Upsells.Models;
 
@@ -97,5 +98,18 @@ public class CheckoutSession
     /// Selected payment method alias in checkout (used for payment method fee calculation).
     /// </summary>
     public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
+    /// Gift cards applied to the active checkout session for full or split-tender payment.
+    /// </summary>
+    public List<AppliedGiftCardSessionItem> AppliedGiftCards { get; set; } = [];
+
+    /// <summary>
+    /// Sums applied gift card amounts in the session, optionally excluding a specific card ID.
+    /// </summary>
+    public decimal GetAppliedGiftCardsTotal(Guid? excludeGiftCardId = null) =>
+        AppliedGiftCards
+            .Where(g => !excludeGiftCardId.HasValue || g.GiftCardId != excludeGiftCardId.Value)
+            .Sum(g => g.AppliedAmount);
 }
 

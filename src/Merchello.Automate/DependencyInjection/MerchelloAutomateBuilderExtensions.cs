@@ -7,6 +7,8 @@ using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -98,6 +100,10 @@ public static class MerchelloAutomateBuilderExtensions
         builder.AddNotificationAsyncHandler<DiscountStatusChangedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<DigitalProductDeliveredNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<ExchangeRateFetchFailedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardRedeemedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, MerchelloAutomateNotificationBridgeHandler>();
     }
 
     private sealed class MerchelloAutomateRegistrationMarker;

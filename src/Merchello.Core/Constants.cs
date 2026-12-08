@@ -42,6 +42,8 @@ public static class Constants
         public const string AbandonedCheckouts = "merchello-abandoned-checkouts";
         public const string Notifications = "merchello-notifications";
         public const string Upsells = "merchello-upsells";
+        public const string GiftCards = "merchello-gift-cards";
+        public const string DraftOrders = "merchello-draft-orders";
     }
 
     public static class Cookies
@@ -124,6 +126,16 @@ public static class Constants
         public const string PaymentFeeProviderAlias = "PaymentFeeProviderAlias";
         public const string PaymentFeeMethodAlias = "PaymentFeeMethodAlias";
 
+        // Gift cards & Draft orders & Composable discounts
+        public const string GiftCardCode = "GiftCardCode";
+        public const string GiftCardRecipientEmail = "GiftCardRecipientEmail";
+        public const string GiftCardRecipientName = "GiftCardRecipientName";
+        public const string GiftCardPersonalMessage = "GiftCardPersonalMessage";
+        public const string DraftOrderId = "DraftOrderId";
+        public const string DraftOrderNumber = "DraftOrderNumber";
+        public const string BulkCouponCodeId = "BulkCouponCodeId";
+        public const string PriceAdjustments = "PriceAdjustments";
+
         // Digital products
         public const string IsDigital = "IsDigital";
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
@@ -183,6 +195,7 @@ public static class Constants
             public const string Manual = "manual";
             public const string PurchaseOrder = "purchaseorder";
             public const string Zero = "zero";
+            public const string GiftCard = "gift-card";
             public const string Stripe = "stripe";
             public const string PayPal = "paypal";
             public const string Braintree = "braintree";
@@ -332,6 +345,13 @@ public static class Constants
         public const string CheckoutRecovered = "checkout.recovered";
         public const string CheckoutConverted = "checkout.converted";
 
+        // Gift Cards
+        public const string GiftCardDelivered = "gift_card.delivered";
+        public const string GiftCardExpiring = "gift_card.expiring";
+
+        // Draft Orders
+        public const string DraftOrderPaymentLink = "draft_order.payment_link";
+
         // Baskets
         public const string BasketCreated = "basket.created";
         public const string BasketUpdated = "basket.updated";
@@ -347,6 +367,19 @@ public static class Constants
         public const string FulfilmentFailed = "fulfilment.failed";
         public const string FulfilmentInventoryUpdated = "fulfilment.inventory_updated";
         public const string FulfilmentProductSynced = "fulfilment.product_synced";
+
+        // Gift Cards
+        public const string GiftCardCreated = "gift_card.created";
+        public const string GiftCardActivated = "gift_card.activated";
+        public const string GiftCardRedeemed = "gift_card.redeemed";
+        public const string GiftCardReloaded = "gift_card.reloaded";
+        public const string GiftCardExpired = "gift_card.expired";
+
+        // Draft Orders
+        public const string DraftOrderCreated = "draft_order.created";
+        public const string DraftOrderLinkSent = "draft_order.link_sent";
+        public const string DraftOrderConverted = "draft_order.converted";
+        public const string DraftOrderExpired = "draft_order.expired";
     }
 
     public static class EmailTopics
@@ -393,6 +426,13 @@ public static class Constants
         public const string CheckoutAbandonedFinal = "checkout.abandoned.final";
         public const string CheckoutRecovered = "checkout.recovered";
         public const string CheckoutConverted = "checkout.converted";
+
+        // Gift Cards
+        public const string GiftCardDelivered = "gift_card.delivered";
+        public const string GiftCardExpiring = "gift_card.expiring";
+
+        // Draft Orders
+        public const string DraftOrderPaymentLink = "draft_order.payment_link";
 
         // Digital Products
         public const string DigitalProductDelivered = "digital.delivered";

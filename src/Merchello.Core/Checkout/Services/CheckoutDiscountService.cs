@@ -370,12 +370,13 @@ public class CheckoutDiscountService(
             return result;
         }
 
+        var submittedCode = code.Trim().ToUpperInvariant();
         var errors = AddCalculatedDiscountLineItems(
             basket,
             discount,
             calculationResult,
             isAutomatic: false,
-            discountCode: discount.Code,
+            discountCode: submittedCode,
             storeCurrencyCode: context.CurrencyCode);
 
         if (errors.Count > 0)
@@ -544,6 +545,7 @@ public class CheckoutDiscountService(
             li => Math.Max(0m, li.LineTotal));
         var runningSubTotal = Math.Max(0m, baseContext.SubTotal);
         var remainingShippingTotal = Math.Max(0m, baseContext.ShippingTotal);
+        var remainingPaymentFeeTotal = Math.Max(0m, baseContext.PaymentFeeTotal);
 
         ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
 
@@ -553,6 +555,7 @@ public class CheckoutDiscountService(
                 baseContext,
                 runningSubTotal,
                 remainingShippingTotal,
+                remainingPaymentFeeTotal,
                 remainingLineTotals,
                 discount.Category);
 
@@ -568,6 +571,7 @@ public class CheckoutDiscountService(
                 remainingLineTotals,
                 ref runningSubTotal,
                 ref remainingShippingTotal,
+                ref remainingPaymentFeeTotal,
                 baseContext.CurrencyCode);
 
             if (cappedResult == null || cappedResult.TotalDiscountAmount <= 0m)
@@ -688,10 +692,14 @@ public class CheckoutDiscountService(
         var selectedWarehouseByLineItemId = new Dictionary<Guid, Guid>();
         var supplierByWarehouseId = new Dictionary<Guid, Guid?>();
         var hasSelectedShippingContext = false;
+        string? selectedPaymentProviderAlias = null;
+        string? selectedPaymentMethodAlias = null;
 
         if (checkoutSessionService != null)
         {
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+            selectedPaymentProviderAlias = session.SelectedPaymentProviderAlias;
+            selectedPaymentMethodAlias = session.SelectedPaymentMethodAlias;
             hasSelectedShippingContext = session.SelectedShippingOptions.Count > 0;
 
             var populatedFromActiveGroups = false;
@@ -768,12 +776,16 @@ public class CheckoutDiscountService(
             BasketId = basket.Id,
             SubTotal = basket.SubTotal,
             ShippingTotal = basket.Shipping,
+            PaymentFeeTotal = basket.PaymentFee ?? 0m,
             CurrencyCode = storeCurrencyCode,
             ShippingAddress = basket.ShippingAddress,
+            BillingAddress = basket.BillingAddress,
             SelectedShippingOptionId = selectedShippingOptionsList.Count > 0
                 ? selectedShippingOptionsList[0]
                 : null,
             SelectedShippingOptionIds = selectedShippingOptionsList,
+            SelectedPaymentProviderAlias = selectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = selectedPaymentMethodAlias,
             AppliedDiscountIds = basket.LineItems
                 .Where(li => li.LineItemType == LineItemType.Discount)
                 .Select(li => li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id)
@@ -909,7 +921,8 @@ public class CheckoutDiscountService(
                 IsTaxable = lineItem.IsTaxable,
                 TaxRate = lineItem.TaxRate,
                 IsAddon = isAddon,
-                ParentLineItemId = parentLineItem?.Id
+                ParentLineItemId = parentLineItem?.Id,
+                ExtendedData = lineItem.ExtendedData
             };
 
             context.LineItems.Add(ctxLineItem);
@@ -1100,6 +1113,7 @@ public class CheckoutDiscountService(
         DiscountContext source,
         decimal runningSubTotal,
         decimal remainingShippingTotal,
+        decimal remainingPaymentFeeTotal,
         Dictionary<Guid, decimal> remainingLineTotals,
         DiscountCategory category)
     {
@@ -1137,7 +1151,8 @@ public class CheckoutDiscountService(
                 IsTaxable = li.IsTaxable,
                 TaxRate = li.TaxRate,
                 IsAddon = li.IsAddon,
-                ParentLineItemId = li.ParentLineItemId
+                ParentLineItemId = li.ParentLineItemId,
+                ExtendedData = li.ExtendedData
             };
         }).ToList();
 
@@ -1148,10 +1163,15 @@ public class CheckoutDiscountService(
             LineItems = workingItems,
             SubTotal = runningSubTotal,
             ShippingTotal = remainingShippingTotal,
+            PaymentFeeTotal = remainingPaymentFeeTotal,
             CurrencyCode = source.CurrencyCode,
             ShippingAddress = source.ShippingAddress,
+            BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+            OrderExtendedData = source.OrderExtendedData,
             CustomerSegmentIds = source.CustomerSegmentIds,
             BasketId = source.BasketId,
             AppliedDiscountIds = source.AppliedDiscountIds
@@ -1164,8 +1184,29 @@ public class CheckoutDiscountService(
         Dictionary<Guid, decimal> remainingLineTotals,
         ref decimal runningSubTotal,
         ref decimal remainingShippingTotal,
+        ref decimal remainingPaymentFeeTotal,
         string currencyCode)
     {
+        if (discount.RewardType == DiscountRewardType.PaymentFee)
+        {
+            var capped = RoundCurrency(
+                Math.Min(Math.Max(0m, calculationResult.PaymentFeeDiscountAmount), remainingPaymentFeeTotal),
+                currencyCode);
+            if (capped <= 0m)
+            {
+                return null;
+            }
+
+            remainingPaymentFeeTotal = Math.Max(0m, remainingPaymentFeeTotal - capped);
+            return new DiscountCalculationResult
+            {
+                Success = true,
+                Discount = discount,
+                PaymentFeeDiscountAmount = capped,
+                TotalDiscountAmount = capped
+            };
+        }
+
         if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
         {
             var cappedItems = new List<DiscountedLineItem>();

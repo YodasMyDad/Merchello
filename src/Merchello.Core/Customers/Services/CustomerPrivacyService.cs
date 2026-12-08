@@ -1374,13 +1374,21 @@ public class CustomerPrivacyService(
                 db.DownloadLinks.RemoveRange(downloadLinks);
             }
 
-            // (12) Null CustomerId on merchelloDiscountUsages
+            // (12) Null CustomerId on merchelloDiscountUsages and merchelloDiscountCouponCodes
             var discountUsages = await db.DiscountUsages
                 .Where(du => du.CustomerId == trackedCustomer.Id)
                 .ToListAsync(ct);
             foreach (var usage in discountUsages)
             {
                 usage.CustomerId = null;
+            }
+
+            var redeemedCouponCodes = await db.DiscountCouponCodes
+                .Where(c => c.RedeemedByCustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var coupon in redeemedCouponCodes)
+            {
+                coupon.RedeemedByCustomerId = null;
             }
 
             // (13) Null CustomerId & BasketId on merchelloUpsellEvents
@@ -1610,6 +1618,36 @@ public class CustomerPrivacyService(
                 }
 
                 card.DateUpdated = anonymizedAtUtc;
+            }
+
+            // (20b) Scrub merchelloDraftOrders PII while preserving financial totals and tax jurisdiction
+            var draftOrders = await db.DraftOrders
+                .Where(d => d.CustomerId == trackedCustomer.Id ||
+                            (d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedOriginalEmail) ||
+                            (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedOriginalEmail))
+                .ToListAsync(ct);
+            foreach (var draft in draftOrders)
+            {
+                draft.CustomerId = null;
+                draft.CustomerEmail = null;
+                draft.Notes = null;
+                draft.BillingAddress.Name = RedactedPlaceholder;
+                draft.BillingAddress.Company = null;
+                draft.BillingAddress.AddressOne = null;
+                draft.BillingAddress.AddressTwo = null;
+                draft.BillingAddress.TownCity = null;
+                draft.BillingAddress.PostalCode = null;
+                draft.BillingAddress.Email = null;
+                draft.BillingAddress.Phone = null;
+                draft.ShippingAddress.Name = RedactedPlaceholder;
+                draft.ShippingAddress.Company = null;
+                draft.ShippingAddress.AddressOne = null;
+                draft.ShippingAddress.AddressTwo = null;
+                draft.ShippingAddress.TownCity = null;
+                draft.ShippingAddress.PostalCode = null;
+                draft.ShippingAddress.Email = null;
+                draft.ShippingAddress.Phone = null;
+                draft.DateUpdated = anonymizedAtUtc;
             }
 
             // (21) Remove customerId from SpecificCustomers in Discounts & UpsellRules

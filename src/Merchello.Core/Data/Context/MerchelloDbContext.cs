@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.Fulfilment.Models;
@@ -113,6 +114,11 @@ public class MerchelloDbContext : DbContext
     // Discount DbSets
     public DbSet<Discount> Discounts => Set<Discount>();
     public DbSet<DiscountUsage> DiscountUsages => Set<DiscountUsage>();
+    public DbSet<DiscountCouponCode> DiscountCouponCodes => Set<DiscountCouponCode>();
+
+    // Draft Orders DbSets
+    public DbSet<DraftOrder> DraftOrders => Set<DraftOrder>();
+    public DbSet<DraftOrderLineItem> DraftOrderLineItems => Set<DraftOrderLineItem>();
 
     // Upsell DbSets
     public DbSet<UpsellRule> UpsellRules => Set<UpsellRule>();

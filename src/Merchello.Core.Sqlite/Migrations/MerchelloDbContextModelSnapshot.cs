@@ -1817,6 +1817,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CurrencyValuesJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("TEXT");
 
@@ -1839,6 +1842,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("FreeShippingConfigJson")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsBulkCodePool")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<int>("Method")
                         .HasColumnType("INTEGER");
@@ -1864,6 +1872,14 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("RewardType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("RuleTreeJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("ShowInFeed")
                         .HasColumnType("INTEGER");
 
@@ -1874,6 +1890,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("TargetRulesJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TieredConfigJson")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Timezone")
@@ -1901,6 +1920,66 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("StartsAt", "EndsAt");
 
                     b.ToTable("merchelloDiscounts", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Discounts.Models.DiscountCouponCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BatchName")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DiscountId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsRevoked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("MaxRedemptions")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime?>("RedeemedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RedeemedByCustomerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RedeemedInvoiceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RedemptionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("DiscountId");
+
+                    b.HasIndex("DiscountId", "IsRevoked");
+
+                    b.ToTable("merchelloDiscountCouponCodes", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Discounts.Models.DiscountUsage", b =>
@@ -1937,6 +2016,213 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsUnique();
 
                     b.ToTable("merchelloDiscountUsages", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.DraftOrders.Models.DraftOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ConvertedInvoiceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CurrencySymbol")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CustomerEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DiscountDescription")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DraftNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtendedData")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PaymentLinkExpiresAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PaymentLinkLandingUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PaymentLinkToken")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PaymentLinkUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PurchaseOrder")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ReserveInventory")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReserveInventoryUntilUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SelectedShippingOptionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ShippingAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ShippingName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ShippingSameAsBilling")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StoreCurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("SubTotal")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Tax")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("TaxExempt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("DateCreated");
+
+                    b.HasIndex("DraftNumber")
+                        .IsUnique();
+
+                    b.HasIndex("PaymentLinkExpiresAtUtc");
+
+                    b.HasIndex("PaymentLinkToken")
+                        .IsUnique()
+                        .HasFilter("[PaymentLinkToken] IS NOT NULL");
+
+                    b.HasIndex("ReserveInventoryUntilUtc");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("merchelloDraftOrders", null, t =>
+                        {
+                            t.Property("ShippingName")
+                                .HasColumnName("DraftOrder_ShippingName");
+                        });
+                });
+
+            modelBuilder.Entity("Merchello.Core.DraftOrders.Models.DraftOrderLineItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Cost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DraftOrderId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtendedData")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsTaxable")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LineItemType")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sku")
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("TaxGroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("TaxRate")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("WarehouseId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DraftOrderId");
+
+                    b.ToTable("merchelloDraftOrderLineItems", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Email.Models.EmailConfiguration", b =>
@@ -2138,6 +2424,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
                         .HasMaxLength(3)
@@ -2180,6 +2471,10 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("Pin")
                         .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PinHash")
+                        .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("PurchasedByCustomerId")
@@ -5477,6 +5772,17 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Navigation("Run");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Discounts.Models.DiscountCouponCode", b =>
+                {
+                    b.HasOne("Merchello.Core.Discounts.Models.Discount", "Discount")
+                        .WithMany()
+                        .HasForeignKey("DiscountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Discount");
+                });
+
             modelBuilder.Entity("Merchello.Core.Discounts.Models.DiscountUsage", b =>
                 {
                     b.HasOne("Merchello.Core.Discounts.Models.Discount", "Discount")
@@ -5494,6 +5800,211 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Navigation("Discount");
 
                     b.Navigation("Invoice");
+                });
+
+            modelBuilder.Entity("Merchello.Core.DraftOrders.Models.DraftOrder", b =>
+                {
+                    b.HasOne("Merchello.Core.Customers.Models.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.OwnsOne("Merchello.Core.Locality.Models.Address", "BillingAddress", b1 =>
+                        {
+                            b1.Property<Guid>("DraftOrderId")
+                                .HasColumnType("TEXT");
+
+                            b1.Property<string>("AddressOne")
+                                .HasMaxLength(500)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingAddressOne");
+
+                            b1.Property<string>("AddressTwo")
+                                .HasMaxLength(500)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingAddressTwo");
+
+                            b1.Property<string>("Company")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingCompany");
+
+                            b1.Property<string>("Country")
+                                .HasMaxLength(100)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingCountry");
+
+                            b1.Property<string>("CountryCode")
+                                .HasMaxLength(10)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingCountryCode");
+
+                            b1.Property<string>("Email")
+                                .HasMaxLength(254)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingEmail");
+
+                            b1.Property<string>("Name")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingName");
+
+                            b1.Property<string>("Phone")
+                                .HasMaxLength(50)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingPhone");
+
+                            b1.Property<string>("PostalCode")
+                                .HasMaxLength(20)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingPostalCode");
+
+                            b1.Property<string>("TownCity")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("BillingTownCity");
+
+                            b1.HasKey("DraftOrderId");
+
+                            b1.ToTable("merchelloDraftOrders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("DraftOrderId");
+
+                            b1.OwnsOne("Merchello.Core.Locality.Models.CountyState", "CountyState", b2 =>
+                                {
+                                    b2.Property<Guid>("AddressDraftOrderId")
+                                        .HasColumnType("TEXT");
+
+                                    b2.Property<string>("Name")
+                                        .HasMaxLength(200)
+                                        .HasColumnType("TEXT")
+                                        .HasColumnName("BillingCountyStateName");
+
+                                    b2.Property<string>("RegionCode")
+                                        .HasMaxLength(10)
+                                        .HasColumnType("TEXT")
+                                        .HasColumnName("BillingCountyStateCode");
+
+                                    b2.HasKey("AddressDraftOrderId");
+
+                                    b2.ToTable("merchelloDraftOrders");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("AddressDraftOrderId");
+                                });
+
+                            b1.Navigation("CountyState")
+                                .IsRequired();
+                        });
+
+                    b.OwnsOne("Merchello.Core.Locality.Models.Address", "ShippingAddress", b1 =>
+                        {
+                            b1.Property<Guid>("DraftOrderId")
+                                .HasColumnType("TEXT");
+
+                            b1.Property<string>("AddressOne")
+                                .HasMaxLength(500)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingAddressOne");
+
+                            b1.Property<string>("AddressTwo")
+                                .HasMaxLength(500)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingAddressTwo");
+
+                            b1.Property<string>("Company")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingCompany");
+
+                            b1.Property<string>("Country")
+                                .HasMaxLength(100)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingCountry");
+
+                            b1.Property<string>("CountryCode")
+                                .HasMaxLength(10)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingCountryCode");
+
+                            b1.Property<string>("Email")
+                                .HasMaxLength(254)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingEmail");
+
+                            b1.Property<string>("Name")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingName");
+
+                            b1.Property<string>("Phone")
+                                .HasMaxLength(50)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingPhone");
+
+                            b1.Property<string>("PostalCode")
+                                .HasMaxLength(20)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingPostalCode");
+
+                            b1.Property<string>("TownCity")
+                                .HasMaxLength(200)
+                                .HasColumnType("TEXT")
+                                .HasColumnName("ShippingTownCity");
+
+                            b1.HasKey("DraftOrderId");
+
+                            b1.ToTable("merchelloDraftOrders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("DraftOrderId");
+
+                            b1.OwnsOne("Merchello.Core.Locality.Models.CountyState", "CountyState", b2 =>
+                                {
+                                    b2.Property<Guid>("AddressDraftOrderId")
+                                        .HasColumnType("TEXT");
+
+                                    b2.Property<string>("Name")
+                                        .HasMaxLength(200)
+                                        .HasColumnType("TEXT")
+                                        .HasColumnName("ShippingCountyStateName");
+
+                                    b2.Property<string>("RegionCode")
+                                        .HasMaxLength(10)
+                                        .HasColumnType("TEXT")
+                                        .HasColumnName("ShippingCountyStateCode");
+
+                                    b2.HasKey("AddressDraftOrderId");
+
+                                    b2.ToTable("merchelloDraftOrders");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("AddressDraftOrderId");
+                                });
+
+                            b1.Navigation("CountyState")
+                                .IsRequired();
+                        });
+
+                    b.Navigation("BillingAddress")
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("ShippingAddress")
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Merchello.Core.DraftOrders.Models.DraftOrderLineItem", b =>
+                {
+                    b.HasOne("Merchello.Core.DraftOrders.Models.DraftOrder", "DraftOrder")
+                        .WithMany("LineItems")
+                        .HasForeignKey("DraftOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("DraftOrder");
                 });
 
             modelBuilder.Entity("Merchello.Core.Fulfilment.Models.FulfilmentSyncLog", b =>
@@ -5934,6 +6445,11 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Navigation("Issues");
 
                     b.Navigation("Records");
+                });
+
+            modelBuilder.Entity("Merchello.Core.DraftOrders.Models.DraftOrder", b =>
+                {
+                    b.Navigation("LineItems");
                 });
 
             modelBuilder.Entity("Merchello.Core.GiftCards.Models.GiftCard", b =>

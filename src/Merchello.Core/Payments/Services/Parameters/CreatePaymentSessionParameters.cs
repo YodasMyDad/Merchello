@@ -51,4 +51,11 @@ public class CreatePaymentSessionParameters
     /// Customer name.
     /// </summary>
     public string? CustomerName { get; init; }
+
+    /// <summary>
+    /// Optional explicit payment amount override (used for split-tender checkout where gift cards
+    /// cover part of the invoice and the primary gateway charges only the remaining balance due).
+    /// When null, defaults to remaining invoice balance due (or invoice.Total if unpaid).
+    /// </summary>
+    public decimal? AmountOverride { get; init; }
 }

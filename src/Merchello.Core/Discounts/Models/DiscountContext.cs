@@ -67,4 +67,29 @@ public class DiscountContext
     /// IDs of discounts already applied to the order.
     /// </summary>
     public List<Guid>? AppliedDiscountIds { get; set; }
+
+    /// <summary>
+    /// Optional billing address for billing-country discount rules.
+    /// </summary>
+    public Address? BillingAddress { get; set; }
+
+    /// <summary>
+    /// Currently selected payment provider alias (for payment-method discount rules).
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Currently selected payment method alias (for payment-method discount rules).
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
+    /// Current payment method fee amount in store currency (for PaymentFeeReward discounts).
+    /// </summary>
+    public decimal PaymentFeeTotal { get; set; }
+
+    /// <summary>
+    /// Optional order/basket extended data for order-property discount rules.
+    /// </summary>
+    public Dictionary<string, object>? OrderExtendedData { get; set; }
 }

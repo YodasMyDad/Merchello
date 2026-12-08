@@ -1510,6 +1510,28 @@ public class PaymentProviderManager(
                         zeroProviderAlias);
                 }
 
+                const string giftCardProviderAlias = Constants.PaymentProviders.Aliases.GiftCard;
+                if (!existingKeys.Contains(giftCardProviderAlias, StringComparer.OrdinalIgnoreCase))
+                {
+                    var gcSetting = new PaymentProviderSetting
+                    {
+                        Id = GuidExtensions.NewSequentialGuid,
+                        ProviderAlias = giftCardProviderAlias,
+                        DisplayName = "Gift Card",
+                        IsEnabled = true,
+                        IsTestMode = false,
+                        SortOrder = 998,
+                        DateCreated = DateTime.UtcNow,
+                        DateUpdated = DateTime.UtcNow
+                    };
+                    db.ProviderConfigurations.Add(gcSetting);
+                    addedAny = true;
+
+                    logger.LogInformation(
+                        "Created built-in payment provider '{ProviderAlias}'.",
+                        giftCardProviderAlias);
+                }
+
                 if (addedAny)
                 {
                     await db.SaveChangesAsync(cancellationToken);

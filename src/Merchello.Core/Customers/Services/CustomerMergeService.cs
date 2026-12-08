@@ -518,6 +518,14 @@ public class CustomerMergeService(
                 usage.CustomerId = target.Id;
             }
 
+            var redeemedCouponCodes = await db.DiscountCouponCodes
+                .Where(c => c.RedeemedByCustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var coupon in redeemedCouponCodes)
+            {
+                coupon.RedeemedByCustomerId = target.Id;
+            }
+
             var upsellEvents = await db.UpsellEvents
                 .Where(u => u.CustomerId == source.Id)
                 .ToListAsync(ct);
@@ -560,6 +568,20 @@ public class CustomerMergeService(
                 }
 
                 card.DateUpdated = mergedAtUtc;
+            }
+
+            var draftOrders = await db.DraftOrders
+                .Where(d => d.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var draft in draftOrders)
+            {
+                draft.CustomerId = target.Id;
+                if (string.Equals(draft.CustomerEmail, source.Email, StringComparison.OrdinalIgnoreCase))
+                {
+                    draft.CustomerEmail = target.Email;
+                }
+
+                draft.DateUpdated = mergedAtUtc;
             }
 
             var syncRecords = await db.DataSyncRunRecords

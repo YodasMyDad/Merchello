@@ -252,6 +252,32 @@ export class MerchelloCheckoutElement extends LightDomElement {
                           <h2 id="checkout-delivery-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
                             Delivery
                           </h2>
+                          ${s.isLoggedIn && s.savedAddresses.length > 0
+                            ? html`
+                                <div class="mb-3">
+                                  <label for="checkout-saved-shipping-address" class="block text-xs font-medium text-gray-600 mb-1">
+                                    Use a saved address
+                                  </label>
+                                  <select
+                                    id="checkout-saved-shipping-address"
+                                    class="checkout-input-compact bg-white w-full"
+                                    @change=${(e: Event) => {
+                                      const val = (e.target as HTMLSelectElement).value;
+                                      if (val) void this.engine!.applySavedAddress("shipping", val);
+                                    }}
+                                  >
+                                    <option value="">Select a saved address...</option>
+                                    ${s.savedAddresses.map(
+                                      (addr) => html`
+                                        <option value=${addr.id}>
+                                          ${addr.label || addr.name || addr.addressOne || "Saved address"} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+                                        </option>
+                                      `,
+                                    )}
+                                  </select>
+                                </div>
+                              `
+                            : nothing}
                           <merchello-address-form
                             .engine=${this.engine}
                             addressType="shipping"

@@ -1,9 +1,11 @@
 using System.Reflection;
+using Merchello.Core.Accounting.Providers.Interfaces;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Adapters.Interfaces;
+using Merchello.Core.Discounts.Providers.Interfaces;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -90,6 +92,9 @@ public static class Startup
         var healthCheckType = typeof(IHealthCheck);
         var merchelloActionType = typeof(IMerchelloAction);
         var importSourceAdapterType = typeof(IImportSourceAdapter);
+        var discountRuleProviderType = typeof(IDiscountRuleProvider);
+        var priceAdjusterType = typeof(IPriceAdjuster);
+        var amountAdjusterType = typeof(IAmountAdjuster);
 
         HashSet<Assembly> discoveredAssemblies = [];
 
@@ -122,7 +127,10 @@ public static class Startup
                      productFeedResolverType.IsAssignableFrom(t) ||
                      healthCheckType.IsAssignableFrom(t) ||
                      merchelloActionType.IsAssignableFrom(t) ||
-                     importSourceAdapterType.IsAssignableFrom(t)));
+                     importSourceAdapterType.IsAssignableFrom(t) ||
+                     discountRuleProviderType.IsAssignableFrom(t) ||
+                     priceAdjusterType.IsAssignableFrom(t) ||
+                     amountAdjusterType.IsAssignableFrom(t)));
 
                 if (hasProviders)
                 {

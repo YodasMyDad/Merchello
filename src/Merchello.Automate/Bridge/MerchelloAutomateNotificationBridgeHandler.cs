@@ -11,6 +11,8 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -80,7 +82,11 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
       INotificationAsyncHandler<InvoiceReminderNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
       INotificationAsyncHandler<DigitalProductDeliveredNotification>,
-      INotificationAsyncHandler<ExchangeRateFetchFailedNotification>
+      INotificationAsyncHandler<ExchangeRateFetchFailedNotification>,
+      INotificationAsyncHandler<GiftCardCreatedNotification>,
+      INotificationAsyncHandler<GiftCardRedeemedNotification>,
+      INotificationAsyncHandler<DraftOrderCreatedNotification>,
+      INotificationAsyncHandler<DraftOrderConvertedNotification>
 {
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
     {
@@ -1475,4 +1481,154 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             "Error bridging Merchello {NotificationType} to Umbraco Automate.",
             notificationName);
     }
+
+    public async Task HandleAsync(GiftCardCreatedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.GiftCardCreated, cancellationToken))
+            {
+                return;
+            }
+
+            var card = notification.GiftCard;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateGiftCardCreatedNotification
+                {
+                    GiftCardId = card.Id,
+                    MaskedCode = MaskGiftCardCode(card.Code),
+                    CardType = card.CardType.ToString(),
+                    Status = card.Status.ToString(),
+                    InitialBalance = card.InitialBalance,
+                    CurrentBalance = card.CurrentBalance,
+                    CurrencyCode = card.CurrencyCode,
+                    PurchasedByCustomerId = card.PurchasedByCustomerId,
+                    IssuedToCustomerId = card.IssuedToCustomerId,
+                    RecipientEmail = card.RecipientEmail,
+                    RecipientName = card.RecipientName,
+                    ExpirationDateUtc = card.ExpirationDate,
+                    DateCreatedUtc = card.DateCreated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(GiftCardCreatedNotification));
+        }
+    }
+
+    public async Task HandleAsync(GiftCardRedeemedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.GiftCardRedeemed, cancellationToken))
+            {
+                return;
+            }
+
+            var card = notification.GiftCard;
+            var tx = notification.Transaction;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateGiftCardRedeemedNotification
+                {
+                    GiftCardId = card.Id,
+                    TransactionId = tx.Id,
+                    MaskedCode = MaskGiftCardCode(card.Code),
+                    AmountRedeemed = Math.Abs(tx.Amount),
+                    BalanceAfter = tx.BalanceAfter,
+                    CurrencyCode = card.CurrencyCode,
+                    Status = card.Status.ToString(),
+                    InvoiceId = tx.InvoiceId,
+                    IssuedToCustomerId = card.IssuedToCustomerId,
+                    DateCreatedUtc = tx.DateCreated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(GiftCardRedeemedNotification));
+        }
+    }
+
+    public async Task HandleAsync(DraftOrderCreatedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.DraftOrderCreated, cancellationToken))
+            {
+                return;
+            }
+
+            var draft = notification.DraftOrder;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateDraftOrderCreatedNotification
+                {
+                    DraftOrderId = draft.Id,
+                    DraftNumber = draft.DraftNumber,
+                    Status = draft.Status.ToString(),
+                    CustomerId = draft.CustomerId,
+                    CustomerEmail = draft.CustomerEmail ?? draft.BillingAddress?.Email,
+                    Total = draft.Total,
+                    CurrencyCode = draft.CurrencyCode,
+                    ItemCount = draft.TotalItemCount,
+                    ReserveInventory = draft.ReserveInventory,
+                    DateCreatedUtc = draft.DateCreated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(DraftOrderCreatedNotification));
+        }
+    }
+
+    public async Task HandleAsync(DraftOrderConvertedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.DraftOrderConverted, cancellationToken))
+            {
+                return;
+            }
+
+            var draft = notification.DraftOrder;
+            var origin = automationOriginAccessor?.Current;
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateDraftOrderConvertedNotification
+                {
+                    DraftOrderId = draft.Id,
+                    DraftNumber = draft.DraftNumber,
+                    InvoiceId = notification.InvoiceId,
+                    InvoiceNumber = notification.InvoiceNumber,
+                    CustomerId = draft.CustomerId,
+                    CustomerEmail = draft.CustomerEmail ?? draft.BillingAddress?.Email,
+                    Total = draft.Total,
+                    CurrencyCode = draft.CurrencyCode,
+                    DateUpdatedUtc = draft.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(DraftOrderConvertedNotification));
+        }
+    }
+
+    private static string MaskGiftCardCode(string code) =>
+        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
 }

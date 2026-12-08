@@ -60,6 +60,12 @@ public class PaymentProviderMetadata
     public bool SupportsPaymentLinks { get; init; } = false;
 
     /// <summary>
+    /// Whether this provider supports partial / split-tender payments against an invoice
+    /// (e.g., gift card balance applied alongside a primary card or PayPal payment).
+    /// </summary>
+    public bool SupportsPartialPayments { get; init; } = false;
+
+    /// <summary>
     /// Whether this provider supports vaulting payment methods for future use.
     /// When true, customers can save payment methods and charge them later without CVV.
     /// </summary>

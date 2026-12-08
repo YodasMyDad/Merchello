@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
@@ -491,6 +492,16 @@ public class CheckoutSessionService(
         RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
         SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+        AppliedGiftCards = source.AppliedGiftCards.Select(g => new AppliedGiftCardSessionItem
+        {
+            GiftCardId = g.GiftCardId,
+            Code = g.Code,
+            Pin = g.Pin,
+            MaskedCode = g.MaskedCode,
+            CurrencyCode = g.CurrencyCode,
+            AppliedAmount = g.AppliedAmount,
+            AvailableBalance = g.AvailableBalance
+        }).ToList(),
         InvoiceId = source.InvoiceId,
         CreatedAt = source.CreatedAt,
         LastActivityAt = source.LastActivityAt
@@ -503,5 +514,15 @@ public class CheckoutSessionService(
         var key = GetSessionKey(basketId);
         var json = JsonSerializer.Serialize(checkoutSession, JsonOptions);
         session.SetString(key, json);
+    }
+
+    public async Task SaveAppliedGiftCardsAsync(
+        Guid basketId,
+        List<AppliedGiftCardSessionItem> appliedGiftCards,
+        CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(basketId, ct);
+        session.AppliedGiftCards = appliedGiftCards ?? [];
+        await SaveSessionAsync(basketId, session, ct);
     }
 }

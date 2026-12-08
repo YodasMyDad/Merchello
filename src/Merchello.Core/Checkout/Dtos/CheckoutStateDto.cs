@@ -1,4 +1,5 @@
 using Merchello.Core.AddressLookup.Dtos;
+using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Payments.Dtos;
 
@@ -169,4 +170,34 @@ public class CheckoutStateDto
     /// Optional warnings surfaced during cart recovery (e.g., updated prices or unavailable items).
     /// </summary>
     public List<string> RecoveryWarnings { get; set; } = [];
+
+    /// <summary>
+    /// Gift cards applied to the active checkout session.
+    /// </summary>
+    public List<AppliedGiftCardDto> AppliedGiftCards { get; set; } = [];
+
+    /// <summary>
+    /// Total gift card credit applied in display currency.
+    /// </summary>
+    public decimal GiftCardTotal { get; set; }
+
+    /// <summary>
+    /// Formatted total gift card credit applied in display currency.
+    /// </summary>
+    public string FormattedGiftCardTotal { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Remaining balance due after applied gift cards (in display currency).
+    /// </summary>
+    public decimal RemainingBalanceDue { get; set; }
+
+    /// <summary>
+    /// Formatted remaining balance due after applied gift cards.
+    /// </summary>
+    public string FormattedRemainingBalanceDue { get; set; } = string.Empty;
+
+    /// <summary>
+    /// True when applied gift cards cover 100% of the basket total (remaining due == 0).
+    /// </summary>
+    public bool IsFullyCoveredByGiftCards { get; set; }
 }

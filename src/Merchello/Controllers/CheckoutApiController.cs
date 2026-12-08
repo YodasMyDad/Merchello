@@ -80,7 +80,8 @@ public class CheckoutApiController(
     IDataProtectionProvider? dataProtectionProvider = null,
     IInvoiceService? invoiceService = null,
     IUpsellEngine? upsellEngine = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : ControllerBase
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ICustomerAddressService? customerAddressService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -1864,5 +1865,34 @@ public class CheckoutApiController(
         }
 
         return requestEmail ?? "";
+    }
+
+    /// <summary>
+    /// Returns saved billing/shipping addresses for the signed-in Umbraco Member so checkout can pre-fill addresses.
+    /// Returns an empty list for anonymous guests or members without a linked customer record.
+    /// </summary>
+    [HttpGet("saved-addresses")]
+    [ProducesResponseType<List<Core.Customers.Dtos.CustomerAddressDto>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSavedAddresses(CancellationToken ct = default)
+    {
+        if (memberManager == null || customerService == null || customerAddressService == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        if (customer == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var addresses = await customerAddressService.GetByCustomerIdAsync(customer.Id, ct);
+        return Ok(addresses);
     }
 }

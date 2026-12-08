@@ -16,7 +16,8 @@ public class DiscountEngine(
     ICustomerSegmentService customerSegmentService,
     IBuyXGetYCalculator buyXGetYCalculator,
     ICurrencyService currencyService,
-    ILogger<DiscountEngine> logger) : IDiscountEngine
+    ILogger<DiscountEngine> logger,
+    IDiscountRuleProviderRegistry? ruleProviderRegistry = null) : IDiscountEngine
 {
     /// <inheritdoc />
     public async Task<List<ApplicableDiscount>> GetApplicableAutomaticDiscountsAsync(
@@ -90,12 +91,39 @@ public class DiscountEngine(
     {
         try
         {
+            var effectiveContext = context;
+            if (discount.RuleTree != null && ruleProviderRegistry != null)
+            {
+                var initialItems = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY
+                    ? DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, discount.TargetRules.ToList())
+                    : context.LineItems;
+                var treeEval = ruleProviderRegistry.EvaluateRuleTree(discount, discount.RuleTree, context, initialItems);
+                if (!treeEval.IsMatch)
+                {
+                    return Task.FromResult(new DiscountCalculationResult
+                    {
+                        Success = true,
+                        Discount = discount
+                    });
+                }
+
+                if (treeEval.MatchedLineItems != null && treeEval.MatchedLineItems.Count < context.LineItems.Count)
+                {
+                    effectiveContext = CloneContextWithLineItems(context, treeEval.MatchedLineItems);
+                }
+            }
+
+            if (discount.RewardType == DiscountRewardType.PaymentFee)
+            {
+                return Task.FromResult(CalculatePaymentFeeReward(discount, effectiveContext));
+            }
+
             var result = discount.Category switch
             {
-                DiscountCategory.AmountOffProducts => CalculateAmountOffProducts(discount, context),
-                DiscountCategory.BuyXGetY => CalculateBuyXGetY(discount, context),
-                DiscountCategory.AmountOffOrder => CalculateAmountOffOrder(discount, context),
-                DiscountCategory.FreeShipping => CalculateFreeShipping(discount, context),
+                DiscountCategory.AmountOffProducts => CalculateAmountOffProducts(discount, effectiveContext),
+                DiscountCategory.BuyXGetY => CalculateBuyXGetY(discount, effectiveContext),
+                DiscountCategory.AmountOffOrder => CalculateAmountOffOrder(discount, effectiveContext),
+                DiscountCategory.FreeShipping => CalculateFreeShipping(discount, effectiveContext),
                 _ => DiscountCalculationResult.Failed($"Unknown discount category: {discount.Category}")
             };
             return Task.FromResult(result);
@@ -120,9 +148,10 @@ public class DiscountEngine(
         // Filter and sort by combination rules (FilterCombinableDiscounts handles sorting)
         var validDiscounts = FilterCombinableDiscounts(discounts);
 
-        // Track running subtotal, remaining shipping total, and remaining line totals without mutating caller's context
+        // Track running subtotal, remaining shipping total, remaining payment fee, and remaining line totals without mutating caller's context
         var runningSubTotal = Math.Max(0m, context.SubTotal);
         var remainingShippingTotal = Math.Max(0m, context.ShippingTotal);
+        var remainingPaymentFeeTotal = Math.Max(0m, context.PaymentFeeTotal);
         var originalLineById = context.LineItems.ToDictionary(li => li.LineItemId);
         var remainingLineTotals = context.LineItems.ToDictionary(
             li => li.LineItemId,
@@ -134,6 +163,7 @@ public class DiscountEngine(
                 context,
                 runningSubTotal,
                 remainingShippingTotal,
+                remainingPaymentFeeTotal,
                 remainingLineTotals,
                 discount.Category);
 
@@ -145,7 +175,20 @@ public class DiscountEngine(
 
             decimal appliedDiscountAmount;
 
-            if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
+            if (discount.RewardType == DiscountRewardType.PaymentFee)
+            {
+                appliedDiscountAmount = currencyService.Round(
+                    Math.Min(Math.Max(0m, calculationResult.PaymentFeeDiscountAmount), remainingPaymentFeeTotal),
+                    context.CurrencyCode);
+
+                if (appliedDiscountAmount <= 0m)
+                {
+                    continue;
+                }
+
+                remainingPaymentFeeTotal = Math.Max(0m, remainingPaymentFeeTotal - appliedDiscountAmount);
+            }
+            else if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
             {
                 appliedDiscountAmount = 0m;
 
@@ -269,6 +312,7 @@ public class DiscountEngine(
         DiscountContext source,
         decimal runningSubTotal,
         decimal remainingShippingTotal,
+        decimal remainingPaymentFeeTotal,
         Dictionary<Guid, decimal> remainingLineTotals,
         DiscountCategory category)
     {
@@ -306,7 +350,8 @@ public class DiscountEngine(
                 IsTaxable = li.IsTaxable,
                 TaxRate = li.TaxRate,
                 IsAddon = li.IsAddon,
-                ParentLineItemId = li.ParentLineItemId
+                ParentLineItemId = li.ParentLineItemId,
+                ExtendedData = li.ExtendedData
             };
         }).ToList();
 
@@ -319,8 +364,37 @@ public class DiscountEngine(
             ShippingTotal = remainingShippingTotal,
             CurrencyCode = source.CurrencyCode,
             ShippingAddress = source.ShippingAddress,
+            BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+            PaymentFeeTotal = remainingPaymentFeeTotal,
+            OrderExtendedData = source.OrderExtendedData,
+            CustomerSegmentIds = source.CustomerSegmentIds,
+            BasketId = source.BasketId,
+            AppliedDiscountIds = source.AppliedDiscountIds
+        };
+    }
+
+    private static DiscountContext CloneContextWithLineItems(DiscountContext source, List<DiscountContextLineItem> filteredItems)
+    {
+        return new DiscountContext
+        {
+            CustomerId = source.CustomerId,
+            CustomerEmail = source.CustomerEmail,
+            LineItems = filteredItems,
+            SubTotal = filteredItems.Sum(i => Math.Max(0m, i.LineTotal)),
+            ShippingTotal = source.ShippingTotal,
+            CurrencyCode = source.CurrencyCode,
+            ShippingAddress = source.ShippingAddress,
+            BillingAddress = source.BillingAddress,
+            SelectedShippingOptionId = source.SelectedShippingOptionId,
+            SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+            PaymentFeeTotal = source.PaymentFeeTotal,
+            OrderExtendedData = source.OrderExtendedData,
             CustomerSegmentIds = source.CustomerSegmentIds,
             BasketId = source.BasketId,
             AppliedDiscountIds = source.AppliedDiscountIds
@@ -507,6 +581,22 @@ public class DiscountEngine(
                 "This discount has already been applied.");
         }
 
+        // Evaluate composable rule tree (ALL / ANY / FUNNEL) when configured
+        if (discount.RuleTree != null && ruleProviderRegistry != null)
+        {
+            var candidateItems = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY
+                ? DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, discount.TargetRules.ToList())
+                : context.LineItems;
+
+            var ruleEval = ruleProviderRegistry.EvaluateRuleTree(discount, discount.RuleTree, context, candidateItems);
+            if (!ruleEval.IsMatch)
+            {
+                return DiscountValidationResult.Invalid(
+                    DiscountValidationErrorCode.RuleNotMatched,
+                    ruleEval.FailureReason ?? "This order does not meet the conditions for this discount.");
+            }
+        }
+
         return DiscountValidationResult.Valid(discount);
     }
 
@@ -599,10 +689,16 @@ public class DiscountEngine(
             return result;
         }
 
+        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, matchingItems);
+        if (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m)
+        {
+            return result;
+        }
+
         foreach (var item in matchingItems)
         {
             // Do not apply FixedAmount per-unit product discounts onto add-on lines (prevents double-dipping per product)
-            if (item.IsAddon && discount.ValueType == Accounting.Models.DiscountValueType.FixedAmount)
+            if (item.IsAddon && effectiveValueType == Accounting.Models.DiscountValueType.FixedAmount)
             {
                 continue;
             }
@@ -619,12 +715,12 @@ public class DiscountEngine(
                 var taxMultiplier = GetTaxMultiplier(item);
                 var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, context.CurrencyCode);
 
-                var discountPerUnitIncludingTax = discount.ValueType switch
+                var discountPerUnitIncludingTax = effectiveValueType switch
                 {
                     Accounting.Models.DiscountValueType.Percentage =>
-                        currencyService.Round(unitPriceIncludingTax * (discount.Value / 100m), context.CurrencyCode),
+                        currencyService.Round(unitPriceIncludingTax * (effectiveValue / 100m), context.CurrencyCode),
                     Accounting.Models.DiscountValueType.FixedAmount =>
-                        Math.Min(discount.Value, unitPriceIncludingTax),
+                        Math.Min(effectiveValue, unitPriceIncludingTax),
                     _ => unitPriceIncludingTax
                 };
 
@@ -638,14 +734,14 @@ public class DiscountEngine(
                     ? Math.Clamp(currencyService.Round(totalDiscount / item.Quantity, context.CurrencyCode), 0m, item.UnitPrice)
                     : 0m;
             }
-            else if (discount.ValueType == Accounting.Models.DiscountValueType.Percentage)
+            else if (effectiveValueType == Accounting.Models.DiscountValueType.Percentage)
             {
-                discountPerUnit = currencyService.Round(item.UnitPrice * (discount.Value / 100m), context.CurrencyCode);
+                discountPerUnit = currencyService.Round(item.UnitPrice * (effectiveValue / 100m), context.CurrencyCode);
                 totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
             }
-            else if (discount.ValueType == Accounting.Models.DiscountValueType.FixedAmount)
+            else if (effectiveValueType == Accounting.Models.DiscountValueType.FixedAmount)
             {
-                discountPerUnit = Math.Min(discount.Value, item.UnitPrice);
+                discountPerUnit = Math.Min(effectiveValue, item.UnitPrice);
                 totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
             }
             else // Free
@@ -690,6 +786,12 @@ public class DiscountEngine(
             Discount = discount
         };
 
+        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        if (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m)
+        {
+            return result;
+        }
+
         decimal orderDiscount;
         if (discount.ApplyAfterTax)
         {
@@ -704,12 +806,12 @@ public class DiscountEngine(
                     eligibleItems.Sum(GetLineTotalIncludingTax),
                     context.CurrencyCode);
 
-                decimal afterTaxDiscount = discount.ValueType switch
+                decimal afterTaxDiscount = effectiveValueType switch
                 {
                     Accounting.Models.DiscountValueType.Percentage =>
-                        currencyService.Round(afterTaxBase * (discount.Value / 100m), context.CurrencyCode),
+                        currencyService.Round(afterTaxBase * (effectiveValue / 100m), context.CurrencyCode),
                     Accounting.Models.DiscountValueType.FixedAmount =>
-                        Math.Min(discount.Value, afterTaxBase),
+                        Math.Min(effectiveValue, afterTaxBase),
                     _ => 0m
                 };
 
@@ -720,13 +822,13 @@ public class DiscountEngine(
                 orderDiscount = Math.Min(orderDiscount, context.SubTotal);
             }
         }
-        else if (discount.ValueType == Accounting.Models.DiscountValueType.Percentage)
+        else if (effectiveValueType == Accounting.Models.DiscountValueType.Percentage)
         {
-            orderDiscount = currencyService.Round(context.SubTotal * (discount.Value / 100m), context.CurrencyCode);
+            orderDiscount = currencyService.Round(context.SubTotal * (effectiveValue / 100m), context.CurrencyCode);
         }
-        else if (discount.ValueType == Accounting.Models.DiscountValueType.FixedAmount)
+        else if (effectiveValueType == Accounting.Models.DiscountValueType.FixedAmount)
         {
-            orderDiscount = Math.Min(discount.Value, context.SubTotal);
+            orderDiscount = Math.Min(effectiveValue, context.SubTotal);
         }
         else // Free - not applicable for order discounts
         {
@@ -736,6 +838,79 @@ public class DiscountEngine(
         result.OrderDiscountAmount = orderDiscount;
         result.TotalDiscountAmount = orderDiscount;
         return result;
+    }
+
+    private DiscountCalculationResult CalculatePaymentFeeReward(Discount discount, DiscountContext context)
+    {
+        var result = new DiscountCalculationResult
+        {
+            Success = true,
+            Discount = discount
+        };
+
+        if (context.PaymentFeeTotal <= 0m)
+        {
+            return result;
+        }
+
+        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        var feeDiscount = effectiveValueType switch
+        {
+            DiscountValueType.Free => context.PaymentFeeTotal,
+            DiscountValueType.Percentage => currencyService.Round(
+                context.PaymentFeeTotal * (Math.Clamp(effectiveValue, 0m, 100m) / 100m),
+                context.CurrencyCode),
+            DiscountValueType.FixedAmount => Math.Min(Math.Max(0m, effectiveValue), context.PaymentFeeTotal),
+            _ => 0m
+        };
+
+        feeDiscount = Math.Clamp(feeDiscount, 0m, context.PaymentFeeTotal);
+        result.PaymentFeeDiscountAmount = feeDiscount;
+        result.TotalDiscountAmount = feeDiscount;
+        return result;
+    }
+
+    private static (DiscountValueType ValueType, decimal Value) ResolveEffectiveRewardValue(
+        Discount discount,
+        DiscountContext context,
+        IReadOnlyList<DiscountContextLineItem> qualifyingItems)
+    {
+        // 1. Volume / Spend Tiers take highest precedence when configured
+        var tiers = discount.Tiers;
+        if (tiers.Count > 0)
+        {
+            var metric = discount.RequirementType == DiscountRequirementType.MinimumQuantity
+                ? qualifyingItems.Where(i => !i.IsAddon).Sum(i => (decimal)i.Quantity)
+                : (discount.Category == DiscountCategory.AmountOffProducts
+                    ? qualifyingItems.Sum(i => Math.Max(0m, i.LineTotal))
+                    : Math.Max(0m, context.SubTotal));
+
+            var matchedTier = tiers
+                .Where(t => metric >= t.MinThreshold && (!t.MaxThreshold.HasValue || metric < t.MaxThreshold.Value))
+                .OrderByDescending(t => t.MinThreshold)
+                .FirstOrDefault();
+
+            return matchedTier != null
+                ? (matchedTier.ValueType, matchedTier.Value)
+                : (discount.ValueType, 0m);
+        }
+
+        // 2. Per-currency fixed amount override when ValueType is FixedAmount
+        if (discount.ValueType == DiscountValueType.FixedAmount && !string.IsNullOrWhiteSpace(context.CurrencyCode))
+        {
+            var currencyValues = discount.CurrencyValues;
+            if (currencyValues.Count > 0)
+            {
+                var match = currencyValues.FirstOrDefault(kvp =>
+                    string.Equals(kvp.Key, context.CurrencyCode, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(match.Key))
+                {
+                    return (DiscountValueType.FixedAmount, match.Value);
+                }
+            }
+        }
+
+        return (discount.ValueType, discount.Value);
     }
 
     private DiscountCalculationResult CalculateFreeShipping(Discount discount, DiscountContext context)

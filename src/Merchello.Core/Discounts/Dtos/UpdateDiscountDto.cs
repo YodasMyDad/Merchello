@@ -36,4 +36,12 @@ public class UpdateDiscountDto
     public List<CreateDiscountEligibilityRuleDto>? EligibilityRules { get; set; }
     public CreateBuyXGetYConfigDto? BuyXGetYConfig { get; set; }
     public CreateFreeShippingConfigDto? FreeShippingConfig { get; set; }
+    public DiscountRuleNode? RuleTree { get; set; }
+    public bool ClearRuleTree { get; set; }
+    public Dictionary<string, decimal>? CurrencyValues { get; set; }
+    public bool ClearCurrencyValues { get; set; }
+    public List<DiscountTier>? Tiers { get; set; }
+    public bool ClearTiers { get; set; }
+    public bool? IsBulkCodePool { get; set; }
+    public DiscountRewardType? RewardType { get; set; }
 }

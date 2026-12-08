@@ -40,6 +40,9 @@ using Merchello.Core.Discounts.Factories;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Calculators;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Factories;
+using Merchello.Core.DraftOrders.Services;
+using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
@@ -53,6 +56,9 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.GiftCards.Factories;
+using Merchello.Core.GiftCards.Services;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.HealthChecks.Services;
 using Merchello.Core.HealthChecks.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
@@ -206,8 +212,10 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<IDataSyncCsvEngine, DataSyncCsvEngine>();
         builder.Services.AddSingleton<IDataSyncProgressNotifier, DataSyncSignalRProgressNotifier>();
 
-        // Discounts
+        // Discounts, Gift Cards & Draft Orders
         builder.Services.AddSingleton<DiscountFactory>();
+        builder.Services.AddSingleton<GiftCardFactory>();
+        builder.Services.AddSingleton<DraftOrderFactory>();
 
         // Upsells
         builder.Services.AddSingleton<UpsellFactory>();
@@ -256,17 +264,24 @@ internal static partial class MerchelloBuilderExtensions
         // Customers
         builder.Services.AddScoped<ICustomerService, CustomerService>();
         builder.Services.AddScoped<ICustomerAddressService, CustomerAddressService>();
+        builder.Services.AddScoped<ICustomerAccountService, CustomerAccountService>();
         builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
         builder.Services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
         builder.Services.AddScoped<ICustomerMergeService, CustomerMergeService>();
         builder.Services.AddScoped<ICustomerPrivacyService, CustomerPrivacyService>();
         builder.Services.AddScoped<ICustomerMemberPrivacyService, CustomerMemberPrivacyService>();
+        builder.Services.AddScoped<IDsarExportContributor, GiftCardDsarExportContributor>();
+        builder.Services.AddScoped<IDsarExportContributor, DraftOrderDsarExportContributor>();
 
-        // Discounts
+        // Discounts, Gift Cards & Draft Orders
         builder.Services.AddScoped<IDiscountService, DiscountService>();
         builder.Services.AddScoped<IDiscountRuleNameResolver, DiscountRuleNameResolver>();
+        builder.Services.AddScoped<IDiscountRuleProviderRegistry, DiscountRuleProviderRegistry>();
         builder.Services.AddScoped<IDiscountEngine, DiscountEngine>();
         builder.Services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
+        builder.Services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
+        builder.Services.AddScoped<IGiftCardService, GiftCardService>();
+        builder.Services.AddScoped<IDraftOrderService, DraftOrderService>();
 
         // Upsells
         builder.Services.AddScoped<IUpsellService, UpsellService>();

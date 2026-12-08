@@ -208,6 +208,32 @@ public class Discount
     /// </summary>
     public string? FreeShippingConfigJson { get; set; }
 
+    /// <summary>
+    /// Serialized JSON for composable rule tree (Match ALL / Match ANY / FUNNEL).
+    /// Null means standard legacy discount rule evaluation runs untouched.
+    /// </summary>
+    public string? RuleTreeJson { get; set; }
+
+    /// <summary>
+    /// Serialized JSON dictionary of per-currency fixed discount overrides (currencyCode -> amount).
+    /// </summary>
+    public string? CurrencyValuesJson { get; set; }
+
+    /// <summary>
+    /// Serialized JSON array of spend/quantity volume tiers.
+    /// </summary>
+    public string? TieredConfigJson { get; set; }
+
+    /// <summary>
+    /// When true, individual unique coupon codes are stored in merchelloDiscountCouponCodes.
+    /// </summary>
+    public bool IsBulkCodePool { get; set; }
+
+    /// <summary>
+    /// Controls reward target (Standard product/order/shipping reward or PaymentFee surcharge waiver/reduction).
+    /// </summary>
+    public DiscountRewardType RewardType { get; set; } = DiscountRewardType.Standard;
+
     // =====================================================
     // Computed Properties (not mapped to DB)
     // =====================================================
@@ -232,6 +258,21 @@ public class Discount
         string.IsNullOrEmpty(FreeShippingConfigJson) ? null :
         JsonSerializer.Deserialize<DiscountFreeShippingConfig>(FreeShippingConfigJson);
 
+    [NotMapped]
+    public DiscountRuleNode? RuleTree =>
+        string.IsNullOrEmpty(RuleTreeJson) ? null :
+        JsonSerializer.Deserialize<DiscountRuleNode>(RuleTreeJson);
+
+    [NotMapped]
+    public Dictionary<string, decimal> CurrencyValues =>
+        string.IsNullOrEmpty(CurrencyValuesJson) ? [] :
+        JsonSerializer.Deserialize<Dictionary<string, decimal>>(CurrencyValuesJson) ?? [];
+
+    [NotMapped]
+    public List<DiscountTier> Tiers =>
+        string.IsNullOrEmpty(TieredConfigJson) ? [] :
+        JsonSerializer.Deserialize<List<DiscountTier>>(TieredConfigJson) ?? [];
+
     // =====================================================
     // Setter Helpers
     // =====================================================
@@ -247,4 +288,17 @@ public class Discount
 
     public void SetFreeShippingConfig(DiscountFreeShippingConfig? config) =>
         FreeShippingConfigJson = config != null ? JsonSerializer.Serialize(config) : null;
+
+    public void SetRuleTree(DiscountRuleNode? ruleTree) =>
+        RuleTreeJson = ruleTree != null ? JsonSerializer.Serialize(ruleTree) : null;
+
+    public void SetCurrencyValues(Dictionary<string, decimal>? currencyValues) =>
+        CurrencyValuesJson = currencyValues is { Count: > 0 }
+            ? JsonSerializer.Serialize(currencyValues.ToDictionary(
+                k => k.Key.Trim().ToUpperInvariant(),
+                v => v.Value))
+            : null;
+
+    public void SetTiers(List<DiscountTier>? tiers) =>
+        TieredConfigJson = tiers is { Count: > 0 } ? JsonSerializer.Serialize(tiers) : null;
 }

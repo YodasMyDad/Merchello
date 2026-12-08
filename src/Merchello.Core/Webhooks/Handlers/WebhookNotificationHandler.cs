@@ -5,6 +5,8 @@ using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -78,7 +80,16 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<FulfilmentSubmittedNotification>,
       INotificationAsyncHandler<FulfilmentSubmissionFailedNotification>,
       INotificationAsyncHandler<FulfilmentInventoryUpdatedNotification>,
-      INotificationAsyncHandler<FulfilmentProductSyncedNotification>
+      INotificationAsyncHandler<FulfilmentProductSyncedNotification>,
+      INotificationAsyncHandler<GiftCardCreatedNotification>,
+      INotificationAsyncHandler<GiftCardActivatedNotification>,
+      INotificationAsyncHandler<GiftCardRedeemedNotification>,
+      INotificationAsyncHandler<GiftCardReloadedNotification>,
+      INotificationAsyncHandler<GiftCardExpiredNotification>,
+      INotificationAsyncHandler<DraftOrderCreatedNotification>,
+      INotificationAsyncHandler<DraftOrderLinkSentNotification>,
+      INotificationAsyncHandler<DraftOrderConvertedNotification>,
+      INotificationAsyncHandler<DraftOrderExpiredNotification>
 {
     private readonly WebhookSettings _settings = options.Value;
 
@@ -689,6 +700,108 @@ public class WebhookNotificationHandler(
             notification.SyncLog.ItemsFailed,
             notification.SyncLog.CompletedAt
         }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", ct);
+
+    #endregion
+
+    #region Gift Cards
+
+    public Task HandleAsync(GiftCardCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardCreated, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.GiftCard.InitialBalance,
+            notification.GiftCard.CurrentBalance,
+            notification.GiftCard.CurrencyCode,
+            Status = notification.GiftCard.Status.ToString(),
+            notification.GiftCard.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardActivated, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.GiftCard.CurrentBalance,
+            notification.GiftCard.CurrencyCode,
+            Status = notification.GiftCard.Status.ToString()
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardRedeemedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardRedeemed, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.Transaction.Amount,
+            notification.Transaction.BalanceAfter,
+            notification.GiftCard.CurrencyCode,
+            notification.Transaction.InvoiceId,
+            notification.Transaction.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardReloadedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardReloaded, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.Transaction.Amount,
+            notification.Transaction.BalanceAfter,
+            notification.GiftCard.CurrencyCode,
+            notification.Transaction.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardExpiredNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardExpired, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.ExpiredBalance,
+            notification.GiftCard.CurrencyCode
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    private static string MaskGiftCardCode(string code) =>
+        code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+
+    #endregion
+
+    #region Draft Orders
+
+    public Task HandleAsync(DraftOrderCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderCreated, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            Status = notification.DraftOrder.Status.ToString(),
+            notification.DraftOrder.Total,
+            notification.DraftOrder.CurrencyCode,
+            notification.DraftOrder.DateCreated
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderLinkSentNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderLinkSent, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            notification.PaymentLinkUrl,
+            notification.ExpiresAtUtc
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderConvertedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderConverted, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            notification.InvoiceId,
+            notification.InvoiceNumber
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderExpiredNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderExpired, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            Status = notification.DraftOrder.Status.ToString()
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
 
     #endregion
 

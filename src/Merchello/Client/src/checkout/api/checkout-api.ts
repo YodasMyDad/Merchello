@@ -9,9 +9,11 @@ import type {
   ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
+  GiftCardCheckoutResultDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
   RegionDto,
+  SavedCustomerAddressDto,
   ShippingGroupDto,
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
@@ -645,6 +647,41 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async applyGiftCard(
+    code: string,
+    pin?: string | null,
+    amount?: number | null,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code, pin: pin || null, amount: amount ?? null }),
+      signal,
+    });
+  }
+
+  public async removeGiftCard(
+    giftCardId: string,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(
+      `${CHECKOUT_BASE_URL}/gift-cards/${encodeURIComponent(giftCardId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
+  }
+
+  public async getSavedAddresses(signal?: AbortSignal): Promise<SavedCustomerAddressDto[]> {
+    const response = await fetchWithTimeout(`${CHECKOUT_BASE_URL}/saved-addresses`, { signal });
+    if (!response.ok) {
+      return [];
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? (data as SavedCustomerAddressDto[]) : [];
   }
 }
 

@@ -338,6 +338,15 @@ public class CheckoutSavedPaymentService(
             }
         }
 
+        var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
+            StoreCurrencyCode = invoice.StoreCurrencyCode
+        });
+        var savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
+
         var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
         await savedInvoiceLock.WaitAsync(cancellationToken);
         CrudResult<Payment> recordResult;
@@ -349,7 +358,7 @@ public class CheckoutSavedPaymentService(
                 {
                     SavedPaymentMethodId = request.SavedPaymentMethodId,
                     InvoiceId = invoiceId,
-                    Amount = invoice.Total,
+                    Amount = savedChargeAmount,
                     Description = $"Payment for Invoice #{invoice.InvoiceNumber}",
                     IdempotencyKey = request.IdempotencyKey
                 },

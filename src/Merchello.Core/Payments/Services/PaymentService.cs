@@ -139,13 +139,15 @@ public class PaymentService(
             }
         }
 
-        // Load the invoice to get amount and details (required for non-DirectForm methods)
+        // Load the invoice (including existing payments for split-tender remaining balance)
         Invoice? invoice;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             invoice = await scope.ExecuteWithContextAsync(async db =>
                 await db.Invoices
                     .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
             scope.Complete();
         }
@@ -153,6 +155,22 @@ public class PaymentService(
         if (invoice == null)
         {
             return PaymentSessionResult.Failed("Invoice not found.");
+        }
+
+        var sessionAmount = parameters.AmountOverride ?? invoice.Total;
+        if (!parameters.AmountOverride.HasValue && invoice.Payments is { Count: > 0 })
+        {
+            var paymentStatus = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+            if (paymentStatus.BalanceDue > 0m && paymentStatus.BalanceDue < invoice.Total)
+            {
+                sessionAmount = paymentStatus.BalanceDue;
+            }
         }
 
         // Create the payment request
@@ -164,7 +182,7 @@ public class PaymentService(
         {
             InvoiceId = parameters.InvoiceId,
             MethodAlias = parameters.MethodAlias,
-            Amount = invoice.Total,
+            Amount = sessionAmount,
             Currency = invoice.CurrencyCode,
             ReturnUrl = parameters.ReturnUrl,
             CancelUrl = parameters.CancelUrl,

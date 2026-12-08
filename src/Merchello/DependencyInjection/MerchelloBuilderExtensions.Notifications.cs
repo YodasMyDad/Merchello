@@ -5,10 +5,13 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Handlers;
 using Merchello.Core.Email.Handlers;
 using Merchello.Core.Fulfilment.Handlers;
+using Merchello.Core.GiftCards.Handlers;
 using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
@@ -112,6 +115,22 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionFailedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentInventoryUpdatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentProductSyncedNotification, WebhookNotificationHandler>();
+        // Gift Cards & Draft Orders
+        builder.AddNotificationAsyncHandler<GiftCardCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardRedeemedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardReloadedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardExpiredNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderExpiredNotification, WebhookNotificationHandler>();
+
+        // =====================================================
+        // Gift Card Purchase Fulfilment Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
 
         // =====================================================
         // Payment Link Lifecycle Handlers
@@ -186,6 +205,10 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.DigitalProducts.Notifications.DigitalProductDeliveredNotification, EmailNotificationHandler>();
         // Fulfilment
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.SupplierOrderNotification, EmailNotificationHandler>();
+        // Gift Cards & Draft Orders
+        builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardExpiringNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, EmailNotificationHandler>();
 
         // =====================================================
         // Upsell Handlers

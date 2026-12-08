@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shared.Extensions;
@@ -124,6 +125,12 @@ public class Basket
     /// Shipping quotes returned by enabled providers during basket calculation.
     /// </summary>
     public List<ShippingRateQuote> AvailableShippingQuotes { get; set; } = [];
+
+    /// <summary>
+    /// Audit-tracked price and tender adjustments produced by IPriceAdjuster and IAmountAdjuster implementations.
+    /// Not persisted to DB.
+    /// </summary>
+    public List<PriceAdjustment> AppliedPriceAdjustments { get; set; } = [];
 
     /// <summary>
     /// Total quantity of items in the basket (sum of all line item quantities).

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -240,6 +241,35 @@ public class CheckoutStateService(
             resolvedPostalCode,
             isLoggedIn);
 
+        var appliedGiftCards = new List<AppliedGiftCardDto>();
+        decimal giftCardStoreTotal = 0m;
+        var remainingStore = Math.Max(0m, basket.Total);
+        var basketCurrency = basket.Currency ?? displayContext.StoreCurrencyCode;
+        foreach (var gc in session.AppliedGiftCards)
+        {
+            var effectiveApply = Math.Min(gc.AppliedAmount > 0m ? gc.AppliedAmount : gc.AvailableBalance, remainingStore);
+            effectiveApply = currencyService.Round(Math.Max(0m, effectiveApply), basketCurrency);
+            remainingStore = Math.Max(0m, currencyService.Round(remainingStore - effectiveApply, basketCurrency));
+            giftCardStoreTotal += effectiveApply;
+
+            var displayApplied = currencyService.Round(effectiveApply * displayContext.ExchangeRate, displayContext.CurrencyCode);
+            var displayAvailable = currencyService.Round(gc.AvailableBalance * displayContext.ExchangeRate, displayContext.CurrencyCode);
+            appliedGiftCards.Add(new AppliedGiftCardDto
+            {
+                GiftCardId = gc.GiftCardId,
+                MaskedCode = gc.MaskedCode,
+                CurrencyCode = gc.CurrencyCode,
+                AppliedAmount = displayApplied,
+                FormattedAppliedAmount = currencyService.FormatWithSymbol(displayApplied, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+                AvailableBalance = displayAvailable,
+                FormattedAvailableBalance = currencyService.FormatWithSymbol(displayAvailable, displayContext.CurrencySymbol, displayContext.DecimalPlaces)
+            });
+        }
+
+        var displayGiftCardTotal = currencyService.Round(giftCardStoreTotal * displayContext.ExchangeRate, displayContext.CurrencyCode);
+        var displayRemainingDue = Math.Max(0m, currencyService.Round(basketDto.DisplayTotal - displayGiftCardTotal, displayContext.CurrencyCode));
+        var isFullyCoveredByGiftCards = appliedGiftCards.Count > 0 && remainingStore <= 0m;
+
         return new CheckoutStateDto
         {
             StateVersion = stateVersion,
@@ -271,7 +301,13 @@ public class CheckoutStateService(
             CanSavePaymentMethods = canSavePaymentMethods,
             ExpressConfig = expressConfig,
             AddressLookup = addressLookupConfig,
-            Upsells = upsells
+            Upsells = upsells,
+            AppliedGiftCards = appliedGiftCards,
+            GiftCardTotal = displayGiftCardTotal,
+            FormattedGiftCardTotal = currencyService.FormatWithSymbol(displayGiftCardTotal, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+            RemainingBalanceDue = displayRemainingDue,
+            FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemainingDue, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+            IsFullyCoveredByGiftCards = isFullyCoveredByGiftCards
         };
     }
 
@@ -662,6 +698,12 @@ public class CheckoutStateService(
         foreach (var dt in session.SelectedDeliveryDates.OrderBy(kvp => kvp.Key))
         {
             sb.Append(dt.Key.ToString("N")).Append('=').Append(dt.Value.ToString("O", CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        sb.Append('|');
+        foreach (var gc in session.AppliedGiftCards.OrderBy(g => g.GiftCardId))
+        {
+            sb.Append(gc.GiftCardId.ToString("N")).Append('=').Append(gc.AppliedAmount.ToString(CultureInfo.InvariantCulture)).Append(';');
         }
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));

@@ -350,6 +350,82 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Description = "Triggered when products are synced to a fulfilment provider",
             Category = "Fulfilment",
             SamplePayload = """{"providerKey":"shipbob","itemsProcessed":50,"itemsSucceeded":48,"itemsFailed":2,"completedAt":"2026-01-15T10:40:00Z"}"""
+        },
+
+        // Gift Cards
+        [Constants.WebhookTopics.GiftCardCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardCreated,
+            DisplayName = "Gift Card Created",
+            Description = "Triggered when a new gift card is issued",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","initialBalance":50.00,"currentBalance":50.00,"currencyCode":"USD","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.GiftCardActivated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardActivated,
+            DisplayName = "Gift Card Activated",
+            Description = "Triggered when a gift card is activated and ready for redemption",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","currentBalance":50.00,"currencyCode":"USD","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.GiftCardRedeemed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardRedeemed,
+            DisplayName = "Gift Card Redeemed",
+            Description = "Triggered when funds are redeemed from a gift card",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":-20.00,"balanceAfter":30.00,"currencyCode":"USD","invoiceId":"0194f2b0-0000-7000-8000-000000000002"}"""
+        },
+        [Constants.WebhookTopics.GiftCardReloaded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardReloaded,
+            DisplayName = "Gift Card Reloaded",
+            Description = "Triggered when funds are added to an existing gift card",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":25.00,"balanceAfter":55.00,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.GiftCardExpired] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardExpired,
+            DisplayName = "Gift Card Expired",
+            Description = "Triggered when a gift card reaches its expiry date",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","expiredBalance":15.00,"currencyCode":"USD"}"""
+        },
+
+        // Draft Orders
+        [Constants.WebhookTopics.DraftOrderCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderCreated,
+            DisplayName = "Draft Order Created",
+            Description = "Triggered when a merchant creates a draft order or B2B quote",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Draft","total":142.00,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderLinkSent] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderLinkSent,
+            DisplayName = "Draft Order Payment Link Sent",
+            Description = "Triggered when a hosted payment link is generated for a draft order",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","paymentLinkUrl":"https://store.example.com/checkout/draft/abc123","expiresAtUtc":"2026-01-22T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderConverted] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderConverted,
+            DisplayName = "Draft Order Converted",
+            Description = "Triggered when a draft order is converted into a live invoice and order",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderExpired] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderExpired,
+            DisplayName = "Draft Order Expired",
+            Description = "Triggered when a draft order payment link expires and reserved stock is released",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Expired"}"""
         }
     };
 

@@ -16,6 +16,8 @@ public class GiftCardDbMapping : IEntityTypeConfiguration<GiftCard>
         // Card identification
         builder.Property(x => x.Code).IsRequired().HasMaxLength(50);
         builder.Property(x => x.Pin).HasMaxLength(10);
+        builder.Property(x => x.PinHash).HasMaxLength(256);
+        builder.Property(x => x.ConcurrencyStamp).HasMaxLength(40).IsConcurrencyToken();
 
         // Balance
         builder.Property(x => x.InitialBalance).HasPrecision(18, 4);

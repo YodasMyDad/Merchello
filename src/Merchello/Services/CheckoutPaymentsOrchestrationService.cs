@@ -5,6 +5,8 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Dtos;
@@ -41,7 +43,8 @@ public class CheckoutPaymentsOrchestrationService(
     ICheckoutExpressPaymentService expressPaymentService,
     ICheckoutSavedPaymentService savedPaymentService,
     ILogger<CheckoutPaymentsOrchestrationService> logger,
-    ICheckoutDtoMapper? checkoutDtoMapper = null) : ICheckoutPaymentsOrchestrationService
+    ICheckoutDtoMapper? checkoutDtoMapper = null,
+    IGiftCardService? giftCardService = null) : ICheckoutPaymentsOrchestrationService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -1070,6 +1073,40 @@ public class CheckoutPaymentsOrchestrationService(
             metadata.TryAdd("ipAddress", remoteIp);
         }
 
+        // Apply any session gift cards first for split-tender checkout and charge only remaining balance due
+        var redeemedGiftCards = new List<(Guid GiftCardId, decimal Amount, Guid? PaymentId)>();
+        var chargeAmount = invoice.Total;
+        var gcSession = currentBasket != null
+            ? await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+            : null;
+        if (giftCardService != null && gcSession != null && gcSession.AppliedGiftCards.Count > 0)
+        {
+            var gcOutcome = await RedeemSessionGiftCardsForInvoiceAsync(invoice, gcSession, redeemedGiftCards, cancellationToken);
+            if (!gcOutcome.Success)
+            {
+                await CompensateRedeemedGiftCardsAsync(invoice.Id, redeemedGiftCards, cancellationToken);
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = request.InvoiceId,
+                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                });
+            }
+
+            chargeAmount = gcOutcome.RemainingBalanceDue;
+        }
+        else if (invoice.Payments is { Count: > 0 })
+        {
+            var existingStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+            chargeAmount = existingStatus.BalanceDue > 0m ? existingStatus.BalanceDue : invoice.Total;
+        }
+
         // Build the process payment request
         var processRequest = new ProcessPaymentRequest
         {
@@ -1077,7 +1114,7 @@ public class CheckoutPaymentsOrchestrationService(
             ProviderAlias = request.ProviderAlias,
             MethodAlias = authorizedMethod.Alias,
             PaymentMethodToken = request.PaymentMethodToken,
-            Amount = invoice.Total,
+            Amount = chargeAmount,
             FormData = request.FormData,
             Metadata = metadata,
             IdempotencyKey = request.IdempotencyKey,
@@ -1143,6 +1180,11 @@ public class CheckoutPaymentsOrchestrationService(
 
         if (!result.Success || result.ResultObject == null)
         {
+            if (redeemedGiftCards.Count > 0)
+            {
+                await CompensateRedeemedGiftCardsAsync(request.InvoiceId, redeemedGiftCards, cancellationToken);
+            }
+
             var errorMessage = result.Messages
                 .Where(m => m.ResultMessageType == Merchello.Core.Shared.Models.Enums.ResultMessageType.Error)
                 .Select(m => m.Message)
@@ -1209,7 +1251,7 @@ public class CheckoutPaymentsOrchestrationService(
         var postPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(request.InvoiceId, cancellationToken);
         var isSettledOrAuthorized = postPaymentStatus == InvoicePaymentStatus.Paid ||
                                     (postPaymentStatus == InvoicePaymentStatus.Authorized &&
-                                     paymentResult.Amount >= invoice.Total);
+                                     paymentResult.Amount >= chargeAmount);
         if (!isSettledOrAuthorized)
         {
             logger.LogWarning(
@@ -1592,13 +1634,33 @@ public class CheckoutPaymentsOrchestrationService(
                 string.Join(", ", sanitizedFormData.Keys));
         }
 
+        // Apply any session gift cards first for split-tender checkout and charge only remaining balance due
+        var directRedeemedGiftCards = new List<(Guid GiftCardId, decimal Amount, Guid? PaymentId)>();
+        var directChargeAmount = invoice.Total;
+        if (giftCardService != null && session.AppliedGiftCards.Count > 0)
+        {
+            var gcOutcome = await RedeemSessionGiftCardsForInvoiceAsync(invoice, session, directRedeemedGiftCards, cancellationToken);
+            if (!gcOutcome.Success)
+            {
+                await CompensateRedeemedGiftCardsAsync(invoice.Id, directRedeemedGiftCards, cancellationToken);
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                });
+            }
+
+            directChargeAmount = gcOutcome.RemainingBalanceDue;
+        }
+
         // Build the process payment request for DirectForm
         var processRequest = new ProcessPaymentRequest
         {
             InvoiceId = invoice.Id,
             ProviderAlias = request.ProviderAlias,
             MethodAlias = resolvedMethodAlias,
-            Amount = invoice.Total,
+            Amount = directChargeAmount,
             CurrencyCode = invoice.CurrencyCode,
             CustomerEmail = invoice.BillingAddress?.Email,
             CustomerName = invoice.BillingAddress?.Name,
@@ -1611,6 +1673,11 @@ public class CheckoutPaymentsOrchestrationService(
 
         if (!result.Success)
         {
+            if (directRedeemedGiftCards.Count > 0)
+            {
+                await CompensateRedeemedGiftCardsAsync(invoice.Id, directRedeemedGiftCards, cancellationToken);
+            }
+
             var errorMessage = result.Messages
                 .Where(m => m.ResultMessageType == Merchello.Core.Shared.Models.Enums.ResultMessageType.Error)
                 .Select(m => m.Message)
@@ -1700,7 +1767,7 @@ public class CheckoutPaymentsOrchestrationService(
         var directPostPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
         var isDirectSettledOrAuthorized = directPostPaymentStatus == InvoicePaymentStatus.Paid ||
                                           (directPostPaymentStatus == InvoicePaymentStatus.Authorized &&
-                                           result.ResultObject.Amount >= invoice.Total);
+                                           result.ResultObject.Amount >= directChargeAmount);
         if (!isDirectSettledOrAuthorized)
         {
             logger.LogWarning(
@@ -1938,8 +2005,25 @@ public class CheckoutPaymentsOrchestrationService(
             ShippingAmountOverride = shippingOverride
         }, cancellationToken);
 
-        // Strict server-side zero-total tamper guard
-        if (currentBasket.Total != 0m)
+        // Strict server-side zero-total (or 100%-gift-card-covered) tamper guard
+        var hasGiftCardsCoveringTotal = false;
+        if (currentBasket.Total > 0m && giftCardService != null && session.AppliedGiftCards.Count > 0)
+        {
+            decimal verifiedGiftCardBalance = 0m;
+            foreach (var gc in session.AppliedGiftCards)
+            {
+                var check = await giftCardService.CheckBalanceAsync(gc.Code, gc.Pin, cancellationToken);
+                if (check.IsValid)
+                {
+                    var applyCap = gc.AppliedAmount > 0m ? Math.Min(gc.AppliedAmount, check.CurrentBalance) : check.CurrentBalance;
+                    verifiedGiftCardBalance += Math.Max(0m, applyCap);
+                }
+            }
+
+            hasGiftCardsCoveringTotal = verifiedGiftCardBalance >= currentBasket.Total;
+        }
+
+        if (currentBasket.Total != 0m && !hasGiftCardsCoveringTotal)
         {
             logger.LogWarning(
                 "Rejected zero-total checkout for basket {BasketId}: recalculated total is {Total}",
@@ -2027,7 +2111,37 @@ public class CheckoutPaymentsOrchestrationService(
             await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
         }
 
-        // Belt-and-suspenders check against finalized invoice total
+        // Belt-and-suspenders check against finalized invoice total (zero-total OR 100%-gift-card-covered)
+        if (invoice.Total != 0m && hasGiftCardsCoveringTotal && giftCardService != null)
+        {
+            var redeemed = new List<(Guid GiftCardId, decimal Amount, Guid? PaymentId)>();
+            var gcOutcome = await RedeemSessionGiftCardsForInvoiceAsync(invoice, session, redeemed, cancellationToken);
+            if (!gcOutcome.Success || gcOutcome.RemainingBalanceDue > 0m)
+            {
+                await CompensateRedeemedGiftCardsAsync(invoice.Id, redeemed, cancellationToken);
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card balance is no longer sufficient to cover the order total."
+                });
+            }
+
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+            guardService.SetConfirmationToken(invoice.Id);
+            guardService.ClearBasketCookieAndSession();
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = true,
+                InvoiceId = invoice.Id,
+                PaymentId = redeemed.FirstOrDefault().PaymentId,
+                TransactionId = $"gc-full-{invoice.Id:N}",
+                RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                HasPostPurchaseOffers = false
+            });
+        }
+
         if (invoice.Total != 0m)
         {
             logger.LogWarning(
@@ -2191,6 +2305,115 @@ public class CheckoutPaymentsOrchestrationService(
                     ? kvp.Value.Trim()[..maxValueLength]
                     : kvp.Value?.Trim() ?? string.Empty
             );
+    }
+
+    private async Task<(bool Success, decimal RemainingBalanceDue, string? ErrorMessage)> RedeemSessionGiftCardsForInvoiceAsync(
+        Invoice invoice,
+        CheckoutSession session,
+        List<(Guid GiftCardId, decimal Amount, Guid? PaymentId)> redeemedTracker,
+        CancellationToken ct)
+    {
+        if (giftCardService == null || session.AppliedGiftCards.Count == 0)
+        {
+            return (true, invoice.Total, null);
+        }
+
+        var existingPayments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, ct)).ToList();
+        var currentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = existingPayments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
+            StoreCurrencyCode = invoice.StoreCurrencyCode
+        });
+
+        var remaining = currentStatus.BalanceDue;
+        if (remaining <= 0m)
+        {
+            return (true, 0m, null);
+        }
+
+        foreach (var gc in session.AppliedGiftCards)
+        {
+            if (remaining <= 0m)
+            {
+                break;
+            }
+
+            var requested = gc.AppliedAmount > 0m ? Math.Min(gc.AppliedAmount, remaining) : remaining;
+            var txRef = $"gc-chk-{invoice.Id:N}-{gc.GiftCardId:N}";
+            var redemption = await giftCardService.RedeemAsync(new RedeemGiftCardParameters
+            {
+                Code = gc.Code,
+                Pin = gc.Pin,
+                Amount = requested,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceId = invoice.Id,
+                TransactionReference = txRef,
+                Description = $"Redeemed for invoice {invoice.InvoiceNumber}"
+            }, ct);
+
+            if (!redemption.Success || redemption.GiftCard == null || redemption.Transaction == null || redemption.AmountRedeemed <= 0m)
+            {
+                return (false, remaining, redemption.ErrorMessage ?? "Unable to redeem applied gift card.");
+            }
+
+            var paymentRecord = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = Core.Constants.PaymentProviders.Aliases.GiftCard,
+                MethodAlias = Core.Constants.PaymentProviders.Aliases.GiftCard,
+                MethodDisplayName = $"Gift Card ({gc.MaskedCode})",
+                TransactionId = $"gc:{redemption.GiftCard.Id:N}:{redemption.Transaction.Id:N}",
+                IdempotencyKey = txRef,
+                Amount = redemption.AmountRedeemed,
+                CurrencyCode = invoice.CurrencyCode,
+                CaptureStatus = PaymentCaptureStatus.Captured
+            }, ct);
+
+            if (!paymentRecord.Success)
+            {
+                redeemedTracker.Add((redemption.GiftCard.Id, redemption.AmountRedeemed, null));
+                return (false, remaining, paymentRecord.Messages.FirstOrDefault()?.Message ?? "Failed to record gift card payment.");
+            }
+
+            redeemedTracker.Add((redemption.GiftCard.Id, redemption.AmountRedeemed, paymentRecord.ResultObject?.Id));
+            remaining = Math.Max(0m, remaining - redemption.AmountRedeemed);
+        }
+
+        return (true, remaining, null);
+    }
+
+    private async Task CompensateRedeemedGiftCardsAsync(
+        Guid invoiceId,
+        List<(Guid GiftCardId, decimal Amount, Guid? PaymentId)> redeemedTracker,
+        CancellationToken ct)
+    {
+        if (giftCardService == null || redeemedTracker.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (giftCardId, amount, paymentId) in redeemedTracker)
+        {
+            try
+            {
+                await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
+                {
+                    GiftCardId = giftCardId,
+                    Amount = amount,
+                    InvoiceId = invoiceId,
+                    PaymentId = paymentId,
+                    Description = "Automatic reversal after primary payment failed",
+                    TransactionReference = $"gc-comp-{invoiceId:N}-{giftCardId:N}",
+                    PerformedBy = "System"
+                }, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "CRITICAL: Failed to compensate gift card {GiftCardId} ({Amount}) after split-payment failure on invoice {InvoiceId}", giftCardId, amount, invoiceId);
+            }
+        }
     }
 
     private static bool IsPostPurchaseRedirect(string? redirectUrl) =>

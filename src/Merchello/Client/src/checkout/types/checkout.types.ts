@@ -68,6 +68,45 @@ export interface AppliedDiscountDto {
   isAutomatic: boolean;
 }
 
+export interface AppliedGiftCardDto {
+  giftCardId: string;
+  maskedCode: string;
+  currencyCode: string;
+  appliedAmount: number;
+  formattedAppliedAmount: string;
+  availableBalance: number;
+  formattedAvailableBalance: string;
+}
+
+export interface GiftCardCheckoutResultDto {
+  success: boolean;
+  errorMessage?: string | null;
+  appliedGiftCards: AppliedGiftCardDto[];
+  giftCardTotal: number;
+  formattedGiftCardTotal: string;
+  remainingBalanceDue: number;
+  formattedRemainingBalanceDue: string;
+  isFullyCoveredByGiftCards: boolean;
+}
+
+export interface SavedCustomerAddressDto {
+  id: string;
+  label?: string | null;
+  addressType: string;
+  isDefault: boolean;
+  name?: string | null;
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  phone?: string | null;
+}
+
 export interface BasketErrorDto {
   message: string;
   relatedLineItemId?: string | null;
@@ -482,6 +521,12 @@ export interface CheckoutStateDto {
   upsells: CheckoutUpsellsDto;
   recoveryNotice?: string | null;
   recoveryWarnings?: string[];
+  appliedGiftCards?: AppliedGiftCardDto[];
+  giftCardTotal?: number;
+  formattedGiftCardTotal?: string;
+  remainingBalanceDue?: number;
+  formattedRemainingBalanceDue?: string;
+  isFullyCoveredByGiftCards?: boolean;
 }
 
 export interface CheckoutInitialPayload {
@@ -575,6 +620,23 @@ export interface CheckoutEngineState {
   discountError: string;
   discountSuccess: string;
   discountWarnings: string[];
+
+  // Gift Cards (Split-Tender)
+  giftCardCodeInput: string;
+  giftCardPinInput: string;
+  isApplyingGiftCard: boolean;
+  removingGiftCardId: string | null;
+  giftCardError: string;
+  giftCardSuccess: string;
+  appliedGiftCards: AppliedGiftCardDto[];
+  giftCardTotal: number;
+  formattedGiftCardTotal: string;
+  remainingBalanceDue: number;
+  formattedRemainingBalanceDue: string;
+  isFullyCoveredByGiftCards: boolean;
+
+  // Saved Customer Addresses
+  savedAddresses: SavedCustomerAddressDto[];
 
   // Payment
   paymentMethods: PaymentMethodDto[];

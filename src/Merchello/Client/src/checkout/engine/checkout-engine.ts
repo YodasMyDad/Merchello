@@ -283,6 +283,21 @@ export class CheckoutEngine extends EventTarget {
       discountSuccess: "",
       discountWarnings: [],
 
+      giftCardCodeInput: "",
+      giftCardPinInput: "",
+      isApplyingGiftCard: false,
+      removingGiftCardId: null,
+      giftCardError: "",
+      giftCardSuccess: "",
+      appliedGiftCards: dto.appliedGiftCards ?? [],
+      giftCardTotal: dto.giftCardTotal ?? 0,
+      formattedGiftCardTotal: dto.formattedGiftCardTotal ?? "",
+      remainingBalanceDue: dto.remainingBalanceDue ?? dto.basket.displayTotal,
+      formattedRemainingBalanceDue: dto.formattedRemainingBalanceDue ?? dto.basket.formattedDisplayTotal,
+      isFullyCoveredByGiftCards: Boolean(dto.isFullyCoveredByGiftCards),
+
+      savedAddresses: [],
+
       paymentMethods: standardMethods,
       savedPaymentMethods: savedMethods,
       canSavePaymentMethods: dto.canSavePaymentMethods,
@@ -401,7 +416,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public get isZeroTotalOrder(): boolean {
-    return !this._state.basket.isEmpty && this._state.basket.total <= 0;
+    return !this._state.basket.isEmpty && (this._state.basket.total <= 0 || this._state.isFullyCoveredByGiftCards);
   }
 
   public get isWidgetOwnedSubmit(): boolean {
@@ -488,7 +503,7 @@ export class CheckoutEngine extends EventTarget {
       return false;
     }
 
-    if (!this.selectedPaymentMethod && !this.selectedSavedMethod) {
+    if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
       return false;
     }
 
@@ -524,6 +539,10 @@ export class CheckoutEngine extends EventTarget {
 
     if (this.selectedPaymentMethod) {
       void this.onPaymentMethodActivated(this.selectedPaymentMethod);
+    }
+
+    if (this._state.isLoggedIn) {
+      void this.loadSavedAddresses();
     }
 
     await this._applyDefaultCheckedOrderBumps();
@@ -1286,6 +1305,136 @@ export class CheckoutEngine extends EventTarget {
 
   public dismissDiscountWarnings(): void {
     this._patch({ discountWarnings: [] });
+  }
+
+  public setGiftCardCodeInput(value: string): void {
+    this._patch({ giftCardCodeInput: value, giftCardError: "", giftCardSuccess: "" });
+  }
+
+  public setGiftCardPinInput(value: string): void {
+    this._patch({ giftCardPinInput: value, giftCardError: "" });
+  }
+
+  public async applyGiftCard(): Promise<void> {
+    const code = this._state.giftCardCodeInput.trim();
+    if (!code || this._state.isApplyingGiftCard) {
+      return;
+    }
+
+    this._patch({ isApplyingGiftCard: true, giftCardError: "", giftCardSuccess: "" });
+    try {
+      const response = await this._api.applyGiftCard(code, this._state.giftCardPinInput.trim() || null);
+      if (!response.success) {
+        this._patch({
+          isApplyingGiftCard: false,
+          giftCardError: response.errorMessage || "Invalid or inapplicable gift card.",
+        });
+        return;
+      }
+
+      this._patch({
+        isApplyingGiftCard: false,
+        giftCardCodeInput: "",
+        giftCardPinInput: "",
+        giftCardSuccess: "Gift card applied.",
+        appliedGiftCards: response.appliedGiftCards ?? [],
+        giftCardTotal: response.giftCardTotal ?? 0,
+        formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
+        remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
+        formattedRemainingBalanceDue: response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+        isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+      });
+
+      this._invalidatePaymentSessionAndScheduleReinit();
+      this.announce("Gift card applied.");
+    } catch {
+      this._patch({
+        isApplyingGiftCard: false,
+        giftCardError: "Unable to apply gift card right now.",
+      });
+    }
+  }
+
+  public async removeGiftCard(giftCardId: string): Promise<void> {
+    if (!giftCardId || this._state.removingGiftCardId) {
+      return;
+    }
+
+    this._patch({ removingGiftCardId: giftCardId, giftCardError: "", giftCardSuccess: "" });
+    try {
+      const response = await this._api.removeGiftCard(giftCardId);
+      if (!response.success) {
+        this._patch({
+          removingGiftCardId: null,
+          giftCardError: response.errorMessage || "Unable to remove gift card.",
+        });
+        return;
+      }
+
+      this._patch({
+        removingGiftCardId: null,
+        appliedGiftCards: response.appliedGiftCards ?? [],
+        giftCardTotal: response.giftCardTotal ?? 0,
+        formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
+        remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
+        formattedRemainingBalanceDue: response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+        isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+      });
+
+      this._invalidatePaymentSessionAndScheduleReinit();
+      this.announce("Gift card removed.");
+    } catch {
+      this._patch({
+        removingGiftCardId: null,
+        giftCardError: "Unable to remove gift card right now.",
+      });
+    }
+  }
+
+  public async loadSavedAddresses(): Promise<void> {
+    if (!this._state.isLoggedIn) {
+      return;
+    }
+    try {
+      const addresses = await this._api.getSavedAddresses();
+      if (!this._isDisposed) {
+        this._patch({ savedAddresses: addresses });
+      }
+    } catch {
+      // Non-critical convenience enhancement
+    }
+  }
+
+  public async applySavedAddress(addressType: "shipping" | "billing", savedAddressId: string): Promise<void> {
+    const saved = this._state.savedAddresses.find((a) => a.id === savedAddressId);
+    if (!saved) return;
+
+    const current = addressType === "shipping" ? this._state.shippingAddress : this._state.billingAddress;
+    const nextCountry = (saved.countryCode || current.countryCode || "US").toUpperCase();
+    const countryChanged = nextCountry !== current.countryCode.toUpperCase();
+    const updated: AddressDto = {
+      ...current,
+      name: saved.name ?? current.name,
+      company: saved.company ?? "",
+      addressOne: saved.addressOne ?? "",
+      addressTwo: saved.addressTwo ?? "",
+      townCity: saved.townCity ?? "",
+      countyState: saved.countyState ?? "",
+      regionCode: saved.regionCode ?? "",
+      postalCode: saved.postalCode ?? "",
+      country: saved.country ?? "",
+      countryCode: nextCountry,
+      phone: saved.phone ?? current.phone,
+    };
+
+    this._patch(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated });
+    if (countryChanged && nextCountry) {
+      await this.loadRegions(addressType, nextCountry);
+    }
+    if (addressType === "shipping" && !this._state.isDigitalOnly) {
+      await this.recalculateShipping();
+    }
+    void this.captureCurrentAddresses();
   }
 
   public async applyDiscountCode(): Promise<void> {

@@ -61,10 +61,10 @@ Every PR across Milestones `P1`–`P6` MUST satisfy all seven constraints:
 | 4 | Configurable Rounding (`Unit`/`Line`/`Total`), Origin Tax Source, Metric/Imperial, Price Freezing, `IInvoiceNumberGenerator` | **P1 — Implemented** | Additive store JSON settings + new `IPriceFreezerService` & `IInvoiceNumberGenerator` | Additive cols/JSON on `MerchelloStore` & `LineItem` | Defaults match current behavior (`Default`, `Destination`, `Metric`, `false`, `{Prefix}{Seq}`) | Completed in P1 (`AddMilestoneP1Features`) |
 | 5 | Custom Order Sub-Statuses / Workflow Labels | **P1 — Implemented** | Keeps canonical `OrderStatus` enum untouched; new `CustomOrderStatus` entity | New table + nullable `Order.CustomOrderStatusId` | `null` = canonical status label/badge | Completed in P1 (`AddMilestoneP1Features`) |
 | 6 | Customizable Print & Export Templates (Backoffice Invoice/Packing Slip/Pick List PDFs + CSV/XML) | **P1 — Implemented** | New `IOrderDocumentRenderer` + `IOrderExportRenderer` + new controller endpoints | New `merchelloDocumentTemplates` table | Purely additive endpoints/UI | Completed in P1 (`AddMilestoneP1Features`) |
-| 7 | Gift Cards (Full Runtime + Split Tender) | **P2** | New services/DTOs/controllers; DIM/companion split-tender support | Tables **already exist** (`merchelloGiftCards*`); minor additive cols if needed | Opt-in when gift cards exist | [gift-cards.md](gift-cards.md) |
-| 8 | Customer Account Portal API + Drop-In `<merchello-account-portal>` & `<merchello-mini-cart>` | **P2** | New `CustomerAccountApiController` + `ICustomerAddressService` CRUD + opt-in Web Components | `merchelloCustomerAddresses` **already exists** | Purely additive APIs & widgets | [customer-account-portal.md](customer-account-portal.md) |
-| 9 | True Draft Orders / Backoffice Carts + Expiring Payment Links | **P2** | New `DraftOrder` entities/service/controller; existing `POST /orders/manual` untouched | New `merchelloDraftOrders*` tables | Purely additive | Extends roadmap §4.1 |
-| 10 | Composable Discount Rules (`ALL`/`ANY`/`FUNNEL`) + Pluggable `IDiscountRuleProvider` / `IPriceAdjuster` + Payment/Shipping/Country/Property Rules & Per-Currency Amounts | **P2** | New `ExtensionManager` interfaces; additive JSON cols on `Discount` | Nullable `RuleTreeJson`, `CurrencyValuesJson` | `null` = existing discount evaluation | New |
+| 7 | Gift Cards (Full Runtime + Split Tender) | **P2 — Implemented** | New services/DTOs/controllers; DIM/companion split-tender support | Paired `AddMilestoneP2Features` (`PinHash`, `ConcurrencyStamp`) | Opt-in when gift cards exist | Completed in P2 ([gift-cards.md](gift-cards.md)) |
+| 8 | Customer Account Portal API + Drop-In `<merchello-account-portal>` & `<merchello-mini-cart>` | **P2 — Implemented** | New `CustomerAccountApiController` + `ICustomerAddressService` CRUD + opt-in Web Components | `merchelloCustomerAddresses` reused | Purely additive APIs & widgets | Completed in P2 ([customer-account-portal.md](customer-account-portal.md)) |
+| 9 | True Draft Orders / Backoffice Carts + Expiring Payment Links | **P2 — Implemented** | New `DraftOrder` entities/service/controller; existing `POST /orders/manual` untouched | New `merchelloDraftOrders*` tables (`AddMilestoneP2Features`) | Purely additive | Completed in P2 (extends roadmap §4.1) |
+| 10 | Composable Discount Rules (`ALL`/`ANY`/`FUNNEL`) + Pluggable `IDiscountRuleProvider` / `IPriceAdjuster` + Payment/Shipping/Country/Property Rules & Per-Currency Amounts | **P2 — Implemented** | New `ExtensionManager` interfaces; additive JSON cols + `merchelloDiscountCouponCodes` | Nullable `RuleTreeJson`, `CurrencyValuesJson`, `TieredConfigJson`, `IsBulkCodePool`, `RewardType` | `null` = existing discount evaluation | Completed in P2 (`AddMilestoneP2Features`) |
 | 11 | Multi-Store / Multi-Site (`StoreId` + Ambient `IStoreContext` + `Store Picker`) | **P3** | Ambient `IStoreContext` + companion `IMerchelloMultiStoreService`; zero existing signature breaks | New `merchelloStoreDomains` + nullable `StoreId` + filtered unique indexes | `"default"` store resolved automatically; hidden UI when 1 store | Extends roadmap §1.1 |
 | 12 | Tax-Inclusive (Gross) Base Catalog Pricing | **P4** | Additive `bool PricesIncludeTax = false` on RORO inputs & `TaxCalculationRequest` | Non-null `DEFAULT 0` on `MerchelloStore`/`Invoice`/`Basket` | `false` by default = identical NET math | Extends roadmap §1.3 |
 | 13 | Markets & Fixed Multi-Currency Price Lists (+ Member/Tier Pricing) | **P4** | New `IPriceListService` + optional pricing resolution inside `StorefrontContextService` | New `merchelloMarkets*` & `merchelloPriceLists*` tables | Falls back to live FX when no price list matches | Extends roadmap §1.2 |
@@ -78,7 +78,7 @@ Every PR across Milestones `P1`–`P6` MUST satisfy all seven constraints:
 | 21 | Public `Umbraco.Community.Merchello.Testing` NuGet Package | **P6** | New standalone companion NuGet package | None required | Zero runtime impact | New |
 | 22 | Backoffice UI Extension Manifests (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`) | **P6** | Additive Umbraco Backoffice manifest types | None required | Purely additive UI slots | New |
 | 23 | Additional European Payment Providers (Buckaroo, Nets, Opayo, Kustom, Standalone Klarna) | **P6** | Additive `IPaymentProvider` implementations (built-in or companion packages) | None (reuses TPH `merchelloProviderConfigurations`) | Disabled until merchant configures | New |
-| 24 | Measurement Units & Storefront Polish (Metric/Imperial + Drop-In Mini-Cart) | **P1 (Done) / P2** | Additive settings + standalone Lit Web Component | Store JSON setting | Defaults to Metric | Measurement Units done in P1; Mini-Cart in P2 |
+| 24 | Measurement Units & Storefront Polish (Metric/Imperial + Drop-In Mini-Cart) | **P1 & P2 — Implemented** | Additive settings + standalone Lit Web Component | Store JSON setting | Defaults to Metric | Measurement Units done in P1; Mini-Cart & Account Portal done in P2 |
 
 ---
 
@@ -162,7 +162,7 @@ flowchart TD
 
 ---
 
-### Milestone P2 — Gift Cards, Customer Portal + Mini-Cart, Draft Orders & Composable Discount Engine
+### Milestone P2 — Gift Cards, Customer Portal + Mini-Cart, Draft Orders & Composable Discount Engine *(Implemented)*
 
 **Goal:** Deliver the biggest storefront & backoffice commercial features already scaffolded in DB or requested daily by Umbraco Commerce users.
 

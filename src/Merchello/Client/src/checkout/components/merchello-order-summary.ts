@@ -211,6 +211,80 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 `
               : nothing}
 
+            <!-- Gift Card Input -->
+            <div class="pt-1">
+              <div class="flex gap-2">
+                <div class="flex-1">
+                  <label for="checkout-gift-card-code" class="sr-only">Gift card code</label>
+                  <input
+                    id="checkout-gift-card-code"
+                    type="text"
+                    .value=${s.giftCardCodeInput}
+                    @input=${(e: Event) => this.engine.setGiftCardCodeInput((e.target as HTMLInputElement).value)}
+                    @keydown=${(e: KeyboardEvent) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void this.engine.applyGiftCard();
+                      }
+                    }}
+                    ?disabled=${s.isApplyingGiftCard}
+                    placeholder="Gift card code"
+                    class="checkout-input-compact bg-white"
+                  />
+                </div>
+                <div class="w-24">
+                  <label for="checkout-gift-card-pin" class="sr-only">PIN (optional)</label>
+                  <input
+                    id="checkout-gift-card-pin"
+                    type="text"
+                    .value=${s.giftCardPinInput}
+                    @input=${(e: Event) => this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
+                    ?disabled=${s.isApplyingGiftCard}
+                    placeholder="PIN"
+                    class="checkout-input-compact bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  @click=${() => void this.engine.applyGiftCard()}
+                  ?disabled=${!s.giftCardCodeInput.trim() || s.isApplyingGiftCard}
+                  class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  ${s.isApplyingGiftCard ? "Applying..." : "Apply"}
+                </button>
+              </div>
+              ${s.giftCardError
+                ? html`<p role="alert" class="text-xs text-red-600 mt-1.5">${s.giftCardError}</p>`
+                : nothing}
+              ${s.giftCardSuccess
+                ? html`<p role="status" class="text-xs text-green-700 mt-1.5">${s.giftCardSuccess}</p>`
+                : nothing}
+            </div>
+
+            ${s.appliedGiftCards.length > 0
+              ? html`
+                  <div class="flex flex-wrap gap-2">
+                    ${s.appliedGiftCards.map(
+                      (gc) => html`
+                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
+                          <span>Gift Card ${gc.maskedCode}</span>
+                          <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
+                          <button
+                            type="button"
+                            @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
+                            ?disabled=${s.removingGiftCardId === gc.giftCardId}
+                            aria-label="Remove gift card ${gc.maskedCode}"
+                            class="ml-0.5 text-emerald-700 hover:text-emerald-950 disabled:opacity-40"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      `,
+                    )}
+                  </div>
+                `
+              : nothing}
+
             <!-- Totals Breakdown -->
             <div class="border-t border-gray-200 pt-4 space-y-2.5 text-sm">
               <div class="flex justify-between">
@@ -260,13 +334,28 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   `
                 : nothing}
 
+              ${s.appliedGiftCards.length > 0 && s.giftCardTotal > 0
+                ? html`
+                    <div class="flex justify-between">
+                      <span class="text-gray-600">Gift cards</span>
+                      <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals)}</span>
+                    </div>
+                  `
+                : nothing}
+
               <div class="flex justify-between items-baseline pt-3.5 border-t border-gray-200">
-                <span class="text-base font-semibold text-gray-900">Total</span>
+                <span class="text-base font-semibold text-gray-900">
+                  ${s.appliedGiftCards.length > 0 ? "Remaining due" : "Total"}
+                </span>
                 <div class="text-right">
                   ${b.displayCurrencyCode
                     ? html`<span class="text-xs font-medium text-gray-500 mr-1.5">${b.displayCurrencyCode}</span>`
                     : nothing}
-                  <span class="text-xl font-semibold text-gray-900">${formattedTotal}</span>
+                  <span class="text-xl font-semibold text-gray-900">
+                    ${s.appliedGiftCards.length > 0
+                      ? s.formattedRemainingBalanceDue || formatCurrency(s.remainingBalanceDue, symbol, decimals)
+                      : formattedTotal}
+                  </span>
                 </div>
               </div>
 

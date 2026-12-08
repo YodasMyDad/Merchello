@@ -1,0 +1,33 @@
+using Merchello.Core.GiftCards.Models;
+using Merchello.Core.GiftCards.Services.Parameters;
+using Merchello.Core.Shared.Models;
+
+namespace Merchello.Core.GiftCards.Services.Interfaces;
+
+public interface IGiftCardService
+{
+    Task<CrudResult<GiftCard>> CreateGiftCardAsync(CreateGiftCardParameters parameters, CancellationToken cancellationToken = default);
+    Task<CrudResult<List<GiftCard>>> BulkGenerateAsync(BulkGenerateGiftCardsParameters parameters, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> ActivateGiftCardAsync(Guid giftCardId, string? performedBy = null, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> SuspendGiftCardAsync(Guid giftCardId, string? reason, string? performedBy = null, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> CancelGiftCardAsync(Guid giftCardId, string? reason, string? performedBy = null, CancellationToken cancellationToken = default);
+
+    Task<GiftCardRedemptionResult> RedeemAsync(RedeemGiftCardParameters parameters, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> ReloadAsync(ReloadGiftCardParameters parameters, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> RefundToGiftCardAsync(RefundToGiftCardParameters parameters, CancellationToken cancellationToken = default);
+    Task<CrudResult<GiftCard>> AdjustBalanceAsync(AdjustGiftCardBalanceParameters parameters, CancellationToken cancellationToken = default);
+
+    Task<CheckGiftCardBalanceResult> CheckBalanceAsync(string code, string? pin = null, CancellationToken cancellationToken = default);
+    Task<GiftCard?> GetGiftCardAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<GiftCard?> GetGiftCardByCodeAsync(string code, CancellationToken cancellationToken = default);
+    Task<List<GiftCard>> GetGiftCardsForCustomerAsync(Guid customerId, string? customerEmail = null, CancellationToken cancellationToken = default);
+    Task<PaginatedList<GiftCard>> QueryGiftCardsAsync(GiftCardQueryParameters parameters, CancellationToken cancellationToken = default);
+    Task<List<GiftCardTransaction>> GetTransactionsAsync(Guid giftCardId, CancellationToken cancellationToken = default);
+
+    Task<int> ProcessExpirationsAsync(int expiringWarningDays = 7, CancellationToken cancellationToken = default);
+
+    string GenerateCode(string prefix = "GC-");
+    string GeneratePin();
+    string MaskCode(string code);
+    Task<bool> ValidateCodeAsync(string code, string? pin = null, CancellationToken cancellationToken = default);
+}

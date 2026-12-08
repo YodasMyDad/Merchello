@@ -134,11 +134,34 @@ public class DiscountService(
         }
 
         var normalizedCode = code.Trim().ToUpperInvariant();
+        var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
+        {
+            var direct = await db.Discounts
                 .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Code == normalizedCode, ct));
+                .FirstOrDefaultAsync(d => d.Code == normalizedCode, ct);
+            if (direct != null)
+            {
+                return direct;
+            }
+
+            var poolCode = await db.DiscountCouponCodes
+                .AsNoTracking()
+                .Include(c => c.Discount)
+                .FirstOrDefaultAsync(c => c.Code == normalizedCode, ct);
+
+            if (poolCode == null ||
+                poolCode.Discount == null ||
+                poolCode.IsRevoked ||
+                poolCode.RedemptionCount >= poolCode.MaxRedemptions ||
+                (poolCode.ExpiresAtUtc.HasValue && poolCode.ExpiresAtUtc.Value < now))
+            {
+                return null;
+            }
+
+            return poolCode.Discount;
+        });
         scope.Complete();
         return result;
     }
@@ -161,32 +184,37 @@ public class DiscountService(
             return result;
         }
 
-        // Validate code for code-based discounts
+        // Validate code for code-based discounts (bulk code pools can omit a single master code)
         if (parameters.Method == DiscountMethod.Code)
         {
-            if (string.IsNullOrWhiteSpace(parameters.Code))
+            if (!parameters.IsBulkCodePool && string.IsNullOrWhiteSpace(parameters.Code))
             {
                 result.AddErrorMessage("Discount code is required for code-based discounts.");
                 return result;
             }
 
-            if (parameters.Code.Trim().Length > 50)
+            if (!string.IsNullOrWhiteSpace(parameters.Code))
             {
-                result.AddErrorMessage("Discount code cannot exceed 50 characters.");
-                return result;
-            }
+                if (parameters.Code.Trim().Length > 50)
+                {
+                    result.AddErrorMessage("Discount code cannot exceed 50 characters.");
+                    return result;
+                }
 
-            var codeAvailable = await IsCodeAvailableAsync(parameters.Code, null, ct);
-            if (!codeAvailable)
-            {
-                result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
-                return result;
+                var codeAvailable = await IsCodeAvailableAsync(parameters.Code, null, ct);
+                if (!codeAvailable)
+                {
+                    result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
+                    return result;
+                }
             }
         }
 
-        // Validate value (FreeShipping, BuyXGetY, and Free value type do not require a positive top-level Value)
+        // Validate value (FreeShipping, BuyXGetY, Free value type, tiered discounts, and per-currency fixed pools do not require a positive top-level Value)
+        var hasDynamicRewardValues = parameters.Tiers is { Count: > 0 } || parameters.CurrencyValues is { Count: > 0 };
         var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
-            && parameters.ValueType != Accounting.Models.DiscountValueType.Free;
+            && parameters.ValueType != Accounting.Models.DiscountValueType.Free
+            && !hasDynamicRewardValues;
         if (requiresPositiveValue && parameters.Value <= 0)
         {
             result.AddErrorMessage("Discount value must be greater than zero.");
@@ -406,36 +434,44 @@ public class DiscountService(
             }
         }
 
+        var effectiveIsBulkCodePool = parameters.IsBulkCodePool ?? discount.IsBulkCodePool;
         if (discount.Method == DiscountMethod.Code && parameters.Code != null)
         {
-            if (string.IsNullOrWhiteSpace(parameters.Code))
+            if (!effectiveIsBulkCodePool && string.IsNullOrWhiteSpace(parameters.Code))
             {
                 result.AddErrorMessage("Discount code is required for code-based discounts.");
                 return result;
             }
 
-            if (parameters.Code.Trim().Length > 50)
+            if (!string.IsNullOrWhiteSpace(parameters.Code))
             {
-                result.AddErrorMessage("Discount code cannot exceed 50 characters.");
-                return result;
-            }
-
-            var normalizedNewCode = parameters.Code.Trim().ToUpperInvariant();
-            if (!string.Equals(normalizedNewCode, discount.Code, StringComparison.OrdinalIgnoreCase))
-            {
-                var codeAvailable = await IsCodeAvailableAsync(normalizedNewCode, discountId, ct);
-                if (!codeAvailable)
+                if (parameters.Code.Trim().Length > 50)
                 {
-                    result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
+                    result.AddErrorMessage("Discount code cannot exceed 50 characters.");
                     return result;
+                }
+
+                var normalizedNewCode = parameters.Code.Trim().ToUpperInvariant();
+                if (!string.Equals(normalizedNewCode, discount.Code, StringComparison.OrdinalIgnoreCase))
+                {
+                    var codeAvailable = await IsCodeAvailableAsync(normalizedNewCode, discountId, ct);
+                    if (!codeAvailable)
+                    {
+                        result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
+                        return result;
+                    }
                 }
             }
         }
 
         var effectiveValueType = parameters.ValueType ?? discount.ValueType;
         var effectiveValue = parameters.Value ?? discount.Value;
+        var hasDynamicRewardValues =
+            (parameters.ClearTiers ? [] : parameters.Tiers ?? discount.Tiers).Count > 0 ||
+            (parameters.ClearCurrencyValues ? [] : parameters.CurrencyValues ?? discount.CurrencyValues).Count > 0;
         var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
-            && effectiveValueType != Accounting.Models.DiscountValueType.Free;
+            && effectiveValueType != Accounting.Models.DiscountValueType.Free
+            && !hasDynamicRewardValues;
         if (parameters.Value.HasValue)
         {
             if (requiresPositiveValue && parameters.Value.Value <= 0)
@@ -544,7 +580,7 @@ public class DiscountService(
             discount.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
 
         if (parameters.Code != null && discount.Method == DiscountMethod.Code)
-            discount.Code = parameters.Code.Trim().ToUpperInvariant();
+            discount.Code = string.IsNullOrWhiteSpace(parameters.Code) ? null : parameters.Code.Trim().ToUpperInvariant();
 
         if (parameters.ValueType.HasValue)
             discount.ValueType = parameters.ValueType.Value;
@@ -610,6 +646,27 @@ public class DiscountService(
 
         if (parameters.FeedPromotionName != null)
             discount.FeedPromotionName = string.IsNullOrWhiteSpace(parameters.FeedPromotionName) ? null : parameters.FeedPromotionName.Trim();
+
+        if (parameters.IsBulkCodePool.HasValue)
+            discount.IsBulkCodePool = parameters.IsBulkCodePool.Value;
+
+        if (parameters.RewardType.HasValue)
+            discount.RewardType = parameters.RewardType.Value;
+
+        if (parameters.ClearRuleTree)
+            discount.SetRuleTree(null);
+        else if (parameters.RuleTree != null)
+            discount.SetRuleTree(parameters.RuleTree);
+
+        if (parameters.ClearCurrencyValues)
+            discount.SetCurrencyValues(null);
+        else if (parameters.CurrencyValues != null)
+            discount.SetCurrencyValues(parameters.CurrencyValues);
+
+        if (parameters.ClearTiers)
+            discount.SetTiers(null);
+        else if (parameters.Tiers != null)
+            discount.SetTiers(parameters.Tiers);
 
         var scheduleUpdated = parameters.StartsAt.HasValue || parameters.EndsAt.HasValue || parameters.ClearEndsAt;
         if (scheduleUpdated && discount.Status is not (DiscountStatus.Disabled or DiscountStatus.Draft))
@@ -1164,7 +1221,19 @@ public class DiscountService(
             {
                 query = query.Where(d => d.Id != excludeDiscountId.Value);
             }
-            return await query.AnyAsync(ct);
+
+            if (await query.AnyAsync(ct))
+            {
+                return true;
+            }
+
+            var poolQuery = db.DiscountCouponCodes.AsNoTracking().Where(c => c.Code == normalizedCode);
+            if (excludeDiscountId.HasValue)
+            {
+                poolQuery = poolQuery.Where(c => c.DiscountId != excludeDiscountId.Value);
+            }
+
+            return await poolQuery.AnyAsync(ct);
         });
         scope.Complete();
         return !exists;
@@ -2264,6 +2333,211 @@ public class DiscountService(
         }
 
         return existing;
+    }
+
+    #endregion
+
+    #region Bulk Coupon Code Pools
+
+    /// <inheritdoc />
+    public async Task<CrudResult<List<DiscountCouponCode>>> GenerateBulkCouponCodesAsync(
+        GenerateBulkCouponCodesParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<List<DiscountCouponCode>>();
+        if (parameters.Count is < 1 or > 5000)
+        {
+            result.AddErrorMessage("Bulk coupon count must be between 1 and 5000.");
+            return result;
+        }
+
+        var discount = await GetByIdAsync(parameters.DiscountId, ct);
+        if (discount == null)
+        {
+            result.AddErrorMessage("Discount not found.");
+            return result;
+        }
+
+        if (discount.Method != DiscountMethod.Code)
+        {
+            result.AddErrorMessage("Bulk coupon codes can only be generated for code-based discounts.");
+            return result;
+        }
+
+        var prefix = string.IsNullOrWhiteSpace(parameters.Prefix)
+            ? string.Empty
+            : parameters.Prefix.Trim().ToUpperInvariant();
+        var randomLength = Math.Clamp(parameters.CodeLength, 4, Math.Max(4, 50 - prefix.Length));
+        var maxRedemptions = Math.Max(1, parameters.MaxRedemptions);
+
+        var created = new List<DiscountCouponCode>(parameters.Count);
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync<bool>(async db =>
+        {
+            var existingDiscountCodes = await db.Discounts
+                .AsNoTracking()
+                .Where(d => d.Code != null)
+                .Select(d => d.Code!)
+                .ToListAsync(ct);
+            var existingPoolCodes = await db.DiscountCouponCodes
+                .AsNoTracking()
+                .Select(c => c.Code)
+                .ToListAsync(ct);
+
+            var taken = new HashSet<string>(existingDiscountCodes, StringComparer.OrdinalIgnoreCase);
+            taken.UnionWith(existingPoolCodes);
+
+            var maxAttempts = parameters.Count * 10;
+            var attempts = 0;
+            while (candidates.Count < parameters.Count && attempts < maxAttempts)
+            {
+                attempts++;
+                var candidate = prefix + CreateRandomCode(randomLength);
+                if (candidate.Length > 50 || taken.Contains(candidate))
+                {
+                    continue;
+                }
+
+                if (candidates.Add(candidate))
+                {
+                    taken.Add(candidate);
+                }
+            }
+
+            foreach (var code in candidates)
+            {
+                created.Add(discountFactory.CreateBulkCouponCode(
+                    parameters.DiscountId,
+                    code,
+                    parameters.BatchName,
+                    maxRedemptions,
+                    parameters.ExpiresAtUtc));
+            }
+
+            var trackedDiscount = await db.Discounts.FirstOrDefaultAsync(d => d.Id == parameters.DiscountId, ct);
+            if (trackedDiscount != null && !trackedDiscount.IsBulkCodePool)
+            {
+                trackedDiscount.IsBulkCodePool = true;
+                trackedDiscount.DateUpdated = DateTime.UtcNow;
+            }
+
+            db.DiscountCouponCodes.AddRange(created);
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+        scope.Complete();
+
+        result.ResultObject = created;
+        result.AddSuccessMessage($"Generated {created.Count} unique coupon code(s).");
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<PaginatedList<DiscountCouponCode>> GetBulkCouponCodesAsync(
+        Guid discountId,
+        int page = 1,
+        int pageSize = 50,
+        string? batchName = null,
+        bool? redeemedOnly = null,
+        CancellationToken ct = default)
+    {
+        var safePage = Math.Max(1, page);
+        var safePageSize = Math.Clamp(pageSize, 1, 500);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var result = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var query = db.DiscountCouponCodes
+                .AsNoTracking()
+                .Where(c => c.DiscountId == discountId);
+
+            if (!string.IsNullOrWhiteSpace(batchName))
+            {
+                var normalizedBatch = batchName.Trim();
+                query = query.Where(c => c.BatchName == normalizedBatch);
+            }
+
+            if (redeemedOnly == true)
+            {
+                query = query.Where(c => c.RedemptionCount > 0);
+            }
+            else if (redeemedOnly == false)
+            {
+                query = query.Where(c => c.RedemptionCount == 0 && !c.IsRevoked);
+            }
+
+            var totalCount = await query.CountAsync(ct);
+            var items = await query
+                .OrderByDescending(c => c.DateCreated)
+                .ThenBy(c => c.Code)
+                .Skip((safePage - 1) * safePageSize)
+                .Take(safePageSize)
+                .ToListAsync(ct);
+
+            return new PaginatedList<DiscountCouponCode>(items, totalCount, safePage, safePageSize);
+        });
+        scope.Complete();
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> RevokeBulkCouponCodeAsync(
+        Guid discountId,
+        Guid couponCodeId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updated = await scope.ExecuteWithContextAsync(async db =>
+            await db.DiscountCouponCodes
+                .Where(c => c.Id == couponCodeId && c.DiscountId == discountId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.IsRevoked, true), ct));
+        scope.Complete();
+
+        if (updated == 0)
+        {
+            result.AddErrorMessage("Coupon code not found.");
+            return result;
+        }
+
+        result.ResultObject = true;
+        result.AddSuccessMessage("Coupon code revoked.");
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryRedeemBulkCouponCodeAsync(
+        string code,
+        Guid? customerId,
+        Guid invoiceId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return false;
+        }
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var now = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updated = await scope.ExecuteWithContextAsync(async db =>
+            await db.DiscountCouponCodes
+                .Where(c =>
+                    c.Code == normalizedCode &&
+                    !c.IsRevoked &&
+                    c.RedemptionCount < c.MaxRedemptions &&
+                    (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= now))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount + 1)
+                    .SetProperty(c => c.RedeemedByCustomerId, customerId)
+                    .SetProperty(c => c.RedeemedInvoiceId, invoiceId)
+                    .SetProperty(c => c.RedeemedAtUtc, now), ct));
+        scope.Complete();
+
+        return updated > 0;
     }
 
     #endregion

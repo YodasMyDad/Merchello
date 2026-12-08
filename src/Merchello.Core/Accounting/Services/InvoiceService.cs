@@ -1343,6 +1343,40 @@ public class InvoiceService(
                     result.AddErrorMessage($"Discount '{label}' has reached its usage limit.");
                     return (null, [], []);
                 }
+
+                // Atomically mark bulk coupon code redeemed inside the same DB transaction
+                if (discount.IsBulkCodePool)
+                {
+                    var appliedPoolCode = orders
+                        .SelectMany(o => o.LineItems ?? [])
+                        .Where(li => li.LineItemType == LineItemType.Discount &&
+                                     li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var dIdObj) &&
+                                     Guid.TryParse(dIdObj.UnwrapJsonElement()?.ToString(), out var parsedDiscountId) &&
+                                     parsedDiscountId == discountId &&
+                                     li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out _))
+                        .Select(li => li.ExtendedData[Constants.ExtendedDataKeys.DiscountCode].UnwrapJsonElement()?.ToString()?.Trim().ToUpperInvariant())
+                        .FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+
+                    if (!string.IsNullOrWhiteSpace(appliedPoolCode))
+                    {
+                        var nowUtc = DateTime.UtcNow;
+                        var coupon = await db.DiscountCouponCodes
+                            .FirstOrDefaultAsync(c => c.DiscountId == discountId && c.Code == appliedPoolCode, cancellationToken);
+                        if (coupon == null ||
+                            coupon.IsRevoked ||
+                            coupon.RedemptionCount >= coupon.MaxRedemptions ||
+                            (coupon.ExpiresAtUtc.HasValue && coupon.ExpiresAtUtc.Value < nowUtc))
+                        {
+                            result.AddErrorMessage($"Coupon code '{appliedPoolCode}' is no longer valid or has already been redeemed.");
+                            return (null, [], []);
+                        }
+
+                        coupon.RedemptionCount++;
+                        coupon.RedeemedByCustomerId = newInvoice.CustomerId;
+                        coupon.RedeemedInvoiceId = newInvoice.Id;
+                        coupon.RedeemedAtUtc = nowUtc;
+                    }
+                }
             }
 
             // Save invoice, orders, superseded cancellations, and discount usage atomically.

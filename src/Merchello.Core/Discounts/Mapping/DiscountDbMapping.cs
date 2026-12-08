@@ -105,12 +105,20 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.EligibilityRulesJson);
         builder.Property(x => x.BuyXGetYConfigJson);
         builder.Property(x => x.FreeShippingConfigJson);
+        builder.Property(x => x.RuleTreeJson);
+        builder.Property(x => x.CurrencyValuesJson);
+        builder.Property(x => x.TieredConfigJson);
+        builder.Property(x => x.IsBulkCodePool).HasDefaultValue(false);
+        builder.Property(x => x.RewardType).HasDefaultValue(DiscountRewardType.Standard);
 
         // Ignore computed properties
         builder.Ignore(x => x.TargetRules);
         builder.Ignore(x => x.EligibilityRules);
         builder.Ignore(x => x.BuyXGetYConfig);
         builder.Ignore(x => x.FreeShippingConfig);
+        builder.Ignore(x => x.RuleTree);
+        builder.Ignore(x => x.CurrencyValues);
+        builder.Ignore(x => x.Tiers);
     }
 
     private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch

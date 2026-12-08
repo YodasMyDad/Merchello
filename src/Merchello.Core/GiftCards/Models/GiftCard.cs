@@ -10,6 +10,8 @@ public class GiftCard
     // Card identification
     public string Code { get; set; } = string.Empty;
     public string? Pin { get; set; }
+    public string? PinHash { get; set; }
+    public string? ConcurrencyStamp { get; set; } = Guid.NewGuid().ToString("N");
     public GiftCardType CardType { get; set; } = GiftCardType.Digital;
 
     // Balance

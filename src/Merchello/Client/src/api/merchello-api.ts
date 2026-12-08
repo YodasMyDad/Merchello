@@ -762,7 +762,30 @@ import type {
   CreateDiscountDto,
   UpdateDiscountDto,
   DiscountPerformanceDto,
+  DiscountRuleProviderDto,
+  DiscountCouponCodeDto,
+  DiscountCouponCodePageDto,
+  GenerateBulkCouponCodesDto,
 } from '@discounts/types/discount.types.js';
+
+// Import gift card & draft order types
+import type {
+  GiftCardPageDto,
+  GiftCardDetailDto,
+  GiftCardListItemDto,
+  CreateGiftCardDto,
+  BulkGenerateGiftCardsDto,
+  ReloadGiftCardDto,
+  AdjustGiftCardBalanceDto,
+} from '@gift-cards/types/gift-card.types.js';
+import type {
+  DraftOrderPageDto,
+  DraftOrderDetailDto,
+  CreateDraftOrderDto,
+  GenerateDraftPaymentLinkDto,
+  DraftPaymentLinkResultDto,
+  ConvertDraftOrderDto,
+} from '@draft-orders/types/draft-order.types.js';
 
 // Import upsell types
 import type {
@@ -3480,4 +3503,110 @@ export const MerchelloApi = {
   /** Complete a zero-secret provider handoff proposal with credentials entered directly in Backoffice */
   completeMcpProviderHandoff: (id: string, request: CompleteProviderHandoffDto) =>
     apiPostProposal(`mcp/proposals/${encodeURIComponent(id)}/complete-handoff`, request),
+
+  // ============================================
+  // Composable Discount Rules & Bulk Coupon Codes API
+  // ============================================
+
+  getDiscountRuleProviders: () =>
+    apiGet<DiscountRuleProviderDto[]>('discounts/rule-providers'),
+
+  getDiscountBulkCodes: (
+    discountId: string,
+    params?: { page?: number; pageSize?: number; batchName?: string; redeemedOnly?: boolean },
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DiscountCouponCodePageDto>(
+      `discounts/${encodeURIComponent(discountId)}/bulk-codes${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  generateDiscountBulkCodes: (discountId: string, request: GenerateBulkCouponCodesDto) =>
+    apiPost<DiscountCouponCodeDto[]>(`discounts/${encodeURIComponent(discountId)}/bulk-codes`, request),
+
+  revokeDiscountBulkCode: (discountId: string, codeId: string) =>
+    apiDelete(`discounts/${encodeURIComponent(discountId)}/bulk-codes/${encodeURIComponent(codeId)}`),
+
+  // ============================================
+  // Gift Cards API
+  // ============================================
+
+  getGiftCards: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getGiftCard: (id: string) =>
+    apiGet<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}`),
+
+  createGiftCard: (request: CreateGiftCardDto) =>
+    apiPost<GiftCardDetailDto>('gift-cards', request),
+
+  bulkGenerateGiftCards: (request: BulkGenerateGiftCardsDto) =>
+    apiPost<GiftCardListItemDto[]>('gift-cards/bulk', request),
+
+  activateGiftCard: (id: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/activate`),
+
+  reloadGiftCard: (id: string, request: ReloadGiftCardDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/reload`, request),
+
+  adjustGiftCardBalance: (id: string, request: AdjustGiftCardBalanceDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/adjust`, request),
+
+  suspendGiftCard: (id: string, reason?: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/suspend`, { reason }),
+
+  cancelGiftCard: (id: string, reason?: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/cancel`, { reason }),
+
+  // ============================================
+  // Draft Orders & B2B Quotes API
+  // ============================================
+
+  getDraftOrders: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DraftOrderPageDto>(`draft-orders${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getDraftOrder: (id: string) =>
+    apiGet<DraftOrderDetailDto>(`draft-orders/${encodeURIComponent(id)}`),
+
+  createDraftOrder: (request: CreateDraftOrderDto) =>
+    apiPost<DraftOrderDetailDto>('draft-orders', request),
+
+  updateDraftOrder: (id: string, request: CreateDraftOrderDto) =>
+    apiPut<DraftOrderDetailDto>(`draft-orders/${encodeURIComponent(id)}`, request),
+
+  generateDraftOrderPaymentLink: (id: string, request: GenerateDraftPaymentLinkDto) =>
+    apiPost<DraftPaymentLinkResultDto>(`draft-orders/${encodeURIComponent(id)}/payment-link`, request),
+
+  convertDraftOrder: (id: string, request: ConvertDraftOrderDto) =>
+    apiPost<{ invoiceId: string; invoiceNumber: string; total: number }>(
+      `draft-orders/${encodeURIComponent(id)}/convert`,
+      request,
+    ),
+
+  cancelDraftOrder: (id: string) =>
+    apiPost(`draft-orders/${encodeURIComponent(id)}/cancel`),
+
+  deleteDraftOrder: (id: string) =>
+    apiDelete(`draft-orders/${encodeURIComponent(id)}`),
+
+  downloadDraftOrderQuotePdf: async (id: string): Promise<{ blob?: Blob; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const response = await fetch(`${apiConfig.baseUrl}${API_BASE}/draft-orders/${encodeURIComponent(id)}/quote-pdf`, {
+        method: 'GET',
+        headers,
+        credentials: apiConfig.credentials,
+      });
+      if (!response.ok) {
+        return { error: new Error(await extractApiErrorMessage(response)) };
+      }
+      return { blob: await response.blob() };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
 };
