@@ -74,6 +74,7 @@ public class ValidateInvoiceHandler : INotificationAsyncHandler<InvoiceSavingNot
 | `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (runs right before email dispatch) |
 | `2100` | Email | `EmailNotificationHandler` |
 | `2200` | Webhooks & analytics | `WebhookNotificationHandler`, `UpsellConversionHandler` |
+| `2250` | Umbraco Automate bridge | `MerchelloAutomateNotificationBridgeHandler` *(optional [`Umbraco.Community.Merchello.Automate`](../automation/index.md) package)* |
 | `2300` | Auto-add upsells | `AutoAddUpsellHandler`, `AutoAddRemovalTracker` |
 | `3000` | Commerce protocols | `UcpOrderWebhookHandler` |
 

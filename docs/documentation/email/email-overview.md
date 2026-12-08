@@ -6,6 +6,9 @@ description: How Merchello renders Razor/MJML transactional emails securely in a
 
 Merchello's transactional email pipeline connects internal [notifications](../notifications/notification-system.md) to Razor/MJML templates and a database-backed delivery queue with automatic retries.
 
+!!! tip "Visual workflow orchestration with Umbraco Automate"
+    Use Merchello Emails for standard transactional customer notifications (Order Confirmation, Shipping Updates, Abandoned Cart). Pair with [`Umbraco.Community.Merchello.Automate`](../automation/index.md) when you need multi-step conditional logic, human approvals, dynamic single-use coupon generation, or scheduled team digests.
+
 ## Pipeline
 
 ```text

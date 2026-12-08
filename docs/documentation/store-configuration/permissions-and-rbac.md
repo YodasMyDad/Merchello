@@ -96,12 +96,15 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 
 - **Server-side actions (`IMerchelloAction`):** Set `RequiredPermission` on [`ActionMetadata`](../advanced/actions-system.md) (for example, `MerchelloPermissions.Orders.Write`). `ActionsApiController` automatically filters `GET /umbraco/api/v1/actions` and blocks `POST /umbraco/api/v1/actions/execute` when the caller lacks the required verb.
 - **Custom Umbraco manifests:** Gate backoffice workspace views, actions, or dashboards using the built-in `Merchello.Condition.Permission` Umbraco extension condition (`permissions` / `match: "any" | "all"`).
-- **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read verbs per tool via `IMerchelloAIToolAuthorizer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md#built-in-copilot-tools-tool-scopes)).
+- **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read and guarded staging verbs per tool via `IMerchelloAIToolAuthorizer` (see [Copilot Tools, Scopes & Knowledge Set](../ai/umbraco-ai-copilot-tools.md)).
+- **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Automation Workspaces, Security & Permissions](../automation/security-and-permissions.md)).
 
 ## Related Guides
 
 - [Admin API Overview](../api/admin-api.md)
 - [Refunds](../payments/refunds.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
+- [Automation Security & Permissions](../automation/security-and-permissions.md)
+- [Umbraco.AI Copilot Tools & Scopes](../ai/umbraco-ai-copilot-tools.md)
 - [Configuration Reference](../getting-started/configuration-reference.md)
 - [Upgrading Guide](../getting-started/upgrading.md)

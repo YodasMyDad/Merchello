@@ -3183,6 +3183,10 @@ export const MerchelloApi = {
   getActions: (category: string) =>
     apiGet<ActionDto[]>(`actions?category=${encodeURIComponent(category)}`),
 
+  /** Get all discovered server-side actions across all categories */
+  getServerSideActions: () =>
+    apiGet<ActionDto[]>("actions?behavior=serverSide"),
+
   /** Execute a server-side action */
   executeAction: (dto: ExecuteActionDto) =>
     apiPost<ExecuteActionResultDto>('actions/execute', dto),

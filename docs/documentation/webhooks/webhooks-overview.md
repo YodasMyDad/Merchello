@@ -6,6 +6,9 @@ description: Send signed HTTP webhooks for store events using Merchello's shared
 
 Merchello posts signed JSON (or form-encoded) HTTP webhooks to external endpoints whenever store events fire. Subscriptions are driven by the [notification pipeline](../notifications/notification-system.md) and share the `OutboundDelivery` queue and [`OutboundDeliveryJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs) with the [email system](../email/email-overview.md).
 
+!!! tip "Need multi-step branching, delays, or human approvals?"
+    Outbound webhooks excel at simple, signed HTTP push notifications. For visual multi-step commerce workflows (order review approvals, conditional branching, single-use coupon generation, scheduled digests, or Slack/CRM/ERP orchestration), install [`Umbraco.Community.Merchello.Automate`](../automation/index.md).
+
 ## Pipeline
 
 ```text

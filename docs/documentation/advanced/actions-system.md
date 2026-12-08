@@ -35,7 +35,7 @@ External plugin assemblies not yet loaded at startup must be passed to `AddMerch
 
 | Behavior | Execution |
 | --- | --- |
-| `ServerSide` | Calls `ExecuteAsync` on the server and shows a backoffice success/error notification. |
+| `ServerSide` | Calls `ExecuteAsync` on the server and shows a backoffice success/error notification. Also callable directly from visual workflows via **`Merchello → Invoke Merchello Action`** when [`Umbraco.Community.Merchello.Automate`](../automation/extending-and-loops.md#calling-existing-imerchelloaction-plugins-from-automate) is installed. |
 | `Download` | Calls `ExecuteAsync` and triggers a browser file download from the returned `FileBytes`. |
 | `Sidebar` | Dynamically imports `SidebarJsModule` (if set) and mounts `SidebarElementTag` in an Umbraco sidebar modal. |
 

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://marketplace.umbraco.com/umbraco-marketplace-schema.json",
+  "AuthorDetails": {
+    "Name": "Lee Messenger",
+    "ImageUrl": "https://github.com/YodasMyDad.png",
+    "Url": "https://github.com/YodasMyDad",
+    "SyncContributorsFromRepository": false
+  },
+  "Category": "Developer Tools",
+  "AlternateCategory": "Commerce",
+  "Description": "Native Umbraco Automate companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds 28 commerce triggers, 25 permission-gated workflow actions with named branching outcomes, refund-cap enforcement, and loop-safe event bridging.",
+  "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/automation/",
+  "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
+  "LicenseTypes": [
+    "Free"
+  ],
+  "PackageType": "Package",
+  "RelatedPackages": [
+    {
+      "PackageId": "Umbraco.Community.Merchello",
+      "Description": "Core Merchello enterprise ecommerce package for Umbraco v17 LTS & v18 (required).",
+      "GroupTitle": "Core Package"
+    },
+    {
+      "PackageId": "Umbraco.Automate",
+      "Description": "Native visual workflow automation engine for Umbraco CMS (required).",
+      "GroupTitle": "Automation Engine"
+    }
+  ],
+  "Tags": [
+    "umbraco-automate",
+    "automate",
+    "automation",
+    "workflow",
+    "ecommerce",
+    "commerce",
+    "merchello"
+  ],
+  "Title": "Merchello Automate"
+}

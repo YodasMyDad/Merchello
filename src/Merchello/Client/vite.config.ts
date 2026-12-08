@@ -12,6 +12,7 @@ export default defineConfig({
       "@ai": resolve(__dirname, "src/ai"),
       "@api": resolve(__dirname, "src/api"),
       "@analytics": resolve(__dirname, "src/analytics"),
+      "@automate": resolve(__dirname, "src/automate"),
       "@collections": resolve(__dirname, "src/collections"),
       "@customers": resolve(__dirname, "src/customers"),
       "@discounts": resolve(__dirname, "src/discounts"),

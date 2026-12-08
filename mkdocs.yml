@@ -198,10 +198,28 @@ nav:
     - Growth & Integrations:
       - Reporting and Analytics: reporting/reporting-overview.md
       - Product Feeds (Google & OpenAI): product-feeds/product-feeds-overview.md
-      - Universal Commerce Protocol: ucp/ucp-overview.md
-      - Built-In MCP Server: ai/mcp-server.md
+
+  - AI & Agents:
+    - AI Overview: ai/index.md
+    - Umbraco.AI Package:
+      - Overview & Installation: ai/umbraco-ai.md
+      - Entity Adapters & Prompts: ai/umbraco-ai-entity-adapters.md
+      - Copilot Tools, Scopes & Knowledge Set: ai/umbraco-ai-copilot-tools.md
+    - Built-In MCP Server:
+      - MCP Server & Guardrails: ai/mcp-server.md
       - Developer Setup with AI: ai/developer-setup-with-ai.md
-      - Umbraco.AI Integration: ai/umbraco-ai.md
+    - Agentic Commerce:
+      - Universal Commerce Protocol (UCP): ucp/ucp-overview.md
+
+  - Automation:
+    - Automation Overview: automation/index.md
+    - Umbraco Automate Package:
+      - Installation & Database Setup: automation/installation.md
+      - Workspaces, Security & Permissions: automation/security-and-permissions.md
+      - Triggers Reference: automation/triggers.md
+      - Actions Reference: automation/actions.md
+      - Workflow Recipes & Cookbook: automation/recipes.md
+      - Loop Prevention & Custom Extensions: automation/extending-and-loops.md
 
   - Extending:
     - Core Extensibility:

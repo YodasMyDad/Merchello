@@ -35,6 +35,7 @@ All notifications carry a `State` dictionary for passing data between handlers o
 | 2200 | `WebhookNotificationHandler` | 42 notifications across 11 categories (39 topics incl. `customer.merged` and zero-PII `customer.erased`); fault-tolerant (catches/logs, never rethrows) |
 | 2200 | `UpsellConversionHandler` | `OrderCreatedNotification` (attributes upsell conversions from impressions) |
 | 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (prevents re-adding customer-removed auto-add upsells; runs before `AutoAddUpsellHandler`) |
+| 2250 | `MerchelloAutomateNotificationBridgeHandler` | Optional `Umbraco.Community.Merchello.Automate` package — bridges 32 domain notifications to Umbraco's `IEventAggregator` (28 Automate triggers); short-circuits on `!Enabled`, `ISeedDataInstallationState.IsInstalling`, `MerchelloAutomateRecursionContext.IsSuppressed`, or `!ITriggerSubscriptionRegistry.HasSubscribersAsync`; fault-tolerant (catches/logs, never rethrows) |
 | 2300 | `AutoAddUpsellHandler` | `BasketItemAddedNotification`, `BasketItemQuantityChangedNotification`, `BasketItemRemovedNotification` (auto-adds configured upsell items and removes orphaned triggers) |
 | 3000 | `UcpOrderWebhookHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, `PaymentRefundedNotification` (signed UCP agent webhooks) |
 
