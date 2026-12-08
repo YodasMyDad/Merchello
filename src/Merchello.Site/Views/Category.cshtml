@@ -3,126 +3,345 @@
 @{
     Layout = "Website.cshtml";
     var vm = Model.ViewModel;
+    var categoryTitle = vm.CollectionName ?? Model.Name;
+    var categoryDescription = Model.MetaDescription;
 
-    // Create config object and serialize with proper settings
-    var config = new {
+    var root = Umbraco.ContentAtRoot().FirstOrDefault();
+    var siblingCategories = root?.Children()
+        .Where(x => x.ContentType.Alias == "category" && x.Id != Model.Id)
+        .Take(4)
+        .ToList() ?? [];
+
+    var config = new
+    {
         selectedFilters = vm.SelectedFilterKeys.Select(g => g.ToString()).ToList(),
-        priceMin = vm.MinPrice ?? vm.PriceRangeMin,
-        priceMax = vm.MaxPrice ?? vm.PriceRangeMax,
+        priceMin = vm.MinPrice ?? vm.SliderMin,
+        priceMax = vm.MaxPrice ?? vm.SliderMax,
         sortBy = (int)vm.OrderBy,
+        search = vm.Search ?? "",
         currentPage = vm.CurrentPage,
-        rangeMin = vm.PriceRangeMin,
-        rangeMax = vm.PriceRangeMax
+        rangeMin = vm.SliderMin,
+        rangeMax = vm.SliderMax
     };
     var configJson = JsonSerializer.Serialize(config, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+
+    var priceMultiplier = 1m;
+    var currencySymbol = vm.DisplayContext?.CurrencySymbol ?? "£";
+    var decimalPlaces = vm.DisplayContext?.DecimalPlaces ?? 2;
+    if (vm.DisplayContext != null)
+    {
+        var taxMult = vm.DisplayContext.DisplayPricesIncTax && !vm.PriceFilterHasMixedTax && vm.PriceFilterTaxRate > 0
+            ? 1m + (vm.PriceFilterTaxRate / 100m)
+            : 1m;
+        priceMultiplier = taxMult * vm.DisplayContext.ExchangeRate;
+    }
+
+    string FormatChipPrice(decimal storePrice)
+    {
+        var converted = Math.Round(storePrice * priceMultiplier, decimalPlaces, MidpointRounding.AwayFromZero);
+        return $"{currencySymbol}{converted.ToString($"N{decimalPlaces}")}";
+    }
+
+    var totalItems = vm.Products.TotalItems;
+    var startItem = totalItems > 0 ? ((vm.CurrentPage - 1) * vm.PageSize) + 1 : 0;
+    var endItem = totalItems > 0 ? Math.Min(vm.CurrentPage * vm.PageSize, totalItems) : 0;
+    var hasPriceChip = vm.MinPrice.HasValue || vm.MaxPrice.HasValue;
 }
 
-<div x-data='categoryPage(@Html.Raw(configJson))'>
+<script type="application/json" id="category-page-config">@Html.Raw(configJson.Replace("</", "<\\/"))</script>
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="mb-0">@(vm.CollectionName ?? Model.Name)</h1>
-        <span class="text-muted">@vm.Products.TotalItems products</span>
-    </div>
+<div x-data="categoryPage()" class="category-page">
+    <nav aria-label="Breadcrumb" class="site-breadcrumb-nav">
+        <ol class="breadcrumb site-breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="/">Home</a></li>
+            <li class="breadcrumb-item active" aria-current="page">@categoryTitle</li>
+        </ol>
+    </nav>
 
-    <div class="row">
-        <!-- Sidebar Filters (offcanvas on mobile, inline on desktop) -->
-        <div class="col-lg-3 mb-4">
-            <div class="offcanvas-lg offcanvas-start" tabindex="-1" id="filterPanel" aria-labelledby="filterPanelLabel">
-                <div class="offcanvas-header">
-                    <h5 class="offcanvas-title" id="filterPanelLabel">Filters</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#filterPanel" aria-label="Close"></button>
-                </div>
-                <div class="offcanvas-body">
-                    <div class="card">
-                        <div class="card-body">
-                            @await Component.InvokeAsync("PriceRangeSlider", new {
-                                rangeMin = vm.PriceRangeMin,
-                                rangeMax = vm.PriceRangeMax,
-                                selectedMin = vm.MinPrice,
-                                selectedMax = vm.MaxPrice
-                            })
+    <header class="category-header">
+        <div>
+            <h1 class="category-title">@categoryTitle</h1>
+            @if (!string.IsNullOrWhiteSpace(categoryDescription))
+            {
+                <p class="category-description">@categoryDescription</p>
+            }
+        </div>
+        @if (vm.HasCollection)
+        {
+            <span class="category-count-pill">
+                @totalItems @(totalItems == 1 ? "product" : "products")
+            </span>
+        }
+    </header>
 
-                            <hr />
+    @if (!vm.HasCollection)
+    {
+        <div class="empty-state-card">
+            <h2 class="h5 mb-2">No collection linked yet</h2>
+            <p class="text-muted mb-3">
+                Assign a Merchello product collection to this Category page in Umbraco to display products here.
+            </p>
+            <a href="/" class="btn btn-primary">Return to Home</a>
+        </div>
+    }
+    else
+    {
+        <div class="row g-4">
+            @if (vm.HasSidebarFilters)
+            {
+                <aside class="col-lg-3" aria-label="Product filters">
+                    <div class="offcanvas-lg offcanvas-start filter-drawer"
+                         tabindex="-1"
+                         id="filterPanel"
+                         aria-labelledby="filterPanelLabel">
+                        <div class="offcanvas-header">
+                            <h2 class="offcanvas-title h5 mb-0" id="filterPanelLabel">Filters</h2>
+                            <button type="button"
+                                    class="btn-close"
+                                    data-bs-dismiss="offcanvas"
+                                    data-bs-target="#filterPanel"
+                                    aria-label="Close filters"></button>
+                        </div>
 
-                            @await Component.InvokeAsync("ProductFilters", new {
-                                filterGroups = vm.FilterGroups,
-                                selectedFilterKeys = vm.SelectedFilterKeys
-                            })
+                        <div class="offcanvas-body">
+                            <div class="filter-panel-card">
+                                <div class="filter-panel-header d-none d-lg-flex">
+                                    <h2 class="filter-panel-heading">Filters</h2>
+                                    <button type="button"
+                                            class="filter-clear-link"
+                                            @@click="clearAllFilters()"
+                                            x-show="activeFilterCount() > 0"
+                                            x-cloak>
+                                        Clear all
+                                    </button>
+                                </div>
+
+                                @if (vm.HasPriceSlider)
+                                {
+                                    @await Component.InvokeAsync("PriceRangeSlider", new
+                                    {
+                                        rangeMin = vm.SliderMin,
+                                        rangeMax = vm.SliderMax,
+                                        selectedMin = vm.MinPrice,
+                                        selectedMax = vm.MaxPrice,
+                                        taxRate = vm.PriceFilterTaxRate,
+                                        hasMixedTaxRates = vm.PriceFilterHasMixedTax,
+                                        displayContext = vm.DisplayContext
+                                    })
+                                }
+
+                                @if (vm.FilterGroups.Count > 0)
+                                {
+                                    @await Component.InvokeAsync("ProductFilters", new
+                                    {
+                                        filterGroups = vm.FilterGroups,
+                                        selectedFilterKeys = vm.SelectedFilterKeys
+                                    })
+                                }
+                            </div>
+                        </div>
+
+                        <div class="offcanvas-footer filter-drawer-footer d-lg-none">
+                            <div class="d-grid gap-2">
+                                <button type="button" class="btn btn-primary" @@click="applyAndClose()">
+                                    Apply Filters
+                                </button>
+                                <button type="button"
+                                        class="btn btn-outline-dark btn-sm"
+                                        @@click="clearAllFilters()"
+                                        x-show="activeFilterCount() > 0"
+                                        x-cloak>
+                                    Clear All Filters
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div class="offcanvas-footer d-lg-none p-3 border-top bg-white">
-                    <div class="d-grid gap-2">
-                        <button type="button" class="btn btn-primary" @@click="applyAndClose()">
-                            Apply Filters
-                        </button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm"
-                                @@click="clearAllFilters()"
-                                x-show="activeFilterCount() > 0">
-                            Clear All
+                </aside>
+            }
+
+            <div class="@(vm.HasSidebarFilters ? "col-lg-9" : "col-12")">
+                @if (vm.HasProductsInCollection)
+                {
+                    <!-- Search, Mobile Filter Trigger, Results Count & Sort Toolbar -->
+                    <div class="category-toolbar">
+                        <form class="category-search-form" role="search" @@submit.prevent="submitSearch()">
+                            <label for="categorySearch" class="visually-hidden">Search products in @categoryTitle</label>
+                            <div class="category-search-input-wrap">
+                                <svg class="category-search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="11" cy="11" r="7" />
+                                    <path stroke-linecap="round" d="m20 20-3.5-3.5" />
+                                </svg>
+                                <input id="categorySearch"
+                                       type="search"
+                                       class="form-control form-control-sm category-search-input"
+                                       placeholder="Search @categoryTitle.ToLowerInvariant()..."
+                                       x-model="search"
+                                       value="@vm.Search" />
+                                <button type="button"
+                                        class="category-search-clear"
+                                        x-show="search.trim().length > 0"
+                                        @@click="clearSearch()"
+                                        aria-label="Clear search"
+                                        x-cloak>
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="submit" class="btn btn-outline-dark btn-sm category-search-submit">Search</button>
+                        </form>
+
+                        <div class="category-toolbar-controls">
+                            @if (vm.HasSidebarFilters)
+                            {
+                                <button class="btn btn-outline-dark btn-sm filter-mobile-btn d-lg-none"
+                                        type="button"
+                                        data-bs-toggle="offcanvas"
+                                        data-bs-target="#filterPanel"
+                                        aria-controls="filterPanel">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M7 12h10M10 18h4" />
+                                    </svg>
+                                    <span>Filters</span>
+                                    <span class="filter-count-badge"
+                                          x-show="activeFilterCount() > 0"
+                                          x-text="activeFilterCount()"
+                                          x-cloak></span>
+                                </button>
+                            }
+
+                            <p class="category-results-count d-none d-sm-block mb-0">
+                                @if (totalItems > 0)
+                                {
+                                    @:Showing @startItem&ndash;@endItem of @totalItems
+                                }
+                                else
+                                {
+                                    @:0 matching products
+                                }
+                            </p>
+
+                            @await Component.InvokeAsync("SortDropdown", new { selectedOrderBy = vm.OrderBy })
+                        </div>
+                    </div>
+                }
+
+                @if (vm.HasActiveFilters)
+                {
+                    <div class="active-filters-bar" aria-label="Active filters">
+                        @foreach (var activeFilter in vm.ActiveFilters)
+                        {
+                            var filterId = activeFilter.FilterId.ToString();
+                            <button type="button"
+                                    class="active-filter-chip"
+                                    @@click="removeFilter('@filterId')"
+                                    aria-label="Remove @activeFilter.GroupName filter: @activeFilter.FilterName">
+                                @if (!string.IsNullOrEmpty(activeFilter.HexColour))
+                                {
+                                    <span class="active-filter-dot" style="background-color: @activeFilter.HexColour;" aria-hidden="true"></span>
+                                }
+                                <span>@activeFilter.GroupName: @activeFilter.FilterName</span>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                                </svg>
+                            </button>
+                        }
+
+                        @if (hasPriceChip)
+                        {
+                            var chipMin = FormatChipPrice(vm.MinPrice ?? vm.SliderMin);
+                            var chipMax = FormatChipPrice(vm.MaxPrice ?? vm.SliderMax);
+                            <button type="button"
+                                    class="active-filter-chip"
+                                    @@click="clearPriceFilter()"
+                                    aria-label="Remove price filter @chipMin to @chipMax">
+                                <span>Price: @chipMin &ndash; @chipMax</span>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                                </svg>
+                            </button>
+                        }
+
+                        @if (!string.IsNullOrEmpty(vm.Search))
+                        {
+                            <button type="button"
+                                    class="active-filter-chip"
+                                    @@click="clearSearch()"
+                                    aria-label="Clear search query @vm.Search">
+                                <span>Search: &ldquo;@vm.Search&rdquo;</span>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                                </svg>
+                            </button>
+                        }
+
+                        <button type="button"
+                                class="active-filter-clear-all"
+                                @@click="clearAllFilters()">
+                            Clear all
                         </button>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Product Grid -->
-        <div class="col-lg-9">
-            <!-- Sort and Results Header -->
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                @{
-                    int startItem = (vm.CurrentPage - 1) * vm.PageSize + 1;
-                    int endItem = Math.Min(vm.CurrentPage * vm.PageSize, vm.Products.TotalItems);
                 }
-                <p class="mb-0 text-muted">
-                    Showing @startItem-@endItem of @vm.Products.TotalItems
-                </p>
-                @await Component.InvokeAsync("SortDropdown", new { selectedOrderBy = vm.OrderBy })
-            </div>
 
-            <!-- Mobile Filter Button -->
-            <button class="btn btn-outline-dark w-100 d-lg-none position-relative mb-4"
-                    type="button"
-                    data-bs-toggle="offcanvas"
-                    data-bs-target="#filterPanel"
-                    aria-controls="filterPanel">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="me-1" viewBox="0 0 16 16">
-                    <path d="M1.5 1.5A.5.5 0 0 1 2 1h12a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.128.334L10 8.692V13.5a.5.5 0 0 1-.342.474l-3 1A.5.5 0 0 1 6 14.5V8.692L1.628 3.834A.5.5 0 0 1 1.5 3.5z"/>
-                </svg>
-                Filters
-                <span class="badge bg-danger rounded-pill ms-1"
-                      x-show="activeFilterCount() > 0"
-                      x-text="activeFilterCount()"
-                      x-cloak></span>
-            </button>
+                <section aria-labelledby="category-products-heading">
+                    <h2 id="category-products-heading" class="visually-hidden">Products in @categoryTitle</h2>
 
-            @if (vm.Products.Items.Any())
-            {
-                <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-4">
-                    @foreach (var product in vm.Products.Items)
+                    @if (vm.Products.Items.Any())
                     {
-                        <div class="col">
-                            @await Component.InvokeAsync("ProductBox", new { product = product })
+                        <div class="row row-cols-2 @(vm.HasSidebarFilters ? "row-cols-md-3" : "row-cols-md-3 row-cols-xl-4") g-3 g-md-4">
+                            @foreach (var product in vm.Products.Items)
+                            {
+                                <div class="col">
+                                    @await Component.InvokeAsync("ProductBox", new
+                                    {
+                                        product = product,
+                                        displayContext = vm.DisplayContext,
+                                        preloadedImageGuid = vm.ProductImages.GetValueOrDefault(product.Id),
+                                        hasPreloadedImage = true,
+                                        headingTag = "h3",
+                                        preferVariantUrl = vm.SelectedFilterKeys.Count > 0
+                                    })
+                                </div>
+                            }
+                        </div>
+
+                        @await Component.InvokeAsync("Pagination", new
+                        {
+                            currentPage = vm.Products.PageIndex,
+                            totalPages = vm.Products.TotalPages,
+                            totalItems = vm.Products.TotalItems
+                        })
+                    }
+                    else if (vm.HasActiveFilters)
+                    {
+                        <div class="empty-state-card">
+                            <h3 class="h5 mb-2">No products match your filters</h3>
+                            <p class="text-muted mb-4">
+                                Try removing one of your active filters or widening the price range to see more options in @categoryTitle.
+                            </p>
+                            <button type="button" class="btn btn-primary" @@click="clearAllFilters()">
+                                Reset All Filters
+                            </button>
                         </div>
                     }
-                </div>
-
-                @await Component.InvokeAsync("Pagination", new {
-                    currentPage = vm.Products.PageIndex,
-                    totalPages = vm.Products.TotalPages,
-                    totalItems = vm.Products.TotalItems
-                })
-            }
-            else
-            {
-                <div class="alert alert-info">
-                    <h5 class="alert-heading">No products found</h5>
-                    <p class="mb-0">Try adjusting your filters or browse our other categories.</p>
-                    <button type="button" class="btn btn-outline-primary mt-3" @@click="clearAllFilters()">
-                        Clear all filters
-                    </button>
-                </div>
-            }
+                    else
+                    {
+                        <div class="empty-state-card">
+                            <h3 class="h5 mb-2">No products in @categoryTitle yet</h3>
+                            <p class="text-muted mb-4">
+                                Check back soon or browse one of our other collections.
+                            </p>
+                            <div class="d-flex flex-wrap justify-content-center gap-2">
+                                @foreach (var sibling in siblingCategories)
+                                {
+                                    <a href="@sibling.Url()" class="btn btn-outline-dark btn-sm">@sibling.Name</a>
+                                }
+                                <a href="/" class="btn btn-primary btn-sm">Back to Home</a>
+                            </div>
+                        </div>
+                    }
+                </section>
+            </div>
         </div>
-    </div>
+    }
 </div>

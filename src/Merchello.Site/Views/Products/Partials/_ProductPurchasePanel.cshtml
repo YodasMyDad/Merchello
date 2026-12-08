@@ -14,6 +14,7 @@
     var priceFormat = (string)(ViewData["PriceFormat"] ?? "N2");
     var googleAutoDiscount = ViewData["GoogleAutoDiscount"] as Merchello.Core.ProductFeeds.Dtos.GoogleAutoDiscountActiveDto;
     var hasGoogleAutoDiscount = googleAutoDiscount != null;
+    var usps = ViewData["Usps"] as List<string> ?? [];
     var ssrEffectivePrice = ssrDisplayPrice;
     if (hasGoogleAutoDiscount)
     {
@@ -26,182 +27,223 @@
 }
 
 <div class="col-lg-6">
-    <h1 class="h2 mb-2">@Model.ProductRoot.RootName</h1>
-
-    <p class="text-muted small mb-3">
-        SKU: <span x-text="sku">@Model.SelectedVariant.Sku</span>
-    </p>
-
-    <div class="pricing mb-3">
-        <span class="h3 text-dark" x-text="formattedDisplayTotalPrice">@displayContext.CurrencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
-        <span class="text-decoration-line-through text-muted ms-2"
-              x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
-              x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"
-              @(Model.OnSale && Model.PreviousPrice.HasValue || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{displayContext.CurrencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : Model.OnSale && ssrDisplayPreviousPrice.HasValue ? $"{displayContext.CurrencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
-        <span class="badge bg-danger ms-2"
-              x-show="onSale && !hasGoogleAutoDiscount"
-              @(Model.OnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
-        <span class="badge bg-success ms-2"
-              x-show="hasGoogleAutoDiscount"
-              @(hasGoogleAutoDiscount ? "" : "x-cloak")>
-            <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
-        </span>
-        @if (includesTax)
-        {
-            <span class="text-muted small ms-2" x-show="includesTax">(inc. @taxRate% VAT)</span>
-        }
-    </div>
-
-    <div class="stock-status mb-4">
-        <noscript>
-            @if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
+    <div class="product-purchase-panel">
+        <div class="product-meta-eyebrow">
+            @if (!string.IsNullOrEmpty(Model.ProductRoot.ProductType?.Name))
             {
-                <span class="text-warning">Low Stock - Only @ssrTotalStock left!</span>
+                <span class="product-type-label">@Model.ProductRoot.ProductType.Name</span>
             }
-            else if (ssrInStock && ssrTrackStock && settings.ShowStockLevels)
+            @if (Model.ProductRoot.IsDigitalProduct)
             {
-                <span class="text-success">In Stock (@ssrTotalStock available)</span>
-            }
-            else if (ssrInStock)
-            {
-                <span class="text-success">In Stock</span>
-            }
-            else
-            {
-                <span class="text-danger">Out of Stock</span>
-            }
-        </noscript>
-
-        <span class="text-warning"
-              x-show="inStock && trackStock && showStockLevels && stockCount <= lowStockThreshold"
-              @(ssrInStock && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-exclamation-triangle me-1" viewBox="0 0 16 16">
-                <path d="M7.938 2.016A.13.13 0 0 1 8.002 2a.13.13 0 0 1 .063.016.15.15 0 0 1 .054.057l6.857 11.667c.036.06.035.124.002.183a.2.2 0 0 1-.054.06.1.1 0 0 1-.066.017H1.146a.1.1 0 0 1-.066-.017.2.2 0 0 1-.054-.06.18.18 0 0 1 .002-.183L7.884 2.073a.15.15 0 0 1 .054-.057m1.044-.45a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767z"/>
-                <path d="M7.002 12a1 1 0 1 1 2 0 1 1 0 0 1-2 0M7.1 5.995a.905.905 0 1 1 1.8 0l-.35 3.507a.552.552 0 0 1-1.1 0z"/>
-            </svg>
-            Low Stock - Only <span x-text="stockCount">@ssrTotalStock</span> left!
-        </span>
-
-        <span class="text-success"
-              x-show="inStock && trackStock && showStockLevels && stockCount > lowStockThreshold"
-              @(ssrInStock && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-check-circle me-1" viewBox="0 0 16 16">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/>
-                <path d="m10.97 4.97-.02.022-3.473 4.425-2.093-2.094a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-1.071-1.05"/>
-            </svg>
-            In Stock (<span x-text="stockCount">@ssrTotalStock</span> available)
-        </span>
-
-        <span class="text-success"
-              x-show="inStock && (!trackStock || !showStockLevels)"
-              @(ssrInStock && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-check-circle me-1" viewBox="0 0 16 16">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/>
-                <path d="m10.97 4.97-.02.022-3.473 4.425-2.093-2.094a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-1.071-1.05"/>
-            </svg>
-            In Stock
-        </span>
-
-        <span class="text-danger"
-              x-show="!inStock && canShipToLocation"
-              @(!ssrInStock && ssrCanShipToLocation ? "" : "x-cloak")>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-x-circle me-1" viewBox="0 0 16 16">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/>
-                <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708"/>
-            </svg>
-            Out of Stock
-        </span>
-
-        <span class="text-danger"
-              x-show="!canShipToLocation"
-              @(!ssrCanShipToLocation ? "" : "x-cloak")>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-geo-alt me-1" viewBox="0 0 16 16">
-                <path d="M12.166 8.94c-.524 1.062-1.234 2.12-1.96 3.07A32 32 0 0 1 8 14.58a32 32 0 0 1-2.206-2.57c-.726-.95-1.436-2.008-1.96-3.07C3.304 7.867 3 6.862 3 6a5 5 0 0 1 10 0c0 .862-.305 1.867-.834 2.94M8 16s6-5.686 6-10A6 6 0 0 0 2 6c0 4.314 6 10 6 10"/>
-                <path d="M8 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4m0 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/>
-            </svg>
-            Not available in <span x-text="$store.country.name">your location</span>
-        </span>
-    </div>
-
-    @if (Model.AllVariants.Count > 1 && Model.VariantOptions.Any())
-    {
-        <div class="variant-options mb-4">
-            @foreach (var option in Model.VariantOptions.OrderBy(o => o.SortOrder))
-            {
-                @await Component.InvokeAsync("ProductOptionSelector", new { option = option })
+                <span class="product-badge product-badge-digital">Digital Download</span>
             }
         </div>
-    }
 
-    @if (Model.AddOnOptions.Any())
-    {
-        <div class="addon-options card mb-4">
-            <div class="card-body">
-                <h5 class="card-title mb-3">Customization Options</h5>
+        <h1 class="product-title">@Model.ProductRoot.RootName</h1>
+
+        <p class="product-sku">
+            SKU <span x-text="sku">@Model.SelectedVariant.Sku</span>
+        </p>
+
+        <div class="product-pricing">
+            <span class="product-price-current" x-text="formattedDisplayTotalPrice">@displayContext.CurrencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+            <span class="product-price-compare"
+                  x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
+                  x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"
+                  @(Model.OnSale && Model.PreviousPrice.HasValue || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{displayContext.CurrencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : Model.OnSale && ssrDisplayPreviousPrice.HasValue ? $"{displayContext.CurrencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
+            <span class="product-badge product-badge-sale"
+                  x-show="onSale && !hasGoogleAutoDiscount"
+                  @(Model.OnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
+            <span class="product-badge product-badge-promo"
+                  x-show="hasGoogleAutoDiscount"
+                  @(hasGoogleAutoDiscount ? "" : "x-cloak")>
+                <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
+            </span>
+            @if (includesTax)
+            {
+                <span class="product-tax-note" x-show="includesTax">inc. @taxRate.ToString("0.##")% VAT</span>
+            }
+        </div>
+
+        <div class="stock-status" role="status" aria-live="polite">
+            <noscript>
+                @if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
+                {
+                    <span class="stock-pill stock-pill-warning">Low Stock &mdash; Only @ssrTotalStock left</span>
+                }
+                else if (ssrInStock && ssrTrackStock && settings.ShowStockLevels)
+                {
+                    <span class="stock-pill stock-pill-success">In Stock (@ssrTotalStock available)</span>
+                }
+                else if (ssrInStock)
+                {
+                    <span class="stock-pill stock-pill-success">In Stock</span>
+                }
+                else
+                {
+                    <span class="stock-pill stock-pill-danger">Out of Stock</span>
+                }
+            </noscript>
+
+            <span class="stock-pill stock-pill-warning"
+                  x-show="inStock && trackStock && showStockLevels && stockCount <= lowStockThreshold"
+                  @(ssrInStock && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.8 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z" />
+                </svg>
+                <span>Low Stock &mdash; Only <span x-text="stockCount">@ssrTotalStock</span> left</span>
+            </span>
+
+            <span class="stock-pill stock-pill-success"
+                  x-show="inStock && trackStock && showStockLevels && stockCount > lowStockThreshold"
+                  @(ssrInStock && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+                </svg>
+                <span>In Stock (<span x-text="stockCount">@ssrTotalStock</span> available)</span>
+            </span>
+
+            <span class="stock-pill stock-pill-success"
+                  x-show="inStock && (!trackStock || !showStockLevels)"
+                  @(ssrInStock && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+                </svg>
+                <span>In Stock</span>
+            </span>
+
+            <span class="stock-pill stock-pill-danger"
+                  x-show="!inStock && canShipToLocation"
+                  @(!ssrInStock && ssrCanShipToLocation ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                </svg>
+                <span>Out of Stock</span>
+            </span>
+
+            <span class="stock-pill stock-pill-danger"
+                  x-show="!canShipToLocation"
+                  @(!ssrCanShipToLocation ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z" />
+                    <circle cx="12" cy="9.5" r="2.2" />
+                </svg>
+                <span>Not available in <span x-text="$store.country.name || 'your location'">your location</span></span>
+            </span>
+        </div>
+
+        @if (Model.AllVariants.Count > 1 && Model.VariantOptions.Any())
+        {
+            <div class="variant-options">
+                @foreach (var option in Model.VariantOptions.OrderBy(o => o.SortOrder))
+                {
+                    @await Component.InvokeAsync("ProductOptionSelector", new { option = option })
+                }
+            </div>
+        }
+
+        @if (Model.AddOnOptions.Any())
+        {
+            <div class="addon-options">
+                <h2 class="addon-options-heading">Customization Options</h2>
 
                 @foreach (var option in Model.AddOnOptions.OrderBy(o => o.SortOrder))
                 {
                     @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate })
                 }
             </div>
-        </div>
-    }
+        }
 
-    <div class="add-to-cart-section">
-        <div class="row g-3 align-items-end">
-            <div class="col-auto">
-                <label class="form-label">Quantity</label>
-                <div class="input-group quantity-selector">
+        <div class="add-to-cart-section">
+            <div class="add-to-cart-row">
+                <div class="add-to-cart-qty">
+                    <label class="option-label" for="productQuantity">Quantity</label>
+                    <div class="quantity-stepper">
+                        <button type="button"
+                                class="quantity-stepper-btn"
+                                aria-label="Decrease quantity"
+                                @@click="decrementQuantity()"
+                                :disabled="quantity <= 1 || !inStock">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" d="M5 12h14" />
+                            </svg>
+                        </button>
+                        <input id="productQuantity"
+                               type="number"
+                               inputmode="numeric"
+                               class="quantity-stepper-input"
+                               x-model.number="quantity"
+                               @@change="clampQuantity()"
+                               min="1"
+                               :max="maxQuantity"
+                               :disabled="!inStock" />
+                        <button type="button"
+                                class="quantity-stepper-btn"
+                                aria-label="Increase quantity"
+                                @@click="incrementQuantity()"
+                                :disabled="quantity >= maxQuantity || !inStock">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" d="M12 5v14M5 12h14" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="add-to-cart-cta">
                     <button type="button"
-                            class="btn btn-outline-secondary"
-                            @@click="decrementQuantity()"
-                            :disabled="quantity <= 1">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                            <path d="M4 8a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 0 1h-7A.5.5 0 0 1 4 8"/>
-                        </svg>
-                    </button>
-                    <input type="number"
-                           class="form-control text-center"
-                           x-model.number="quantity"
-                           min="1"
-                           :max="maxQuantity"
-                           style="width: 60px;" />
-                    <button type="button"
-                            class="btn btn-outline-secondary"
-                            @@click="incrementQuantity()"
-                            :disabled="quantity >= maxQuantity">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                            <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4"/>
-                        </svg>
+                            class="btn btn-lg w-100 add-to-cart-btn"
+                            :class="inStock ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="!inStock || isLoading"
+                            @@click="addToCart()">
+                        <span class="add-to-cart-btn-state" x-show="!isLoading && inStock">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
+                            </svg>
+                            <span>Add to Basket</span>
+                        </span>
+                        <span class="add-to-cart-btn-state"
+                              x-show="!isLoading && !inStock && canShipToLocation"
+                              @(!ssrInStock && ssrCanShipToLocation ? "" : "x-cloak")>
+                            <span>Out of Stock</span>
+                        </span>
+                        <span class="add-to-cart-btn-state"
+                              x-show="!isLoading && !canShipToLocation"
+                              @(!ssrCanShipToLocation ? "" : "x-cloak")>
+                            <span>Unavailable in Location</span>
+                        </span>
+                        <span class="add-to-cart-btn-state" x-show="isLoading" x-cloak>
+                            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                            <span>Adding&hellip;</span>
+                        </span>
                     </button>
                 </div>
             </div>
-            <div class="col">
-                <button type="button"
-                        class="btn btn-lg w-100"
-                        :class="inStock ? 'btn-primary' : 'btn-secondary'"
-                        :disabled="!inStock || isLoading"
-                        @@click="addToCart()">
-                    <span x-show="!isLoading && inStock">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="me-2" viewBox="0 0 16 16">
-                            <path d="M0 1.5A.5.5 0 0 1 .5 1H2a.5.5 0 0 1 .485.379L2.89 3H14.5a.5.5 0 0 1 .491.592l-1.5 8A.5.5 0 0 1 13 12H4a.5.5 0 0 1-.491-.408L2.01 3.607 1.61 2H.5a.5.5 0 0 1-.5-.5M3.102 4l1.313 7h8.17l1.313-7zM5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4m7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4m-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2"/>
-                        </svg>
-                        Add to Basket
-                    </span>
-                    <span x-show="!isLoading && !inStock"
-                          @(!ssrInStock ? "" : "x-cloak")>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="me-2" viewBox="0 0 16 16">
-                            <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/>
-                            <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708"/>
-                        </svg>
-                        Out of Stock
-                    </span>
-                    <span x-show="isLoading" x-cloak>
-                        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                        Adding...
-                    </span>
-                </button>
-            </div>
         </div>
+
+        @if (Model.ProductRoot.IsDigitalProduct)
+        {
+            <div class="product-digital-callout">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" class="flex-shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                </svg>
+                <span>Instant digital delivery after payment. An account is required at checkout to access your download links.</span>
+            </div>
+        }
+
+        @if (usps.Count > 0)
+        {
+            <ul class="product-usp-list" aria-label="Product highlights">
+                @foreach (var usp in usps)
+                {
+                    <li>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+                        </svg>
+                        <span>@usp</span>
+                    </li>
+                }
+            </ul>
+        }
     </div>
 </div>

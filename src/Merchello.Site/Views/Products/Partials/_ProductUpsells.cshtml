@@ -1,58 +1,78 @@
 @model MerchelloProductViewModel
 
 <template x-if="upsellSuggestions.length > 0">
-    <div>
+    <div class="product-upsells-wrapper">
         <template x-for="suggestion in upsellSuggestions" :key="suggestion.upsellRuleId">
-            <section class="product-upsells mt-5 pt-4 border-top"
-                     :style="getUpsellStyle(suggestion, 'container')">
-                <h2 class="h4 mb-3"
-                    :style="getUpsellStyle(suggestion, 'heading')"
-                    x-text="suggestion.heading"></h2>
-                <template x-if="suggestion.message">
-                    <p class="text-muted mb-3"
-                       :style="getUpsellStyle(suggestion, 'message')"
-                       x-text="suggestion.message"></p>
-                </template>
-                <div class="row g-3">
+            <section class="product-upsells" :style="getUpsellStyle(suggestion, 'container')">
+                <div class="mb-3">
+                    <h2 class="section-title h4 mb-1"
+                        :style="getUpsellStyle(suggestion, 'heading')"
+                        x-text="suggestion.heading"></h2>
+                    <template x-if="suggestion.message">
+                        <p class="section-subtitle mb-0"
+                           :style="getUpsellStyle(suggestion, 'message')"
+                           x-text="suggestion.message"></p>
+                    </template>
+                </div>
+
+                <div class="row row-cols-2 row-cols-md-4 g-3 g-md-4">
                     <template x-for="product in suggestion.products" :key="product.productId">
-                        <div class="col-6 col-md-3">
+                        <div class="col">
                             <template x-if="isSafeProductUrl(product.url)">
                                 <a :href="product.url"
-                                   class="card text-decoration-none h-100"
+                                   class="upsell-product-card h-100"
                                    :style="getUpsellStyle(suggestion, 'productCard')"
                                    @@click="trackProductUpsellClick(suggestion.upsellRuleId, product.productId)">
-                                    <template x-if="product.imageUrl">
-                                        <img :src="product.imageUrl" :alt="product.name" class="card-img-top" style="height: 180px; object-fit: contain; padding: 1rem;">
-                                    </template>
-                                    <div class="card-body text-center">
-                                        <h6 class="card-title"
-                                            :style="getUpsellStyle(suggestion, 'productName')"
-                                            x-text="product.name"></h6>
-                                        <div class="text-primary fw-bold"
-                                             :style="getUpsellStyle(suggestion, 'productPrice')"
-                                             x-text="product.formattedPrice"></div>
-                                        <template x-if="product.onSale && product.formattedPreviousPrice">
-                                            <div class="text-muted text-decoration-line-through small" x-text="product.formattedPreviousPrice"></div>
+                                    <div class="upsell-product-media">
+                                        <template x-if="product.imageUrl">
+                                            <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                         </template>
+                                        <template x-if="!product.imageUrl">
+                                            <div class="product-card-placeholder" aria-hidden="true">
+                                                <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div class="upsell-product-body">
+                                        <h3 class="upsell-product-name"
+                                            :style="getUpsellStyle(suggestion, 'productName')"
+                                            x-text="product.name"></h3>
+                                        <div class="upsell-product-pricing">
+                                            <span class="upsell-product-price"
+                                                  :style="getUpsellStyle(suggestion, 'productPrice')"
+                                                  x-text="product.formattedPrice"></span>
+                                            <template x-if="product.onSale && product.formattedPreviousPrice">
+                                                <span class="product-card-price-compare" x-text="product.formattedPreviousPrice"></span>
+                                            </template>
+                                        </div>
                                     </div>
                                 </a>
                             </template>
                             <template x-if="!isSafeProductUrl(product.url)">
-                                <div class="card h-100"
+                                <div class="upsell-product-card h-100"
                                      :style="getUpsellStyle(suggestion, 'productCard')">
-                                    <template x-if="product.imageUrl">
-                                        <img :src="product.imageUrl" :alt="product.name" class="card-img-top" style="height: 180px; object-fit: contain; padding: 1rem;">
-                                    </template>
-                                    <div class="card-body text-center">
-                                        <h6 class="card-title"
-                                            :style="getUpsellStyle(suggestion, 'productName')"
-                                            x-text="product.name"></h6>
-                                        <div class="text-primary fw-bold"
-                                             :style="getUpsellStyle(suggestion, 'productPrice')"
-                                             x-text="product.formattedPrice"></div>
-                                        <template x-if="product.onSale && product.formattedPreviousPrice">
-                                            <div class="text-muted text-decoration-line-through small" x-text="product.formattedPreviousPrice"></div>
+                                    <div class="upsell-product-media">
+                                        <template x-if="product.imageUrl">
+                                            <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                         </template>
+                                        <template x-if="!product.imageUrl">
+                                            <div class="product-card-placeholder" aria-hidden="true">
+                                                <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div class="upsell-product-body">
+                                        <h3 class="upsell-product-name"
+                                            :style="getUpsellStyle(suggestion, 'productName')"
+                                            x-text="product.name"></h3>
+                                        <div class="upsell-product-pricing">
+                                            <span class="upsell-product-price"
+                                                  :style="getUpsellStyle(suggestion, 'productPrice')"
+                                                  x-text="product.formattedPrice"></span>
+                                            <template x-if="product.onSale && product.formattedPreviousPrice">
+                                                <span class="product-card-price-compare" x-text="product.formattedPreviousPrice"></span>
+                                            </template>
+                                        </div>
                                     </div>
                                 </div>
                             </template>

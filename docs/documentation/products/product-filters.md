@@ -25,13 +25,17 @@ Filters are **many-to-many** with `Product` (variants).
 
 ## Querying Products with Filters
 
-Pass selected filter GUIDs via `ProductQueryParameters.FilterKeys`:
+`ProductQueryParameters` supports two filter modes:
+
+- **`FilterKeyGroups` (`List<List<Guid>>?`) — Recommended for faceted category sidebars:** applies **OR within each group** (e.g., `Color: Black OR Navy`) and **AND across groups** (e.g., `Size: XS AND Color: Black`).
+- **`FilterKeys` (`List<Guid>?`) — Flat OR matching:** matches variants assigned **any** of the supplied filter IDs.
 
 ```csharp
 var products = await productService.QueryProducts(new ProductQueryParameters
 {
     CollectionIds = [collectionId],
-    FilterKeys = selectedFilterIds,   // List<Guid>
+    FilterKeyGroups = selectedFilterGroups, // e.g. [[sizeXsId], [colorBlackId, colorNavyId]]
+    Search = searchQuery,
     MinPrice = minPrice,
     MaxPrice = maxPrice,
     OrderBy = ProductOrderBy.PriceAsc,
@@ -41,7 +45,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 });
 ```
 
-When `FilterKeys` is non-empty, `QueryProducts()` matches variants assigned **any** of the specified filter IDs and collapses results to one matching variant per `ProductRoot` (preferring the default variant).
+When either `FilterKeyGroups` or `FilterKeys` is non-empty, `QueryProducts()` collapses results to one matching variant per `ProductRoot` (preferring the default variant when it matches, otherwise selecting a matching variant so product cards can display the filtered colorway and link to that variant URL).
 
 ## Collection-Scoped Filter Groups
 
@@ -55,7 +59,7 @@ var filterGroups = await productFilterService.GetFilterGroupsForCollection(
 
 ## Category Page Integration
 
-The starter site's [CategoryController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Category/Controllers/CategoryController.cs) binds filter IDs from the query string (keeping URLs shareable/bookmarkable), fetches price bounds, queries products, and loads relevant filter groups:
+The starter site's [CategoryController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Category/Controllers/CategoryController.cs) binds filter IDs, search terms, price bounds, sort order, and page from the query string (keeping URLs shareable/bookmarkable), groups selected filter IDs by `ProductFilterGroup` for `FilterKeyGroups` AND-across-groups filtering, and batch-loads product images and display context:
 
 ```csharp
 public async Task<IActionResult> Category(
@@ -63,35 +67,33 @@ public async Task<IActionResult> Category(
     [FromQuery] List<Guid>? filterKeys = null,
     [FromQuery] decimal? minPrice = null,
     [FromQuery] decimal? maxPrice = null,
+    [FromQuery] string? search = null,
     [FromQuery] ProductOrderBy orderBy = ProductOrderBy.PriceAsc,
-    [FromQuery] int page = 1)
+    [FromQuery] int page = 1,
+    CancellationToken cancellationToken = default)
 {
     var collection = model.Value<IEnumerable<ProductCollection>>("collection")?.FirstOrDefault();
     if (collection == null) return CurrentTemplate(model);
 
-    var priceRange = await productService.GetPriceRangeForCollection(collection.Id);
+    var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id, cancellationToken);
+    var selectedFilterKeyGroups = BuildFilterKeyGroups(filterKeys, filterGroups);
+    var priceRange = await productService.GetPriceRangeForCollection(collection.Id, cancellationToken);
+
     var products = await productService.QueryProducts(new ProductQueryParameters
     {
         CollectionIds = [collection.Id],
-        FilterKeys = filterKeys,
+        FilterKeyGroups = selectedFilterKeyGroups,
+        Search = search?.Trim(),
         MinPrice = minPrice,
         MaxPrice = maxPrice,
         OrderBy = orderBy,
-        CurrentPage = page,
+        CurrentPage = Math.Max(1, page),
         AmountPerPage = 12,
         AvailabilityFilter = ProductAvailabilityFilter.Available
-    });
-    var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id);
+    }, cancellationToken);
 
-    model.ViewModel = new CategoryPageViewModel
-    {
-        Products = products,
-        FilterGroups = filterGroups,
-        SelectedFilterKeys = filterKeys ?? [],
-        PriceRangeMin = priceRange.MinPrice,
-        PriceRangeMax = priceRange.MaxPrice
-    };
-
+    // Populate CategoryPageViewModel with products, filterGroups, activeFilters,
+    // normalized price bounds, and batch-loaded product images...
     return CurrentTemplate(model);
 }
 ```

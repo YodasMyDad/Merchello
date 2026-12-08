@@ -109,12 +109,13 @@ internal static class ProductSeederExtensions
                     Alias = "color",
                     SortOrder = 1,
                     OptionTypeAlias = "color",
-                    OptionUiAlias = "dropdown",
+                    OptionUiAlias = "colour",
                     IsVariant = true,
                     Values = colors.Select((c, i) => new SaveOptionValueDto
                     {
                         Name = c,
                         FullName = c,
+                        HexValue = ResolveSeederColorHex(c),
                         SortOrder = i
                     }).ToList()
                 });
@@ -128,7 +129,7 @@ internal static class ProductSeederExtensions
                     Alias = "size",
                     SortOrder = 2,
                     OptionTypeAlias = "size",
-                    OptionUiAlias = "dropdown",
+                    OptionUiAlias = "radiobutton",
                     IsVariant = true,
                     Values = sizes.Select((s, i) => new SaveOptionValueDto
                     {
@@ -321,4 +322,24 @@ internal static class ProductSeederExtensions
 
         return filterIds;
     }
+
+    private static string? ResolveSeederColorHex(string colorName) =>
+        colorName.Trim().ToLowerInvariant() switch
+        {
+            "black" => "#18181b",
+            "white" => "#f8fafc",
+            "navy" => "#1e3a5f",
+            "grey" or "gray" => "#71717a",
+            "heather grey" or "heather gray" => "#9ca3af",
+            "charcoal" => "#374151",
+            "burgundy" => "#7f1d1d",
+            "forest green" => "#166534",
+            "olive" => "#556b2f",
+            "red" => "#dc2626",
+            "royal blue" => "#2563eb",
+            "sky blue" => "#7dd3fc",
+            "pink" => "#ec4899",
+            "natural" => "#e7dfd1",
+            _ => null
+        };
 }

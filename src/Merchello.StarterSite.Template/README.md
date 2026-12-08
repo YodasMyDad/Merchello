@@ -1,6 +1,6 @@
 # Merchello Starter Site Template
 
-A `dotnet new` template that scaffolds a ready-to-run Umbraco site with **Merchello** ecommerce pre-configured, including sample Razor views (Home, Category, Product, Basket), 8 storefront ViewComponents, and pre-exported uSync starter content.
+A `dotnet new` template that scaffolds a ready-to-run Umbraco site with **Merchello** ecommerce pre-configured, including modern responsive Razor views (Home, Category, Product, Basket), 8 storefront ViewComponents, bundled studio product & color-variant photography (auto-imported into Umbraco Media on first seed), and pre-exported uSync starter content for all 6 top-level categories.
 
 ## Version Compatibility
 
@@ -31,7 +31,7 @@ dotnet new merchello-starter -n MyStore --projectName MyCustomStore
 
 1. Run the site (`dotnet run --project MyStore.Web`) and complete the Umbraco installer.
 2. Open the **Merchello** section (automatically granted to **Administrators**) and complete the **Setup Wizard** (optionally checking **Install sample store data** on Step 5, or clicking **Install Sample Data** under **Merchello > Settings**).
-3. Open **Settings > uSync** and run an **Import** to load the starter document types, templates, and Home/Category/Basket pages.
-4. Browse `/`, click into a category (e.g. `/clothing`), add an item to `/basket`, and test `/checkout` using **Purchase Order** payment.
+3. Open **Settings > uSync** and run an **Import** to load the starter document types, templates, and Home, Basket, and 6 Category pages (`/clothing`, `/headwear`, `/bags-totes`, `/drinkware`, `/accessories`, `/digital-products`).
+4. Browse `/`, explore faceted filtering and color-variant swatch switching on `/clothing` and product pages, add an item to `/basket`, and test `/checkout` using **Purchase Order** payment.
 
 Full documentation: [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/)

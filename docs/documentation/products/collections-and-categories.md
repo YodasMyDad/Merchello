@@ -60,7 +60,8 @@ Query products with `IProductService.QueryProducts(ProductQueryParameters)`:
 var products = await productService.QueryProducts(new ProductQueryParameters
 {
     CollectionIds = [collectionId],
-    FilterKeys = selectedFilters,
+    FilterKeyGroups = selectedFilterGroups, // OR within group, AND across groups (or use flat FilterKeys)
+    Search = searchQuery,
     MinPrice = 10m,
     MaxPrice = 100m,
     OrderBy = ProductOrderBy.PriceAsc,
@@ -71,10 +72,10 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 });
 ```
 
-- **Sort options (`ProductOrderBy`):** `PriceAsc`, `PriceDesc`, `ProductRoot`, `Popularity` (optional `PopularityFromDate`/`PopularityToDate`), `DateCreated`, `DateUpdated`, `WarehousePriority` (requires `WarehouseId`).
+- **Sort options (`ProductOrderBy`):** `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity` (optional `PopularityFromDate`/`PopularityToDate`), `DateCreated`, `DateUpdated`, `WarehousePriority` (requires `WarehouseId`).
 - **Availability filter (`ProductAvailabilityFilter`):** `All`, `Available` (`AvailableForPurchase && CanPurchase`), `Unavailable`.
 - **Stock filter (`ProductStockStatusFilter`):** Filter stock levels separately via `StockStatusFilter` (`All`, `InStock`, `LowStock`, `OutOfStock`) with `LowStockThreshold` (defaults to the store's configured `LowStockThreshold`, `5` out of the box).
-- **Variant collapsing:** Returns default variants only unless `AllVariants = true`; when `FilterKeys` is set, collapses to one matching variant per root.
+- **Variant collapsing:** Returns default variants only unless `AllVariants = true`; when `FilterKeyGroups` or `FilterKeys` is set, collapses to one matching variant per root.
 
 ### Collection Price Range
 
@@ -104,22 +105,21 @@ public async Task<IActionResult> Category(
         return CurrentTemplate(model);
     }
 
-    var priceRange = await productService.GetPriceRangeForCollection(collection.Id);
+    var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id, cancellationToken);
+    var priceRange = await productService.GetPriceRangeForCollection(collection.Id, cancellationToken);
     var products = await productService.QueryProducts(new ProductQueryParameters
     {
         CollectionIds = [collection.Id],
-        FilterKeys = filterKeys,
+        FilterKeyGroups = BuildFilterKeyGroups(filterKeys, filterGroups),
+        Search = search?.Trim(),
         MinPrice = minPrice,
         MaxPrice = maxPrice,
         OrderBy = orderBy,
-        CurrentPage = page,
+        CurrentPage = Math.Max(1, page),
         AmountPerPage = 12,
         NoTracking = true,
         AvailabilityFilter = ProductAvailabilityFilter.Available
-    });
-
-    // Only returns filter groups with purchasable products in this collection
-    var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id);
+    }, cancellationToken);
 
     model.ViewModel = new CategoryPageViewModel
     {
