@@ -71,7 +71,7 @@ public class EmailAttachmentStorageService(
         return await File.ReadAllBytesAsync(fullPath, ct);
     }
 
-    public void DeleteDeliveryAttachments(Guid deliveryId)
+    public bool DeleteDeliveryAttachments(Guid deliveryId)
     {
         var deliveryFolder = GetDeliveryFolderPath(deliveryId);
         ValidatePathSecurity(deliveryFolder, _baseStoragePath);
@@ -82,12 +82,15 @@ public class EmailAttachmentStorageService(
             {
                 Directory.Delete(deliveryFolder, recursive: true);
                 logger.LogDebug("Deleted attachment folder for delivery {DeliveryId}", deliveryId);
+                return true;
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Failed to delete attachment folder for delivery {DeliveryId}", deliveryId);
             }
         }
+
+        return false;
     }
 
     public bool FileExists(string storagePath)

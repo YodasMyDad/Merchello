@@ -152,6 +152,35 @@ export interface UpsellEventItem {
   displayLocation: number;
 }
 
+export interface RecoverUnavailableItemDto {
+  lineItemId: string;
+  sku?: string | null;
+  name?: string | null;
+  hasStock: boolean;
+  canShipToLocation: boolean;
+  statusMessage?: string | null;
+}
+
+export interface RecoverBasketResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  hasUnavailableItems?: boolean;
+  unavailableItems?: RecoverUnavailableItemDto[];
+  warnings?: string[];
+}
+
+export interface ValidateRecoveryTokenResponse {
+  valid: boolean;
+  message?: string;
+  basketTotal?: number;
+  formattedTotal?: string;
+  itemCount?: number;
+  customerEmail?: string | null;
+}
+
+export interface UnsubscribeRecoveryResponse extends ApiResultBase {
+  maskedEmail?: string | null;
+}
+
 function resolveApiUrl(url: string): string {
   if (!url.startsWith("/")) {
     return url;
@@ -354,6 +383,7 @@ export class CheckoutApiClient {
     return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-email`, {
       method: "POST",
       body: JSON.stringify({ email }),
+      keepalive: true,
       signal,
     });
   }
@@ -362,6 +392,28 @@ export class CheckoutApiClient {
     return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-address`, {
       method: "POST",
       body: JSON.stringify(payload),
+      keepalive: true,
+      signal,
+    });
+  }
+
+  public async recoverBasket(token: string, signal?: AbortSignal): Promise<RecoverBasketResponse> {
+    return fetchJson<RecoverBasketResponse>(`${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}`, {
+      signal,
+    });
+  }
+
+  public async validateRecoveryToken(token: string, signal?: AbortSignal): Promise<ValidateRecoveryTokenResponse> {
+    return fetchJson<ValidateRecoveryTokenResponse>(
+      `${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}/validate`,
+      { signal },
+    );
+  }
+
+  public async unsubscribeRecovery(token: string, signal?: AbortSignal): Promise<UnsubscribeRecoveryResponse> {
+    return fetchJson<UnsubscribeRecoveryResponse>(`${CHECKOUT_BASE_URL}/recover/unsubscribe`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
       signal,
     });
   }

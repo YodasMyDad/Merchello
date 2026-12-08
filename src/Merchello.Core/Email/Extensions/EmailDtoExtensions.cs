@@ -21,6 +21,10 @@ public static class EmailDtoExtensions
         Path = template.Path,
         DisplayName = template.DisplayName,
         FullPath = template.FullPath,
-        LastModified = template.LastModified
+        LastModified = template.LastModified,
+        Source = template.Source,
+        IsHostOverride = template.IsHostOverride,
+        ModelTypeName = template.ModelTypeName,
+        CompatibleTopics = template.CompatibleTopics
     };
 }

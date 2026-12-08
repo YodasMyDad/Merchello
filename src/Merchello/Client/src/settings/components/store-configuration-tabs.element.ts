@@ -20,6 +20,8 @@ import type {
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
+import { getEmailsListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
@@ -97,6 +99,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   @state()
   private _isSwitchingMode = false;
+
+  @state()
+  private _smtpStatus: EmailSmtpStatusDto | null = null;
+
+  @state()
+  private _isDirty = false;
 
   @query("merchello-mcp-settings-tab")
   private _mcpSettingsTab?: MerchelloMcpSettingsTabElement;
@@ -213,13 +221,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isLoading = true;
     this._errorMessage = null;
 
-    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult] = await Promise.all([
+    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult, smtpResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
       MerchelloApi.getDescriptionEditorSettings(),
       MerchelloApi.getCountries(),
       MerchelloApi.getCurrencies(),
+      MerchelloApi.getEmailSmtpStatus(),
     ]);
     if (!this.isConnected) return;
+
+    if (smtpResult.data) {
+      this._smtpStatus = smtpResult.data;
+    }
 
     if (countriesResult.data) {
       this._countries = countriesResult.data;
@@ -239,6 +252,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = configurationResult.data;
+    this._isDirty = false;
     this.#dispatchSaveState();
 
     if (editorSettingsResult.data?.dataTypeKey) {
@@ -333,6 +347,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = data;
+    this._isDirty = false;
     this._errorMessage = null;
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
@@ -516,20 +531,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
   }
 
-  private _getEmailFontFamilyConfig(): UmbPropertyEditorConfig {
-    return [
-      {
-        alias: "items",
-        value: [
-          { name: "Helvetica Neue", value: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
-          { name: "Arial", value: "Arial, Helvetica, sans-serif" },
-          { name: "Georgia", value: "Georgia, 'Times New Roman', Times, serif" },
-          { name: "Verdana", value: "Verdana, Geneva, sans-serif" },
-          { name: "Trebuchet MS", value: "'Trebuchet MS', Helvetica, sans-serif" },
-          { name: "Tahoma", value: "Tahoma, Geneva, sans-serif" },
-        ],
-      },
+  private _getEmailFontFamilyConfig(currentFont?: string): UmbPropertyEditorConfig {
+    const items = [
+      { name: "Helvetica Neue", value: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
+      { name: "Arial", value: "Arial, Helvetica, sans-serif" },
+      { name: "Georgia", value: "Georgia, 'Times New Roman', Times, serif" },
+      { name: "Verdana", value: "Verdana, Geneva, sans-serif" },
+      { name: "Trebuchet MS", value: "'Trebuchet MS', Helvetica, sans-serif" },
+      { name: "Tahoma", value: "Tahoma, Geneva, sans-serif" },
     ];
+
+    if (currentFont && !items.some((i) => i.value === currentFont)) {
+      items.unshift({ name: `Custom (${currentFont})`, value: currentFont });
+    }
+
+    return [{ alias: "items", value: items }];
   }
 
   private _getColorValueFromEvent(e: Event): string {
@@ -684,20 +700,32 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     allowClear = false,
     onClear?: () => void,
   ): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     return html`
       <umb-property-layout .label=${label} .description=${description ?? ""}>
         <div slot="editor" class="color-picker-field">
-          <uui-color-picker .label=${label} .value=${value} @change=${onChange}></uui-color-picker>
+          <uui-color-picker
+            .label=${label}
+            .value=${value}
+            ?disabled=${!canWriteSettings}
+            @change=${(e: Event) => {
+              this._isDirty = true;
+              onChange(e);
+            }}>
+          </uui-color-picker>
           ${value
             ? html`<code class="color-hex-value">${value}</code>`
             : html`<span class="color-hex-empty">Not set</span>`}
-          ${allowClear && value && onClear
+          ${canWriteSettings && allowClear && value && onClear
             ? html`
                 <uui-button
                   look="secondary"
                   compact
                   label=${`Clear ${label}`}
-                  @click=${onClear}>
+                  @click=${() => {
+                    this._isDirty = true;
+                    onClear();
+                  }}>
                   Clear
                 </uui-button>
               `
@@ -902,6 +930,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _getAbandonedCheckoutDatasetValue(): UmbPropertyValueData[] {
     const configuration = this._configuration!;
     return [
+      { alias: "enabled", value: configuration.abandonedCheckout.enabled },
+      { alias: "requireMarketingConsent", value: configuration.abandonedCheckout.requireMarketingConsent },
       { alias: "abandonmentThresholdHours", value: configuration.abandonedCheckout.abandonmentThresholdHours },
       { alias: "recoveryExpiryDays", value: configuration.abandonedCheckout.recoveryExpiryDays },
       { alias: "checkIntervalMinutes", value: configuration.abandonedCheckout.checkIntervalMinutes },
@@ -916,11 +946,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    this._isDirty = true;
+
+    const rawMaxEmails = this._getNumberFromPropertyValue(
+      values.maxRecoveryEmails,
+      this._configuration.abandonedCheckout.maxRecoveryEmails,
+    );
 
     this._configuration = {
       ...this._configuration,
       abandonedCheckout: {
         ...this._configuration.abandonedCheckout,
+        enabled: this._getBooleanFromPropertyValue(
+          values.enabled,
+          this._configuration.abandonedCheckout.enabled,
+        ),
+        requireMarketingConsent: this._getBooleanFromPropertyValue(
+          values.requireMarketingConsent,
+          this._configuration.abandonedCheckout.requireMarketingConsent,
+        ),
         abandonmentThresholdHours: this._getNumberFromPropertyValue(
           values.abandonmentThresholdHours,
           this._configuration.abandonedCheckout.abandonmentThresholdHours,
@@ -945,10 +989,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           values.finalEmailDelayHours,
           this._configuration.abandonedCheckout.finalEmailDelayHours,
         ),
-        maxRecoveryEmails: this._getNumberFromPropertyValue(
-          values.maxRecoveryEmails,
-          this._configuration.abandonedCheckout.maxRecoveryEmails,
-        ),
+        maxRecoveryEmails: Math.max(0, Math.min(3, Math.trunc(rawMaxEmails))),
       },
     };
   }
@@ -958,6 +999,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     return [
       { alias: "defaultFromAddress", value: configuration.email.defaultFromAddress ?? "" },
       { alias: "defaultFromName", value: configuration.email.defaultFromName ?? "" },
+      { alias: "defaultReplyToAddress", value: configuration.email.defaultReplyToAddress ?? "" },
       { alias: "themeFontFamily", value: [configuration.email.theme.fontFamily] },
     ];
   }
@@ -966,6 +1008,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    this._isDirty = true;
     const fontFamily =
       this._getFirstDropdownValue(values.themeFontFamily) || this._configuration.email.theme.fontFamily;
 
@@ -975,6 +1018,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...this._configuration.email,
         defaultFromAddress: this._getStringOrNullFromPropertyValue(values.defaultFromAddress),
         defaultFromName: this._getStringOrNullFromPropertyValue(values.defaultFromName),
+        defaultReplyToAddress: this._getStringOrNullFromPropertyValue(values.defaultReplyToAddress),
         theme: {
           ...this._configuration.email.theme,
           fontFamily,
@@ -1482,58 +1526,101 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       </uui-box>
 
       <uui-box headline="Abandoned Checkout">
+        <div class="box-hint">
+          <span>
+            Configure detection thresholds, consent policy, and recovery timing. Recovery email templates and delivery status are managed in
+            <a href=${getEmailsListHref()}>Merchello &gt; Emails</a>.
+          </span>
+        </div>
         <umb-property-dataset
           .value=${this._getAbandonedCheckoutDatasetValue()}
           @change=${this._handleAbandonedCheckoutDatasetChange}>
           <umb-property
-            alias="abandonmentThresholdHours"
-            label="Abandonment Threshold Hours"
-            description="Time after last activity before a checkout is considered abandoned."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-            .config=${[{ alias: "min", value: 0.5 }]}>
+            alias="enabled"
+            label="Enable Abandoned Checkout Recovery"
+            description="When enabled, Merchello tracks abandoned checkouts and dispatches scheduled recovery emails."
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
           <umb-property
-            alias="recoveryExpiryDays"
-            label="Recovery Expiry Days"
-            description="Days after abandonment before recovery attempts stop."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }]}>
+            alias="requireMarketingConsent"
+            label="Require Marketing Consent"
+            description="Off (default): send recovery emails unless the customer unsubscribes via the one-click link. On: send only to customers who explicitly opted into marketing."
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
-          <umb-property
-            alias="checkIntervalMinutes"
-            label="Check Interval Minutes"
-            description="How often the system checks for newly abandoned checkouts."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 5 }]}>
-          </umb-property>
-          <umb-property
-            alias="firstEmailDelayHours"
-            label="First Email Delay Hours"
-            description="Hours after abandonment before the first recovery email is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="reminderEmailDelayHours"
-            label="Reminder Email Delay Hours"
-            description="Hours after the first email before a follow-up reminder is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="finalEmailDelayHours"
-            label="Final Email Delay Hours"
-            description="Hours after the reminder before the final recovery email is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="maxRecoveryEmails"
-            label="Max Recovery Emails"
-            description="Maximum number of recovery emails sent per abandoned checkout."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
+          ${configuration.abandonedCheckout.enabled
+            ? html`
+                <umb-property
+                  alias="abandonmentThresholdHours"
+                  label="Abandonment Threshold Hours"
+                  description="Time after last activity before a checkout is considered abandoned."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 0.5 }]}>
+                </umb-property>
+                <umb-property
+                  alias="recoveryExpiryDays"
+                  label="Recovery Expiry Days"
+                  description="Days after abandonment before recovery links expire and attempts stop."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 1 }]}>
+                </umb-property>
+                <umb-property
+                  alias="checkIntervalMinutes"
+                  label="Check Interval Minutes"
+                  description="How often the background job checks for abandoned checkouts and scheduled emails."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 5 }]}>
+                </umb-property>
+                <umb-property
+                  alias="maxRecoveryEmails"
+                  label="Max Recovery Emails"
+                  description="Maximum number of recovery emails in the sequence (0 to 3)."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3 }]}>
+                </umb-property>
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 1
+                  ? html`
+                      <umb-property
+                        alias="firstEmailDelayHours"
+                        label="First Email Delay Hours"
+                        description="Hours after abandonment before the first recovery email is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 2
+                  ? html`
+                      <umb-property
+                        alias="reminderEmailDelayHours"
+                        label="Reminder Email Delay Hours"
+                        description="Hours after the first email before the follow-up reminder is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 3
+                  ? html`
+                      <umb-property
+                        alias="finalEmailDelayHours"
+                        label="Final Email Delay Hours"
+                        description="Hours after the reminder before the final recovery email is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+              `
+            : nothing}
         </umb-property-dataset>
       </uui-box>
     `;
@@ -1541,8 +1628,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _renderEmailTab(): unknown {
     const configuration = this._configuration!;
+    const theme = configuration.email.theme;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
+      ${this._smtpStatus
+        ? html`
+            <uui-box headline="Mail Transport (Umbraco SMTP)">
+              <div class="smtp-status-row">
+                <uui-tag color=${this._smtpStatus.isConfigured ? "positive" : "warning"} look="secondary">
+                  ${this._smtpStatus.isConfigured ? "Configured" : "Not Configured"}
+                </uui-tag>
+                <span class="smtp-status-message">${this._smtpStatus.message}</span>
+              </div>
+            </uui-box>
+          `
+        : nothing}
+
       <uui-box headline="Email">
         <umb-property-dataset
           .value=${this._getEmailSettingsDatasetValue()}
@@ -1551,29 +1653,38 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             alias="defaultFromAddress"
             label="Default From Address"
             description="Email address used as the sender for all outgoing store emails."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="defaultFromName"
             label="Default From Name"
             description="Display name shown alongside the from address in customer emails."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="defaultReplyToAddress"
+            label="Default Reply-To Address"
+            description="Optional Reply-To email address applied when an individual email configuration does not override it."
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           ${this._renderColorProperty(
             "Primary Color",
-            configuration.email.theme.primaryColor,
+            theme.primaryColor,
             (e: Event) => this._handleEmailThemeColorChange("primaryColor", e),
             "Brand color used for buttons, links, and key highlights in emails.",
           )}
           ${this._renderColorProperty(
             "Text Color",
-            configuration.email.theme.textColor,
+            theme.textColor,
             (e: Event) => this._handleEmailThemeColorChange("textColor", e),
             "Default text color used throughout email templates.",
           )}
           ${this._renderColorProperty(
             "Background Color",
-            configuration.email.theme.backgroundColor,
+            theme.backgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("backgroundColor", e),
             "Outer background color surrounding the email content area.",
           )}
@@ -1582,21 +1693,48 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             label="Font Family"
             description="Font used for all text in email templates."
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
-            .config=${this._getEmailFontFamilyConfig()}>
+            ?readonly=${!canWriteSettings}
+            .config=${this._getEmailFontFamilyConfig(theme.fontFamily)}>
           </umb-property>
           ${this._renderColorProperty(
             "Secondary Text Color",
-            configuration.email.theme.secondaryTextColor,
+            theme.secondaryTextColor,
             (e: Event) => this._handleEmailThemeColorChange("secondaryTextColor", e),
             "Color used for supporting text such as footers and captions.",
           )}
           ${this._renderColorProperty(
             "Content Background Color",
-            configuration.email.theme.contentBackgroundColor,
+            theme.contentBackgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("contentBackgroundColor", e),
             "Background color of the main content area within emails.",
           )}
         </umb-property-dataset>
+      </uui-box>
+
+      <uui-box headline="Live Email Theme Preview">
+        <div
+          class="email-theme-preview"
+          style=${`background:${theme.backgroundColor};font-family:${theme.fontFamily};`}>
+          <div class="preview-header" style=${`background:${theme.primaryColor};`}>
+            ${configuration.store.name || "Your Store Name"}
+          </div>
+          <div
+            class="preview-body"
+            style=${`background:${theme.contentBackgroundColor};color:${theme.textColor};`}>
+            <h4 style="margin:0 0 8px 0;">Order Confirmed</h4>
+            <p style="margin:0 0 12px 0;">
+              Thank you for your order! Your items are being prepared for dispatch.
+            </p>
+            <span
+              class="preview-button"
+              style=${`background:${theme.primaryColor};`}>
+              View Order
+            </span>
+          </div>
+          <div class="preview-footer" style=${`color:${theme.secondaryTextColor};`}>
+            ${configuration.store.name || "Your Store Name"} · ${configuration.store.email || "support@example.com"}
+          </div>
+        </div>
       </uui-box>
     `;
   }
@@ -1710,7 +1848,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     return html`
-      <uui-box class="error-box">
+      <uui-box class="error-box" role="alert">
         <div class="error-message">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
@@ -1739,6 +1877,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     return html`
       ${this._renderErrorBanner()}
+      ${this._isDirty
+        ? html`
+            <div class="unsaved-banner" role="status">
+              <uui-icon name="icon-edit"></uui-icon>
+              <span>You have unsaved configuration changes.</span>
+            </div>
+          `
+        : nothing}
 
       <uui-tab-group class="tabs">
         <uui-tab label="Store" ?active=${this._activeTab === "store"} @click=${() => (this._activeTab = "store")}>Store</uui-tab>
@@ -1841,6 +1987,19 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       min-height: 2rem;
     }
 
+    .unsaved-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border-emphasis);
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+    }
+
     .store-mode-row {
       display: flex;
       align-items: center;
@@ -1873,6 +2032,69 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     umb-property-layout uui-select {
       width: 100%;
+    }
+
+    .box-hint {
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-surface-alt);
+      border-radius: var(--uui-border-radius);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .box-hint a {
+      color: var(--uui-color-interactive);
+      font-weight: 600;
+    }
+
+    .smtp-status-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+    }
+
+    .smtp-status-message {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
+    .email-theme-preview {
+      padding: var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-border);
+      max-width: 520px;
+    }
+
+    .preview-header {
+      padding: 16px;
+      color: #ffffff;
+      font-size: 1.125rem;
+      font-weight: 700;
+      text-align: center;
+      border-radius: 4px 4px 0 0;
+    }
+
+    .preview-body {
+      padding: 20px;
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    .preview-button {
+      display: inline-block;
+      padding: 8px 18px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.875rem;
+    }
+
+    .preview-footer {
+      padding: 12px 16px;
+      text-align: center;
+      font-size: 0.75rem;
     }
   `;
 }

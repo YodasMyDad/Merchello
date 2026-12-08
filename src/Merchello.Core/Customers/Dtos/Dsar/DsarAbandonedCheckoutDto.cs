@@ -1,3 +1,6 @@
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Locality.Dtos;
+
 namespace Merchello.Core.Customers.Dtos;
 
 /// <summary>
@@ -12,6 +15,12 @@ public class DsarAbandonedCheckoutDto
     public string? Email { get; set; }
 
     public string? CustomerName { get; set; }
+
+    public bool AcceptsMarketing { get; set; }
+
+    public bool IsUnsubscribed { get; set; }
+
+    public DateTime? DateUnsubscribedUtc { get; set; }
 
     public decimal BasketTotal { get; set; }
 
@@ -30,4 +39,10 @@ public class DsarAbandonedCheckoutDto
     public DateTime? DateRecoveredUtc { get; set; }
 
     public DateTime? DateConvertedUtc { get; set; }
+
+    public AddressDto? BillingAddress { get; set; }
+
+    public AddressDto? ShippingAddress { get; set; }
+
+    public List<AbandonedCheckoutLineItemSnapshot> LineItems { get; set; } = [];
 }

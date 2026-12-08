@@ -1,0 +1,65 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.CheckoutNotifications
+@using Merchello.Email.Extensions
+@model EmailModel<CheckoutAbandonedFinalNotification>
+@{
+    var n = Model.Notification;
+    var greeting = !string.IsNullOrWhiteSpace(n.CustomerName)
+        ? $"Hi {n.CustomerName},"
+        : "Hi there,";
+    var itemLabel = n.ItemCount == 1 ? "1 item" : $"{n.ItemCount} items";
+}
+
+@Html.Mjml().EmailStart(
+    "Last reminder — your saved cart expires soon",
+    "Complete your order before your recovery link expires")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Final reminder for your cart")
+    @Html.Mjml().Text(greeting)
+    <mj-text>
+      This is a final reminder that your saved checkout link will expire soon.
+      Popular items can sell out quickly, so return to your cart if you'd still like to complete your order.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().AbandonedCartItems(n.LineItems)
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#fff8e1" border="1px solid #f59e0b" border-radius="8px" padding="20px">
+    <mj-text align="center" font-size="14px" color="#92400e">
+      <strong>Your saved cart expires soon</strong>
+    </mj-text>
+    <mj-text align="center" font-size="14px" color="#666666" padding-top="8px">
+      @itemLabel totalling
+    </mj-text>
+    <mj-text align="center" font-size="26px" font-weight="bold" color="#111827">
+      @n.FormattedTotal
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.RecoveryLink))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Complete Your Order Now", n.RecoveryLink)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#777777">
+      If you've decided not to purchase, no action is needed — we won't send any further reminders for this cart.
+      Questions? Contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store, n.UnsubscribeLink)
+@Html.Mjml().EmailEnd()

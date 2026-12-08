@@ -42,4 +42,9 @@ public interface IEmailTokenResolver
     /// <returns>The resolved value as a string, or null if not found.</returns>
     string? ResolveToken<TNotification>(string path, EmailModel<TNotification> model)
         where TNotification : MerchelloNotification;
+
+    /// <summary>
+    /// Returns true if the input string still contains one or more unresolved {{token}} expressions.
+    /// </summary>
+    bool HasUnresolvedTokens(string? input);
 }

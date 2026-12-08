@@ -1,5 +1,6 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
+import { UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
@@ -22,6 +23,8 @@ export class MerchelloAbandonedCheckoutsWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState("abandoned-checkouts");
+  readonly unique = this.#unique.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
@@ -34,15 +37,13 @@ export class MerchelloAbandonedCheckoutsWorkspaceContext
     this.routes = new UmbWorkspaceRouteManager(host);
 
     this.routes.setRoutes([
-      // Abandoned checkouts list route
       {
         path: "edit/abandoned-checkouts",
         component: () => import("@abandoned-checkouts/components/abandoned-checkouts-workspace-editor.element.js"),
         setup: () => {
-          // No specific setup needed for list view
+          this.#unique.setValue("abandoned-checkouts");
         },
       },
-      // Default redirect
       {
         path: "",
         redirectTo: "edit/abandoned-checkouts",
@@ -55,7 +56,7 @@ export class MerchelloAbandonedCheckoutsWorkspaceContext
   }
 
   getUnique(): string | undefined {
-    return "abandoned-checkouts";
+    return this.#unique.getValue();
   }
 }
 

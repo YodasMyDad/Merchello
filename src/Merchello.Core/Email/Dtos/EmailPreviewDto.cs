@@ -26,6 +26,11 @@ public class EmailPreviewDto
     public string From { get; set; } = string.Empty;
 
     /// <summary>
+    /// The resolved Reply-To address, if any.
+    /// </summary>
+    public string? ReplyTo { get; set; }
+
+    /// <summary>
     /// The resolved subject line.
     /// </summary>
     public string Subject { get; set; } = string.Empty;

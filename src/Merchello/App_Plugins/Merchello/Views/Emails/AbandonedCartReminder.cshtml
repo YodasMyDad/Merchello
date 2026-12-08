@@ -1,0 +1,75 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.CheckoutNotifications
+@using Merchello.Email.Extensions
+@model EmailModel<CheckoutAbandonedReminderNotification>
+@{
+    var n = Model.Notification;
+    var greeting = !string.IsNullOrWhiteSpace(n.CustomerName)
+        ? $"Hi {n.CustomerName},"
+        : "Hi there,";
+    var itemLabel = n.ItemCount == 1 ? "1 item" : $"{n.ItemCount} items";
+}
+
+@Html.Mjml().EmailStart(
+    "Still thinking it over?",
+    "Your saved cart is ready whenever you are")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Still thinking it over?")
+    @Html.Mjml().Text(greeting)
+    <mj-text>
+      Just checking in — your cart is still saved and ready whenever you want to finish your order.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().AbandonedCartItems(n.LineItems)
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="8px" padding="20px">
+    <mj-text align="center" font-size="15px" color="#666666">
+      <strong>Cart Total (@itemLabel)</strong>
+    </mj-text>
+    <mj-text align="center" font-size="26px" font-weight="bold">
+      @n.FormattedTotal
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.RecoveryLink))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Return to Your Cart", n.RecoveryLink)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="13px" color="#666666">
+      <strong>Pick up right where you left off:</strong>
+    </mj-text>
+    <mj-text font-size="13px" color="#666666">
+      <ul style="padding-left: 20px; margin: 8px 0;">
+        <li>Your cart items are saved for a quick checkout</li>
+        <li>Secure checkout with multiple payment options</li>
+        <li>Real-time stock and pricing confirmed at checkout</li>
+      </ul>
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#777777">
+      Need help with your order? Reach out to us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store, n.UnsubscribeLink)
+@Html.Mjml().EmailEnd()

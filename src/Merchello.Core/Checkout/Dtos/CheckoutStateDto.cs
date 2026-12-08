@@ -149,4 +149,14 @@ public class CheckoutStateDto
     /// Checkout upsell suggestions grouped by display mode.
     /// </summary>
     public CheckoutUpsellsDto Upsells { get; set; } = new();
+
+    /// <summary>
+    /// Optional banner message shown after restoring a cart from an abandoned checkout recovery link.
+    /// </summary>
+    public string? RecoveryNotice { get; set; }
+
+    /// <summary>
+    /// Optional warnings surfaced during cart recovery (e.g., updated prices or unavailable items).
+    /// </summary>
+    public List<string> RecoveryWarnings { get; set; } = [];
 }

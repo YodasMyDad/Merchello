@@ -67,9 +67,11 @@ public class MjmlCompiler(ILogger<MjmlCompiler> logger) : IMjmlCompiler
         if (string.IsNullOrWhiteSpace(content))
             return false;
 
-        // Check for MJML root element or any mj- tags
+        // Require explicit MJML document/structure tags to avoid false positives on plain HTML containing "<mj-" in prose
         var trimmed = content.TrimStart();
         return trimmed.StartsWith("<mjml", StringComparison.OrdinalIgnoreCase) ||
-               trimmed.Contains("<mj-", StringComparison.OrdinalIgnoreCase);
+               trimmed.Contains("<mjml", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Contains("<mj-body", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Contains("<mj-section", StringComparison.OrdinalIgnoreCase);
     }
 }

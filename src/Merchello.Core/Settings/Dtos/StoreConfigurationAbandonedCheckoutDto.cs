@@ -2,6 +2,10 @@ namespace Merchello.Core.Settings.Dtos;
 
 public class StoreConfigurationAbandonedCheckoutDto
 {
+    public bool Enabled { get; set; } = true;
+
+    public bool RequireMarketingConsent { get; set; }
+
     public double AbandonmentThresholdHours { get; set; } = 1.0;
 
     public int RecoveryExpiryDays { get; set; } = 30;

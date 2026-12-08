@@ -1,0 +1,114 @@
+@using System.Globalization
+@using Merchello.Core.Email.Models
+@using Merchello.Core.DigitalProducts.Notifications
+@using Merchello.Core.Settings.Services.Interfaces
+@using Merchello.Email.Extensions
+@inject IMerchelloStoreSettingsService StoreSettingsService
+@model EmailModel<DigitalProductDeliveredNotification>
+@{
+    var theme = StoreSettingsService.GetRuntimeSettings().Email.Theme;
+    var invoice = Model.Notification.Invoice;
+    var customerName = !string.IsNullOrWhiteSpace(invoice.BillingAddress?.Name)
+        ? invoice.BillingAddress.Name
+        : "there";
+    var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var hasAnyExpiry = Model.Notification.DownloadLinks.Any(l => l.ExpiresUtc.HasValue);
+}
+
+@Html.Mjml().EmailStart(
+    "Your Digital Products Are Ready",
+    "Download your files now")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Your Downloads Are Ready!")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      Thank you for your purchase (Order <strong>#@invoice.InvoiceNumber</strong>)!
+      Your digital files are ready to download below.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (Model.Notification.DownloadLinks.Count > 0)
+{
+<mj-section padding="0 20px">
+  <mj-column>
+    <mj-text font-weight="bold" font-size="16px">Your Downloads</mj-text>
+    <mj-table>
+      <tr style="border-bottom: 1px solid #ecedee;">
+        <th style="padding: 10px 0; text-align: left;">File</th>
+        <th style="padding: 10px 0; text-align: right;">Expires (UTC)</th>
+      </tr>
+      @foreach (var link in Model.Notification.DownloadLinks)
+      {
+        var expiryText = link.ExpiresUtc.HasValue
+            ? link.ExpiresUtc.Value.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture)
+            : "Never";
+        var isSafeLink = Uri.TryCreate(link.DownloadUrl, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https";
+        <tr style="border-bottom: 1px solid #ecedee;">
+          <td style="padding: 14px 0;">
+            @if (isSafeLink)
+            {
+              <a href="@link.DownloadUrl" style="color: @theme.PrimaryColor; text-decoration: none; font-weight: 500;">
+                @link.FileName
+              </a>
+            }
+            else
+            {
+              <span style="font-weight: 500;">@link.FileName</span>
+            }
+            @if (link.MaxDownloads.HasValue)
+            {
+              <div style="font-size: 12px; color: #666666;">Max downloads: @link.MaxDownloads</div>
+            }
+          </td>
+          <td style="padding: 14px 0; text-align: right; color: #666666;">
+            @expiryText
+          </td>
+        </tr>
+      }
+    </mj-table>
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Spacer(12)
+    <mj-text font-size="13px" color="#666666">
+      <strong>Important:</strong>
+      @if (hasAnyExpiry)
+      {
+        <text> One or more download links have an expiration date. Please download and back up your files before they expire.</text>
+      }
+      else
+      {
+        <text> Your download links do not expire, though we recommend downloading and backing up your files.</text>
+      }
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(storeUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("View My Downloads", $"{storeUrl}/account/downloads")
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text>
+      If you have any trouble downloading your files, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

@@ -186,6 +186,7 @@ export class MerchelloEmailsWorkspaceContext
       path === "description" ||
       path === "toExpression" ||
       path === "fromExpression" ||
+      path === "replyToExpression" ||
       path === "ccExpression" ||
       path === "bccExpression"
     ) {
@@ -267,6 +268,7 @@ export class MerchelloEmailsWorkspaceContext
       ccExpression: null,
       bccExpression: null,
       fromExpression: null,
+      replyToExpression: null,
       description: null,
       attachmentAliases: [],
       dateCreated: new Date().toISOString(),

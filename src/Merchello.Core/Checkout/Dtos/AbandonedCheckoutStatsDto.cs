@@ -59,4 +59,19 @@ public class AbandonedCheckoutStatsDto
     /// Currency symbol for formatting.
     /// </summary>
     public string? CurrencySymbol { get; set; }
+
+    /// <summary>
+    /// Effective maximum number of recovery emails configured in store settings.
+    /// </summary>
+    public int MaxRecoveryEmails { get; set; } = 3;
+
+    /// <summary>
+    /// Whether abandoned checkout tracking and recovery emails are enabled in store settings.
+    /// </summary>
+    public bool IsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Whether at least one enabled email configuration exists for abandoned checkout recovery stages.
+    /// </summary>
+    public bool HasEnabledRecoveryEmails { get; set; }
 }

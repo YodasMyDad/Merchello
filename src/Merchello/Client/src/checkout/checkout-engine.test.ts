@@ -1062,4 +1062,47 @@ describe("CheckoutEngine", () => {
     expect(engine.state.termsModalHtml).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(engine.state.termsModalHtml).not.toContain("<img");
   });
+
+  it("debounces email capture while typing and persists marketing consent toggle", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new CheckoutApiClient();
+      const payload = createPayload({ email: "", acceptsMarketing: false });
+      const engine = createEngine(payload, api, new PaymentHost());
+      const captureEmailSpy = vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });
+      const captureAddressSpy = vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+
+      engine.setEmail("alex@example.com");
+      expect(captureEmailSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(650);
+      expect(captureEmailSpy).toHaveBeenCalledTimes(1);
+      expect(captureEmailSpy).toHaveBeenCalledWith("alex@example.com");
+
+      engine.setAcceptsMarketing(true);
+      expect(captureAddressSpy).toHaveBeenCalledTimes(1);
+      expect(captureAddressSpy).toHaveBeenCalledWith(expect.objectContaining({
+        email: "alex@example.com",
+        acceptsMarketing: true,
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("exposes recovery notice and warnings from initial payload and allows dismissing notice", () => {
+    const api = new CheckoutApiClient();
+    const payload = createPayload({
+      recoveryNotice: "Welcome back! Your saved cart has been restored.",
+      recoveryWarnings: ["Some items had updated pricing."],
+    });
+    const engine = createEngine(payload, api, new PaymentHost());
+
+    expect(engine.state.recoveryNotice).toBe("Welcome back! Your saved cart has been restored.");
+    expect(engine.state.recoveryWarnings).toEqual(["Some items had updated pricing."]);
+
+    engine.dismissRecoveryNotice();
+    expect(engine.state.recoveryNotice).toBe("");
+    expect(engine.state.recoveryWarnings).toEqual([]);
+  });
 });

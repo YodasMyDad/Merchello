@@ -396,11 +396,13 @@ internal static partial class MerchelloBuilderExtensions
         // Email
         builder.Services.AddSingleton<IEmailTopicRegistry, EmailTopicRegistry>();
         builder.Services.AddSingleton<IEmailTokenResolver, EmailTokenResolver>();
+        builder.Services.AddSingleton<ICompiledEmailTemplateProvider, RazorCompiledEmailTemplateProvider>();
         builder.Services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
         builder.Services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
         builder.Services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         builder.Services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         builder.Services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
+        builder.Services.AddScoped<IEmailStarterPresetsService, EmailStarterPresetsService>();
         builder.Services.AddScoped<IEmailTemplateRenderer, EmailRazorViewRenderer>();
         builder.Services.AddSingleton<ISampleNotificationFactory, SampleNotificationFactory>();
         builder.Services.AddScoped<IEmailService, EmailService>();

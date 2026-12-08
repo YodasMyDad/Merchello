@@ -763,6 +763,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AcceptsMarketing")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("BasketId")
                         .HasColumnType("uniqueidentifier");
 
@@ -804,6 +807,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime?>("DateRecovered")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("DateUnsubscribedUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Email")
                         .HasMaxLength(254)
                         .HasColumnType("nvarchar(254)");
@@ -811,6 +817,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("ExtendedData")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsUnsubscribed")
+                        .HasColumnType("bit");
 
                     b.Property<int>("ItemCount")
                         .HasColumnType("int");
@@ -1816,6 +1825,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ReplyToExpression")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("SubjectExpression")
                         .IsRequired()

@@ -31,7 +31,8 @@ public interface IEmailAttachmentStorageService
     /// Deletes all attachment files for a delivery.
     /// </summary>
     /// <param name="deliveryId">The delivery ID.</param>
-    void DeleteDeliveryAttachments(Guid deliveryId);
+    /// <returns>True if a delivery attachment folder existed and was deleted; otherwise false.</returns>
+    bool DeleteDeliveryAttachments(Guid deliveryId);
 
     /// <summary>
     /// Checks if an attachment file exists.

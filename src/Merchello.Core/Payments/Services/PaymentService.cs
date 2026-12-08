@@ -717,10 +717,12 @@ public class PaymentService(
         // Publish notification AFTER scope completion to avoid nested scope issues
         if (createdPayment != null)
         {
+            await HydratePaymentInvoiceAsync(createdPayment, cancellationToken);
             await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), cancellationToken);
         }
         else if (capturedTransitionPayment != null)
         {
+            await HydratePaymentInvoiceAsync(capturedTransitionPayment, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentCapturedNotification(capturedTransitionPayment, capturedTransitionAmount),
                 cancellationToken);
@@ -996,6 +998,7 @@ public class PaymentService(
         // Publish "After" notification outside lock and scope
         if (result.ResultObject != null && originalPayment != null)
         {
+            await HydratePaymentInvoicesAsync(originalPayment, result.ResultObject, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentRefundedNotification(originalPayment, result.ResultObject),
                 cancellationToken);
@@ -1506,6 +1509,7 @@ public class PaymentService(
         // Publish notification AFTER scope completion to avoid nested scope issues
         if (createdPayment != null)
         {
+            await HydratePaymentInvoiceAsync(createdPayment, cancellationToken);
             await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), cancellationToken);
         }
 
@@ -1686,6 +1690,7 @@ public class PaymentService(
         // Publish "After" notification
         if (result.ResultObject != null && originalPayment != null)
         {
+            await HydratePaymentInvoicesAsync(originalPayment, result.ResultObject, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentRefundedNotification(originalPayment, result.ResultObject),
                 cancellationToken);
@@ -2043,6 +2048,7 @@ public class PaymentService(
         // Publish notifications AFTER scope completion to avoid nested scope issues
         foreach (var payment in createdPayments)
         {
+            await HydratePaymentInvoiceAsync(payment, cancellationToken);
             await notificationPublisher.PublishAsync(new PaymentCreatedNotification(payment), cancellationToken);
         }
 
@@ -2369,6 +2375,7 @@ public class PaymentService(
 
         if (capturedPayment != null)
         {
+            await HydratePaymentInvoiceAsync(capturedPayment, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentCapturedNotification(capturedPayment, actualCapturedAmount),
                 cancellationToken);
@@ -2756,6 +2763,7 @@ public class PaymentService(
 
         if (createdRefund != null && originalPayment != null)
         {
+            await HydratePaymentInvoicesAsync(originalPayment, createdRefund, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentRefundedNotification(originalPayment, createdRefund),
                 cancellationToken);
@@ -2907,6 +2915,7 @@ public class PaymentService(
 
         if (voidedAuthorizedPayment != null)
         {
+            await HydratePaymentInvoiceAsync(voidedAuthorizedPayment, cancellationToken);
             await notificationPublisher.PublishAsync(
                 new PaymentVoidedNotification(
                     voidedAuthorizedPayment,
@@ -2915,6 +2924,12 @@ public class PaymentService(
         }
         else
         {
+            Invoice? failedInvoice = null;
+            if (resolvedInvoiceId.HasValue && resolvedInvoiceId.Value != Guid.Empty)
+            {
+                failedInvoice = await LoadInvoiceForNotificationAsync(resolvedInvoiceId.Value, cancellationToken);
+            }
+
             await notificationPublisher.PublishAsync(
                 new PaymentFailedNotification(
                     resolvedInvoiceId,
@@ -2923,11 +2938,62 @@ public class PaymentService(
                     parameters.IsCancelled,
                     parameters.Reason,
                     parameters.Amount,
-                    parameters.CurrencyCode),
+                    parameters.CurrencyCode,
+                    failedInvoice),
                 cancellationToken);
         }
 
         return result;
+    }
+
+    private async Task HydratePaymentInvoiceAsync(Payment payment, CancellationToken cancellationToken)
+    {
+        if (payment.Invoice != null || payment.InvoiceId == Guid.Empty)
+        {
+            return;
+        }
+
+        var loadedInvoice = await LoadInvoiceForNotificationAsync(payment.InvoiceId, cancellationToken);
+        if (loadedInvoice != null)
+        {
+            payment.Invoice = loadedInvoice;
+        }
+    }
+
+    private async Task HydratePaymentInvoicesAsync(
+        Payment originalPayment,
+        Payment refundPayment,
+        CancellationToken cancellationToken)
+    {
+        var invoice = originalPayment.Invoice ?? refundPayment.Invoice;
+        if (invoice == null)
+        {
+            var invoiceId = refundPayment.InvoiceId != Guid.Empty ? refundPayment.InvoiceId : originalPayment.InvoiceId;
+            if (invoiceId != Guid.Empty)
+            {
+                invoice = await LoadInvoiceForNotificationAsync(invoiceId, cancellationToken);
+            }
+        }
+
+        if (invoice != null)
+        {
+            originalPayment.Invoice ??= invoice;
+            refundPayment.Invoice ??= invoice;
+        }
+    }
+
+    private async Task<Invoice?> LoadInvoiceForNotificationAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoice = await scope.ExecuteWithContextAsync(async db =>
+            await db.Invoices
+                .AsNoTracking()
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken));
+        scope.Complete();
+        return invoice;
     }
 
     private static async Task<Payment?> FindOriginalPaymentForWebhookAsync(

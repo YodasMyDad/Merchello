@@ -758,6 +758,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AcceptsMarketing")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid?>("BasketId")
                         .HasColumnType("TEXT");
 
@@ -799,6 +802,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime?>("DateRecovered")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("DateUnsubscribedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Email")
                         .HasMaxLength(254)
                         .HasColumnType("TEXT");
@@ -806,6 +812,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("ExtendedData")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsUnsubscribed")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("ItemCount")
                         .HasColumnType("INTEGER");
@@ -1810,6 +1819,10 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReplyToExpression")
+                        .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SubjectExpression")

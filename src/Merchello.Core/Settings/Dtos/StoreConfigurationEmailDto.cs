@@ -6,5 +6,7 @@ public class StoreConfigurationEmailDto
 
     public string? DefaultFromName { get; set; }
 
+    public string? DefaultReplyToAddress { get; set; }
+
     public StoreConfigurationEmailThemeDto Theme { get; set; } = new();
 }

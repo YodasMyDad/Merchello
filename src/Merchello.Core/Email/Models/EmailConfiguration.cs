@@ -53,6 +53,12 @@ public class EmailConfiguration
     public string? FromExpression { get; set; }
 
     /// <summary>
+    /// Expression for the Reply-To header. Supports {{token}} syntax or fixed email.
+    /// If null/empty, uses default reply-to settings.
+    /// </summary>
+    public string? ReplyToExpression { get; set; }
+
+    /// <summary>
     /// Expression for the email subject. Supports {{token}} syntax
     /// (e.g., "Order #{{order.orderNumber}} Confirmed").
     /// </summary>

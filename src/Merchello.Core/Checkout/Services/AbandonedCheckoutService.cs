@@ -1,10 +1,13 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Email.Dtos;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -14,6 +17,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -29,8 +33,32 @@ public class AbandonedCheckoutService(
     ILogger<AbandonedCheckoutService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICurrencyService? currencyService = null,
-    IExchangeRateCache? exchangeRateCache = null) : IAbandonedCheckoutService
+    IExchangeRateCache? exchangeRateCache = null,
+    IDataProtectionProvider? dataProtectionProvider = null) : IAbandonedCheckoutService
 {
+    public const string LineItemsSnapshotExtendedDataKey = "LineItemsSnapshotJson";
+    private const string UnsubscribeProtectorPurpose = "Merchello.AbandonedCheckout.Unsubscribe.v1";
+    private const string NotificationsPublishedKey = "NotificationsPublished";
+    private const string EmailsQueuedStateKey = "EmailsQueued";
+    private const string LastEmailDeliveryIdStateKey = "LastEmailDeliveryId";
+    private const string WebhooksQueuedStateKey = "WebhooksQueued";
+    private const string RecoveryHandledStateKey = "RecoveryHandled";
+
+    private static readonly string[] RecoveryEmailStageTopics =
+    [
+        Constants.EmailTopics.CheckoutAbandonedFirst,
+        Constants.EmailTopics.CheckoutAbandonedReminder,
+        Constants.EmailTopics.CheckoutAbandonedFinal
+    ];
+
+    private static readonly string[] AllRecoveryEmailTopics =
+    [
+        Constants.EmailTopics.CheckoutAbandoned,
+        Constants.EmailTopics.CheckoutAbandonedFirst,
+        Constants.EmailTopics.CheckoutAbandonedReminder,
+        Constants.EmailTopics.CheckoutAbandonedFinal
+    ];
+
     private readonly AbandonedCheckoutSettings _settings = settings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -41,6 +69,12 @@ public class AbandonedCheckoutService(
 
     public async Task TrackCheckoutActivityAsync(Guid basketId, CancellationToken ct = default)
     {
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        if (!abandonedSettings.Enabled)
+        {
+            return;
+        }
+
         Basket? basket;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -73,7 +107,7 @@ public class AbandonedCheckoutService(
 
         var displaySnapshot = basket != null
             ? await ResolveBasketCurrencyAndTotalAsync(basket, ct)
-            : ((decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)?)null;
+            : ((decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol, decimal ConversionRate)?)null;
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
@@ -87,7 +121,7 @@ public class AbandonedCheckoutService(
                     return true;
                 }
 
-                UpdateCheckoutFromBasket(existing, basket, email: null, displaySnapshot);
+                UpdateCheckoutFromBasket(existing, basket, email: null, acceptsMarketing: null, displaySnapshot);
                 await db.SaveChangesAsync(ct);
                 return true;
             });
@@ -95,8 +129,21 @@ public class AbandonedCheckoutService(
         }
     }
 
-    public async Task TrackCheckoutActivityAsync(Basket basket, string? email = null, CancellationToken ct = default)
+    public Task TrackCheckoutActivityAsync(Basket basket, string? email = null, CancellationToken ct = default)
+        => TrackCheckoutActivityAsync(basket, email, acceptsMarketing: null, ct);
+
+    public async Task TrackCheckoutActivityAsync(
+        Basket basket,
+        string? email,
+        bool? acceptsMarketing,
+        CancellationToken ct = default)
     {
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        if (!abandonedSettings.Enabled)
+        {
+            return;
+        }
+
         var displaySnapshot = await ResolveBasketCurrencyAndTotalAsync(basket, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -107,7 +154,7 @@ public class AbandonedCheckoutService(
 
             if (existing != null)
             {
-                UpdateCheckoutFromBasket(existing, basket, email, displaySnapshot);
+                UpdateCheckoutFromBasket(existing, basket, email, acceptsMarketing, displaySnapshot);
                 await db.SaveChangesAsync(ct);
                 return true;
             }
@@ -118,7 +165,7 @@ public class AbandonedCheckoutService(
             }
 
             // Create new record only if we have an email
-            var abandoned = CreateCheckoutSnapshot(basket, email, displaySnapshot);
+            var abandoned = CreateCheckoutSnapshot(basket, email.Trim(), acceptsMarketing ?? false, displaySnapshot);
             db.AbandonedCheckouts.Add(abandoned);
 
             try
@@ -138,7 +185,7 @@ public class AbandonedCheckoutService(
                     throw;
                 }
 
-                UpdateCheckoutFromBasket(concurrent, basket, email, displaySnapshot);
+                UpdateCheckoutFromBasket(concurrent, basket, email, acceptsMarketing, displaySnapshot);
                 await db.SaveChangesAsync(ct);
             }
 
@@ -156,6 +203,8 @@ public class AbandonedCheckoutService(
         CancellationToken ct = default)
     {
         var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -171,12 +220,12 @@ public class AbandonedCheckoutService(
 
             if (parameters.FromDate.HasValue)
             {
-                query = query.Where(ac => ac.DateCreated >= parameters.FromDate.Value);
+                query = query.Where(ac => (ac.DateAbandoned ?? ac.DateCreated) >= parameters.FromDate.Value);
             }
 
             if (parameters.ToDate.HasValue)
             {
-                query = query.Where(ac => ac.DateCreated <= parameters.ToDate.Value);
+                query = query.Where(ac => (ac.DateAbandoned ?? ac.DateCreated) <= parameters.ToDate.Value);
             }
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
@@ -233,7 +282,7 @@ public class AbandonedCheckoutService(
                 .Take(parameters.PageSize)
                 .ToListAsync(ct);
 
-            var dtos = items.Select(item => MapToListItemDto(item, storeCode, storeSymbol)).ToList();
+            var dtos = items.Select(item => MapToListItemDto(item, storeCode, storeSymbol, maxRecoveryEmails)).ToList();
 
             return new AbandonedCheckoutPageDto
             {
@@ -294,6 +343,51 @@ public class AbandonedCheckoutService(
         return result;
     }
 
+    public async Task<bool> HasValidBasketAsync(Guid basketId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var basket = await scope.ExecuteWithContextAsync(async db =>
+            await db.Baskets
+                .AsNoTracking()
+                .FirstOrDefaultAsync(b => b.Id == basketId, ct));
+        scope.Complete();
+
+        return basket != null && CountBasketItems(basket) > 0;
+    }
+
+    public async Task<List<EmailDeliveryDto>> GetDeliveriesForCheckoutAsync(
+        Guid abandonedCheckoutId,
+        CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var result = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var deliveries = await db.OutboundDeliveries
+                .AsNoTracking()
+                .Where(d => d.DeliveryType == OutboundDeliveryType.Email &&
+                            d.EntityType == "AbandonedCheckout" &&
+                            d.EntityId == abandonedCheckoutId)
+                .OrderByDescending(d => d.DateCreated)
+                .Take(50)
+                .ToListAsync(ct);
+
+            if (deliveries.Count == 0)
+            {
+                return [];
+            }
+
+            var configIds = deliveries.Select(d => d.ConfigurationId).Distinct().ToList();
+            var configNames = await db.EmailConfigurations
+                .AsNoTracking()
+                .Where(c => configIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+
+            return deliveries.Select(d => MapToEmailDeliveryDto(d, configNames.GetValueOrDefault(d.ConfigurationId))).ToList();
+        });
+        scope.Complete();
+        return result;
+    }
+
     // =====================================================
     // Status Management
     // =====================================================
@@ -309,7 +403,7 @@ public class AbandonedCheckoutService(
                 if (record == null) return null;
 
                 record.Status = AbandonedCheckoutStatus.Recovered;
-                record.DateRecovered = DateTime.UtcNow;
+                record.DateRecovered ??= DateTime.UtcNow;
 
                 await db.SaveChangesAsync(ct);
                 return record;
@@ -319,7 +413,6 @@ public class AbandonedCheckoutService(
 
         if (abandoned != null)
         {
-            // Publish notification
             await notificationPublisher.PublishAsync(
                 new CheckoutRecoveredNotification(
                     abandoned.Id,
@@ -346,7 +439,6 @@ public class AbandonedCheckoutService(
 
                 if (record.Status == AbandonedCheckoutStatus.Converted)
                 {
-                    // Idempotent behavior: do not re-convert or emit duplicate notifications.
                     if (record.RecoveredInvoiceId != invoiceId)
                     {
                         logger.LogWarning(
@@ -372,7 +464,6 @@ public class AbandonedCheckoutService(
 
         if (abandoned != null && statusChanged)
         {
-            // Publish notification
             await notificationPublisher.PublishAsync(
                 new CheckoutRecoveryConvertedNotification(
                     abandoned.Id,
@@ -384,6 +475,151 @@ public class AbandonedCheckoutService(
                     abandoned.CurrencyCode),
                 ct);
         }
+    }
+
+    public async Task CompleteCheckoutForBasketAsync(
+        Guid? basketId,
+        Guid invoiceId,
+        Guid? customerId,
+        string? email,
+        CancellationToken ct = default)
+    {
+        var normalizedEmail = string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();
+        if (!basketId.HasValue && !customerId.HasValue && normalizedEmail == null)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        CheckoutRecoveryConvertedNotification? conversionNotification = null;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var openRecords = await db.AbandonedCheckouts
+                    .Where(ac =>
+                        (ac.Status == AbandonedCheckoutStatus.Active ||
+                         ac.Status == AbandonedCheckoutStatus.Abandoned ||
+                         ac.Status == AbandonedCheckoutStatus.Recovered) &&
+                        ((basketId.HasValue && ac.BasketId == basketId.Value) ||
+                         (customerId.HasValue && ac.CustomerId == customerId.Value) ||
+                         (normalizedEmail != null && ac.Email != null && ac.Email.ToLower() == normalizedEmail)))
+                    .ToListAsync(ct);
+
+                if (openRecords.Count == 0)
+                {
+                    return true;
+                }
+
+                // Identify the single primary genuinely abandoned checkout to attribute this conversion to
+                // (preferring exact basketId, otherwise the most recently abandoned match for this buyer)
+                // so sibling abandoned carts are suppressed without double-counting conversions or value.
+                var abandonedCandidates = openRecords
+                    .Where(r => r.DateAbandoned.HasValue ||
+                                r.Status is AbandonedCheckoutStatus.Abandoned or AbandonedCheckoutStatus.Recovered)
+                    .ToList();
+
+                var primaryConverted = (basketId.HasValue
+                        ? abandonedCandidates.FirstOrDefault(r => r.BasketId == basketId.Value)
+                        : null)
+                    ?? abandonedCandidates
+                        .OrderByDescending(r => r.DateAbandoned ?? r.DateCreated)
+                        .FirstOrDefault();
+
+                foreach (var record in openRecords)
+                {
+                    var wasEverAbandoned = record.DateAbandoned.HasValue ||
+                                           record.Status is AbandonedCheckoutStatus.Abandoned or AbandonedCheckoutStatus.Recovered;
+
+                    if (!wasEverAbandoned)
+                    {
+                        // Never abandoned: delete tracking row so normal completed orders never pollute abandonment stats
+                        // or fire CheckoutRecoveryConvertedNotification.
+                        db.AbandonedCheckouts.Remove(record);
+                        continue;
+                    }
+
+                    if (primaryConverted != null && record.Id == primaryConverted.Id)
+                    {
+                        record.Status = AbandonedCheckoutStatus.Converted;
+                        record.DateConverted = now;
+                        record.RecoveredInvoiceId = invoiceId;
+                    }
+                    else
+                    {
+                        // Suppress sibling abandoned carts for the same customer/email so they stop sending
+                        // recovery emails without double-counting conversions or recovered value.
+                        record.Status = AbandonedCheckoutStatus.Expired;
+                        record.DateExpired = now;
+                        record.RecoveryToken = null;
+                        record.RecoveryTokenExpiresUtc = null;
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+
+                if (primaryConverted != null)
+                {
+                    conversionNotification = new CheckoutRecoveryConvertedNotification(
+                        primaryConverted.Id,
+                        invoiceId,
+                        primaryConverted.Email,
+                        primaryConverted.BasketTotal,
+                        primaryConverted.DateAbandoned ?? primaryConverted.DateCreated,
+                        primaryConverted.DateRecovered ?? now,
+                        primaryConverted.CurrencyCode);
+                }
+
+                return true;
+            });
+            scope.Complete();
+        }
+
+        if (conversionNotification != null)
+        {
+            await notificationPublisher.PublishAsync(conversionNotification, ct);
+        }
+    }
+
+    public async Task<CrudResult<bool>> ExpireAsync(Guid id, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync<bool>(async db =>
+        {
+            var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
+            if (record == null)
+            {
+                result.AddErrorMessage("Abandoned checkout not found.");
+                return false;
+            }
+
+            if (record.Status == AbandonedCheckoutStatus.Converted)
+            {
+                result.AddErrorMessage("Cannot expire a checkout that has already been converted.");
+                return false;
+            }
+
+            if (record.Status == AbandonedCheckoutStatus.Expired)
+            {
+                result.ResultObject = true;
+                return true;
+            }
+
+            record.Status = AbandonedCheckoutStatus.Expired;
+            record.DateExpired = DateTime.UtcNow;
+            record.RecoveryToken = null;
+            record.RecoveryTokenExpiresUtc = null;
+
+            await db.SaveChangesAsync(ct);
+            result.ResultObject = true;
+            return true;
+        });
+        scope.Complete();
+
+        return result;
     }
 
     public async Task<bool> MarkRecoveryEmailSentAsync(Guid id, DateTime? sentUtc = null, CancellationToken ct = default)
@@ -406,8 +642,100 @@ public class AbandonedCheckoutService(
         return updated;
     }
 
+    public async Task<CrudResult<ResendRecoveryEmailResultDto>> ResendRecoveryEmailAsync(Guid id, CancellationToken ct = default)
+    {
+        var result = new CrudResult<ResendRecoveryEmailResultDto>();
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
+        var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
+
+        var checkout = await GetDetailByIdAsync(id, ct);
+        if (checkout == null)
+        {
+            result.AddErrorMessage("Abandoned checkout not found.");
+            return result;
+        }
+
+        if (checkout.Status != AbandonedCheckoutStatus.Abandoned)
+        {
+            result.AddErrorMessage("Can only resend recovery emails for abandoned checkouts.");
+            return result;
+        }
+
+        if (string.IsNullOrWhiteSpace(checkout.Email))
+        {
+            result.AddErrorMessage("No email address is associated with this checkout.");
+            return result;
+        }
+
+        if (checkout.IsUnsubscribed)
+        {
+            result.AddErrorMessage("This customer has unsubscribed from cart recovery emails.");
+            return result;
+        }
+
+        if (checkout.BasketId == null)
+        {
+            result.AddErrorMessage("The basket for this checkout no longer exists.");
+            return result;
+        }
+
+        if (maxRecoveryEmails <= 0 || checkout.RecoveryEmailsSent >= maxRecoveryEmails)
+        {
+            result.AddErrorMessage($"Maximum recovery emails ({maxRecoveryEmails}) have already been sent for this checkout.");
+            return result;
+        }
+
+        var stageTopic = GetStageTopicForSentCount(checkout.RecoveryEmailsSent);
+
+        bool hasEnabledConfig;
+        using (var configScope = efCoreScopeProvider.CreateScope())
+        {
+            hasEnabledConfig = await configScope.ExecuteWithContextAsync(async db =>
+                await db.EmailConfigurations
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Enabled && c.Topic == stageTopic, ct));
+            configScope.Complete();
+        }
+
+        if (!hasEnabledConfig)
+        {
+            result.AddErrorMessage(
+                $"No enabled email configuration found for topic '{stageTopic}'. Create or enable one under Merchello > Emails.");
+            return result;
+        }
+
+        var recoveryLink = await GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
+        var sequenceNumber = Math.Min(checkout.RecoveryEmailsSent + 1, 3);
+
+        CheckoutAbandonedNotificationBase notification = checkout.RecoveryEmailsSent switch
+        {
+            0 => BuildNotification<CheckoutAbandonedFirstNotification>(checkout, 1, abandonedSettings, storeSettings, storeCode, storeSymbol, recoveryLink),
+            1 => BuildNotification<CheckoutAbandonedReminderNotification>(checkout, 2, abandonedSettings, storeSettings, storeCode, storeSymbol, recoveryLink),
+            _ => BuildNotification<CheckoutAbandonedFinalNotification>(checkout, sequenceNumber, abandonedSettings, storeSettings, storeCode, storeSymbol, recoveryLink)
+        };
+
+        await PublishRecoveryNotificationAsync(notification, ct);
+
+        Guid? deliveryId = notification.State.TryGetValue(LastEmailDeliveryIdStateKey, out var idObj) && idObj is Guid g
+            ? g
+            : null;
+
+        await MarkRecoveryEmailSentAsync(checkout.Id, DateTime.UtcNow, ct);
+
+        result.ResultObject = new ResendRecoveryEmailResultDto
+        {
+            Success = true,
+            Message = "Recovery email queued.",
+            RecoveryEmailsSent = checkout.RecoveryEmailsSent + 1,
+            DeliveryId = deliveryId
+        };
+        return result;
+    }
+
     // =====================================================
-    // Recovery
+    // Recovery & Unsubscribe
     // =====================================================
 
     public Task<string> GenerateRecoveryLinkAsync(Guid id, CancellationToken ct = default)
@@ -419,10 +747,26 @@ public class AbandonedCheckoutService(
         var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var token = await scope.ExecuteWithContextAsync(async db =>
+        var (token, invalidReason) = await scope.ExecuteWithContextAsync(async db =>
         {
             var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
-            if (record == null) return null;
+            if (record == null)
+            {
+                return ((string?)null, (string?)null);
+            }
+
+            if (forceRegenerate)
+            {
+                if (record.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired)
+                {
+                    return ((string?)null, $"Cannot regenerate recovery link for a {record.Status.ToString().ToLowerInvariant()} checkout.");
+                }
+
+                if (record.BasketId == null)
+                {
+                    return ((string?)null, "Cannot regenerate recovery link because the basket no longer exists.");
+                }
+            }
 
             // Rotate token and extend expiry when forced, missing, missing expiry, or expired
             if (forceRegenerate ||
@@ -435,16 +779,21 @@ public class AbandonedCheckoutService(
                 await db.SaveChangesAsync(ct);
             }
 
-            return record.RecoveryToken;
+            return (record.RecoveryToken, (string?)null);
         });
         scope.Complete();
+
+        if (!string.IsNullOrEmpty(invalidReason))
+        {
+            throw new InvalidOperationException(invalidReason);
+        }
 
         if (string.IsNullOrEmpty(token))
         {
             throw new InvalidOperationException($"Abandoned checkout {id} not found");
         }
 
-        return BuildRecoveryLink(token, storeSettings);
+        return BuildRecoveryLink(token, abandonedSettings, storeSettings);
     }
 
     public async Task<CrudResult<Basket>> RestoreBasketFromRecoveryAsync(string token, CancellationToken ct = default)
@@ -457,7 +806,6 @@ public class AbandonedCheckoutService(
         {
             basket = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Find the abandoned checkout by token
                 var abandoned = await db.AbandonedCheckouts
                     .FirstOrDefaultAsync(ac => ac.RecoveryToken == token, ct);
 
@@ -471,8 +819,8 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
-                // Check if token is expired
-                if (abandoned.RecoveryTokenExpiresUtc < DateTime.UtcNow)
+                if (abandoned.RecoveryTokenExpiresUtc < DateTime.UtcNow ||
+                    abandoned.Status == AbandonedCheckoutStatus.Expired)
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -482,7 +830,6 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
-                // Check if already converted
                 if (abandoned.Status == AbandonedCheckoutStatus.Converted)
                 {
                     result.Messages.Add(new ResultMessage
@@ -493,19 +840,9 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
-                if (abandoned.Status == AbandonedCheckoutStatus.Expired)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "This recovery link has expired",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return null;
-                }
-
-                // Find the basket
-                var existingBasket = await db.Baskets
-                    .FirstOrDefaultAsync(b => b.Id == abandoned.BasketId, ct);
+                var existingBasket = abandoned.BasketId.HasValue
+                    ? await db.Baskets.FirstOrDefaultAsync(b => b.Id == abandoned.BasketId.Value, ct)
+                    : null;
 
                 if (existingBasket == null)
                 {
@@ -518,14 +855,13 @@ public class AbandonedCheckoutService(
                 }
 
                 // Restore addresses and currency from the abandoned checkout snapshot
-                // This is critical because HTTP session may have expired or user may be on a different device
                 RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
 
-                // Mark as recovered once (idempotent when link is reopened)
+                // Mark as recovered once (idempotent when link is reopened) while preserving DateAbandoned & RecoveryEmailsSent
                 if (abandoned.Status != AbandonedCheckoutStatus.Recovered)
                 {
                     abandoned.Status = AbandonedCheckoutStatus.Recovered;
-                    abandoned.DateRecovered = DateTime.UtcNow;
+                    abandoned.DateRecovered ??= DateTime.UtcNow;
                     recoveredNotification = new CheckoutRecoveredNotification(
                         abandoned.Id,
                         abandoned.BasketId,
@@ -535,7 +871,7 @@ public class AbandonedCheckoutService(
                         abandoned.CurrencyCode);
                 }
 
-                // Save the tracked basket with restored addresses
+                abandoned.LastActivityUtc = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
 
                 return existingBasket;
@@ -547,7 +883,6 @@ public class AbandonedCheckoutService(
         {
             result.ResultObject = basket;
 
-            // Publish recovered notification AFTER scope disposal to avoid nested scopes
             if (recoveredNotification != null)
             {
                 await notificationPublisher.PublishAsync(recoveredNotification, ct);
@@ -555,6 +890,101 @@ public class AbandonedCheckoutService(
         }
 
         return result;
+    }
+
+    public async Task<AbandonedCheckoutUnsubscribeResult> UnsubscribeAsync(string token, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(token) || dataProtectionProvider == null)
+        {
+            return new AbandonedCheckoutUnsubscribeResult
+            {
+                Success = false,
+                Message = "Invalid or expired unsubscribe link."
+            };
+        }
+
+        Guid? checkoutId;
+        string? email;
+        try
+        {
+            var protector = dataProtectionProvider.CreateProtector(UnsubscribeProtectorPurpose);
+            var json = protector.Unprotect(token.Trim());
+            using var doc = JsonDocument.Parse(json);
+            checkoutId = doc.RootElement.TryGetProperty("checkoutId", out var idEl) &&
+                         Guid.TryParse(idEl.GetString(), out var parsedId)
+                ? parsedId
+                : null;
+            email = doc.RootElement.TryGetProperty("email", out var emailEl)
+                ? emailEl.GetString()?.Trim().ToLowerInvariant()
+                : null;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException)
+        {
+            logger.LogWarning("Rejected invalid abandoned-checkout unsubscribe token.");
+            return new AbandonedCheckoutUnsubscribeResult
+            {
+                Success = false,
+                Message = "Invalid or expired unsubscribe link."
+            };
+        }
+
+        if (!checkoutId.HasValue && string.IsNullOrWhiteSpace(email))
+        {
+            return new AbandonedCheckoutUnsubscribeResult
+            {
+                Success = false,
+                Message = "Invalid or expired unsubscribe link."
+            };
+        }
+
+        var now = DateTime.UtcNow;
+        var updatedCount = 0;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updatedCount = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var matches = await db.AbandonedCheckouts
+                    .Where(ac =>
+                        (checkoutId.HasValue && ac.Id == checkoutId.Value) ||
+                        (!string.IsNullOrWhiteSpace(email) && ac.Email != null && ac.Email.ToLower() == email))
+                    .ToListAsync(ct);
+
+                if (matches.Count == 0)
+                {
+                    return 0;
+                }
+
+                var count = 0;
+                foreach (var record in matches)
+                {
+                    if (!record.IsUnsubscribed)
+                    {
+                        record.IsUnsubscribed = true;
+                        record.DateUnsubscribedUtc = now;
+                        record.AcceptsMarketing = false;
+                        count++;
+                    }
+                }
+
+                if (count > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
+                return count;
+            });
+            scope.Complete();
+        }
+
+        return new AbandonedCheckoutUnsubscribeResult
+        {
+            Success = true,
+            Email = email,
+            MaskedEmail = MaskEmail(email),
+            UpdatedCount = updatedCount,
+            Message = "You have been unsubscribed from cart reminder emails."
+        };
     }
 
     // =====================================================
@@ -567,8 +997,12 @@ public class AbandonedCheckoutService(
         CancellationToken ct = default)
     {
         var (currencyCode, currencySymbol) = await ResolveStoreCurrencyAsync(ct);
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
 
         List<(AbandonedCheckoutStatus Status, decimal BasketTotal, decimal? BasketTotalInStoreCurrency, string? CurrencyCode)> rows = [];
+        var hasEnabledRecoveryEmails = false;
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync(async db =>
@@ -577,18 +1011,23 @@ public class AbandonedCheckoutService(
 
                 if (from.HasValue)
                 {
-                    query = query.Where(ac => ac.DateCreated >= from.Value);
+                    query = query.Where(ac => (ac.DateAbandoned ?? ac.DateCreated) >= from.Value);
                 }
 
                 if (to.HasValue)
                 {
-                    query = query.Where(ac => ac.DateCreated <= to.Value);
+                    query = query.Where(ac => (ac.DateAbandoned ?? ac.DateCreated) <= to.Value);
                 }
 
+                // Include Abandoned, Recovered, Converted (genuinely abandoned/recovered), AND Expired in denominator
+                // so historical conversion rates remain accurate after the 30-day expiry window.
                 var projected = await query
-                    .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
-                                 ac.Status == AbandonedCheckoutStatus.Recovered ||
-                                 ac.Status == AbandonedCheckoutStatus.Converted)
+                    .Where(ac =>
+                        ac.Status == AbandonedCheckoutStatus.Abandoned ||
+                        ac.Status == AbandonedCheckoutStatus.Recovered ||
+                        ac.Status == AbandonedCheckoutStatus.Expired ||
+                        (ac.Status == AbandonedCheckoutStatus.Converted &&
+                         (ac.DateAbandoned != null || ac.DateRecovered != null)))
                     .Select(ac => new
                     {
                         ac.Status,
@@ -601,6 +1040,11 @@ public class AbandonedCheckoutService(
                 rows = projected
                     .Select(x => (x.Status, x.BasketTotal, x.BasketTotalInStoreCurrency, x.CurrencyCode))
                     .ToList();
+
+                hasEnabledRecoveryEmails = await db.EmailConfigurations
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Enabled && AllRecoveryEmailTopics.Contains(c.Topic), ct);
+
                 return true;
             });
             scope.Complete();
@@ -678,7 +1122,10 @@ public class AbandonedCheckoutService(
             FormattedValueAbandoned = FormatAmount(valueAbandoned, currencyCode, currencySymbol, currencyCode, currencySymbol),
             FormattedValueRecovered = FormatAmount(valueRecovered, currencyCode, currencySymbol, currencyCode, currencySymbol),
             CurrencyCode = currencyCode,
-            CurrencySymbol = currencySymbol
+            CurrencySymbol = currencySymbol,
+            MaxRecoveryEmails = maxRecoveryEmails,
+            IsEnabled = abandonedSettings.Enabled,
+            HasEnabledRecoveryEmails = hasEnabledRecoveryEmails
         };
     }
 
@@ -689,7 +1136,13 @@ public class AbandonedCheckoutService(
     public async Task DetectAbandonedCheckoutsAsync(TimeSpan abandonmentThreshold, CancellationToken ct = default)
     {
         var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        if (!abandonedSettings.Enabled)
+        {
+            return;
+        }
+
         var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
+        var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
         var cutoffTime = DateTime.UtcNow - abandonmentThreshold;
         var abandonedCheckouts = new List<AbandonedCheckout>();
 
@@ -698,24 +1151,37 @@ public class AbandonedCheckoutService(
         {
             count = await scope.ExecuteWithContextAsync(async db =>
             {
-                var checkoutsToAbandon = await db.AbandonedCheckouts
+                var candidates = await db.AbandonedCheckouts
+                    .Include(ac => ac.Basket)
                     .Where(ac => ac.Status == AbandonedCheckoutStatus.Active)
                     .Where(ac => ac.LastActivityUtc < cutoffTime)
                     .ToListAsync(ct);
 
-                foreach (var checkout in checkoutsToAbandon)
-                {
-                    checkout.Status = AbandonedCheckoutStatus.Abandoned;
-                    checkout.DateAbandoned = DateTime.UtcNow;
+                var now = DateTime.UtcNow;
 
-                    // Generate recovery token
+                foreach (var checkout in candidates)
+                {
+                    var basketItemCount = checkout.Basket != null ? CountBasketItems(checkout.Basket) : 0;
+                    if (checkout.Basket == null || basketItemCount <= 0 || string.IsNullOrWhiteSpace(checkout.Email))
+                    {
+                        // Clean up stale/empty Active rows without marking them abandoned
+                        db.AbandonedCheckouts.Remove(checkout);
+                        continue;
+                    }
+
+                    checkout.ItemCount = basketItemCount;
+                    var conversionRate = ResolveLineItemConversionRate(checkout);
+                    StoreLineItemSnapshots(checkout, checkout.Basket, conversionRate, storeCode, storeSymbol);
+
+                    checkout.Status = AbandonedCheckoutStatus.Abandoned;
+                    checkout.DateAbandoned = now;
                     checkout.RecoveryToken = GenerateRecoveryToken();
-                    checkout.RecoveryTokenExpiresUtc = DateTime.UtcNow.AddDays(abandonedSettings.RecoveryExpiryDays);
+                    checkout.RecoveryTokenExpiresUtc = now.AddDays(abandonedSettings.RecoveryExpiryDays);
+                    abandonedCheckouts.Add(checkout);
                 }
 
                 await db.SaveChangesAsync(ct);
-                abandonedCheckouts.AddRange(checkoutsToAbandon);
-                return checkoutsToAbandon.Count;
+                return abandonedCheckouts.Count;
             });
             scope.Complete();
         }
@@ -724,8 +1190,11 @@ public class AbandonedCheckoutService(
         foreach (var checkout in abandonedCheckouts)
         {
             var recoveryLink = !string.IsNullOrEmpty(checkout.RecoveryToken)
-                ? BuildRecoveryLink(checkout.RecoveryToken, storeSettings)
+                ? BuildRecoveryLink(checkout.RecoveryToken, abandonedSettings, storeSettings)
                 : null;
+            var unsubscribeLink = BuildUnsubscribeLink(checkout, storeSettings);
+            var formattedTotal = FormatAmount(checkout.BasketTotal, checkout.CurrencyCode, checkout.CurrencySymbol, storeCode, storeSymbol);
+            var lineItems = DeserializeLineItemSnapshots(checkout.ExtendedData);
 
             await notificationPublisher.PublishAsync(
                 new CheckoutAbandonedNotification(
@@ -735,7 +1204,11 @@ public class AbandonedCheckoutService(
                     checkout.CustomerName,
                     checkout.BasketTotal,
                     checkout.CurrencyCode,
-                    recoveryLink),
+                    recoveryLink,
+                    formattedTotal,
+                    lineItems,
+                    unsubscribeLink,
+                    checkout.ItemCount),
                 ct);
         }
 
@@ -748,43 +1221,197 @@ public class AbandonedCheckoutService(
     public async Task SendScheduledRecoveryEmailsAsync(CancellationToken ct = default)
     {
         var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
+        if (!abandonedSettings.Enabled || maxRecoveryEmails <= 0)
+        {
+            return;
+        }
+
         var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
         var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
 
-        // Phase 1 (read scope): Load candidate abandoned checkouts outside email publishing
+        // Phase 1 (read scope): Load candidate abandoned checkouts, configured topics, opt-out emails, and recent orders
         List<AbandonedCheckout> checkouts;
+        HashSet<string> configuredTopics;
+        HashSet<string> unsubscribedEmails;
+        List<(Guid InvoiceId, Guid? CustomerId, string? Email, DateTime DateCreated)> recentConfirmedOrders = [];
+
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            checkouts = await readScope.ExecuteWithContextAsync(async db =>
-                await db.AbandonedCheckouts
-                    .AsNoTracking()
-                    .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
-                    .Where(ac => ac.RecoveryEmailsSent < abandonedSettings.MaxRecoveryEmails)
-                    .ToListAsync(ct));
+            (checkouts, configuredTopics, unsubscribedEmails, recentConfirmedOrders) =
+                await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var candidateCheckouts = await db.AbandonedCheckouts
+                        .AsNoTracking()
+                        .Include(ac => ac.Basket)
+                        .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
+                        .Where(ac => ac.RecoveryEmailsSent < maxRecoveryEmails)
+                        .ToListAsync(ct);
+
+                    var enabledEmailTopics = await db.EmailConfigurations
+                        .AsNoTracking()
+                        .Where(c => c.Enabled && RecoveryEmailStageTopics.Contains(c.Topic))
+                        .Select(c => c.Topic)
+                        .ToListAsync(ct);
+
+                    var enabledWebhookTopics = await db.WebhookSubscriptions
+                        .AsNoTracking()
+                        .Where(s => s.IsActive && RecoveryEmailStageTopics.Contains(s.Topic))
+                        .Select(s => s.Topic)
+                        .ToListAsync(ct);
+
+                    var topics = new HashSet<string>(enabledEmailTopics, StringComparer.OrdinalIgnoreCase);
+                    foreach (var t in enabledWebhookTopics)
+                    {
+                        topics.Add(t);
+                    }
+
+                    var optedOut = await db.AbandonedCheckouts
+                        .AsNoTracking()
+                        .Where(ac => ac.IsUnsubscribed && ac.Email != null)
+                        .Select(ac => ac.Email!.ToLower())
+                        .Distinct()
+                        .ToListAsync(ct);
+
+                    var recentOrders = new List<(Guid InvoiceId, Guid? CustomerId, string? Email, DateTime DateCreated)>();
+                    if (candidateCheckouts.Count > 0)
+                    {
+                        var earliestAbandon = candidateCheckouts
+                            .Select(c => c.DateAbandoned ?? c.DateCreated)
+                            .Min();
+                        var candidateCustomerIds = candidateCheckouts
+                            .Where(c => c.CustomerId.HasValue)
+                            .Select(c => c.CustomerId!.Value)
+                            .Distinct()
+                            .ToList();
+                        var candidateEmails = candidateCheckouts
+                            .Where(c => !string.IsNullOrWhiteSpace(c.Email))
+                            .Select(c => c.Email!.Trim().ToLowerInvariant())
+                            .Distinct()
+                            .ToList();
+
+                        var invoices = await db.Invoices
+                            .AsNoTracking()
+                            .Include(i => i.Payments)
+                            .Where(i => !i.IsDeleted &&
+                                        !i.IsCancelled &&
+                                        i.DateCreated >= earliestAbandon &&
+                                        (candidateCustomerIds.Contains(i.CustomerId) ||
+                                         (i.BillingAddress != null && i.BillingAddress.Email != null)))
+                            .ToListAsync(ct);
+
+                        foreach (var inv in invoices)
+                        {
+                            var isPaidOrConfirmed =
+                                (inv.Payments != null && inv.Payments.Any(p => p.PaymentSuccess && p.PaymentType == Payments.Models.PaymentType.Payment)) ||
+                                !string.IsNullOrWhiteSpace(inv.PurchaseOrder) ||
+                                inv.Total <= 0m ||
+                                inv.ExtendedData.ContainsKey(NotificationsPublishedKey);
+
+                            if (!isPaidOrConfirmed)
+                            {
+                                continue;
+                            }
+
+                            var invEmail = inv.BillingAddress?.Email?.Trim().ToLowerInvariant();
+                            if (candidateCustomerIds.Contains(inv.CustomerId) ||
+                                (invEmail != null && candidateEmails.Contains(invEmail)))
+                            {
+                                recentOrders.Add((inv.Id, inv.CustomerId, invEmail, inv.DateCreated));
+                            }
+                        }
+                    }
+
+                    return (candidateCheckouts, topics, new HashSet<string>(optedOut, StringComparer.OrdinalIgnoreCase), recentOrders);
+                });
             readScope.Complete();
         }
 
-        var dueNotifications = new List<(Guid CheckoutId, int NextEmailNumber, CheckoutAbandonedNotificationBase Notification)>();
+        var dueNotifications = new List<(Guid CheckoutId, int NextEmailNumber, string StageTopic, CheckoutAbandonedNotificationBase Notification)>();
+        var unconfiguredTopicCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var checkout in checkouts)
         {
-            var (shouldSend, notification) = GetNextEmailIfDue(checkout, abandonedSettings, storeSettings, storeCode, storeSymbol);
-            if (shouldSend && notification != null)
+            if (string.IsNullOrWhiteSpace(checkout.Email) ||
+                checkout.BasketId == null ||
+                checkout.Basket == null)
             {
-                dueNotifications.Add((checkout.Id, checkout.RecoveryEmailsSent + 1, notification));
+                continue;
+            }
+
+            var liveItemCount = CountBasketItems(checkout.Basket);
+            if (liveItemCount <= 0)
+            {
+                continue;
+            }
+
+            // Respect opt-out and marketing consent policy
+            var normalizedEmail = checkout.Email.Trim().ToLowerInvariant();
+            if (checkout.IsUnsubscribed)
+            {
+                continue;
+            }
+
+            if (unsubscribedEmails.Contains(normalizedEmail) && !checkout.AcceptsMarketing)
+            {
+                continue;
+            }
+
+            if (abandonedSettings.RequireMarketingConsent && !checkout.AcceptsMarketing)
+            {
+                continue;
+            }
+
+            // Suppress if customer already completed an order after abandonment
+            var abandonedAt = checkout.DateAbandoned ?? checkout.DateCreated;
+            var matchingOrder = recentConfirmedOrders.FirstOrDefault(o =>
+                o.DateCreated >= abandonedAt &&
+                ((checkout.CustomerId.HasValue && o.CustomerId == checkout.CustomerId.Value) ||
+                 (o.Email != null && string.Equals(o.Email, normalizedEmail, StringComparison.OrdinalIgnoreCase))));
+
+            if (matchingOrder.InvoiceId != Guid.Empty)
+            {
+                await CompleteCheckoutForBasketAsync(
+                    checkout.BasketId,
+                    matchingOrder.InvoiceId,
+                    checkout.CustomerId,
+                    checkout.Email,
+                    ct);
+                continue;
+            }
+
+            var (shouldSend, stageTopic, notification) =
+                GetNextEmailIfDue(checkout, abandonedSettings, storeSettings, storeCode, storeSymbol);
+            if (shouldSend && stageTopic != null && notification != null)
+            {
+                dueNotifications.Add((checkout.Id, checkout.RecoveryEmailsSent + 1, stageTopic, notification));
             }
         }
 
         // Phase 2 (no scope): Publish recovery email notifications without holding DB locks
-        foreach (var (checkoutId, nextEmailNumber, notification) in dueNotifications)
+        foreach (var (checkoutId, nextEmailNumber, stageTopic, notification) in dueNotifications)
         {
             try
             {
                 await PublishRecoveryNotificationAsync(notification, ct);
-                await MarkRecoveryEmailSentAsync(checkoutId, DateTime.UtcNow, ct);
 
-                logger.LogInformation(
-                    "Sent recovery email {EmailNumber} for abandoned checkout {CheckoutId}",
-                    nextEmailNumber, checkoutId);
+                var emailsQueued = notification.State.TryGetValue(EmailsQueuedStateKey, out var eq) && eq is int eqCount ? eqCount : 0;
+                var webhooksQueued = notification.State.TryGetValue(WebhooksQueuedStateKey, out var wq) && wq is int wqCount ? wqCount : 0;
+                var customHandled = notification.State.TryGetValue(RecoveryHandledStateKey, out var rh) && rh is bool handled && handled;
+
+                // Prevent phantom counter increments on fresh/unconfigured stores where no email config,
+                // webhook subscription, or custom handler actually dispatched the recovery stage.
+                if (emailsQueued > 0 || webhooksQueued > 0 || customHandled || configuredTopics.Contains(stageTopic))
+                {
+                    await MarkRecoveryEmailSentAsync(checkoutId, DateTime.UtcNow, ct);
+                    logger.LogInformation(
+                        "Processed recovery email stage {EmailNumber} ({Topic}) for abandoned checkout {CheckoutId}",
+                        nextEmailNumber, stageTopic, checkoutId);
+                }
+                else
+                {
+                    unconfiguredTopicCounts[stageTopic] = unconfiguredTopicCounts.GetValueOrDefault(stageTopic) + 1;
+                }
             }
             catch (Exception ex)
             {
@@ -793,24 +1420,35 @@ public class AbandonedCheckoutService(
                     nextEmailNumber, checkoutId);
             }
         }
+
+        foreach (var (topic, skippedCount) in unconfiguredTopicCounts)
+        {
+            logger.LogWarning(
+                "Skipped incrementing RecoveryEmailsSent for {Count} abandoned checkout(s) on topic '{Topic}' because no enabled email configuration or webhook subscription exists. Configure recovery emails under Merchello > Emails.",
+                skippedCount, topic);
+        }
     }
 
     public async Task ExpireOldRecoveriesAsync(TimeSpan expiryThreshold, CancellationToken ct = default)
     {
-        var cutoffTime = DateTime.UtcNow - expiryThreshold;
+        var utcNow = DateTime.UtcNow;
+        var cutoffTime = utcNow - expiryThreshold;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var count = await scope.ExecuteWithContextAsync(async db =>
         {
             var checkoutsToExpire = await db.AbandonedCheckouts
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
-                .Where(ac => ac.DateAbandoned < cutoffTime)
+                .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
+                             ac.Status == AbandonedCheckoutStatus.Recovered)
+                .Where(ac =>
+                    (ac.RecoveryTokenExpiresUtc != null && ac.RecoveryTokenExpiresUtc < utcNow) ||
+                    (ac.RecoveryTokenExpiresUtc == null && ac.DateAbandoned != null && ac.DateAbandoned < cutoffTime))
                 .ToListAsync(ct);
 
             foreach (var checkout in checkoutsToExpire)
             {
                 checkout.Status = AbandonedCheckoutStatus.Expired;
-                checkout.DateExpired = DateTime.UtcNow;
+                checkout.DateExpired = utcNow;
             }
 
             await db.SaveChangesAsync(ct);
@@ -821,6 +1459,73 @@ public class AbandonedCheckoutService(
         if (count > 0)
         {
             logger.LogInformation("Expired {Count} old abandoned checkouts", count);
+        }
+    }
+
+    // =====================================================
+    // Shared Static Mapping & Formatting Helpers
+    // =====================================================
+
+    public static string GetStatusDisplay(AbandonedCheckoutStatus status) => status switch
+    {
+        AbandonedCheckoutStatus.Active => "Active",
+        AbandonedCheckoutStatus.Abandoned => "Abandoned",
+        AbandonedCheckoutStatus.Recovered => "Recovered",
+        AbandonedCheckoutStatus.Converted => "Converted",
+        AbandonedCheckoutStatus.Expired => "Expired",
+        _ => status.ToString()
+    };
+
+    public static string GetStatusCssClass(AbandonedCheckoutStatus status) => status switch
+    {
+        AbandonedCheckoutStatus.Active => "badge-default",
+        AbandonedCheckoutStatus.Abandoned => "badge-warning",
+        AbandonedCheckoutStatus.Recovered => "badge-info",
+        AbandonedCheckoutStatus.Converted => "badge-positive",
+        AbandonedCheckoutStatus.Expired => "badge-danger",
+        _ => "badge-default"
+    };
+
+    public static string? MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        var trimmed = email.Trim();
+        var atIndex = trimmed.IndexOf('@');
+        if (atIndex <= 0 || atIndex >= trimmed.Length - 1)
+        {
+            return "***";
+        }
+
+        var local = trimmed[..atIndex];
+        var domain = trimmed[(atIndex + 1)..];
+        var maskedLocal = local.Length == 1 ? "*" : $"{local[0]}***";
+        return $"{maskedLocal}@{domain}";
+    }
+
+    public static List<AbandonedCheckoutLineItemSnapshot> DeserializeLineItemSnapshots(Dictionary<string, object>? extendedData)
+    {
+        if (extendedData == null)
+        {
+            return [];
+        }
+
+        var json = GetExtendedDataString(extendedData, LineItemsSnapshotExtendedDataKey);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<AbandonedCheckoutLineItemSnapshot>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
         }
     }
 
@@ -868,7 +1573,14 @@ public class AbandonedCheckoutService(
         }
     }
 
-    private (bool ShouldSend, CheckoutAbandonedNotificationBase? Notification) GetNextEmailIfDue(
+    private static string GetStageTopicForSentCount(int recoveryEmailsSent) => recoveryEmailsSent switch
+    {
+        0 => Constants.EmailTopics.CheckoutAbandonedFirst,
+        1 => Constants.EmailTopics.CheckoutAbandonedReminder,
+        _ => Constants.EmailTopics.CheckoutAbandonedFinal
+    };
+
+    private (bool ShouldSend, string? StageTopic, CheckoutAbandonedNotificationBase? Notification) GetNextEmailIfDue(
         AbandonedCheckout checkout,
         AbandonedCheckoutSettings settings,
         StoreSettings storeSettings,
@@ -881,31 +1593,51 @@ public class AbandonedCheckoutService(
         {
             // First email: X hours after DateAbandoned
             0 when checkout.DateAbandoned?.AddHours(settings.FirstEmailDelayHours) <= now
-                => (true, BuildNotification<CheckoutAbandonedFirstNotification>(checkout, 1, storeSettings, storeCode, storeSymbol)),
+                => (true,
+                    Constants.EmailTopics.CheckoutAbandonedFirst,
+                    BuildNotification<CheckoutAbandonedFirstNotification>(checkout, 1, settings, storeSettings, storeCode, storeSymbol)),
 
             // Reminder: X hours after first email was sent
             1 when checkout.LastRecoveryEmailSentUtc?.AddHours(settings.ReminderEmailDelayHours) <= now
-                => (true, BuildNotification<CheckoutAbandonedReminderNotification>(checkout, 2, storeSettings, storeCode, storeSymbol)),
+                => (true,
+                    Constants.EmailTopics.CheckoutAbandonedReminder,
+                    BuildNotification<CheckoutAbandonedReminderNotification>(checkout, 2, settings, storeSettings, storeCode, storeSymbol)),
 
             // Final: X hours after reminder was sent
             2 when checkout.LastRecoveryEmailSentUtc?.AddHours(settings.FinalEmailDelayHours) <= now
-                => (true, BuildNotification<CheckoutAbandonedFinalNotification>(checkout, 3, storeSettings, storeCode, storeSymbol)),
+                => (true,
+                    Constants.EmailTopics.CheckoutAbandonedFinal,
+                    BuildNotification<CheckoutAbandonedFinalNotification>(checkout, 3, settings, storeSettings, storeCode, storeSymbol)),
 
-            _ => (false, null)
+            _ => (false, null, null)
         };
     }
 
     private TNotification BuildNotification<TNotification>(
         AbandonedCheckout checkout,
         int sequenceNumber,
+        AbandonedCheckoutSettings abandonedSettings,
         StoreSettings storeSettings,
         string storeCode,
-        string storeSymbol)
+        string storeSymbol,
+        string? recoveryLinkOverride = null)
         where TNotification : CheckoutAbandonedNotificationBase, new()
     {
-        var recoveryLink = !string.IsNullOrEmpty(checkout.RecoveryToken)
-            ? BuildRecoveryLink(checkout.RecoveryToken, storeSettings)
-            : null;
+        var recoveryLink = recoveryLinkOverride ?? (!string.IsNullOrEmpty(checkout.RecoveryToken)
+            ? BuildRecoveryLink(checkout.RecoveryToken, abandonedSettings, storeSettings)
+            : null);
+
+        var lineItems = DeserializeLineItemSnapshots(checkout.ExtendedData);
+        if (lineItems.Count == 0 && checkout.Basket != null)
+        {
+            lineItems = BuildLineItemSnapshots(
+                checkout.Basket,
+                ResolveLineItemConversionRate(checkout),
+                checkout.CurrencyCode,
+                checkout.CurrencySymbol,
+                storeCode,
+                storeSymbol);
+        }
 
         return new TNotification
         {
@@ -918,9 +1650,38 @@ public class AbandonedCheckoutService(
             CurrencySymbol = checkout.CurrencySymbol,
             FormattedTotal = FormatAmount(checkout.BasketTotal, checkout.CurrencyCode, checkout.CurrencySymbol, storeCode, storeSymbol),
             RecoveryLink = recoveryLink,
+            UnsubscribeLink = BuildUnsubscribeLink(checkout, storeSettings),
             EmailSequenceNumber = sequenceNumber,
-            ItemCount = checkout.ItemCount
+            ItemCount = checkout.ItemCount > 0 ? checkout.ItemCount : lineItems.Sum(i => i.Quantity),
+            AcceptsMarketing = checkout.AcceptsMarketing,
+            LineItems = lineItems
         };
+    }
+
+    private string? BuildUnsubscribeLink(AbandonedCheckout checkout, StoreSettings storeSettings)
+    {
+        if (dataProtectionProvider == null || string.IsNullOrWhiteSpace(checkout.Email))
+        {
+            return null;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            checkoutId = checkout.Id,
+            email = checkout.Email.Trim().ToLowerInvariant()
+        });
+
+        var protector = dataProtectionProvider.CreateProtector(UnsubscribeProtectorPurpose);
+        var protectedToken = protector.Protect(payload);
+        var relativePath = $"/checkout/recovery/unsubscribe?token={Uri.EscapeDataString(protectedToken)}";
+
+        if (Uri.TryCreate(storeSettings.WebsiteUrl, UriKind.Absolute, out var websiteUri) &&
+            websiteUri.Scheme is "http" or "https")
+        {
+            return new Uri(websiteUri, relativePath).ToString();
+        }
+
+        return relativePath;
     }
 
     private Task PublishRecoveryNotificationAsync(
@@ -949,7 +1710,8 @@ public class AbandonedCheckoutService(
     private AbandonedCheckoutListItemDto MapToListItemDto(
         AbandonedCheckout checkout,
         string storeCode,
-        string storeSymbol)
+        string storeSymbol,
+        int maxRecoveryEmails)
     {
         return new AbandonedCheckoutListItemDto
         {
@@ -965,7 +1727,73 @@ public class AbandonedCheckoutService(
             LastActivityUtc = checkout.LastActivityUtc,
             DateAbandoned = checkout.DateAbandoned,
             RecoveryEmailsSent = checkout.RecoveryEmailsSent,
+            MaxRecoveryEmails = maxRecoveryEmails,
+            AcceptsMarketing = checkout.AcceptsMarketing,
+            IsUnsubscribed = checkout.IsUnsubscribed,
+            DateUnsubscribedUtc = checkout.DateUnsubscribedUtc,
             CurrencyCode = checkout.CurrencyCode
+        };
+    }
+
+    private static EmailDeliveryDto MapToEmailDeliveryDto(
+        Webhooks.Models.OutboundDelivery delivery,
+        string? configurationName)
+    {
+        var attachmentCount = 0;
+        if (delivery.ExtendedData.TryGetValue("attachmentNames", out var attVal) && attVal != null)
+        {
+            var unwrapped = attVal.UnwrapJsonElement();
+            if (unwrapped is JsonElement { ValueKind: JsonValueKind.Array } arr)
+            {
+                attachmentCount = arr.GetArrayLength();
+            }
+            else if (unwrapped is IEnumerable<object> list)
+            {
+                attachmentCount = list.Count();
+            }
+        }
+        else if (delivery.ExtendedData.TryGetValue("attachments", out var attPathsVal) && attPathsVal != null)
+        {
+            var unwrapped = attPathsVal.UnwrapJsonElement();
+            if (unwrapped is JsonElement { ValueKind: JsonValueKind.Array } arr)
+            {
+                attachmentCount = arr.GetArrayLength();
+            }
+            else if (unwrapped is IEnumerable<object> list)
+            {
+                attachmentCount = list.Count();
+            }
+        }
+
+        return new EmailDeliveryDto
+        {
+            Id = delivery.Id,
+            ConfigurationId = delivery.ConfigurationId,
+            ConfigurationName = configurationName,
+            Topic = delivery.Topic,
+            EntityId = delivery.EntityId,
+            EntityType = delivery.EntityType,
+            Status = delivery.Status,
+            StatusDisplay = delivery.Status.ToString(),
+            StatusCssClass = delivery.Status switch
+            {
+                OutboundDeliveryStatus.Succeeded => "badge-positive",
+                OutboundDeliveryStatus.Pending or OutboundDeliveryStatus.Sending => "badge-info",
+                OutboundDeliveryStatus.Retrying => "badge-warning",
+                OutboundDeliveryStatus.Failed or OutboundDeliveryStatus.Abandoned => "badge-danger",
+                _ => "badge-default"
+            },
+            EmailRecipients = delivery.EmailRecipients,
+            EmailSubject = delivery.EmailSubject,
+            EmailFrom = delivery.EmailFrom,
+            ErrorMessage = delivery.ErrorMessage,
+            DateCreated = delivery.DateCreated,
+            DateSent = delivery.DateSent,
+            DateCompleted = delivery.DateCompleted,
+            NextRetryUtc = delivery.NextRetryUtc,
+            DurationMs = delivery.DurationMs,
+            AttemptNumber = delivery.AttemptNumber,
+            AttachmentCount = attachmentCount
         };
     }
 
@@ -975,22 +1803,25 @@ public class AbandonedCheckoutService(
         return text.Contains("unique") || text.Contains("duplicate");
     }
 
-    private static void ResetRecoveredOrAbandonedToActive(AbandonedCheckout checkout)
+    /// <summary>
+    /// Updates status on checkout activity without wiping DateAbandoned or RecoveryEmailsSent.
+    /// An abandoned checkout returning directly transitions to Recovered; a Recovered checkout stays Recovered.
+    /// Converted and Expired records are terminal and never resurrected.
+    /// </summary>
+    private static void UpdateStatusOnActivity(AbandonedCheckout checkout)
     {
-        // This allows re-abandonment if the customer leaves again.
-        if (checkout.Status == AbandonedCheckoutStatus.Recovered ||
-            checkout.Status == AbandonedCheckoutStatus.Abandoned)
+        if (checkout.Status == AbandonedCheckoutStatus.Abandoned)
         {
-            checkout.Status = AbandonedCheckoutStatus.Active;
-            checkout.RecoveryEmailsSent = 0;
-            checkout.DateAbandoned = null;
+            checkout.Status = AbandonedCheckoutStatus.Recovered;
+            checkout.DateRecovered ??= DateTime.UtcNow;
         }
     }
 
     private AbandonedCheckout CreateCheckoutSnapshot(
         Basket basket,
         string email,
-        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol) displaySnapshot)
+        bool acceptsMarketing,
+        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol, decimal ConversionRate) displaySnapshot)
     {
         var snapshot = new AbandonedCheckout
         {
@@ -1003,10 +1834,12 @@ public class AbandonedCheckoutService(
             CurrencySymbol = displaySnapshot.CurrencySymbol,
             ItemCount = CountBasketItems(basket),
             CustomerName = basket.BillingAddress?.Name,
+            AcceptsMarketing = acceptsMarketing,
             Status = AbandonedCheckoutStatus.Active
         };
 
         StoreAddressSnapshots(snapshot, basket);
+        StoreLineItemSnapshots(snapshot, basket, displaySnapshot.ConversionRate, displaySnapshot.CurrencyCode, displaySnapshot.CurrencySymbol);
         return snapshot;
     }
 
@@ -1014,14 +1847,36 @@ public class AbandonedCheckoutService(
         AbandonedCheckout checkout,
         Basket? basket,
         string? email,
-        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)? displaySnapshot)
+        bool? acceptsMarketing,
+        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol, decimal ConversionRate)? displaySnapshot)
     {
-        checkout.LastActivityUtc = DateTime.UtcNow;
-        ResetRecoveredOrAbandonedToActive(checkout);
-
-        if (!string.IsNullOrWhiteSpace(email) && checkout.Email != email)
+        // Never mutate terminal records (Converted / Expired)
+        if (checkout.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired)
         {
-            checkout.Email = email;
+            return;
+        }
+
+        checkout.LastActivityUtc = DateTime.UtcNow;
+        UpdateStatusOnActivity(checkout);
+
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var trimmedEmail = email.Trim();
+            if (!string.Equals(checkout.Email, trimmedEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                checkout.Email = trimmedEmail;
+            }
+        }
+
+        if (acceptsMarketing.HasValue)
+        {
+            checkout.AcceptsMarketing = acceptsMarketing.Value;
+            if (acceptsMarketing.Value && checkout.IsUnsubscribed)
+            {
+                // Customer explicitly re-opted in on this checkout
+                checkout.IsUnsubscribed = false;
+                checkout.DateUnsubscribedUtc = null;
+            }
         }
 
         if (basket == null || displaySnapshot == null)
@@ -1029,23 +1884,104 @@ public class AbandonedCheckoutService(
             return;
         }
 
+        if (basket.CustomerId.HasValue && checkout.CustomerId != basket.CustomerId)
+        {
+            checkout.CustomerId = basket.CustomerId;
+        }
+
         checkout.BasketTotal = displaySnapshot.Value.BasketTotal;
         checkout.BasketTotalInStoreCurrency = displaySnapshot.Value.BasketTotalInStoreCurrency;
         checkout.ItemCount = CountBasketItems(basket);
         checkout.CurrencyCode = displaySnapshot.Value.CurrencyCode;
         checkout.CurrencySymbol = displaySnapshot.Value.CurrencySymbol;
-        checkout.CustomerName = basket.BillingAddress?.Name;
+        checkout.CustomerName = basket.BillingAddress?.Name ?? checkout.CustomerName;
         StoreAddressSnapshots(checkout, basket);
+        StoreLineItemSnapshots(checkout, basket, displaySnapshot.Value.ConversionRate, displaySnapshot.Value.CurrencyCode, displaySnapshot.Value.CurrencySymbol);
     }
 
     private static int CountBasketItems(Basket basket)
     {
         return basket.LineItems
-            .Where(li => li.LineItemType is Accounting.Models.LineItemType.Product or Accounting.Models.LineItemType.Custom)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
             .Sum(li => li.Quantity);
     }
 
-    private async Task<(decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)> ResolveBasketCurrencyAndTotalAsync(
+    private static decimal ResolveLineItemConversionRate(AbandonedCheckout checkout)
+    {
+        if (checkout.BasketTotalInStoreCurrency is > 0m && checkout.BasketTotal > 0m)
+        {
+            return checkout.BasketTotal / checkout.BasketTotalInStoreCurrency.Value;
+        }
+
+        return 1m;
+    }
+
+    private void StoreLineItemSnapshots(
+        AbandonedCheckout checkout,
+        Basket basket,
+        decimal conversionRate,
+        string fallbackCode,
+        string fallbackSymbol)
+    {
+        var snapshots = BuildLineItemSnapshots(
+            basket,
+            conversionRate,
+            checkout.CurrencyCode,
+            checkout.CurrencySymbol,
+            fallbackCode,
+            fallbackSymbol);
+
+        checkout.ExtendedData[LineItemsSnapshotExtendedDataKey] = JsonSerializer.Serialize(snapshots);
+    }
+
+    private List<AbandonedCheckoutLineItemSnapshot> BuildLineItemSnapshots(
+        Basket basket,
+        decimal conversionRate,
+        string? currencyCode,
+        string? currencySymbol,
+        string fallbackCode,
+        string fallbackSymbol)
+    {
+        var code = !string.IsNullOrWhiteSpace(currencyCode) ? currencyCode : fallbackCode;
+        var symbol = !string.IsNullOrWhiteSpace(currencySymbol) ? currencySymbol : fallbackSymbol;
+
+        return basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Select(li =>
+            {
+                var rawUnit = conversionRate == 1m ? li.Amount : li.Amount * conversionRate;
+                var unitPrice = currencyService != null
+                    ? currencyService.Round(rawUnit, code)
+                    : Math.Round(rawUnit, 2, MidpointRounding.AwayFromZero);
+                var lineTotal = currencyService != null
+                    ? currencyService.Round(li.Quantity * unitPrice, code)
+                    : Math.Round(li.Quantity * unitPrice, 2, MidpointRounding.AwayFromZero);
+                var imageUrl = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ImageUrl, out var imgVal)
+                    ? imgVal.UnwrapJsonElement()?.ToString()
+                    : null;
+
+                return new AbandonedCheckoutLineItemSnapshot
+                {
+                    Id = li.Id,
+                    ProductId = li.ProductId,
+                    Sku = li.Sku,
+                    Name = li.Name,
+                    ProductRootName = li.GetProductRootName(),
+                    SelectedOptions = li.GetSelectedOptions()
+                        .Select(o => new SelectedOptionDto { OptionName = o.OptionName, ValueName = o.ValueName })
+                        .ToList(),
+                    Quantity = li.Quantity,
+                    UnitPrice = unitPrice,
+                    LineTotal = lineTotal,
+                    FormattedUnitPrice = FormatAmount(unitPrice, code, symbol, fallbackCode, fallbackSymbol),
+                    FormattedLineTotal = FormatAmount(lineTotal, code, symbol, fallbackCode, fallbackSymbol),
+                    ImageUrl = imageUrl
+                };
+            })
+            .ToList();
+    }
+
+    private async Task<(decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol, decimal ConversionRate)> ResolveBasketCurrencyAndTotalAsync(
         Basket basket,
         CancellationToken ct)
     {
@@ -1060,12 +1996,11 @@ public class AbandonedCheckoutService(
 
         if (string.Equals(targetCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
-            return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol);
+            return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol, 1m);
         }
 
         // Basket.Total is always in store currency; convert to the customer's display currency
-        // only when a valid exchange rate is available. Otherwise fall back to store currency
-        // so store amounts are never labeled with a foreign currency code/symbol.
+        // only when a valid exchange rate is available.
         if (exchangeRateCache != null)
         {
             var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
@@ -1077,11 +2012,11 @@ public class AbandonedCheckoutService(
                     : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
                 var targetCurrencySymbol = currencyService?.GetCurrency(targetCurrencyCode).Symbol
                     ?? (!string.IsNullOrWhiteSpace(basket.CurrencySymbol) ? basket.CurrencySymbol : storeCurrencySymbol);
-                return (displayTotal, storeTotal, targetCurrencyCode, targetCurrencySymbol);
+                return (displayTotal, storeTotal, targetCurrencyCode, targetCurrencySymbol, rate.Value);
             }
         }
 
-        return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol);
+        return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol, 1m);
     }
 
     private async Task<(string CurrencyCode, string CurrencySymbol)> ResolveStoreCurrencyAsync(CancellationToken ct = default)
@@ -1125,9 +2060,11 @@ public class AbandonedCheckoutService(
         return $"{symbol}{amount:N2}";
     }
 
-    private string BuildRecoveryLink(string token, StoreSettings storeSettings)
+    private string BuildRecoveryLink(string token, AbandonedCheckoutSettings abandonedSettings, StoreSettings storeSettings)
     {
-        var configured = _settings.RecoveryUrlBase;
+        var configured = !string.IsNullOrWhiteSpace(abandonedSettings.RecoveryUrlBase)
+            ? abandonedSettings.RecoveryUrlBase
+            : _settings.RecoveryUrlBase;
         var baseUrl = string.IsNullOrWhiteSpace(configured)
             ? "/checkout/recover"
             : configured.Trim();
@@ -1148,40 +2085,14 @@ public class AbandonedCheckoutService(
         return tokenPath;
     }
 
-    private static string GetStatusDisplay(AbandonedCheckoutStatus status) => status switch
-    {
-        AbandonedCheckoutStatus.Active => "Active",
-        AbandonedCheckoutStatus.Abandoned => "Abandoned",
-        AbandonedCheckoutStatus.Recovered => "Recovered",
-        AbandonedCheckoutStatus.Converted => "Converted",
-        AbandonedCheckoutStatus.Expired => "Expired",
-        _ => "Unknown"
-    };
-
-    private static string GetStatusCssClass(AbandonedCheckoutStatus status) => status switch
-    {
-        AbandonedCheckoutStatus.Active => "default",
-        AbandonedCheckoutStatus.Abandoned => "warning",
-        AbandonedCheckoutStatus.Recovered => "positive",
-        AbandonedCheckoutStatus.Converted => "positive",
-        AbandonedCheckoutStatus.Expired => "cancelled",
-        _ => "default"
-    };
-
-    /// <summary>
-    /// Stores billing and shipping address snapshots in the abandoned checkout's ExtendedData.
-    /// This ensures addresses can be recovered even if the HTTP session expires.
-    /// </summary>
     private static void StoreAddressSnapshots(AbandonedCheckout abandonedCheckout, Basket basket)
     {
-        // Only store addresses if they have meaningful data (at least email for billing)
         if (!string.IsNullOrWhiteSpace(basket.BillingAddress?.Email) ||
             !string.IsNullOrWhiteSpace(basket.BillingAddress?.Name))
         {
             abandonedCheckout.ExtendedData["BillingAddressJson"] = JsonSerializer.Serialize(basket.BillingAddress);
         }
 
-        // Store shipping address if it has meaningful data
         if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode) ||
             !string.IsNullOrWhiteSpace(basket.ShippingAddress?.Name))
         {
@@ -1189,13 +2100,8 @@ public class AbandonedCheckoutService(
         }
     }
 
-    /// <summary>
-    /// Restores address snapshots from the abandoned checkout's ExtendedData to the basket.
-    /// Also restores currency from the abandoned checkout record.
-    /// </summary>
     private void RestoreAddressAndCurrencySnapshots(AbandonedCheckout abandonedCheckout, Basket basket)
     {
-        // Restore currency from the abandoned checkout record
         if (!string.IsNullOrEmpty(abandonedCheckout.CurrencyCode))
         {
             basket.Currency = abandonedCheckout.CurrencyCode;
@@ -1205,7 +2111,6 @@ public class AbandonedCheckoutService(
                 abandonedCheckout.CurrencyCode, basket.Id);
         }
 
-        // Restore billing address from snapshot
         var billingStr = GetExtendedDataString(abandonedCheckout.ExtendedData, "BillingAddressJson");
         if (!string.IsNullOrEmpty(billingStr))
         {
@@ -1215,9 +2120,6 @@ public class AbandonedCheckoutService(
                 if (billingAddress != null)
                 {
                     basket.BillingAddress = billingAddress;
-                    logger.LogDebug(
-                        "Restored billing address for basket {BasketId} from abandoned checkout",
-                        basket.Id);
                 }
             }
             catch (JsonException ex)
@@ -1228,7 +2130,6 @@ public class AbandonedCheckoutService(
             }
         }
 
-        // Restore shipping address from snapshot
         var shippingStr = GetExtendedDataString(abandonedCheckout.ExtendedData, "ShippingAddressJson");
         if (!string.IsNullOrEmpty(shippingStr))
         {
@@ -1238,9 +2139,6 @@ public class AbandonedCheckoutService(
                 if (shippingAddress != null)
                 {
                     basket.ShippingAddress = shippingAddress;
-                    logger.LogDebug(
-                        "Restored shipping address for basket {BasketId} from abandoned checkout",
-                        basket.Id);
                 }
             }
             catch (JsonException ex)
@@ -1252,10 +2150,6 @@ public class AbandonedCheckoutService(
         }
     }
 
-    /// <summary>
-    /// Helper to get a string value from ExtendedData, handling both string and JsonElement types.
-    /// When EF Core deserializes JSON columns, values may be JsonElement instead of string.
-    /// </summary>
     private static string? GetExtendedDataString(Dictionary<string, object> extendedData, string key)
     {
         if (!extendedData.TryGetValue(key, out var value) || value == null)
