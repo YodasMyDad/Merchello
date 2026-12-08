@@ -7,6 +7,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import type { ShippingProviderDto, ShippingProviderConfigurationDto } from "@shipping/types/shipping.types.js";
 import { MERCHELLO_SHIPPING_PROVIDER_CONFIG_MODAL } from "@shipping/modals/shipping-provider-config-modal.token.js";
 import { MERCHELLO_TEST_SHIPPING_PROVIDER_MODAL } from "@shipping/modals/test-provider-modal.token.js";
@@ -20,6 +21,7 @@ import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.
 export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitElement) {
   @state() private _availableProviders: ShippingProviderDto[] = [];
   @state() private _configuredProviders: ShippingProviderConfigurationDto[] = [];
+  @state() private _isSimpleMode = true;
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
 
@@ -54,13 +56,16 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
     this._errorMessage = null;
 
     try {
-      const [availableResult, configuredResult] = await Promise.all([
+      const [availableResult, configuredResult, storeSettings] = await Promise.all([
         MerchelloApi.getAvailableShippingProviders(),
         MerchelloApi.getShippingProviders(),
+        getStoreSettings(),
       ]);
 
       // Prevent state updates if component was disconnected during async operation
       if (!this.#isConnected) return;
+
+      this._isSimpleMode = storeSettings.isSimpleMode;
 
       if (availableResult.error) {
         this._errorMessage = availableResult.error.message;
@@ -383,7 +388,9 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
             <uui-box headline="Built-in Providers">
               <p class="section-description">
                 These providers are built-in and always available. No configuration required.
-                Add shipping methods using these providers in your <strong>Warehouses</strong>.
+                ${this._isSimpleMode
+                  ? html`Add shipping methods using these providers under <strong>Shipping</strong>.`
+                  : html`Add shipping methods using these providers in your <strong>Warehouses</strong>.`}
               </p>
               <div class="providers-list">
                 ${builtInProviders.map((provider) => this._renderBuiltInProvider(provider))}

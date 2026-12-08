@@ -11,6 +11,8 @@ public interface IUpgradeStateStore
 
     void RecordV1UpgradeDetected(IReadOnlyList<string> sourceMigrations);
 
+    void RecordFreshV2Install();
+
     void MarkLegacyUnpaidInvoicesAcknowledged();
 
     void MarkUpgradeCompleted();

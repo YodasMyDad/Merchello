@@ -316,10 +316,26 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     return true;
   }
 
+  private _scrollStepToTop(): void {
+    void this.updateComplete.then(() => {
+      const bodyLayout = this.shadowRoot?.querySelector("umb-body-layout");
+      const scrollContainer = bodyLayout?.shadowRoot?.querySelector("#main") as HTMLElement | null | undefined;
+      if (scrollContainer && typeof scrollContainer.scrollTo === "function") {
+        scrollContainer.scrollTo({ top: 0, behavior: "auto" });
+        return;
+      }
+      const header = this.shadowRoot?.querySelector(".wizard-header");
+      if (header && typeof header.scrollIntoView === "function") {
+        header.scrollIntoView({ block: "start", behavior: "auto" });
+      }
+    });
+  }
+
   private _goNext(): void {
     if (!this._validateCurrentStep()) return;
     if (this._step < 5) {
       this._step = (this._step + 1) as WizardStep;
+      this._scrollStepToTop();
     }
   }
 
@@ -327,6 +343,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._errorMessage = null;
     if (this._step > 1) {
       this._step = (this._step - 1) as WizardStep;
+      this._scrollStepToTop();
     }
   }
 
@@ -335,10 +352,12 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     if (target < this._step) {
       this._errorMessage = null;
       this._step = target;
+      this._scrollStepToTop();
       return;
     }
     if (this._validateCurrentStep()) {
       this._step = target;
+      this._scrollStepToTop();
     }
   }
 

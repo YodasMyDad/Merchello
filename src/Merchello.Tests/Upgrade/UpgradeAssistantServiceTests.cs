@@ -268,6 +268,28 @@ public class UpgradeAssistantServiceTests : IDisposable
         details.Items.ShouldNotBeEmpty();
     }
 
+    [Fact]
+    public async Task RunAuditAndHealthCheck_OnFreshV2InstallWithSeedData_DoesNotShowUpgradePrompts()
+    {
+        _stateStore.RecordFreshV2Install();
+        await SeedSimulatedV1DataAsync();
+
+        var sut = CreateService(new MerchelloSettings { DownloadTokenSecret = "" });
+        var report = await sut.RunAuditAsync();
+        var healthCheck = new V1UpgradeReadinessHealthCheck(sut);
+
+        report.Status.IsV1UpgradeDetected.ShouldBeFalse();
+        report.Status.IsFreshV2Install.ShouldBeTrue();
+        report.Status.SourceVersionLabel.ShouldBeNull();
+        report.Status.ShouldShowUpgradeWizard.ShouldBeFalse();
+        report.Status.ShouldShowUpgradeBanner.ShouldBeFalse();
+
+        var healthResult = await healthCheck.ExecuteAsync();
+        var healthDetails = await healthCheck.GetDetailPageAsync(1, 20);
+        healthResult.Status.ShouldBe(HealthCheckStatus.Success);
+        healthDetails.Items.ShouldBeEmpty();
+    }
+
     private async Task SeedSimulatedV1DataAsync()
     {
         var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };

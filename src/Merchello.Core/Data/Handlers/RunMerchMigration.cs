@@ -54,10 +54,12 @@ public class RunMerchMigration(
         if (provider is not null)
         {
             var isV1Upgrade = false;
+            var checkedAppliedMigrations = false;
             IReadOnlyList<string> appliedBefore = [];
             try
             {
                 appliedBefore = await provider.GetAppliedMigrationsAsync(cancellationToken);
+                checkedAppliedMigrations = true;
                 isV1Upgrade = UpgradeDetectionHelper.IsV1ToV2Upgrade(appliedBefore);
             }
             catch (Exception ex)
@@ -75,6 +77,11 @@ public class RunMerchMigration(
 
             logger.LogInformation("Merchello migration: Running migrations using {Provider}", provider.ProviderName);
             await provider.MigrateAsync(cancellationToken);
+            if (!isV1Upgrade && checkedAppliedMigrations && appliedBefore.Count == 0)
+            {
+                upgradeStateStore?.RecordFreshV2Install();
+            }
+
             logger.LogInformation("Merchello migration: Completed successfully");
         }
         else

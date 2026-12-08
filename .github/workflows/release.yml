@@ -236,6 +236,39 @@ jobs:
               f.write('\n')
           "
 
+          # Emit a clean appsettings.Development.json matching official Umbraco templates (no local credentials)
+          cat <<'EOF' > "${PROJECT_DIR}/appsettings.Development.json"
+          {
+            "Serilog": {
+              "MinimumLevel": {
+                "Default": "Information"
+              },
+              "WriteTo": [
+                {
+                  "Name": "Async",
+                  "Args": {
+                    "configure": [
+                      {
+                        "Name": "Console"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "Umbraco": {
+              "CMS": {
+                "Content": {
+                  "MacroErrors": "Throw"
+                },
+                "Hosting": {
+                  "Debug": true
+                }
+              }
+            }
+          }
+          EOF
+
           dotnet pack src/Merchello.StarterSite.Template/Merchello.StarterSite.Template.csproj \
             -c Release \
             /p:Version="${VERSION}" \

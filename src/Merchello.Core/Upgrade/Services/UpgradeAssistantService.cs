@@ -121,6 +121,7 @@ public sealed class UpgradeAssistantService(
                     .Where(i => !i.IsDeleted && i.CurrencyCode != null && i.CurrencyCode != "")
                     .Select(i => i.CurrencyCode)
                     .Distinct()
+                    .OrderBy(c => c)
                     .Take(25)
                     .ToListAsync(ct);
 
@@ -142,7 +143,7 @@ public sealed class UpgradeAssistantService(
                         DateCreated = i.DateCreated,
                         TotalInStoreCurrency = i.TotalInStoreCurrency ?? i.Total,
                         ExtendedData = i.ExtendedData,
-                        OrderStatuses = i.Orders != null ? i.Orders.Select(o => o.Status).ToList() : new List<OrderStatus>(),
+                        OrderStatuses = i.Orders!.Select(o => o.Status).ToList(),
                     })
                     .ToListAsync(ct);
 
@@ -322,16 +323,20 @@ public sealed class UpgradeAssistantService(
         var passedCount = checks.Count(c => c.Status == "passed");
 
         var hasExistingStoreData = productCount > 0 || warehouseCount > 0 || supplierCount > 0;
+        var isFreshV2Install = !state.IsV1UpgradeDetected && state.IsFreshV2Install;
+        var isPotentialLegacyUpgrade = !isFreshV2Install && !runtime.SetupCompleted && hasExistingStoreData;
         var shouldShowWizard = state.IsV1UpgradeDetected && !state.UpgradeCompleted && !state.UpgradeDismissed;
         var shouldShowBanner = !shouldShowWizard &&
                                !state.UpgradeCompleted &&
+                               !isFreshV2Install &&
                                ((state.IsV1UpgradeDetected && (blockerCount > 0 || warningCount > 0 || isJobPaused || state.UpgradeDismissed)) ||
-                                (!state.IsV1UpgradeDetected && hasExistingStoreData && blockerCount > 0 && !state.UpgradeDismissed));
+                                (isPotentialLegacyUpgrade && blockerCount > 0 && !state.UpgradeDismissed));
 
         var status = new UpgradeStatusDto
         {
             IsV1UpgradeDetected = state.IsV1UpgradeDetected,
-            SourceVersionLabel = state.SourceVersionLabel ?? (hasExistingStoreData ? "v1.x" : null),
+            IsFreshV2Install = isFreshV2Install,
+            SourceVersionLabel = state.SourceVersionLabel ?? (isPotentialLegacyUpgrade ? "v1.x" : null),
             TargetVersionLabel = inspection.MerchelloVersion,
             DetectedUtc = state.DetectedUtc,
             UpgradeCompleted = state.UpgradeCompleted,

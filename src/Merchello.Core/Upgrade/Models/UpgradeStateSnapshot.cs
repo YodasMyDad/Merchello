@@ -6,6 +6,7 @@ namespace Merchello.Core.Upgrade.Models;
 public sealed record UpgradeStateSnapshot
 {
     public bool IsV1UpgradeDetected { get; init; }
+    public bool IsFreshV2Install { get; init; }
     public DateTime? DetectedUtc { get; init; }
     public IReadOnlyList<string> SourceMigrations { get; init; } = [];
     public string? SourceVersionLabel { get; init; }

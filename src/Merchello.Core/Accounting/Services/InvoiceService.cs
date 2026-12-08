@@ -2452,8 +2452,7 @@ public class InvoiceService(
                 {
                     query = query.Where(i =>
                         !i.IsCancelled &&
-                        i.Orders != null &&
-                        i.Orders.Any(o =>
+                        i.Orders!.Any(o =>
                             o.Status != OrderStatus.Completed &&
                             o.Status != OrderStatus.Shipped &&
                             o.Status != OrderStatus.Cancelled));
@@ -2462,9 +2461,8 @@ public class InvoiceService(
                 {
                     query = query.Where(i =>
                         !i.IsCancelled &&
-                        i.Orders != null &&
-                        i.Orders.Any() &&
-                        i.Orders.All(o =>
+                        i.Orders!.Any() &&
+                        i.Orders!.All(o =>
                             o.Status == OrderStatus.Completed || o.Status == OrderStatus.Shipped));
                 }
             }

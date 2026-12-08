@@ -10,6 +10,7 @@ export type PermissionPreset =
 
 export interface UpgradeStatusDto {
   isV1UpgradeDetected: boolean;
+  isFreshV2Install?: boolean;
   sourceVersionLabel: string | null;
   targetVersionLabel: string;
   detectedUtc: string | null;

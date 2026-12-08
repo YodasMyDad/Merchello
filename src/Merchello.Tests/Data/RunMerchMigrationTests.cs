@@ -119,6 +119,7 @@ public class RunMerchMigrationTests
         upgradeStateStore.Verify(
             x => x.RecordV1UpgradeDetected(It.IsAny<IReadOnlyList<string>>()),
             Times.Never);
+        upgradeStateStore.Verify(x => x.RecordFreshV2Install(), Times.Once);
         migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 

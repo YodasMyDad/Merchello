@@ -601,7 +601,9 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                   `
                 : nothing}
               ${this._canReadSettings &&
-              (this._upgradeStatus?.isV1UpgradeDetected || (this._upgradeStatus?.blockerCount ?? 0) > 0)
+              (this._upgradeStatus?.isV1UpgradeDetected ||
+                this._upgradeStatus?.shouldShowUpgradeBanner ||
+                this._upgradeStatus?.shouldShowUpgradeWizard)
                 ? html`
                     <uui-button
                       look="secondary"

@@ -22,6 +22,15 @@ public sealed class V1UpgradeReadinessHealthCheck(
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
         var audit = await upgradeAssistantService.RunAuditAsync(ct);
+        if (IsNotApplicableFreshV2Install(audit.Status))
+        {
+            return new HealthCheckResult
+            {
+                Status = HealthCheckStatus.Success,
+                Summary = "Fresh Merchello v2+ installation — no v1-to-v2 upgrade actions required.",
+            };
+        }
+
         var activeIssues = audit.Checks
             .Where(c => c.Severity is "blocker" or "warning")
             .ToList();
@@ -50,6 +59,18 @@ public sealed class V1UpgradeReadinessHealthCheck(
         pageSize = Math.Clamp(pageSize, 1, 200);
 
         var audit = await upgradeAssistantService.RunAuditAsync(ct);
+        if (IsNotApplicableFreshV2Install(audit.Status))
+        {
+            return new HealthCheckDetailPage
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0,
+            };
+        }
+
         var activeIssues = audit.Checks
             .Where(c => c.Severity is "blocker" or "warning")
             .OrderByDescending(c => c.Severity == "blocker")
@@ -76,4 +97,8 @@ public sealed class V1UpgradeReadinessHealthCheck(
             TotalPages = activeIssues.Count == 0 ? 0 : (int)Math.Ceiling((double)activeIssues.Count / pageSize),
         };
     }
+
+    private static bool IsNotApplicableFreshV2Install(Upgrade.Dtos.UpgradeStatusDto status) =>
+        !status.IsV1UpgradeDetected &&
+        (status.IsFreshV2Install || (!status.ShouldShowUpgradeBanner && !status.ShouldShowUpgradeWizard && status.SourceVersionLabel == null));
 }

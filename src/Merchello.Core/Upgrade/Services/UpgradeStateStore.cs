@@ -15,6 +15,7 @@ public sealed class UpgradeStateStore(
     ILogger<UpgradeStateStore> logger) : IUpgradeStateStore
 {
     internal const string DetectedKey = "Merchello.Upgrade.V1ToV2.Detected";
+    internal const string FreshV2InstallKey = "Merchello.Upgrade.V1ToV2.FreshV2Install";
     internal const string DetectedUtcKey = "Merchello.Upgrade.V1ToV2.DetectedUtc";
     internal const string SourceMigrationsKey = "Merchello.Upgrade.V1ToV2.SourceMigrations";
     internal const string CompletedKey = "Merchello.Upgrade.V1ToV2.Completed";
@@ -27,6 +28,7 @@ public sealed class UpgradeStateStore(
         try
         {
             var detected = IsTrue(keyValueService.GetValue(DetectedKey));
+            var freshV2Install = !detected && IsTrue(keyValueService.GetValue(FreshV2InstallKey));
             var completed = IsTrue(keyValueService.GetValue(CompletedKey));
             var dismissed = IsTrue(keyValueService.GetValue(DismissedKey));
             var unpaidAcknowledged = IsTrue(keyValueService.GetValue(LegacyUnpaidInvoicesAcknowledgedKey));
@@ -40,6 +42,7 @@ public sealed class UpgradeStateStore(
             return new UpgradeStateSnapshot
             {
                 IsV1UpgradeDetected = detected,
+                IsFreshV2Install = freshV2Install,
                 DetectedUtc = ParseUtc(keyValueService.GetValue(DetectedUtcKey)),
                 SourceMigrations = sourceMigrations,
                 SourceVersionLabel = detected
@@ -79,6 +82,24 @@ public sealed class UpgradeStateStore(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Could not persist v1-to-v2 upgrade detection flag in Umbraco key-value store.");
+        }
+    }
+
+    public void RecordFreshV2Install()
+    {
+        try
+        {
+            if (IsTrue(keyValueService.GetValue(DetectedKey)) ||
+                IsTrue(keyValueService.GetValue(FreshV2InstallKey)))
+            {
+                return;
+            }
+
+            keyValueService.SetValue(FreshV2InstallKey, "true");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not persist fresh v2 install flag in Umbraco key-value store.");
         }
     }
 

@@ -6,6 +6,7 @@ namespace Merchello.Core.Upgrade.Dtos;
 public class UpgradeStatusDto
 {
     public bool IsV1UpgradeDetected { get; set; }
+    public bool IsFreshV2Install { get; set; }
     public string? SourceVersionLabel { get; set; }
     public string TargetVersionLabel { get; set; } = string.Empty;
     public DateTime? DetectedUtc { get; set; }

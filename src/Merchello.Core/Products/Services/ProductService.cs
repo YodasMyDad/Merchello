@@ -210,6 +210,33 @@ public class ProductService(
                 result.AddErrorMessage("Stock update failed due to concurrent updates. Please try again.");
                 return result;
             }
+            catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < maxRetryAttempts)
+            {
+                var delay = GetSqliteLockRetryDelay(attempt);
+                logger.LogWarning(
+                    ex,
+                    "Transient SQLite lock while updating stock for variant {VariantId} in warehouse {WarehouseId}. Attempt {Attempt}/{MaxAttempts}. Retrying in {DelayMs}ms.",
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    attempt,
+                    maxRetryAttempts,
+                    (int)delay.TotalMilliseconds);
+
+                await Task.Delay(delay, cancellationToken);
+            }
+            catch (Exception ex) when (IsTransientSqliteLockException(ex))
+            {
+                logger.LogError(
+                    ex,
+                    "SQLite lock persisted while updating stock for variant {VariantId} in warehouse {WarehouseId} after {MaxAttempts} attempts.",
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    maxRetryAttempts);
+
+                result.Messages.Clear();
+                result.AddErrorMessage("The database is busy. Please try updating stock again.");
+                return result;
+            }
         }
 
         // After scope disposes, check if we need to reassign default

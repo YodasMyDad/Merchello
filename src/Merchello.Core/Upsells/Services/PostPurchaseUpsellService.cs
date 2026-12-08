@@ -927,8 +927,7 @@ public class PostPurchaseUpsellService(
                     .Include(i => i.Orders)
                     .Where(i => !i.IsDeleted &&
                                 !i.IsCancelled &&
-                                i.Orders != null &&
-                                i.Orders.Any(o => o.Status == OrderStatus.OnHold))
+                                i.Orders!.Any(o => o.Status == OrderStatus.OnHold))
                     .ToListAsync(ct));
             scope.Complete();
         }
