@@ -1,5 +1,5 @@
 site_name: Merchello Documentation
-site_description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Guides for building storefronts, configuring payments, shipping, and tax, and extending Merchello.
+site_description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
 site_url: https://YodasMyDad.github.io/Merchello/
 repo_url: https://github.com/YodasMyDad/Merchello
 repo_name: YodasMyDad/Merchello
@@ -105,97 +105,102 @@ extra:
 nav:
   - Start Here:
     - Home: index.md
+    - Evaluate & Switch:
+      - Why Merchello?: getting-started/why-merchello.md
+      - Switching from Umbraco Commerce: getting-started/migrating-from-umbraco-commerce.md
     - Getting Started:
       - Installing Merchello: getting-started/installation.md
       - How Merchello Works: getting-started/project-structure.md
-      - Build Your Store: getting-started/build-your-store.md
       - Starter Site Walkthrough: getting-started/starter-site-walkthrough.md
+      - Build Your Store: getting-started/build-your-store.md
       - Seed Data: getting-started/seed-data.md
       - Configuration Reference: getting-started/configuration-reference.md
       - Headless & SPA Guide: getting-started/headless-spa-guide.md
       - Go-Live Checklist: getting-started/go-live-checklist.md
       - Upgrading (v1.x to v2 / v3): getting-started/upgrading.md
 
-  - Storefront & Checkout:
-    - Store Configuration:
-      - Store Settings & Modes: store-configuration/store-settings.md
-      - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
-      - Countries and Regions: store-configuration/countries-and-regions.md
-      - Warehouses: store-configuration/warehouses.md
-      - Suppliers: store-configuration/suppliers.md
-    - Products and Catalogue:
-      - Products Overview: products/products-overview.md
-      - Variants, Options, and Add-ons: products/variants-and-options.md
-      - Product Page Routing: products/product-routing.md
-      - Building Product Views: products/product-views.md
-      - Element Type Properties: products/element-type-properties.md
-      - Product Collections: products/collections-and-categories.md
-      - Product Filters: products/product-filters.md
-      - Product Types: products/product-types.md
-      - Digital Products: products/digital-products.md
-      - Inventory and Stock: products/inventory-and-stock.md
-      - Product Import / Export (CSV): products/product-import-export.md
-    - Storefront:
+  - Storefront & Merchandising:
+    - Drop-In Storefront & Checkout:
+      - Drop-In Widgets & Account Portal: storefront/drop-in-widgets.md
       - Storefront Context: storefront/storefront-context.md
       - Price Display: storefront/price-display.md
       - Product Availability: storefront/product-availability.md
-    - Shopping and Cart:
       - Basket Service (C#): shopping/basket-service.md
       - Basket API (JavaScript): shopping/basket-api.md
-    - Checkout:
       - Checkout Flow: checkout/checkout-flow.md
-      - Customizing Views: checkout/checkout-razor.md
+      - Customizing Checkout Views: checkout/checkout-razor.md
       - Express Checkout: checkout/express-checkout.md
       - Session Management: checkout/checkout-session.md
       - Checkout Addresses: checkout/checkout-addresses.md
       - Shipping Selection: checkout/checkout-shipping.md
       - Checkout Discounts: checkout/checkout-discounts.md
       - Checkout Authentication: checkout/checkout-authentication.md
-      - Abandoned Cart Recovery: checkout/abandoned-cart.md
       - Checkout API Walkthrough: checkout/checkout-api.md
-
-  - Commerce Features:
-    - Payments:
-      - Payment System Overview: payments/payment-system-overview.md
-      - Built-in Providers: payments/payment-providers.md
-      - Saved Payment Methods: payments/saved-payment-methods.md
-      - Payment Links: payments/payment-links.md
-      - Refunds: payments/refunds.md
-    - Shipping:
-      - Shipping Overview: shipping/shipping-overview.md
-      - Flat Rate Shipping: shipping/flat-rate-shipping.md
-      - Dynamic Providers: shipping/dynamic-shipping-providers.md
-      - Order Grouping: shipping/order-grouping.md
-      - Package Configuration: shipping/package-configuration.md
-      - Shipments: shipping/shipments.md
-    - Tax:
-      - Tax Overview: tax/tax-overview.md
+    - Catalog & Products:
+      - Products Overview: products/products-overview.md
+      - Variants, Options, and Add-ons: products/variants-and-options.md
+      - Product Bundles & Kits: products/bundles.md
+      - Multi-Gateway Subscriptions: products/subscriptions.md
+      - Gift Cards & Store Credit: products/gift-cards.md
+      - Digital Products: products/digital-products.md
+      - Headless Catalog & Product Search: products/product-search.md
+      - Product Page Routing: products/product-routing.md
+      - Building Product Views: products/product-views.md
+      - Element Type Properties: products/element-type-properties.md
+      - Product Collections: products/collections-and-categories.md
+      - Product Filters: products/product-filters.md
+      - Product Types: products/product-types.md
+      - Inventory and Stock: products/inventory-and-stock.md
+      - Product Import / Export (DataSync): products/product-import-export.md
+    - Global & Multi-Store:
+      - Multi-Store Guide: global-commerce/multi-store.md
+      - Markets & Fixed Price Lists: global-commerce/markets-and-price-lists.md
+      - Multi-Language & Localization: global-commerce/multi-language.md
+      - Multi-Currency Overview: multi-currency/multi-currency-overview.md
+      - Exchange Rate Providers: multi-currency/exchange-rate-providers.md
+      - Tax Overview (Gross & Net): tax/tax-overview.md
       - Shipping Tax: tax/shipping-tax.md
       - Tax Providers: tax/tax-providers.md
-    - Customers:
-      - Customer Management: customers/customer-management.md
-      - Customer Segments: customers/customer-segments.md
-      - GDPR, Privacy & Merging: customers/gdpr-and-privacy.md
-    - Orders and Invoices:
+    - Store Setup & Governance:
+      - Store Settings & Modes: store-configuration/store-settings.md
+      - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
+      - Countries and Regions: store-configuration/countries-and-regions.md
+      - Warehouses: store-configuration/warehouses.md
+      - Suppliers: store-configuration/suppliers.md
+
+  - Operations & Growth:
+    - Orders & Fulfilment:
       - Orders Overview: orders/orders-overview.md
+      - Draft Orders & B2B Quotes: orders/draft-orders-and-quotes.md
+      - Custom Statuses & Print/Export PDFs: orders/custom-statuses-and-documents.md
       - Invoice Editing: orders/invoice-editing.md
       - Manual Orders: orders/manual-orders.md
       - Customer Statements: orders/statements.md
-    - Discounts:
-      - Discount Engine: discounts/discounts-overview.md
-    - Multi-Currency:
-      - Multi-Currency Overview: multi-currency/multi-currency-overview.md
-      - Exchange Rate Providers: multi-currency/exchange-rate-providers.md
-    - Fulfilment:
+      - Shipping Overview: shipping/shipping-overview.md
+      - Flat Rate Shipping: shipping/flat-rate-shipping.md
+      - Dynamic Shipping Providers: shipping/dynamic-shipping-providers.md
+      - Order Grouping: shipping/order-grouping.md
+      - Package Configuration: shipping/package-configuration.md
+      - Shipments: shipping/shipments.md
       - Fulfilment Overview: fulfilment/fulfilment-overview.md
-      - ShipBob: fulfilment/shipbob.md
+      - ShipBob 3PL: fulfilment/shipbob.md
       - Supplier Direct: fulfilment/supplier-direct.md
-    - Upsells:
+    - Payments:
+      - Payment System Overview: payments/payment-system-overview.md
+      - 17 Built-in Providers: payments/payment-providers.md
+      - Saved Payment Methods: payments/saved-payment-methods.md
+      - Payment Links: payments/payment-links.md
+      - Refunds: payments/refunds.md
+    - Customers & Promotions:
+      - Customer Management: customers/customer-management.md
+      - Customer Segments: customers/customer-segments.md
+      - GDPR, Privacy & Merging: customers/gdpr-and-privacy.md
+      - Discount Engine: discounts/discounts-overview.md
       - Upsells Overview: upsells/upsells-overview.md
-    - Email & Webhooks:
+      - Abandoned Cart Recovery: checkout/abandoned-cart.md
+    - Email, Webhooks & Channels:
       - Email System: email/email-overview.md
       - Outbound Webhooks: webhooks/webhooks-overview.md
-    - Growth & Integrations:
       - Reporting and Analytics: reporting/reporting-overview.md
       - Product Feeds (Google & OpenAI): product-feeds/product-feeds-overview.md
 
@@ -221,11 +226,17 @@ nav:
       - Workflow Recipes & Cookbook: automation/recipes.md
       - Loop Prevention & Custom Extensions: automation/extending-and-loops.md
 
-  - Extending:
+  - Extending & DevOps:
+    - Agency DevOps & Testing:
+      - Environment Config Sync (uSync & Deploy): extending/config-sync-and-devops.md
+      - Automated Testing (Merchello.Testing): extending/automated-testing.md
+      - Backoffice UI Extension Manifests: extending/ui-extension-manifests.md
     - Core Extensibility:
       - Extension Manager: extending/extension-manager.md
+      - Discount Rules, Price Adjusters & Adapters: extending/discount-rules-and-adapters.md
       - Notification System: notifications/notification-system.md
       - Notification Handlers: extending/notification-handlers.md
+      - Actions System: advanced/actions-system.md
       - Backoffice UI Development: backoffice/backoffice-overview.md
     - Custom Providers:
       - Custom Payment Providers: extending/creating-payment-providers.md
@@ -255,10 +266,9 @@ nav:
       - CrudResult Pattern: advanced/crud-result-pattern.md
       - Entity Relationships: advanced/entity-relationships.md
       - Asset Pipeline: advanced/checkout-asset-pipeline.md
-      - Actions System: advanced/actions-system.md
       - Google Auto Discount: advanced/google-auto-discount.md
       - Rate Limiting: advanced/rate-limiting.md
       - PDF Generation: advanced/pdf-generation.md
       - Umbraco EF Core Notes: advanced/umbraco-ef-core.md
     - Roadmap:
-      - Roadmap / Planned Features: planned/planned-features.md
+      - Roadmap & Shipped Features: planned/planned-features.md

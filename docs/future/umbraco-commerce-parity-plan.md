@@ -393,7 +393,7 @@ Follows `docs/internal/backoffice-ui.md` strictly (UUI/Umbraco primitives, group
 
 ---
 
-### Milestone P7 — Documentation Architecture Revamp, Positioning & Ecosystem Refresh
+### Milestone P7 — Documentation Architecture Revamp, Positioning & Ecosystem Refresh — *Implemented & Verified (`2.x`)*
 
 **Goal:** Rethink Merchello's documentation from the ground up — **not** by bolting extra paragraphs onto old pages, but by reorganizing the information architecture, narrative, screenshots, and developer/merchant journeys so the docs **convince agencies, CTOs, and merchants to choose Merchello** while showing them effortlessly how to succeed with it.
 

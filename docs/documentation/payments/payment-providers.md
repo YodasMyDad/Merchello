@@ -1,10 +1,10 @@
 ---
-description: Compare Merchello's 10 built-in payment providers, configure credentials and webhooks in the backoffice, test safely in sandbox mode, and go live.
+description: Compare Merchello's 17 built-in payment providers (including Buckaroo, Nets Easy, Opayo, Kustom, Standalone Klarna, Gift Card, and Zero-Value Checkout), configure credentials and webhooks, and go live.
 ---
 
 # Built-in Payment Providers
 
-Merchello ships with **ten built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side, for example, Stripe for cards/wallets alongside PayPal and Manual Purchase Orders.
+Merchello ships with **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side—for example, Stripe for cards/wallets alongside PayPal, Buckaroo/Nets Easy/Opayo/Kustom/Klarna for regional EU methods, Gift Card split-tender, Zero-Value (`$0`) free checkout, and Manual Purchase Orders—and optionally configure fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -37,6 +37,13 @@ Not sure where to start? Pick the provider that matches your target regions and 
 | **[Shop Pay](#shop-pay-shopify-commerce-components)** | Stores using Shopify Commerce Components | Fast Shop Pay wallet widget backed by your Shopify conduit store. |
 | **[Amazon Pay](#amazon-pay)** | Buyers who prefer their Amazon account | Familiar redirect checkout using the buyer's Amazon account (no gateway refunds or webhooks). |
 | **[Manual Payment](#manual-payment)** | B2B Purchase Orders & offline payments | Auto-enabled on install; lets B2B buyers submit a PO number at checkout and staff record cash, check, or bank transfers. |
+| **Buckaroo (`buckaroo`)** | Netherlands &amp; Belgium | iDEAL, Bancontact, SEPA Direct Debit, Riverty/AfterPay, and Cards with HMAC-SHA256 request signing and push webhook validation. |
+| **Nets Easy / Nexi (`nets-easy`)** | Nordics (DK, NO, SE, FI) | Hosted Checkout with Cards, Dankort, Vipps, MobilePay, Swish, auth/capture, refunds, and webhook authorization verification. |
+| **Opayo / Elavon (`opayo`)** | UK &amp; Ireland | Opayo Pi API v1 cards, Apple Pay, PayPal, deferred capture release instructions, refunds, and HMAC-SHA256 webhooks. |
+| **Kustom (`kustom`)** | Nordics &amp; EU (formerly Klarna Checkout) | Kustom Checkout v3 + Order Management v1 (`kustom-checkout`, `pay-now`, `pay-later`, `slice-it`) across EU &amp; NA regions. |
+| **Standalone Klarna (`klarna`)** | Direct Klarna API (EU, NA, OC) | Direct Klarna Payments v1 + Order Management (`klarna-pay-later`, `klarna-pay-now`, `klarna-pay-in-3`, `klarna-financing`). |
+| **Gift Card (`gift-card`)** | Split-tender gift card &amp; store credit | Automatic redemption of [Gift Cards](../products/gift-cards.md) alongside any gateway or as 100% tender. |
+| **Zero-Value Checkout (`zero`)** | `$0` free orders &amp; 100%-discounted carts | Server-verified tamper-guarded completion when basket total equals `0` (zero external gateway call required). |
 
 ## Feature Comparison
 

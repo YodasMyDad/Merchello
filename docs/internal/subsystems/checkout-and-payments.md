@@ -114,7 +114,9 @@ Source of truth is `src/Merchello/Client/src/checkout/*`, compiled via `npm run 
 
 ---
 
-## 4. Built-In Payment Providers (10 Providers)
+## 4. Built-In Payment Providers (17 Providers)
+
+Built-in providers auto-discovered via `ExtensionManager` (zero schema changes via TPH `ProviderConfiguration`): Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, **Buckaroo**, **Nets Easy (Nexi)**, **Opayo (Elavon / SagePay)**, **Kustom**, **Standalone Klarna Payments**, **Gift Card** (split-tender), **Zero-Value (`$0`) Checkout**, and **Manual / Purchase Order**. Store-scoped inbound webhook routes (`/umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}`) resolve isolated per-store provider configurations automatically.
 
 ### Provider Contract (`IPaymentProvider` / `PaymentProviderBase`)
 Providers inherit `PaymentProviderBase` (`src/Merchello.Core/Payments/Providers/PaymentProviderBase.cs`) and are discovered via `ExtensionManager`:

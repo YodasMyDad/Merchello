@@ -8,7 +8,7 @@
   },
   "Category": "Commerce",
   "AlternateCategory": "Headless",
-  "Description": "Enterprise ecommerce for Umbraco v17 LTS & v18. Integrated single-page checkout, 10 payment providers, 6 shipping providers, 4 tax providers, multi-currency, headless/SPA APIs, UCP, and optional Umbraco.AI, designed to make enterprise ecommerce simple.",
+  "Description": "Enterprise MIT open-source ecommerce for Umbraco v17 LTS & v18. Multi-store, multi-language, gross/net VAT, fixed per-currency Price Lists, 17 payment gateways, multi-gateway subscriptions, bundles, gift cards, drop-in widgets, built-in MCP, UCP, and native Umbraco.AI / Automate / uSync / Deploy companions.",
   "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/",
   "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
   "LicenseTypes": [
@@ -18,8 +18,28 @@
   "RelatedPackages": [
     {
       "PackageId": "Umbraco.Community.Merchello.AI",
-      "Description": "Native Umbraco.AI companion package adding backend entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and the Merchello commerce knowledge set.",
+      "Description": "Native Umbraco.AI companion package adding 6 entity adapters, 25 permission-gated Copilot tools across 7 scopes, multi-store filtering, and the Merchello commerce knowledge set.",
       "GroupTitle": "Companion Packages"
+    },
+    {
+      "PackageId": "Umbraco.Community.Merchello.Automate",
+      "Description": "Native Umbraco Automate companion package adding 36 store-aware commerce triggers, 30 actions, 5 Backoffice pickers, and refund-cap guardrails.",
+      "GroupTitle": "Companion Packages"
+    },
+    {
+      "PackageId": "Umbraco.Community.Merchello.uSync",
+      "Description": "Sync deterministic, zero-PII, zero-secret Merchello store configurations into uSync/v17/Merchello folders for Git Dev -> Prod deployments.",
+      "GroupTitle": "DevOps & Testing"
+    },
+    {
+      "PackageId": "Umbraco.Community.Merchello.Deploy",
+      "Description": "Umbraco Cloud / Deploy umb://merchello-store-config UDI artifact connector for environment config transfers.",
+      "GroupTitle": "DevOps & Testing"
+    },
+    {
+      "PackageId": "Umbraco.Community.Merchello.Testing",
+      "Description": "Fluent test builders and isolated SQLite InMemoryMerchelloTestHost for testing custom checkout rules, discounts, and handlers.",
+      "GroupTitle": "DevOps & Testing"
     }
   ],
   "Screenshots": [
@@ -45,7 +65,7 @@
     },
     {
       "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-providers-payments.png",
-      "Caption": "10 Built-In Payment Providers with Integrated Test Harness & Checkout Preview"
+      "Caption": "17 Built-In Payment Providers with Integrated Test Harness & Checkout Preview"
     }
   ],
   "Tags": [

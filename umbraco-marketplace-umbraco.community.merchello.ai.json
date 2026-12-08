@@ -8,7 +8,7 @@
   },
   "Category": "Artificial Intelligence",
   "AlternateCategory": "Commerce",
-  "Description": "Native Umbraco.AI companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds backend entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and the Merchello commerce knowledge set.",
+  "Description": "Native Umbraco.AI companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds 6 backend entity adapters, 25 permission-gated Copilot tools across 7 scopes (22 read-only + 3 guarded staging, multi-store aware), and the Merchello commerce knowledge set.",
   "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/",
   "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
   "LicenseTypes": [

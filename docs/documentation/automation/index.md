@@ -1,11 +1,11 @@
 ---
 title: Automation Overview
-description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — 28 triggers, 25 actions, human approvals, scheduled digests, and RBAC-enforced guardrails.
+description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — 36 store-aware triggers, 30 actions, 5 Backoffice pickers, human approvals, scheduled digests, and RBAC-enforced guardrails.
 ---
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder right inside the Umbraco Backoffice—complete with **28 triggers**, **25 actions**, **branching outcomes**, **human-in-the-loop approvals**, **scheduled digests**, and **4 native Backoffice pickers**.
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder right inside the Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, **branching outcomes**, **human-in-the-loop approvals**, **scheduled digests**, and **5 native Backoffice pickers** (including the **Store Picker** for multi-store workflows).
 
 <div class="grid cards" markdown="1">
 
@@ -25,11 +25,11 @@ description: Visual no-code/low-code commerce workflow automation for Merchello 
 
     [:octicons-arrow-right-24: Workspaces, Security & Permissions](security-and-permissions.md)
 
--   :material-flash-outline:{ .lg .middle .merch-icon } **28 Triggers & 25 Actions**
+-   :material-flash-outline:{ .lg .middle .merch-icon } **36 Triggers & 30 Actions**
 
     ---
 
-    Browse every event trigger (orders, payments, fulfilment, stock, catalog, customers, GDPR, abandoned checkouts, discounts, FX) and action with filters, outcomes, and camelCase `${...}` bindings.
+    Browse every store-aware event trigger (orders, custom sub-statuses, gift cards, draft orders, subscriptions, payments, fulfilment, stock, catalog, customers, GDPR, abandoned checkouts, discounts, FX) and action with filters, outcomes, and camelCase `${...}` bindings.
 
     [:octicons-arrow-right-24: Triggers Reference](triggers.md) &nbsp;&middot;&nbsp; [Actions Reference](actions.md)
 
@@ -60,9 +60,9 @@ Merchello already includes notifications, transactional emails, outbound webhook
 Following the same design as [`Umbraco.Community.Merchello.AI`](../ai/umbraco-ai.md), core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Automate:
 
 1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers):**
-   - Ships four lightweight Umbraco `propertyEditorUi` Lit components in `src/Merchello/Client/src/automate/`: `WarehousePicker`, `CustomerSegmentPicker`, `ProductFeedPicker`, and `ServerSideActionPicker`.
+   - Ships five lightweight Umbraco `propertyEditorUi` Lit components in `src/Merchello/Client/src/automate/`: `WarehousePicker`, `CustomerSegmentPicker`, `ProductFeedPicker`, `ServerSideActionPicker`, and `StorePicker`.
    - Every picker stores portable GUIDs or action keys (never environment-specific integer IDs), ensuring clean `Umbraco.Deploy.Automate` serialization across environments.
 2. **`Umbraco.Community.Merchello.Automate` (Optional Companion NuGet Package):**
-   - References only `Umbraco.Automate.Core` contracts and auto-composes via `MerchelloAutomateComposer` (`IDiscoverable` registers all 28 triggers and 25 actions automatically).
+   - References only `Umbraco.Automate.Core` contracts and auto-composes via `MerchelloAutomateComposer` (`IDiscoverable` registers all 36 triggers and 30 actions automatically).
    - Bridges Merchello's `MerchelloNotificationPublisher` into Umbraco's `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`**—running after audit/timeline (`2000`), transactional email (`2100`), and outbound webhooks (`2200`).
    - Short-circuits with **zero database queries** whenever `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` returns `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.

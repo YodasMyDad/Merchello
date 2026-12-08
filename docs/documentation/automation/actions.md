@@ -1,11 +1,11 @@
 ---
-title: Actions Reference (25 Actions)
-description: Complete reference for all 25 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including permissions, custom Backoffice pickers, branching outcomes, and outputs.
+title: Actions Reference (30 Actions)
+description: Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
 ---
 
 # Actions Reference
 
-`Umbraco.Community.Merchello.Automate` provides **25 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section` + its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` and delegates directly to Merchello's single-source-of-truth domain services.
+`Umbraco.Community.Merchello.Automate` provides **30 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware`, accepts an optional **`Store`** (`StorePicker` / `StoreId`) setting to run inside `IStoreContext.BeginScope(...)`, and delegates directly to Merchello's single-source-of-truth domain services.
 
 ## Orders & Invoices (6 Actions)
 
@@ -64,3 +64,13 @@ description: Complete reference for all 25 Umbraco Automate actions provided by 
 | `merchello.createUniqueDiscountCode` | **Generate Single-Use Discount Code** | `Merchello.Discounts.Write` | Default | `Name`, `CodePrefix`, `ValueType` (`Percentage`/`FixedAmount`), `Value`, optional `ExpiresInHours`, `MinimumPurchaseAmount`, `CustomerId` `${...}`, `TotalUsageLimit` *(default `1`)* | `discountId`, `name`, `code`, `valueType`, `value`, `startsAtUtc`, `endsAtUtc` |
 | `merchello.getSalesSummary` | **Get Sales Summary** | `Merchello.Reports.Read` | Default | `Period` (`Today`, `Yesterday`, `Last7Days`, `Last30Days`, `Custom`), optional `StartDateUtc` / `EndDateUtc` | `period`, `startDateUtc`, `endDateUtc`, `storeCurrencyCode`, `grossSales`, `grossSalesChangePercent`, `returningCustomerRate`, `ordersFulfilled`, `totalOrders`, `ordersToday`, `itemsOrderedToday`, `ordersFulfilledToday`, `outstandingInvoiceCount`, `overdueInvoiceCount`, `totalOutstandingValue` |
 | `merchello.invokeMerchelloAction` | **Invoke Merchello Action** | Target `ActionMetadata.RequiredPermission` *(verified at runtime)* | Default | `Merchello Action` *(Server-Side Action Picker)* `${...}`, optional entity GUIDs (`InvoiceId`, `OrderId`, `ProductRootId`, `ProductId`, `CustomerId`, `WarehouseId`, `SupplierId`) | `actionKey`, `success`, `message` |
+
+## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (5 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.setOrderCustomStatus` | **Set Order Custom Status** | `Merchello.Orders.Write` | Default | `OrderId` `${...}`, `CustomStatusAlias` `${...}`, optional `StoreId` | `orderId`, `customStatusAlias`, `mappedOrderStatus`, `updated` |
+| `merchello.issueGiftCard` | **Issue Gift Card** | `Merchello.Orders.Write` | Default | `InitialBalance`, `CurrencyCode`, `CardType`, `RecipientEmail` `${...}`, `RecipientName`, `CustomerId`, optional `ExpiresInDays`, `StoreId` | `giftCardId`, `code`, `initialBalance`, `currencyCode`, `status` *(never exposes sensitive pins)* |
+| `merchello.createDraftOrderPaymentLink` | **Create Draft Order Payment Link** | `Merchello.Orders.Write` | Default | `DraftOrderId` `${...}`, optional `ProviderAlias`, `StoreId` | `draftOrderId`, `paymentUrl`, `providerAlias`, `expiresAtUtc` |
+| `merchello.pauseSubscription` | **Pause Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, optional `ResumeAtUtc`, `StoreId` | `subscriptionId`, `status`, `isPaused`, `resumeAtUtc` |
+| `merchello.cancelSubscription` | **Cancel Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, `CancelAtPeriodEnd`, optional `Reason`, `StoreId` | `subscriptionId`, `status`, `cancelledAtUtc` |

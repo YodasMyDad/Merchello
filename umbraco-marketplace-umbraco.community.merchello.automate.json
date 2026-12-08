@@ -8,7 +8,7 @@
   },
   "Category": "Developer Tools",
   "AlternateCategory": "Commerce",
-  "Description": "Native Umbraco Automate companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds 28 commerce triggers, 25 permission-gated workflow actions with named branching outcomes, refund-cap enforcement, and loop-safe event bridging.",
+  "Description": "Native Umbraco Automate companion package for Merchello ecommerce on Umbraco v17 LTS & v18. Adds 36 store-aware commerce triggers, 30 permission-gated workflow actions with named branching outcomes, 5 Backoffice pickers, refund-cap enforcement, and loop-safe event bridging.",
   "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/automation/",
   "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
   "LicenseTypes": [

@@ -67,11 +67,19 @@ flowchart LR
 !!! tip "Caching"
     Resolved rates are cached for 5 minutes via `ICacheService` under prefix `merchello:tax-rate:` (`Constants.CacheKeys.TaxRatePrefix`) and tag `merchello:tax` (`Constants.CacheTags.Tax`). Creating, updating, or deleting tax groups, rates, or shipping tax overrides automatically invalidates `merchello:tax`.
 
-## Tax-Inclusive vs Tax-Exclusive Pricing
+## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Merchello **always stores product prices as net (tax-exclusive) amounts** in your store currency. The **Display Prices Including Tax** setting (`DisplayPricesIncTax` under **Merchello > Settings**; defaults to `false`, with the first-run Setup Wizard automatically applying regional presets such as `true` for UK/EU/AU/NZ and `false` for US/CA; see [Store Settings & Modes](../store-configuration/store-settings.md) and [Price Display](../storefront/price-display.md)) controls how those prices are presented to shoppers:
+Merchello supports **both** Tax-Exclusive (Net) catalog pricing (default, ideal for US/CA stores) **and** native **Tax-Inclusive (Gross) Base Catalog Pricing** (`MerchelloStore.PricesIncludeTax` + optional per-`Market` override, ideal for UK/EU/AU/NZ retail stores):
 
-Suppose a jacket has a stored net price of **£100.00** and belongs to a **20% VAT** Tax Group:
+- **Net Base Pricing (`PricesIncludeTax = false`, default):** Product prices are stored net of tax. Enable **Display Prices Including Tax** (`DisplayPricesIncTax = true`) to multiply net prices by the visitor's rate for storefront display.
+- **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts cleanly to gross amounts, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
+- **B2B Tax-Exempt VAT Stripping:** When a `Customer.TaxExempt = true` buyer checks out against a gross-priced catalog, Merchello strips embedded home VAT first (`net = Round(gross / (1 + homeRate))`, `tax = 0`) so B2B buyers pay the true net price (`£16.67` on a `£20.00` 20%-VAT item).
+- **Cross-Border Dynamic VAT (`EnableCrossBorderDynamicVat`):** Optionally strips home VAT (`HomeTaxCountryCode`) and re-applies the buyer's destination VAT rate (ideal for EU OSS/IOSS).
+- **Origin vs. Destination Tax (`TaxCalculationSource`):** Choose between destination-based tax (default) or warehouse origin-based tax in **Merchello &gt; Settings &gt; Store**.
+
+Configure all gross/net toggles and preview live VAT calculations directly in **Merchello &gt; Settings &gt; Store** (live Gross/Net calculator preview).
+
+Suppose a jacket has a stored net price of **£100.00** (in Net mode) and belongs to a **20% VAT** Tax Group:
 
 | Stage | Tax-Exclusive (`DisplayPricesIncTax = false`, e.g. US) | Tax-Inclusive (`DisplayPricesIncTax = true`, e.g. UK/EU) |
 |-------|--------------------------------------------------------|----------------------------------------------------------|

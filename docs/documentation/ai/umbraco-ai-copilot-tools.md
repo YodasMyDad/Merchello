@@ -1,11 +1,11 @@
 ---
 title: Copilot Tools, Scopes & Knowledge Set
-description: Complete reference for all 18 Merchello Umbraco.AI Copilot tools, 7 RBAC tool scopes, guarded Backoffice staging tools, and MerchelloKnowledgeSet.
+description: Complete reference for all 25 Merchello Umbraco.AI Copilot tools, 7 RBAC tool scopes, multi-store filtering, guarded Backoffice staging tools, and MerchelloKnowledgeSet.
 ---
 
 # Copilot Tools, Scopes & Knowledge Set
 
-Installing `Umbraco.Community.Merchello.AI` equips Umbraco.AI Copilot and custom Umbraco.AI Agents with **18 commerce tools** grouped into **7 granular tool scopes**, plus the built-in **`MerchelloKnowledgeSet`** (`id: "merchello"`).
+Installing `Umbraco.Community.Merchello.AI` equips Umbraco.AI Copilot and custom Umbraco.AI Agents with **25 commerce tools** (22 read-only + 3 guarded Backoffice staging tools) grouped into **7 granular tool scopes**, plus the built-in **`MerchelloKnowledgeSet`** (`id: "merchello"`). Every tool supports optional `storeKey` / `storeId` scoping and enforces live Umbraco User Group per-store access.
 
 Because Merchello's read scopes are not locked to a single entity type, editors can ask Copilot commerce questions from **any** Umbraco workspace—for example, looking up best-selling products or active discount codes while authoring a CMS campaign landing page.
 
@@ -18,9 +18,9 @@ Every tool invocation is authorized at runtime by `IMerchelloAIToolAuthorizer` a
 3. **Cross-Entity Field Pruning:** Tools that join across domains check secondary permissions too—for example, `merchello_get_customer` checks `Merchello.Orders.Read` before populating `recentOrders`.
 4. **Scoped DI Per Call:** All tools are singletons in Umbraco.AI and create a fresh `IServiceScope` per invocation to resolve `IMerchelloAIToolAuthorizer` and Merchello domain services safely.
 
-## Tool Scopes & Complete Tool Reference (18 Tools / 7 Scopes)
+## Tool Scopes & Complete Tool Reference (25 Tools / 7 Scopes)
 
-### Read-Only Commerce Scopes (15 Tools)
+### Read-Only Commerce Scopes (22 Tools)
 
 | Scope ID | Required Permission | Tool ID | Purpose |
 | --- | --- | --- | --- |
@@ -39,6 +39,13 @@ Every tool invocation is authorized at runtime by `IMerchelloAIToolAuthorizer` a
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_get_setup_status` | Store onboarding completeness (currency, tax, shipping, payments, catalog) |
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_get_health_checks` | Runs Merchello health checks and surfaces actionable warnings/errors |
 | `merchello-setup-read` | `Merchello.Providers.Manage` | `merchello_get_providers_overview` | Configured payment, shipping, tax, and fulfilment providers *(secrets masked)* |
+| `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_list_stores` | List active stores, currencies, default flags, and domain bindings (Multi-Store) |
+| `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_list_markets` | List regional Markets, country assignments, currencies, and rounding rules |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_get_gift_card` | Look up a Gift Card's balance, status, and transaction ledger |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_gift_cards` | Search Gift Cards by code, status, type, or customer |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_get_draft_order` | Inspect a B2B Draft Order / Quote with line items, expiration, and payment link status |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_draft_orders` | Search Draft Orders by status, customer, or reference number |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_subscriptions` | Search recurring Subscriptions by status, provider, plan, or customer |
 
 ### Opt-In Guarded Staging Scope (3 Tools)
 

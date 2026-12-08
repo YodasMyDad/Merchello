@@ -1,6 +1,6 @@
 # Merchello
 
-**Enterprise ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** Umbraco's most full-featured ecommerce platform with an integrated Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, native Umbraco.AI integration, and a pluggable provider architecture. Covers simple single-warehouse stores through to complex multi-warehouse, multi-currency sites.
+**Enterprise open-source ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** Umbraco's most complete MIT-licensed ecommerce platform—featuring Multi-Store & Multi-Language commerce, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, Multi-Gateway Subscriptions (Stripe, PayPal, Braintree), Component-Inventory Product Bundles, Gift Cards, Draft Orders, Drop-In Storefront Web Components, a built-in OAuth 2.1 MCP server, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
 
 ## Full Documentation & Upgrade Guide
 
@@ -11,10 +11,10 @@
 
 Each Merchello major version targets one Umbraco CMS major release line:
 
-| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` |
+| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | `Umbraco.Automate.Core` (optional) |
+| --- | --- | --- | --- |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
 
 ## Getting Started
 
@@ -61,9 +61,12 @@ dotnet add package Umbraco.Community.Merchello --version 2.4.0
 # Umbraco 18 (Merchello v3)
 dotnet add package Umbraco.Community.Merchello --version 3.4.0
 
-# Optional: Native Umbraco.AI integration (match Umbraco 17.* / 18.* and Merchello 2.x / 3.x)
-dotnet add package Umbraco.AI --version 17.*
+# Optional companion packages (match Umbraco 17.* / 18.* and Merchello 2.x / 3.x)
 dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.Automate --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.uSync --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.Deploy --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.Testing --version 2.4.0
 ```
 
 Wire Merchello into the Umbraco builder in `Program.cs`:
@@ -103,28 +106,26 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 
 ## What's Included
 
-### Checkout & Storefront
+### Checkout, Drop-In Widgets &amp; Headless Storefront
 
-- **Integrated checkout:** self-hosted Light-DOM Lit + TypeScript single-page checkout (zero CDN) covering addresses, shipping, discounts, payment, guest/registered customers, express checkout, and Razor slot customization
-- **Headless & SPA ready:** opt out of Razor views (`EnableCheckout: false`, `EnableProductRendering: false`), consume the complete `merchello-storefront` OpenAPI spec across all 9 public JSON controllers, configure cross-origin cookies/sessions via `Merchello:Cookies`, and serialize Merchello pickers cleanly through Umbraco's Content Delivery API (`IDeliveryApiPropertyValueConverter`)
-- **Post-purchase upsells:** rules engine with one-click add-to-order via saved payment method
-- **Abandoned cart recovery:** automatic detection, email sequences, basket restoration
-- **Product routing:** products render at root-level URLs without Umbraco content nodes
-- **Address lookup:** pluggable providers (GetAddress.io built-in) for postcode lookup and autocomplete
+- **Integrated zero-CDN checkout:** self-hosted Light-DOM Lit + TypeScript single-page checkout covering `$0` free orders, split-tender Gift Cards, mixed Subscriptions + one-off carts, payment fees, addresses, shipping, discounts, express wallets, localization, and Razor slot customization
+- **Drop-in Storefront Web Components:** `<merchello-mini-cart>` (`/App_Plugins/Merchello/js/storefront/mini-cart.js`) and `<merchello-account-portal>` (`/App_Plugins/Merchello/js/storefront/account-portal.js` + `/api/merchello/account/*`) for self-service orders, reorder, subscriptions, addresses, downloads, and gift cards
+- **Headless Catalog API &amp; Pluggable Search:** cached `/api/merchello/storefront/catalog/*` endpoints powered by `ISearchProvider` (built-in **Lucene BM25** &amp; **Database** providers), Content Delivery API pickers, and configurable cross-origin cookies (`Merchello:Cookies`)
+- **Post-purchase upsells &amp; abandoned cart recovery:** rules engine with one-click add-to-order via saved payment method, automatic abandonment detection, and recovery sequences
+- **Virtual &amp; localized product routing:** root-level and localized URLs (`/{slug}`, `/de/produkte/{slug}`) with automatic `hreflang` and zero CMS content-node bloat
 
-### Payments (10 Built-in Providers)
+### Global &amp; Multi-Store Commerce
 
-- **Stripe:** cards, Apple Pay, Google Pay, Link, Amazon Pay, PayPal, Klarna
-- **PayPal:** PayPal Checkout and Pay Later
-- **Braintree:** cards (3DS), PayPal, Apple Pay, Google Pay, Venmo, EU local methods
-- **WorldPay:** Access Worldpay cards (3DS), Apple Pay, Google Pay
-- **Amazon Pay:** Amazon Checkout v2
-- **Mollie:** hosted checkout plus iDEAL, Bancontact, Klarna, EPS, Przelewy24, bank transfer
-- **Quickpay:** Payment Window, cards, MobilePay, Klarna, ViaBill
-- **Revolut:** Revolut Checkout (Revolut Pay, cards, Apple Pay, Google Pay)
-- **Shop Pay:** Shopify Commerce Components widget integration
-- **Manual:** backoffice payment recording & B2B Purchase Orders
-- Saved payment methods (vaulting), payment links, manual capture & authorization voiding, async failure/refund/dispute webhook reconciliation, automatic dispute order holds, role-capped refunds, and invoice reminders
+- **Multi-Store:** unlimited regional brands/B2B portals from one Umbraco install with a pinned sidebar Store Switcher, `Store Picker`, domain/root bindings, Global vs. Store Override providers, store-scoped webhooks, and per-store User Group RBAC
+- **Markets &amp; Fixed Per-Currency Price Lists:** exact manual market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, Member Group / Segment B2B pricing tiers, and psychological rounding (`Dot99`/`Dot95`)
+- **Multi-Language (i18n):** catalog, URL, shipping, checkout, and email translations synced with Umbraco Languages plus community Backoffice languages (`da`, `de`, `nl`, `fr`, `es`)
+
+### Payments (17 Built-in Providers)
+
+- **Global &amp; Wallets:** **Stripe**, **PayPal**, **Braintree**, **WorldPay**, **Amazon Pay**, **Revolut**, **Shop Pay**
+- **European Regional Gateways:** **Mollie**, **Quickpay**, **Buckaroo** (NL/BE — iDEAL, Bancontact, SEPA, AfterPay), **Nets Easy / Nexi** (Nordics — Dankort, Vipps, MobilePay, Swish), **Opayo / Elavon** (UK/IE), **Kustom** (formerly Klarna Checkout), **Standalone Klarna Payments** (EU/NA/OC)
+- **Built-In Tender &amp; B2B:** **Gift Card** (split-tender), **Zero-Value (`$0`) Checkout**, and **Manual / Purchase Order**
+- Multi-gateway **Subscriptions** (Stripe, PayPal, Braintree), payment method fees, vaulted payment methods, payment links, manual capture &amp; void, webhook reconciliation, and role-capped refunds
 
 ### Shipping & Fulfilment
 
@@ -142,12 +143,15 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 - **TaxJar:** real-time sales tax calculation via TaxJar API v2
 - Proportional shipping tax calculation for EU/UK VAT compliance and B2B customer tax exemptions (`TaxExemptionNumber`) forwarded to tax providers
 
-### Products & Catalogue
+### Products, Operations &amp; Agency DevOps
 
-- Variants and non-variant add-ons with price/cost/SKU adjustments
-- **Digital products:** secure HMAC-signed downloads, expiry, download limits
+- **Product Bundles (`PrePacked` &amp; `ExplodeComponents`), Publishing Lifecycle (`Draft`/`Active`/`Archived` + scheduling), Personalization Inputs &amp; Server-Only `ProtectedExtendedData`**, external `IProductAdapter` &amp; `IProductPricingResolver`, and **Digital Products** (HMAC-signed downloads)
+- **Draft Orders &amp; B2B Quotes**, **Custom Order Sub-Statuses**, and **Print/Export Templates** (PDF Invoices, Packing Slips with bundle explosion, Pick Lists, CSV/XML exports)
+- **Composable Discount Engine:** nested `ALL`/`ANY`/`FUNNEL` rule trees, 5 built-in `IDiscountRuleProvider`s, bulk coupon pools, tiered volume discounts, and `IPriceAdjusterPipeline`
+- **Tax-Inclusive (Gross) &amp; Net Pricing:** penny-accurate VAT back-out, B2B `TaxExempt` VAT stripping, cross-border dynamic VAT, Origin vs. Destination tax, plus Avalara AvaTax, Stripe Tax, and TaxJar
+- **Agency DevOps &amp; Extensibility:** Zero-PII/zero-secret **Config Sync** (`Settings > Config Sync`, `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`), **`Umbraco.Community.Merchello.Testing`** fluent builders, and 4 formal Backoffice UI Extension Manifests (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`)
 - **Product feeds:** Google Shopping (XML, Merchant Promotions, Auto Discounts) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) feeds with 18 built-in value resolvers
-- **Product import:** CSV import and sync
+- **Unified DataSync:** CSV import/export and extensible store migration (`IImportSourceAdapter`)
 
 ### Customers & Orders
 

@@ -21,9 +21,9 @@ Read only the reference file you need for the current step:
 ### Step 1: Install Matching NuGet Packages & Wire `Program.cs`
 
 1. Match the Merchello major version to the host Umbraco CMS version:
-   - **Umbraco 17 LTS (`[17.4.0, 18.0.0)`)** → `Umbraco.Community.Merchello` **`2.x`** (e.g., `2.3.0`)
-   - **Umbraco 18 (`[18.0.0, 19.0.0)`)** → `Umbraco.Community.Merchello` **`3.x`** (e.g., `3.3.0`)
-   - Optional Umbraco.AI companion: install `Umbraco.AI` **plus** `Umbraco.Community.Merchello.AI` of the same major version.
+   - **Umbraco 17 LTS (`[17.4.0, 18.0.0)`)** → `Umbraco.Community.Merchello` **`2.x`**
+   - **Umbraco 18 (`[18.0.0, 19.0.0)`)** → `Umbraco.Community.Merchello` **`3.x`**
+   - Optional companions of the same major version: `Umbraco.Community.Merchello.AI` (25 tools + 6 entity adapters), `Umbraco.Community.Merchello.Automate` (36 store-aware triggers + 30 actions + 5 pickers), `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`, and `Umbraco.Community.Merchello.Testing`.
 2. Call `.AddMerchello()` on `builder.CreateUmbracoBuilder()` in `Program.cs` (see `references/program-cs.md`).
 3. Keep `appsettings.json` strictly for infrastructure/deployment settings (`InstallSeedData`, `EnableCheckout`, `EnableProductRendering`, `DownloadTokenSecret`, `Merchello:Mcp:AllowEnable`). Never hardcode store identity, currency, tax display, or checkout branding in `appsettings.json` — those live in Backoffice (`Merchello → Store Settings`) and are read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()`.
 4. Merchello automatically shares Umbraco's configured SQLite or SQL Server database and runs EF Core migrations on first boot (`RunMerchMigration`).
@@ -48,8 +48,10 @@ Follow Merchello's single-source-of-truth invariants (see `references/storefront
   - Product display prices: `Model.Price` is net store currency — convert with `IStorefrontContextService.GetDisplayContextAsync()` + `ITaxService.GetApplicableRateAsync()` + `ICurrencyService.Round()`
   - Stock availability: `IStorefrontContextService.GetProductAvailabilityAsync()` (never raw `Model.TotalStock`)
   - Exchange rate convention: display uses **multiply** (`amount * rate`); checkout/invoice creation uses **divide** (`amount / rate`).
-- Built-in single-page checkout lives at `/checkout/*` automatically when `EnableCheckout` is `true` (default).
-- For headless SPAs, fetch CMS content via Umbraco Content Delivery API (Merchello's 5 picker value converters return cycle-free public DTOs automatically) and call `/api/merchello/storefront/*` and `/api/merchello/checkout/*`.
+- Built-in single-page checkout lives at `/checkout/*` automatically when `EnableCheckout` is `true` (default), supporting `$0` free orders, split-tender Gift Cards, mixed Subscriptions, payment fees, and localization.
+- Drop-in zero-CDN storefront web components ship at `/App_Plugins/Merchello/js/storefront/mini-cart.js` (`<merchello-mini-cart>`) and `/App_Plugins/Merchello/js/storefront/account-portal.js` (`<merchello-account-portal>` + `/api/merchello/account/*`).
+- For headless SPAs, fetch CMS content via Umbraco Content Delivery API (Merchello's picker value converters return cycle-free public DTOs automatically) and call `/api/merchello/storefront/catalog/*` (backed by pluggable `ISearchProvider` Lucene/Database), `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` with optional `X-Merchello-Store` and `Accept-Language` headers.
+- For Multi-Store, Markets/Fixed Price Lists, Gross VAT (`PricesIncludeTax`), and Multi-Language, read active store/market pricing through `IPriceResolutionService` and `IStorefrontContextService`—never reimplement gross back-out or FX math in Razor/JS.
 
 ### Step 4: Build & Register Custom Providers (If Needed)
 
