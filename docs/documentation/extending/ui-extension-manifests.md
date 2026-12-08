@@ -23,9 +23,9 @@ flowchart LR
 
 | Extension Type | Where It Renders | Key `meta` Fields |
 | --- | --- | --- |
-| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); auto-receives `storeId` &amp; `timeframe` |
-| **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` |
-| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected` (automatically forced read-only if key exists in `ProtectedExtendedData`) |
+| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); mounts custom `element`/`js`/`elementName` web components with live `storeId` &amp; `timeframe` properties |
+| **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` (caught errors display a Backoffice notification toast) |
+| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
 
 ## Developer Example (TypeScript)

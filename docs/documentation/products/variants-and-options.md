@@ -185,6 +185,22 @@ if (!string.IsNullOrEmpty(viewModel.SelectedVariant.VariantOptionsKey))
 }
 ```
 
+## Custom Personalization Inputs &amp; File Uploads
+
+Non-variant options (`IsVariant = false`) also support freeform shopper inputs configured in the Backoffice Option Editor via `OptionInputType`:
+
+| `OptionInputType` | Integer | Input Behavior |
+| --- | ---: | --- |
+| `PredefinedValues` | `0` | Standard selectable `ProductOptionValue` choices |
+| `Text` | `10` | Single-line text input (`MaxLength`, optional `ValidationRegex`) |
+| `TextArea` | `20` | Multi-line text input (`MaxLength`, optional `ValidationRegex`) |
+| `Date` | `30` | Date picker value |
+| `Number` | `40` | Numeric input |
+| `FileUpload` | `50` | Customer file upload (`AllowedFileExtensions`, `MaxFileSizeBytes`) |
+
+- **Distinct Line Items (`CustomPropertiesHash`):** Adding the same SKU twice with different custom inputs keeps them as separate basket line items rather than merging quantities.
+- **Secure File Storage (`ICustomLineItemFileService`):** Uploads enforce allowlisted extensions (`.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.txt`), strict byte ceilings (5 MB default / 25 MB hard cap), magic-byte MIME validation, and randomized opaque tokens stored outside `wwwroot` under `App_Data/Merchello/CustomUploads`. Unreferenced uploads are purged automatically by `CustomUploadCleanupJob`.
+
 ## Design Guidelines
 
 - Use **variant options** for attributes needing separate SKU, price, or inventory (colour, size, material).

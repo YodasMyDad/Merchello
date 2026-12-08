@@ -37,7 +37,7 @@ flowchart TD
 1. Open **Merchello &gt; Settings &gt; Stores** and click **Add Store**.
 2. Enter a unique **Store Key** (e.g., `uk`, `eu`, `b2b`), **Display Name**, **Base Currency**, and **Default Shipping Country**—optionally cloning non-secret settings and templates from an existing store.
 3. Bind **Hostnames / Path Prefixes** (e.g., `uk.example.com` or `example.com/uk`) or attach a **Merchello Store Picker** property (`Merchello.PropertyEditorUi.StorePicker`) to your Umbraco site root Document Type.
-4. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized.
+4. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized. Workspaces with unsaved changes can intercept switches via the cancelable `merchello:before-store-change` window event, and Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) automatically reconnect scoped with `?storeId=` when the active store changes.
 5. Configure **Per-Store Staff Access** by assigning allowed **Umbraco User Groups** on each store (`AllowedUserGroupKeys`). Empty = all Merchello-authorized staff can access that store.
 
 !!! warning "Store-Scoped Inbound Webhooks"

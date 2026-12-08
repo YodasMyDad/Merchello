@@ -34,7 +34,7 @@ flowchart LR
 ## Developer Customization (C#)
 
 ```csharp
-var created = await giftCardService.CreateAsync(new CreateGiftCardParameters
+var created = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
 {
     CardType = GiftCardType.StoreCredit,
     InitialBalance = 50.00m,
@@ -46,6 +46,13 @@ var created = await giftCardService.CreateAsync(new CreateGiftCardParameters
     ExpirationDate = DateTime.UtcNow.AddYears(1)
 }, cancellationToken);
 ```
+
+### Storefront Checkout Gift Card Endpoints
+
+- `GET /api/merchello/checkout/gift-cards` — returns applied gift cards and recalculated remaining balance due for the active checkout session
+- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session
+- `DELETE /api/merchello/checkout/gift-cards/{giftCardId}` — removes an applied gift card from the session
+- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (rate-limited)
 
 ### AI &amp; Automation Integration
 

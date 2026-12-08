@@ -3280,6 +3280,22 @@ if (!string.IsNullOrEmpty(viewModel.SelectedVariant.VariantOptionsKey))
 }
 ```
 
+## Custom Personalization Inputs &amp; File Uploads
+
+Non-variant options (`IsVariant = false`) also support freeform shopper inputs configured in the Backoffice Option Editor via `OptionInputType`:
+
+| `OptionInputType` | Integer | Input Behavior |
+| --- | ---: | --- |
+| `PredefinedValues` | `0` | Standard selectable `ProductOptionValue` choices |
+| `Text` | `10` | Single-line text input (`MaxLength`, optional `ValidationRegex`) |
+| `TextArea` | `20` | Multi-line text input (`MaxLength`, optional `ValidationRegex`) |
+| `Date` | `30` | Date picker value |
+| `Number` | `40` | Numeric input |
+| `FileUpload` | `50` | Customer file upload (`AllowedFileExtensions`, `MaxFileSizeBytes`) |
+
+- **Distinct Line Items (`CustomPropertiesHash`):** Adding the same SKU twice with different custom inputs keeps them as separate basket line items rather than merging quantities.
+- **Secure File Storage (`ICustomLineItemFileService`):** Uploads enforce allowlisted extensions (`.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.txt`), strict byte ceilings (5 MB default / 25 MB hard cap), magic-byte MIME validation, and randomized opaque tokens stored outside `wwwroot` under `App_Data/Merchello/CustomUploads`. Unreferenced uploads are purged automatically by `CustomUploadCleanupJob`.
+
 ## Design Guidelines
 
 - Use **variant options** for attributes needing separate SKU, price, or inventory (colour, size, material).
@@ -3476,7 +3492,7 @@ flowchart LR
 ## Developer Customization (C#)
 
 ```csharp
-var created = await giftCardService.CreateAsync(new CreateGiftCardParameters
+var created = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
 {
     CardType = GiftCardType.StoreCredit,
     InitialBalance = 50.00m,
@@ -3488,6 +3504,13 @@ var created = await giftCardService.CreateAsync(new CreateGiftCardParameters
     ExpirationDate = DateTime.UtcNow.AddYears(1)
 }, cancellationToken);
 ```
+
+### Storefront Checkout Gift Card Endpoints
+
+- `GET /api/merchello/checkout/gift-cards` — returns applied gift cards and recalculated remaining balance due for the active checkout session
+- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session
+- `DELETE /api/merchello/checkout/gift-cards/{giftCardId}` — removes an applied gift card from the session
+- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (rate-limited)
 
 ### AI &amp; Automation Integration
 
@@ -4035,7 +4058,7 @@ flowchart TD
 1. Open **Merchello &gt; Settings &gt; Stores** and click **Add Store**.
 2. Enter a unique **Store Key** (e.g., `uk`, `eu`, `b2b`), **Display Name**, **Base Currency**, and **Default Shipping Country**—optionally cloning non-secret settings and templates from an existing store.
 3. Bind **Hostnames / Path Prefixes** (e.g., `uk.example.com` or `example.com/uk`) or attach a **Merchello Store Picker** property (`Merchello.PropertyEditorUi.StorePicker`) to your Umbraco site root Document Type.
-4. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized.
+4. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized. Workspaces with unsaved changes can intercept switches via the cancelable `merchello:before-store-change` window event, and Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) automatically reconnect scoped with `?storeId=` when the active store changes.
 5. Configure **Per-Store Staff Access** by assigning allowed **Umbraco User Groups** on each store (`AllowedUserGroupKeys`). Empty = all Merchello-authorized staff can access that store.
 
 !!! warning "Store-Scoped Inbound Webhooks"
@@ -6841,7 +6864,7 @@ flowchart LR
 dotnet add package Umbraco.Community.Merchello.uSync
 ```
 
-`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under `uSync/v17/Merchello/` (configurable via `Merchello:uSync:FolderPath`).
+`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under `uSync/v17/Merchello/` (configurable via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal.
 
 ### Option B: `Umbraco.Community.Merchello.Deploy`
 
@@ -6998,9 +7021,9 @@ flowchart LR
 
 | Extension Type | Where It Renders | Key `meta` Fields |
 | --- | --- | --- |
-| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); auto-receives `storeId` &amp; `timeframe` |
-| **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` |
-| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected` (automatically forced read-only if key exists in `ProtectedExtendedData`) |
+| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); mounts custom `element`/`js`/`elementName` web components with live `storeId` &amp; `timeframe` properties |
+| **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` (caught errors display a Backoffice notification toast) |
+| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
 
 ## Developer Example (TypeScript)
