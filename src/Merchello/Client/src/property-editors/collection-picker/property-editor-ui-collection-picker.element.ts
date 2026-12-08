@@ -62,6 +62,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     itemSelector: ".collection-item",
     containerSelector: ".collection-list",
     onChange: ({ model }) => {
+      if (this.readonly) return;
       this._selection = model;
       this.#updateValue();
     },
@@ -89,17 +90,27 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     this._isLoading = false;
   }
 
-  public set config(config: UmbPropertyEditorConfigCollection | undefined) {
-    const maxItems = config?.getValueByAlias<number>("maxItems");
-    this._maxItems = maxItems === 0 ? Infinity : maxItems ?? 1;
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("readonly")) {
+      this.#syncSorterState();
+    }
+  }
 
-    if (this._maxItems === 1) {
+  #syncSorterState(): void {
+    if (this.readonly || this._maxItems === 1) {
       this.#sorter.disable();
       return;
     }
 
     this.#sorter.enable();
     this.#sorter.setModel(this._selection);
+  }
+
+  public set config(config: UmbPropertyEditorConfigCollection | undefined) {
+    const maxItems = config?.getValueByAlias<number>("maxItems");
+    this._maxItems = maxItems === 0 ? Infinity : maxItems ?? 1;
+    this.#syncSorterState();
   }
 
   public override set value(val: string | undefined) {

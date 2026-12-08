@@ -281,8 +281,10 @@ public class CustomerMergeService(
         CustomerMergeResultDto? mergeResult = null;
         var mergedAtUtc = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+        bool txSucceeded;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            txSucceeded = await scope.ExecuteWithContextAsync(async db =>
         {
             var source = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.SourceCustomerId, ct);
             var target = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.TargetCustomerId, ct);
@@ -629,14 +631,14 @@ public class CustomerMergeService(
             };
 
             return true;
-        });
+            });
+            scope.Complete();
+        }
 
         if (!txSucceeded || mergeResult == null || survivingTarget == null)
         {
             return result;
         }
-
-        scope.Complete();
 
         await notificationPublisher.PublishAsync(
             new CustomersMergedNotification(survivingTarget, parameters.SourceCustomerId, mergeResult),

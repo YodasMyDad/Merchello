@@ -110,7 +110,6 @@ public class ProductTypeService(
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var productType = await db.ProductTypes
-                .Include(pt => pt.Products)
                 .FirstOrDefaultAsync(pt => pt.Id == id, cancellationToken);
 
             if (productType == null)
@@ -119,9 +118,13 @@ public class ProductTypeService(
                 return false;
             }
 
-            if (productType.Products.Any())
+            var assignedProductCount = await db.RootProducts
+                .AsNoTracking()
+                .CountAsync(pr => pr.ProductTypeId == id, cancellationToken);
+
+            if (assignedProductCount > 0)
             {
-                result.AddErrorMessage($"Cannot delete product type '{productType.Name}' because it is assigned to {productType.Products.Count} product(s)");
+                result.AddErrorMessage($"Cannot delete product type '{productType.Name}' because it is assigned to {assignedProductCount} product(s)");
                 return false;
             }
 
@@ -152,7 +155,7 @@ public class ProductTypeService(
     /// </summary>
     public async Task<List<ProductType>> GetProductTypesByIds(IEnumerable<Guid> productTypeIds, CancellationToken cancellationToken = default)
     {
-        var idList = productTypeIds.ToList();
+        var idList = productTypeIds.Distinct().ToList();
         if (idList.Count == 0)
         {
             return [];
@@ -160,10 +163,28 @@ public class ProductTypeService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductTypes
-                .AsNoTracking()
-                .Where(t => idList.Contains(t.Id))
-                .ToListAsync(cancellationToken));
+        {
+            if (idList.Count <= 500)
+            {
+                return await db.ProductTypes
+                    .AsNoTracking()
+                    .Where(t => idList.Contains(t.Id))
+                    .ToListAsync(cancellationToken);
+            }
+
+            List<ProductType> loaded = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductTypes
+                    .AsNoTracking()
+                    .Where(t => chunkIds.Contains(t.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }

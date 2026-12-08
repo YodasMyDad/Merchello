@@ -83,157 +83,170 @@ public class InvoiceEditService(
     {
         var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        Invoice? invoice;
+        Dictionary<Guid, string> shippingOptionNames;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var invoice = await db.Invoices
-                .Include(i => i.Orders)!
-                .ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders)!
-                .ThenInclude(o => o.Shipments)
-                .Include(i => i.Payments)
-                .AsNoTracking()
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
-
-            if (invoice == null)
+            (invoice, shippingOptionNames) = await scope.ExecuteWithContextAsync(async db =>
             {
-                return null;
-            }
+                var foundInvoice = await db.Invoices
+                    .Include(i => i.Orders)!
+                    .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders)!
+                    .ThenInclude(o => o.Shipments)
+                    .Include(i => i.Payments)
+                    .AsNoTracking()
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
 
-            var orders = invoice.Orders?.ToList() ?? [];
-            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
-            var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
-            var (canEdit, cannotEditReason) = CanEditInvoice(invoice, orders, currencyCode, storeCurrencyCode);
-            var isTaxExempt = IsInvoiceTaxExempt(invoice);
-
-            // Load product thumbnail media keys for product line items
-            var productIds = orders
-                .SelectMany(o => o.LineItems ?? [])
-                .Where(li => li.ProductId.HasValue)
-                .Select(li => li.ProductId!.Value)
-                .Distinct()
-                .ToList();
-            var productImages = productService != null && productIds.Count > 0
-                ? await productService.GetProductImagesAsync(productIds, cancellationToken)
-                : new Dictionary<Guid, string?>();
-
-            // Get shipping option names for orders
-            var shippingOptionIds = orders.Select(o => o.ShippingOptionId).Distinct().ToList();
-            var shippingOptionNames = await db.ShippingOptions
-                .Where(so => shippingOptionIds.Contains(so.Id))
-                .ToDictionaryAsync(so => so.Id, so => so.Name ?? "Unknown", cancellationToken);
-
-            // Build stock availability map for all product line items
-            Dictionary<Guid, (bool IsTracked, int Available)> stockInfoMap = [];
-            foreach (var order in orders)
-            {
-                foreach (var li in order.LineItems?.Where(l => l.ProductId.HasValue) ?? [])
+                if (foundInvoice == null)
                 {
-                    if (stockInfoMap.ContainsKey(li.Id)) continue;
-
-                    var isTracked = await inventoryService.IsStockTrackedAsync(
-                        li.ProductId!.Value, order.WarehouseId, cancellationToken);
-                    var available = await inventoryService.GetAvailableStockAsync(
-                        li.ProductId!.Value, order.WarehouseId, cancellationToken);
-
-                    stockInfoMap[li.Id] = (isTracked, available);
+                    return ((Invoice?)null, new Dictionary<Guid, string>());
                 }
-            }
 
-            // Calculate totals using centralized calculation method including shipping tax configuration
-            var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
-            var shippingTotal = currencyService.Round(orders.Sum(o => o.ShippingCost), currencyCode);
-            var taxableShippingTotal = shippingTotal > 0
-                ? await GetTaxableShippingTotalAsync(invoice, shippingTotal, cancellationToken)
-                : 0m;
+                var foundOrders = foundInvoice.Orders?.ToList() ?? [];
+                var shippingOptionIds = foundOrders.Select(o => o.ShippingOptionId).Distinct().ToList();
+                var loadedShippingOptionNames = shippingOptionIds.Count > 0
+                    ? await db.ShippingOptions
+                        .AsNoTracking()
+                        .Where(so => shippingOptionIds.Contains(so.Id))
+                        .ToDictionaryAsync(so => so.Id, so => so.Name ?? "Unknown", cancellationToken)
+                    : new Dictionary<Guid, string>();
 
-            var isShippingTaxable = false;
-            decimal? shippingTaxRate = null;
-            var shippingCountryCode = invoice.ShippingAddress?.CountryCode;
-            var shippingRegionCode = invoice.ShippingAddress?.CountyState?.RegionCode;
-
-            if (!isTaxExempt && !string.IsNullOrWhiteSpace(shippingCountryCode) && taxableShippingTotal > 0)
-            {
-                var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
-                    shippingCountryCode,
-                    shippingRegionCode,
-                    cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
-
-                isShippingTaxable = shippingTaxConfiguration.Mode != ShippingTaxMode.NotTaxed;
-                shippingTaxRate = shippingTaxConfiguration.Mode == ShippingTaxMode.FixedRate
-                    ? shippingTaxConfiguration.Rate
-                    : null;
-            }
-
-            // Use centralized calculation method - handles before-tax, after-tax, FreeShipping, and shipping tax
-            var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-            {
-                LineItems = allLineItems,
-                ShippingAmount = shippingTotal,
-                TaxableShippingAmount = isTaxExempt ? 0m : taxableShippingTotal,
-                CurrencyCode = currencyCode,
-                IsShippingTaxable = !isTaxExempt && isShippingTaxable,
-                ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate
+                return (foundInvoice, loadedShippingOptionNames);
             });
-            var subTotal = calcResult.SubTotal;
-            var discountTotal = calcResult.Discount;
-            var adjustedSubTotal = calcResult.AdjustedSubTotal;
-            var tax = isTaxExempt ? 0m : calcResult.Tax;
-            var total = isTaxExempt
-                ? currencyService.Round(adjustedSubTotal + calcResult.NetShipping, currencyCode)
-                : calcResult.Total;
+            scope.Complete();
+        }
 
-            var paymentDetails = CalculateInvoicePaymentStatus(invoice, total, currencyCode, storeCurrencyCode);
+        if (invoice == null)
+        {
+            return null;
+        }
 
-            // Extract order-level discounts for display
-            var productItems = allLineItems.Where(li =>
-                li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon).ToList();
-            var discountItems = allLineItems.Where(li => li.LineItemType == LineItemType.Discount).ToList();
-            var productSkus = productItems.Select(p => p.Sku).Where(s => !string.IsNullOrEmpty(s)).ToHashSet();
-            var orderLevelDiscounts = discountItems
-                .Where(d => string.IsNullOrEmpty(d.DependantLineItemSku) ||
-                            !productSkus.Contains(d.DependantLineItemSku))
-                .Select(MapDiscountLineItem)
-                .ToList();
+        var orders = invoice.Orders?.ToList() ?? [];
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+        var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
+        var (canEdit, cannotEditReason) = CanEditInvoice(invoice, orders, currencyCode, storeCurrencyCode);
+        var isTaxExempt = IsInvoiceTaxExempt(invoice);
 
-            return new InvoiceForEditDto
+        // Load product thumbnail media keys for product line items (outside DB scope)
+        var productIds = orders
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+        var productImages = productService != null && productIds.Count > 0
+            ? await productService.GetProductImagesAsync(productIds, cancellationToken)
+            : new Dictionary<Guid, string?>();
+
+        // Build stock availability map for all product line items (outside DB scope)
+        Dictionary<Guid, (bool IsTracked, int Available)> stockInfoMap = [];
+        foreach (var order in orders)
+        {
+            foreach (var li in order.LineItems?.Where(l => l.ProductId.HasValue) ?? [])
             {
-                Id = invoice.Id,
-                InvoiceNumber = invoice.InvoiceNumber,
-                FulfillmentStatus = orders.GetFulfillmentStatus(),
-                FulfillmentStatusCssClass = orders.GetFulfillmentStatusCssClass(),
-                CanEdit = canEdit,
-                CannotEditReason = cannotEditReason,
-                CurrencySymbol = invoice.CurrencySymbol,
-                CurrencyCode = currencyCode,
-                StoreCurrencyCode = storeCurrencyCode,
-                StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
-                PricingExchangeRate = invoice.PricingExchangeRate,
-                TotalInStoreCurrency = !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                                       invoice.PricingExchangeRate is > 0m
-                    ? currencyService.Round(total * invoice.PricingExchangeRate.Value, storeCurrencyCode)
-                    : invoice.TotalInStoreCurrency,
-                Orders = orders.Select(o => MapOrderForEdit(o, shippingOptionNames, stockInfoMap, productImages)).ToList(),
-                OrderDiscounts = orderLevelDiscounts,
-                ShippingCountryCode = invoice.ShippingAddress?.CountryCode,
-                ShippingRegion = invoice.ShippingAddress?.CountyState?.RegionCode,
-                SubTotal = subTotal,
-                DiscountTotal = discountTotal,
-                AdjustedSubTotal = adjustedSubTotal,
-                ShippingTotal = shippingTotal,
-                Tax = tax,
-                Total = total,
-                PaymentStatus = paymentDetails.Status.ToString(),
-                PaymentStatusDisplay = paymentDetails.StatusDisplay,
-                AmountPaid = paymentDetails.NetPayment,
-                BalanceDue = paymentDetails.BalanceDue,
-                CreditDue = paymentDetails.CreditDue,
-                IsTaxExempt = isTaxExempt
-            };
+                if (stockInfoMap.ContainsKey(li.Id)) continue;
+
+                var isTracked = await inventoryService.IsStockTrackedAsync(
+                    li.ProductId!.Value, order.WarehouseId, cancellationToken);
+                var available = await inventoryService.GetAvailableStockAsync(
+                    li.ProductId!.Value, order.WarehouseId, cancellationToken);
+
+                stockInfoMap[li.Id] = (isTracked, available);
+            }
+        }
+
+        // Calculate totals using centralized calculation method including shipping tax configuration
+        var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
+        var shippingTotal = currencyService.Round(orders.Sum(o => o.ShippingCost), currencyCode);
+        var taxableShippingTotal = shippingTotal > 0
+            ? await GetTaxableShippingTotalAsync(invoice, shippingTotal, cancellationToken)
+            : 0m;
+
+        var isShippingTaxable = false;
+        decimal? shippingTaxRate = null;
+        var shippingCountryCode = invoice.ShippingAddress?.CountryCode;
+        var shippingRegionCode = invoice.ShippingAddress?.CountyState?.RegionCode;
+
+        if (!isTaxExempt && !string.IsNullOrWhiteSpace(shippingCountryCode) && taxableShippingTotal > 0)
+        {
+            var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
+                shippingCountryCode,
+                shippingRegionCode,
+                cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
+
+            isShippingTaxable = shippingTaxConfiguration.Mode != ShippingTaxMode.NotTaxed;
+            shippingTaxRate = shippingTaxConfiguration.Mode == ShippingTaxMode.FixedRate
+                ? shippingTaxConfiguration.Rate
+                : null;
+        }
+
+        // Use centralized calculation method - handles before-tax, after-tax, FreeShipping, and shipping tax
+        var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+        {
+            LineItems = allLineItems,
+            ShippingAmount = shippingTotal,
+            TaxableShippingAmount = isTaxExempt ? 0m : taxableShippingTotal,
+            CurrencyCode = currencyCode,
+            IsShippingTaxable = !isTaxExempt && isShippingTaxable,
+            ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate
         });
-        scope.Complete();
-        return result;
+        var subTotal = calcResult.SubTotal;
+        var discountTotal = calcResult.Discount;
+        var adjustedSubTotal = calcResult.AdjustedSubTotal;
+        var tax = isTaxExempt ? 0m : calcResult.Tax;
+        var total = isTaxExempt
+            ? currencyService.Round(adjustedSubTotal + calcResult.NetShipping, currencyCode)
+            : calcResult.Total;
+
+        var paymentDetails = CalculateInvoicePaymentStatus(invoice, total, currencyCode, storeCurrencyCode);
+
+        // Extract order-level discounts for display
+        var productItems = allLineItems.Where(li =>
+            li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon).ToList();
+        var discountItems = allLineItems.Where(li => li.LineItemType == LineItemType.Discount).ToList();
+        var productSkus = productItems.Select(p => p.Sku).Where(s => !string.IsNullOrEmpty(s)).ToHashSet();
+        var orderLevelDiscounts = discountItems
+            .Where(d => string.IsNullOrEmpty(d.DependantLineItemSku) ||
+                        !productSkus.Contains(d.DependantLineItemSku))
+            .Select(MapDiscountLineItem)
+            .ToList();
+
+        return new InvoiceForEditDto
+        {
+            Id = invoice.Id,
+            InvoiceNumber = invoice.InvoiceNumber,
+            FulfillmentStatus = orders.GetFulfillmentStatus(),
+            FulfillmentStatusCssClass = orders.GetFulfillmentStatusCssClass(),
+            CanEdit = canEdit,
+            CannotEditReason = cannotEditReason,
+            CurrencySymbol = invoice.CurrencySymbol,
+            CurrencyCode = currencyCode,
+            StoreCurrencyCode = storeCurrencyCode,
+            StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
+            PricingExchangeRate = invoice.PricingExchangeRate,
+            TotalInStoreCurrency = !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                   invoice.PricingExchangeRate is > 0m
+                ? currencyService.Round(total * invoice.PricingExchangeRate.Value, storeCurrencyCode)
+                : invoice.TotalInStoreCurrency,
+            Orders = orders.Select(o => MapOrderForEdit(o, shippingOptionNames, stockInfoMap, productImages)).ToList(),
+            OrderDiscounts = orderLevelDiscounts,
+            ShippingCountryCode = invoice.ShippingAddress?.CountryCode,
+            ShippingRegion = invoice.ShippingAddress?.CountyState?.RegionCode,
+            SubTotal = subTotal,
+            DiscountTotal = discountTotal,
+            AdjustedSubTotal = adjustedSubTotal,
+            ShippingTotal = shippingTotal,
+            Tax = tax,
+            Total = total,
+            PaymentStatus = paymentDetails.Status.ToString(),
+            PaymentStatusDisplay = paymentDetails.StatusDisplay,
+            AmountPaid = paymentDetails.NetPayment,
+            BalanceDue = paymentDetails.BalanceDue,
+            CreditDue = paymentDetails.CreditDue,
+            IsTaxExempt = isTaxExempt
+        };
     }
 
     /// <inheritdoc />

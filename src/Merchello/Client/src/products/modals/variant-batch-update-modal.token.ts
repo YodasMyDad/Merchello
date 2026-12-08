@@ -12,7 +12,9 @@ export type VariantBatchEditableField =
   | "costOfGoods"
   | "availableForPurchase"
   | "canPurchase"
-  | "trackStock";
+  | "trackStock"
+  | "stock"
+  | "reorderPoint";
 
 export interface VariantBatchUpdateModalData {
   productRootId: string;

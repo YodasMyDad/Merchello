@@ -53,13 +53,31 @@ public class FulfilmentAutoShipmentHandler(
                 return;
             }
 
-            // Idempotency check: does an active (non-cancelled) shipment already exist for this order?
-            using var checkScope = efCoreScopeProvider.CreateScope();
-            var existingShipments = await checkScope.ExecuteWithContextAsync(async db =>
-                await db.Shipments
-                    .AsNoTracking()
-                    .AnyAsync(s => s.OrderId == order.Id && s.Status != ShipmentStatus.Cancelled, ct));
-            checkScope.Complete();
+            // Idempotency check + load order with line items in a single braced scope before CreateShipmentAsync
+            bool existingShipments;
+            Order? orderWithItems;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                (existingShipments, orderWithItems) = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var hasShipments = await db.Shipments
+                        .AsNoTracking()
+                        .AnyAsync(s => s.OrderId == order.Id && s.Status != ShipmentStatus.Cancelled, ct);
+
+                    if (hasShipments)
+                    {
+                        return (true, (Order?)null);
+                    }
+
+                    var loadedOrder = await db.Orders
+                        .AsNoTracking()
+                        .Include(o => o.LineItems)
+                        .FirstOrDefaultAsync(o => o.Id == order.Id, ct);
+
+                    return (false, loadedOrder);
+                });
+                scope.Complete();
+            }
 
             if (existingShipments)
             {
@@ -68,14 +86,6 @@ public class FulfilmentAutoShipmentHandler(
                     order.Id);
                 return;
             }
-
-            // Load order with line items
-            using var loadScope = efCoreScopeProvider.CreateScope();
-            var orderWithItems = await loadScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
-                    .Include(o => o.LineItems)
-                    .FirstOrDefaultAsync(o => o.Id == order.Id, ct));
-            loadScope.Complete();
 
             if (orderWithItems?.LineItems == null || orderWithItems.LineItems.Count == 0)
             {

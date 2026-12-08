@@ -9,6 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_HEALTH_CHECK_DETAIL_MODAL } from "@health-checks/modals/health-check-detail-modal.token.js";
 import type {
@@ -37,6 +39,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
   @state() private _errorMessage: string | null = null;
 
   #modalManager: UmbModalManagerContext | undefined;
+  #notificationContext?: UmbNotificationContext;
   #isConnected = false;
   #runTokens: Map<string, number> = new Map();
 
@@ -44,6 +47,9 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
     });
   }
 
@@ -94,6 +100,13 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
       const { data, error } = await MerchelloApi.runHealthCheck(alias);
       if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
 
+      if (error) {
+        const checkName = this._checks.find((c) => c.metadata.alias === alias)?.metadata.name ?? alias;
+        this.#notificationContext?.peek("danger", {
+          data: { headline: `${checkName} failed`, message: error.message },
+        });
+      }
+
       this._checks = this._checks.map((c) =>
         c.metadata.alias === alias
           ? { ...c, result: error ? null : (data ?? null), isRunning: false }
@@ -123,6 +136,12 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
     const { data, error } = await MerchelloApi.runHealthCheck(alias);
     if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: `${existing.metadata.name} failed`, message: error.message },
+      });
+    }
 
     this._checks = this._checks.map((c) =>
       c.metadata.alias === alias
@@ -171,6 +190,10 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
         icon: check.metadata.icon,
       },
     });
+  }
+
+  private _handleCheckRerun(event: CustomEvent<{ alias: string }>): void {
+    void this._runSingleCheck(event.detail.alias);
   }
 
   private _renderHeader(): unknown {
@@ -224,7 +247,8 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
             .metadata=${check.metadata}
             .result=${check.result}
             ?is-running=${check.isRunning}
-            @check-detail=${this._handleCheckDetail}>
+            @check-detail=${this._handleCheckDetail}
+            @check-rerun=${this._handleCheckRerun}>
           </merchello-health-check-card>
         `)}
       </div>

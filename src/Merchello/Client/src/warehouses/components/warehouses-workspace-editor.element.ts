@@ -4,7 +4,7 @@ import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
 @customElement("merchello-warehouses-workspace-editor")
 export class MerchelloWarehousesWorkspaceEditorElement extends UmbLitElement {
   override render() {
-    return html`<umb-workspace-editor headline="Warehouses"></umb-workspace-editor>`;
+    return html`<umb-workspace-editor headline="Warehouses" .enforceNoFooter=${true}></umb-workspace-editor>`;
   }
 
   static override styles = [

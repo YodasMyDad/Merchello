@@ -243,28 +243,30 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // If setting as default, clear existing default
-            if (setAsDefault)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var existingDefaults = await db.SavedPaymentMethods
-                    .Where(m => m.CustomerId == savedMethod.CustomerId && m.IsDefault)
-                    .ToListAsync(cancellationToken);
-
-                foreach (var existing in existingDefaults)
+                // If setting as default, clear existing default
+                if (setAsDefault)
                 {
-                    existing.IsDefault = false;
-                    existing.DateUpdated = DateTime.UtcNow;
-                }
-            }
+                    var existingDefaults = await db.SavedPaymentMethods
+                        .Where(m => m.CustomerId == savedMethod.CustomerId && m.IsDefault)
+                        .ToListAsync(cancellationToken);
 
-            db.SavedPaymentMethods.Add(savedMethod);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                    foreach (var existing in existingDefaults)
+                    {
+                        existing.IsDefault = false;
+                        existing.DateUpdated = DateTime.UtcNow;
+                    }
+                }
+
+                db.SavedPaymentMethods.Add(savedMethod);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish created notification
         await notificationPublisher.PublishAsync(
@@ -370,20 +372,22 @@ public class SavedPaymentMethodService(
         }
 
         // Delete from database
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var method = await db.SavedPaymentMethods
-                .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
-
-            if (method != null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                db.SavedPaymentMethods.Remove(method);
-                await db.SaveChangesAsync(cancellationToken);
-            }
-            return true;
-        });
-        scope.Complete();
+                var method = await db.SavedPaymentMethods
+                    .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+
+                if (method != null)
+                {
+                    db.SavedPaymentMethods.Remove(method);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish deleted notification
         await notificationPublisher.PublishAsync(
@@ -435,12 +439,15 @@ public class SavedPaymentMethodService(
         }
 
         // Get invoice for amount and currency
-        using var scope = efCoreScopeProvider.CreateScope();
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
-        scope.Complete();
+        Invoice? invoice;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
+            scope.Complete();
+        }
 
         if (invoice == null)
         {

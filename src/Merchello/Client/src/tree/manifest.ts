@@ -49,18 +49,4 @@ export const manifests: Array<UmbExtensionManifest> = [
       "merchello-upsells",
     ],
   },
-
-  // Menu Item to add tree to the menu
-  {
-    type: "menuItem",
-    kind: "tree",
-    alias: "Merchello.MenuItem",
-    name: "Merchello Menu Item",
-    weight: 100,
-    meta: {
-      label: "Merchello",
-      menus: ["Merchello.Menu"],
-      treeAlias: "Merchello.Tree",
-    },
-  },
 ];

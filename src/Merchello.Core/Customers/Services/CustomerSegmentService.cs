@@ -116,14 +116,17 @@ public class CustomerSegmentService(
         }
 
         // Check for duplicate name
-        using var scope = efCoreScopeProvider.CreateScope();
-        var exists = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.AnyAsync(s => s.Name == parameters.Name.Trim(), ct));
+        bool exists;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            exists = await readScope.ExecuteWithContextAsync(async db =>
+                await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == parameters.Name.Trim(), ct));
+            readScope.Complete();
+        }
 
         if (exists)
         {
             result.AddErrorMessage($"A segment with name '{parameters.Name}' already exists.");
-            scope.Complete();
             return result;
         }
 
@@ -135,17 +138,31 @@ public class CustomerSegmentService(
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, ct))
         {
             result.AddErrorMessage(creatingNotification.CancelReason ?? "Segment creation cancelled.");
-            scope.Complete();
             return result;
         }
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var duplicateDetected = false;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.CustomerSegments.Add(segment);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            duplicateDetected = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                if (await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == segment.Name, ct))
+                {
+                    return true;
+                }
+
+                db.CustomerSegments.Add(segment);
+                await db.SaveChangesAsync(ct);
+                return false;
+            });
+            writeScope.Complete();
+        }
+
+        if (duplicateDetected)
+        {
+            result.AddErrorMessage($"A segment with name '{segment.Name}' already exists.");
+            return result;
+        }
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new CustomerSegmentCreatedNotification(segment), ct);
@@ -162,14 +179,17 @@ public class CustomerSegmentService(
     {
         var result = new CrudResult<CustomerSegment>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var segment = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct));
+        CustomerSegment? segment;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            segment = await readScope.ExecuteWithContextAsync(async db =>
+                await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == segmentId, ct));
+            readScope.Complete();
+        }
 
         if (segment == null)
         {
             result.AddErrorMessage("Segment not found.");
-            scope.Complete();
             return result;
         }
 
@@ -179,7 +199,6 @@ public class CustomerSegmentService(
             if (parameters.Criteria.Count == 0)
             {
                 result.AddErrorMessage("Automated segments require at least one criterion.");
-                scope.Complete();
                 return result;
             }
 
@@ -190,7 +209,6 @@ public class CustomerSegmentService(
                 {
                     result.AddErrorMessage(error);
                 }
-                scope.Complete();
                 return result;
             }
         }
@@ -200,25 +218,13 @@ public class CustomerSegmentService(
         if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
         {
             result.AddErrorMessage(savingNotification.CancelReason ?? "Segment update cancelled.");
-            scope.Complete();
             return result;
         }
 
-        // Update fields
-        if (!string.IsNullOrWhiteSpace(parameters.Name))
+        var trimmedName = !string.IsNullOrWhiteSpace(parameters.Name) ? parameters.Name.Trim() : null;
+        if (trimmedName != null)
         {
-            // Check for duplicate name
-            var nameExists = await scope.ExecuteWithContextAsync(async db =>
-                await db.CustomerSegments.AnyAsync(s => s.Name == parameters.Name.Trim() && s.Id != segmentId, ct));
-
-            if (nameExists)
-            {
-                result.AddErrorMessage($"A segment with name '{parameters.Name}' already exists.");
-                scope.Complete();
-                return result;
-            }
-
-            segment.Name = parameters.Name.Trim();
+            segment.Name = trimmedName;
         }
 
         if (parameters.Description != null)
@@ -235,8 +241,29 @@ public class CustomerSegmentService(
 
         segment.DateUpdated = DateTime.UtcNow;
 
-        await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
-        scope.Complete();
+        string? writeError;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            writeError = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                if (trimmedName != null &&
+                    await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == trimmedName && s.Id != segmentId, ct))
+                {
+                    return $"A segment with name '{parameters.Name}' already exists.";
+                }
+
+                db.CustomerSegments.Update(segment);
+                await db.SaveChangesAsync(ct);
+                return (string?)null;
+            });
+            writeScope.Complete();
+        }
+
+        if (writeError != null)
+        {
+            result.AddErrorMessage(writeError);
+            return result;
+        }
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new CustomerSegmentSavedNotification(segment), ct);
@@ -253,21 +280,23 @@ public class CustomerSegmentService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var segment = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct));
+        CustomerSegment? segment;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            segment = await readScope.ExecuteWithContextAsync(async db =>
+                await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == segmentId, ct));
+            readScope.Complete();
+        }
 
         if (segment == null)
         {
             result.AddErrorMessage("Segment not found.");
-            scope.Complete();
             return result;
         }
 
         if (segment.IsSystemSegment)
         {
             result.AddErrorMessage("System segments cannot be deleted.");
-            scope.Complete();
             return result;
         }
 
@@ -276,18 +305,33 @@ public class CustomerSegmentService(
         if (await notificationPublisher.PublishCancelableAsync(deletingNotification, ct))
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Segment deletion cancelled.");
-            scope.Complete();
             return result;
         }
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            // Members will be cascade deleted
-            db.CustomerSegments.Remove(segment);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct);
+                if (tracked == null)
+                {
+                    return false;
+                }
+
+                // Members will be cascade deleted
+                db.CustomerSegments.Remove(tracked);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        if (!deleted)
+        {
+            result.AddErrorMessage("Segment not found.");
+            return result;
+        }
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new CustomerSegmentDeletedNotification(segment), ct);
@@ -355,73 +399,83 @@ public class CustomerSegmentService(
 
         try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
+            string? errorMessage = null;
+            string? segmentName = null;
+            var addedCount = 0;
 
-            // Verify segment exists and is manual
-            var segment = await scope.ExecuteWithContextAsync(async db =>
-                await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == parameters.SegmentId, ct));
-
-            if (segment == null)
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                result.AddErrorMessage("Segment not found.");
-                scope.Complete();
-                return result;
-            }
-
-            if (segment.SegmentType != CustomerSegmentType.Manual)
-            {
-                result.AddErrorMessage("Cannot add members to automated segments. Membership is determined by criteria.");
-                scope.Complete();
-                return result;
-            }
-
-            // Get existing member IDs to avoid duplicates (chunked for SQL Server parameter limit)
-            var existingMemberIds = await scope.ExecuteWithContextAsync(async db =>
-            {
-                HashSet<Guid> existing = [];
-                foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
+                await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var chunkIds = chunk.ToList();
-                    var batch = await db.CustomerSegmentMembers
-                        .AsNoTracking()
-                        .Where(m => m.SegmentId == parameters.SegmentId && chunkIds.Contains(m.CustomerId))
-                        .Select(m => m.CustomerId)
-                        .ToListAsync(ct);
+                    // Verify segment exists and is manual
+                    var segment = await db.CustomerSegments.AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.Id == parameters.SegmentId, ct);
 
-                    foreach (var id in batch)
+                    if (segment == null)
                     {
-                        existing.Add(id);
+                        errorMessage = "Segment not found.";
+                        return false;
                     }
-                }
 
-                return existing;
-            });
+                    if (segment.SegmentType != CustomerSegmentType.Manual)
+                    {
+                        errorMessage = "Cannot add members to automated segments. Membership is determined by criteria.";
+                        return false;
+                    }
 
-            var newCustomerIds = distinctCustomerIds.Where(id => !existingMemberIds.Contains(id)).ToList();
+                    segmentName = segment.Name;
 
-            if (newCustomerIds.Count == 0)
+                    // Get existing member IDs to avoid duplicates (chunked for SQL Server parameter limit)
+                    HashSet<Guid> existingMemberIds = [];
+                    foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var batch = await db.CustomerSegmentMembers
+                            .AsNoTracking()
+                            .Where(m => m.SegmentId == parameters.SegmentId && chunkIds.Contains(m.CustomerId))
+                            .Select(m => m.CustomerId)
+                            .ToListAsync(ct);
+
+                        foreach (var id in batch)
+                        {
+                            existingMemberIds.Add(id);
+                        }
+                    }
+
+                    var newCustomerIds = distinctCustomerIds.Where(id => !existingMemberIds.Contains(id)).ToList();
+                    if (newCustomerIds.Count == 0)
+                    {
+                        return true;
+                    }
+
+                    // Create membership records
+                    var newMembers = newCustomerIds.Select(customerId =>
+                        segmentFactory.CreateMember(parameters.SegmentId, customerId, parameters.AddedBy, parameters.Notes)).ToList();
+
+                    db.CustomerSegmentMembers.AddRange(newMembers);
+                    await db.SaveChangesAsync(ct);
+                    addedCount = newMembers.Count;
+                    return true;
+                });
+                scope.Complete();
+            }
+
+            if (errorMessage != null)
+            {
+                result.AddErrorMessage(errorMessage);
+                return result;
+            }
+
+            if (addedCount == 0)
             {
                 result.AddWarningMessage("All specified customers are already members of this segment.");
                 result.ResultObject = true;
-                scope.Complete();
                 return result;
             }
 
-            // Create membership records
-            var newMembers = newCustomerIds.Select(customerId =>
-                segmentFactory.CreateMember(parameters.SegmentId, customerId, parameters.AddedBy, parameters.Notes)).ToList();
-
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                db.CustomerSegmentMembers.AddRange(newMembers);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
-
             result.ResultObject = true;
-            result.AddSuccessMessage($"Added {newMembers.Count} customer(s) to segment '{segment.Name}'.");
-            logger.LogInformation("Added {Count} customers to segment {SegmentId}", newMembers.Count, parameters.SegmentId);
+            result.AddSuccessMessage($"Added {addedCount} customer(s) to segment '{segmentName}'.");
+            logger.LogInformation("Added {Count} customers to segment {SegmentId}", addedCount, parameters.SegmentId);
 
             return result;
         }
@@ -453,54 +507,65 @@ public class CustomerSegmentService(
 
         var distinctCustomerIds = customerIds.Distinct().ToList();
 
-        using var scope = efCoreScopeProvider.CreateScope();
+        string? errorMessage = null;
+        string? segmentName = null;
+        int removedCount;
 
-        // Verify segment exists and is manual
-        var segment = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == segmentId, ct));
-
-        if (segment == null)
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            result.AddErrorMessage("Segment not found.");
-            scope.Complete();
-            return result;
-        }
-
-        if (segment.SegmentType != CustomerSegmentType.Manual)
-        {
-            result.AddErrorMessage("Cannot remove members from automated segments. Membership is determined by criteria.");
-            scope.Complete();
-            return result;
-        }
-
-        var removedCount = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var totalRemoved = 0;
-            foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
+            removedCount = await scope.ExecuteWithContextAsync(async db =>
             {
-                var chunkIds = chunk.ToList();
-                var membersToRemove = await db.CustomerSegmentMembers
-                    .Where(m => m.SegmentId == segmentId && chunkIds.Contains(m.CustomerId))
-                    .ToListAsync(ct);
+                // Verify segment exists and is manual
+                var segment = await db.CustomerSegments.AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == segmentId, ct);
 
-                if (membersToRemove.Count > 0)
+                if (segment == null)
                 {
-                    db.CustomerSegmentMembers.RemoveRange(membersToRemove);
-                    totalRemoved += membersToRemove.Count;
+                    errorMessage = "Segment not found.";
+                    return 0;
                 }
-            }
 
-            if (totalRemoved > 0)
-            {
-                await db.SaveChangesAsync(ct);
-            }
+                if (segment.SegmentType != CustomerSegmentType.Manual)
+                {
+                    errorMessage = "Cannot remove members from automated segments. Membership is determined by criteria.";
+                    return 0;
+                }
 
-            return totalRemoved;
-        });
-        scope.Complete();
+                segmentName = segment.Name;
+
+                var totalRemoved = 0;
+                foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var membersToRemove = await db.CustomerSegmentMembers
+                        .Where(m => m.SegmentId == segmentId && chunkIds.Contains(m.CustomerId))
+                        .ToListAsync(ct);
+
+                    if (membersToRemove.Count > 0)
+                    {
+                        db.CustomerSegmentMembers.RemoveRange(membersToRemove);
+                        totalRemoved += membersToRemove.Count;
+                    }
+                }
+
+                if (totalRemoved > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
+                return totalRemoved;
+            });
+            scope.Complete();
+        }
+
+        if (errorMessage != null)
+        {
+            result.AddErrorMessage(errorMessage);
+            return result;
+        }
 
         result.ResultObject = true;
-        result.AddSuccessMessage($"Removed {removedCount} customer(s) from segment '{segment.Name}'.");
+        result.AddSuccessMessage($"Removed {removedCount} customer(s) from segment '{segmentName}'.");
         logger.LogInformation("Removed {Count} customers from segment {SegmentId}", removedCount, segmentId);
 
         return result;
@@ -766,65 +831,62 @@ public class CustomerSegmentService(
         var distinctSegmentIds = segmentIds.Distinct().ToList();
         Dictionary<Guid, int> result = [];
 
-        // Get all segments (chunked for SQL Server parameter limit)
-        using var scope = efCoreScopeProvider.CreateScope();
-        var segments = await scope.ExecuteWithContextAsync(async db =>
+        // Get all segments and batch count manual segments in a single scope/execution (chunked for SQL Server parameter limit)
+        List<CustomerSegment> automatedSegments;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            List<CustomerSegment> loaded = [];
-            foreach (var chunk in distinctSegmentIds.Chunk(SqlInClauseChunkSize))
+            var (loadedAutomated, manualSegmentIds, manualCounts) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var chunkIds = chunk.ToList();
-                var batch = await db.CustomerSegments
-                    .AsNoTracking()
-                    .Where(s => chunkIds.Contains(s.Id))
-                    .ToListAsync(ct);
-                loaded.AddRange(batch);
-            }
-
-            return loaded;
-        });
-
-        var manualSegmentIds = segments
-            .Where(s => s.SegmentType == CustomerSegmentType.Manual)
-            .Select(s => s.Id)
-            .ToList();
-
-        var automatedSegments = segments
-            .Where(s => s.SegmentType == CustomerSegmentType.Automated)
-            .ToList();
-
-        // Batch count for manual segments (chunked)
-        if (manualSegmentIds.Count > 0)
-        {
-            var manualCounts = await scope.ExecuteWithContextAsync(async db =>
-            {
-                Dictionary<Guid, int> counts = [];
-                foreach (var chunk in manualSegmentIds.Chunk(SqlInClauseChunkSize))
+                List<CustomerSegment> loaded = [];
+                foreach (var chunk in distinctSegmentIds.Chunk(SqlInClauseChunkSize))
                 {
                     var chunkIds = chunk.ToList();
-                    var batchCounts = await db.CustomerSegmentMembers
+                    var batch = await db.CustomerSegments
                         .AsNoTracking()
-                        .Where(m => chunkIds.Contains(m.SegmentId))
-                        .GroupBy(m => m.SegmentId)
-                        .Select(g => new { SegmentId = g.Key, Count = g.Count() })
+                        .Where(s => chunkIds.Contains(s.Id))
                         .ToListAsync(ct);
+                    loaded.AddRange(batch);
+                }
 
-                    foreach (var entry in batchCounts)
+                var manualIds = loaded
+                    .Where(s => s.SegmentType == CustomerSegmentType.Manual)
+                    .Select(s => s.Id)
+                    .ToList();
+
+                var automated = loaded
+                    .Where(s => s.SegmentType == CustomerSegmentType.Automated)
+                    .ToList();
+
+                Dictionary<Guid, int> counts = [];
+                if (manualIds.Count > 0)
+                {
+                    foreach (var chunk in manualIds.Chunk(SqlInClauseChunkSize))
                     {
-                        counts[entry.SegmentId] = entry.Count;
+                        var chunkIds = chunk.ToList();
+                        var batchCounts = await db.CustomerSegmentMembers
+                            .AsNoTracking()
+                            .Where(m => chunkIds.Contains(m.SegmentId))
+                            .GroupBy(m => m.SegmentId)
+                            .Select(g => new { SegmentId = g.Key, Count = g.Count() })
+                            .ToListAsync(ct);
+
+                        foreach (var entry in batchCounts)
+                        {
+                            counts[entry.SegmentId] = entry.Count;
+                        }
                     }
                 }
 
-                return counts;
+                return (automated, manualIds, counts);
             });
+            scope.Complete();
 
+            automatedSegments = loadedAutomated;
             foreach (var segmentId in manualSegmentIds)
             {
                 result[segmentId] = manualCounts.GetValueOrDefault(segmentId, 0);
             }
         }
-
-        scope.Complete();
 
         // For automated segments, evaluate criteria per segment
         foreach (var segment in automatedSegments)

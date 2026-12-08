@@ -44,6 +44,12 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   @state()
   private _showCompareCustomPicker = false;
 
+  @state()
+  private _customDateError: string | null = null;
+
+  @state()
+  private _compareCustomDateError: string | null = null;
+
   private _getDefaultDateRange(): DateRange {
     const end = new Date();
     const start = new Date();
@@ -116,8 +122,16 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   private _handlePresetClick(preset: DateRangePreset): void {
     this._activePreset = preset;
     this._showCustomPicker = preset === "custom";
+    this._customDateError = null;
 
-    if (preset !== "custom") {
+    if (preset === "custom") {
+      if (!this._customStartDate) {
+        this._customStartDate = this._formatDateForInput(this.dateRange.startDate);
+      }
+      if (!this._customEndDate) {
+        this._customEndDate = this._formatDateForInput(this.dateRange.endDate);
+      }
+    } else {
       const { startDate, endDate } = this._getPresetDateRange(preset);
       this._emitDateRangeChange(startDate, endDate, preset);
     }
@@ -164,12 +178,20 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   }
 
   private _tryApplyCustomRange(): void {
-    if (this._customStartDate && this._customEndDate) {
-      const startDate = this._parseLocalDate(this._customStartDate);
-      const endDate = this._parseLocalDate(this._customEndDate);
+    const startStr = this._customStartDate || this._formatDateForInput(this.dateRange.startDate);
+    const endStr = this._customEndDate || this._formatDateForInput(this.dateRange.endDate);
+    this._customStartDate = startStr;
+    this._customEndDate = endStr;
+
+    if (startStr && endStr) {
+      const startDate = this._parseLocalDate(startStr);
+      const endDate = this._parseLocalDate(endStr);
 
       if (startDate <= endDate) {
+        this._customDateError = null;
         this._emitDateRangeChange(startDate, endDate, "custom");
+      } else {
+        this._customDateError = "Start date must be before or equal to end date.";
       }
     }
   }
@@ -183,8 +205,25 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   private _handleComparePreset(preset: ComparePreset): void {
     this._comparePreset = preset;
     this._showCompareCustomPicker = preset === "custom";
+    this._compareCustomDateError = null;
 
-    if (preset !== "custom") {
+    if (preset === "custom") {
+      if (!this._compareCustomStartDate || !this._compareCustomEndDate) {
+        const periodDays = Math.round(
+          (this.dateRange.endDate.getTime() - this.dateRange.startDate.getTime()) / (1000 * 60 * 60 * 24)
+        ) + 1;
+        const compEnd = new Date(this.dateRange.startDate);
+        compEnd.setDate(compEnd.getDate() - 1);
+        const compStart = new Date(compEnd);
+        compStart.setDate(compStart.getDate() - periodDays + 1);
+        if (!this._compareCustomStartDate) {
+          this._compareCustomStartDate = this._formatDateForInput(compStart);
+        }
+        if (!this._compareCustomEndDate) {
+          this._compareCustomEndDate = this._formatDateForInput(compEnd);
+        }
+      }
+    } else {
       this._emitCurrentState();
     }
   }
@@ -207,7 +246,10 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       const endDate = this._parseLocalDate(this._compareCustomEndDate);
 
       if (startDate <= endDate) {
+        this._compareCustomDateError = null;
         this._emitCurrentState();
+      } else {
+        this._compareCustomDateError = "Comparison start date must be before or equal to end date.";
       }
     }
   }
@@ -294,6 +336,13 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
               This month
             </uui-button>
             <uui-button
+              look=${this._activePreset === "lastMonth" ? "primary" : "secondary"}
+              compact
+              @click=${() => this._handlePresetClick("lastMonth")}
+              label="Last month">
+              Last month
+            </uui-button>
+            <uui-button
               look=${this._activePreset === "custom" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("custom")}
@@ -318,6 +367,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                     @change=${this._handleCustomEndChange}
                     label="End date">
                   </uui-input>
+                  ${this._customDateError
+                    ? html`<span class="date-error" role="alert">${this._customDateError}</span>`
+                    : ""}
                 </div>
               `
             : html`
@@ -378,6 +430,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                             @change=${this._handleCompareCustomEndChange}
                             label="Compare end date">
                           </uui-input>
+                          ${this._compareCustomDateError
+                            ? html`<span class="date-error" role="alert">${this._compareCustomDateError}</span>`
+                            : ""}
                         </div>
                       `
                     : ""}
@@ -472,6 +527,12 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       padding: var(--uui-size-space-1) var(--uui-size-space-2);
       background: var(--uui-color-surface-alt);
       border-radius: var(--uui-border-radius);
+    }
+
+    .date-error {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-danger-standalone);
+      font-weight: 500;
     }
   `;
 }

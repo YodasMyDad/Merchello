@@ -1,0 +1,131 @@
+using System.Text.Json;
+using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.Mcp.Dtos;
+using Merchello.Core.Mcp.Models;
+using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Mcp.Services;
+
+public class McpOverviewService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IMerchelloStoreSettingsService storeSettingsService,
+    IMerchelloPermissionEvaluator permissionEvaluator,
+    IOptionsMonitor<McpOptions> mcpOptions) : IMcpOverviewService
+{
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new() { WriteIndented = true };
+
+    public async Task<McpOverviewDto> GetOverviewAsync(
+        IUser? currentUser,
+        string? requestScheme,
+        string? requestHost,
+        string? requestPathBase,
+        CancellationToken ct = default)
+    {
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var hostAllowEnable = mcpOptions.CurrentValue.AllowEnable;
+        var storeMcp = runtimeSettings.Mcp;
+        var effectiveEnabled = hostAllowEnable && storeMcp.Enabled;
+
+        var baseUrl = McpUrlHelper.ResolveBaseUrl(runtimeSettings, requestScheme, requestHost, requestPathBase);
+        var mcpEndpointUrl = $"{baseUrl}{McpUrlHelper.McpEndpointPath}";
+        var oauthIssuerUrl = $"{baseUrl}{McpUrlHelper.OAuthIssuerPath}";
+        var protectedResourceUrl = $"{baseUrl}{McpUrlHelper.ProtectedResourceMetadataPath}";
+
+        var now = DateTime.UtcNow;
+        int connectedGrantsCount;
+        int activeApiKeysCount;
+        int pendingProposalsCount;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (connectedGrantsCount, activeApiKeysCount, pendingProposalsCount) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var grants = await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .CountAsync(g => g.RevokedAtUtc == null && g.RefreshTokenExpiresAtUtc > now, ct);
+                var keys = await db.McpApiKeys
+                    .AsNoTracking()
+                    .CountAsync(k => k.RevokedAtUtc == null && (k.ExpiresAtUtc == null || k.ExpiresAtUtc > now), ct);
+                var proposals = await db.McpActionProposals
+                    .AsNoTracking()
+                    .CountAsync(p => p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > now, ct);
+                return (grants, keys, proposals);
+            });
+            scope.Complete();
+        }
+
+        var hasSection = permissionEvaluator.HasSectionAccess(currentUser);
+        var livePermissions = permissionEvaluator.GetEffectivePermissions(currentUser);
+
+        var supportedScopes = McpScopes.All
+            .Select(def => new McpScopeInfoDto
+            {
+                Name = def.Name,
+                Description = def.Description,
+                IsWriteScope = def.IsWriteScope,
+                RequiredPermissions = [.. def.RequiredPermissions],
+                UserCanGrant = McpScopes.CanUserHoldScope(def.Name, hasSection, livePermissions)
+            })
+            .ToList();
+
+        var claudeDesktopJson = JsonSerializer.Serialize(new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["merchello"] = new
+                {
+                    command = "npx",
+                    args = new[] { "-y", "mcp-remote", mcpEndpointUrl }
+                }
+            }
+        }, PrettyJsonOptions);
+
+        var cursorJson = JsonSerializer.Serialize(new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["merchello"] = new
+                {
+                    url = mcpEndpointUrl,
+                    headers = new Dictionary<string, string>
+                    {
+                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
+                    }
+                }
+            }
+        }, PrettyJsonOptions);
+
+        return new McpOverviewDto
+        {
+            HostAllowEnable = hostAllowEnable,
+            StoreEnabled = storeMcp.Enabled,
+            EffectiveEnabled = effectiveEnabled,
+            AllowWriteProposals = effectiveEnabled && storeMcp.AllowWriteProposals,
+            McpEndpointUrl = mcpEndpointUrl,
+            OAuthIssuerUrl = oauthIssuerUrl,
+            ProtectedResourceMetadataUrl = protectedResourceUrl,
+            DailyToolCallQuota = storeMcp.DailyToolCallQuota,
+            DefaultRateLimitPerMinute = storeMcp.DefaultRateLimitPerMinute,
+            AllowedScopes = [.. storeMcp.AllowedScopes],
+            ConnectedGrantsCount = connectedGrantsCount,
+            ActiveApiKeysCount = activeApiKeysCount,
+            PendingProposalsCount = pendingProposalsCount,
+            SupportedScopes = supportedScopes,
+            QuickConnectSnippets = new McpQuickConnectSnippetsDto
+            {
+                McpServerUrl = mcpEndpointUrl,
+                ClaudeDesktopJson = claudeDesktopJson,
+                CursorJson = cursorJson,
+                ClaudeCodeCommand = $"claude mcp add --transport http merchello {mcpEndpointUrl} --header \"Authorization: Bearer mch_live_YOUR_API_KEY\"",
+                LocalhostTunnelHint = "For cloud Claude.ai or ChatGPT to reach localhost during development, expose your site over HTTPS using Visual Studio Dev Tunnels (`devtunnel host -p 44300 --allow-anonymous`) or Cloudflare Tunnel (`cloudflared tunnel --url https://localhost:44300`), then set the tunnel origin as your MCP Public Base URL."
+            }
+        };
+    }
+}

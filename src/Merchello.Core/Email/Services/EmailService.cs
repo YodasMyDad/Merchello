@@ -252,8 +252,9 @@ public class EmailService(
 
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            var claimedRows = await claimScope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
+            delivery = await claimScope.ExecuteWithContextAsync(async db =>
+            {
+                var claimedRows = await db.OutboundDeliveries
                     .Where(x => x.Id == deliveryId &&
                                 x.DeliveryType == OutboundDeliveryType.Email &&
                                 (x.Status == OutboundDeliveryStatus.Pending ||
@@ -262,27 +263,26 @@ public class EmailService(
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(x => x.Status, OutboundDeliveryStatus.Sending)
                         .SetProperty(x => x.AttemptNumber, x => x.AttemptNumber + 1)
-                        .SetProperty(x => x.DateSent, claimTime), ct));
+                        .SetProperty(x => x.DateSent, claimTime), ct);
 
-            if (claimedRows == 0)
-            {
-                claimScope.Complete();
-                logger.LogDebug(
-                    "Email delivery {DeliveryId} was not claimed (not found, non-email, already sending/completed, or not yet due)",
-                    deliveryId);
-                return false;
-            }
+                if (claimedRows == 0)
+                {
+                    return null;
+                }
 
-            delivery = await claimScope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
+                return await db.OutboundDeliveries
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.Id == deliveryId, ct));
+                    .FirstOrDefaultAsync(x => x.Id == deliveryId, ct);
+            });
 
             claimScope.Complete();
         }
 
         if (delivery == null)
         {
+            logger.LogDebug(
+                "Email delivery {DeliveryId} was not claimed (not found, non-email, already sending/completed, or not yet due)",
+                deliveryId);
             return false;
         }
 

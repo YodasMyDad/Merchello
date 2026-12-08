@@ -69,6 +69,10 @@ public class DiscountStatusJob(
                         stoppingToken);
                 }
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
                 // Database not ready yet (migrations still running), silently skip this cycle

@@ -14,6 +14,7 @@ import type {
 import { MERCHELLO_TAX_GROUP_MODAL } from "@tax/modals/tax-group-modal.token.js";
 import { MERCHELLO_SHIPPING_TAX_OVERRIDE_MODAL } from "@tax/modals/shipping-tax-override-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
 
 type TabType = "product" | "shipping";
 
@@ -29,6 +30,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
   @state() private _visibleSecrets: Set<string> = new Set();
+  @state() private _savedSecretKeys: Set<string> = new Set();
 
   // Tab state (for Manual provider)
   @state() private _activeTab: TabType = "product";
@@ -103,10 +105,18 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     // Initialize values from existing configuration or defaults
     const existingConfig = provider.configuration ?? {};
     this._values = {};
+    const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
-      this._values[field.key] = existingConfig[field.key] ?? field.defaultValue ?? "";
+      const rawValue = existingConfig[field.key];
+      if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
+        savedSecrets.add(field.key);
+        this._values[field.key] = "";
+      } else {
+        this._values[field.key] = rawValue ?? field.defaultValue ?? "";
+      }
     }
+    this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
 
@@ -399,9 +409,9 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     this._isSaving = true;
     this._errorMessage = null;
 
-    // Validate required fields
+    // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key]) {
+      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
         this._errorMessage = `${field.label} is required`;
         this._isSaving = false;
         return;
@@ -422,15 +432,24 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         return;
       }
 
-      // Delete any pending shipping override deletions
+      // Delete any pending shipping override deletions and surface any failures
       if (this._isManualProvider && this._deletedOverrideIds.length > 0) {
+        const failedDeletes: string[] = [];
+        const remainingIds: string[] = [];
         for (const id of this._deletedOverrideIds) {
           const deleteResult = await MerchelloApi.deleteShippingTaxOverride(id);
           if (deleteResult.error) {
-            // Deletion failed but continue with save - override may have been deleted already
+            failedDeletes.push(deleteResult.error.message);
+            remainingIds.push(id);
           }
         }
-        this._deletedOverrideIds = [];
+        this._deletedOverrideIds = remainingIds;
+        if (failedDeletes.length > 0) {
+          this._errorMessage = `Some shipping tax overrides could not be deleted: ${failedDeletes.join("; ")}`;
+          this._isSaving = false;
+          await this._loadShippingOverrides();
+          return;
+        }
       }
 
       this._isSaving = false;
@@ -503,6 +522,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
+        const hasSavedSecret = this._savedSecretKeys.has(field.key);
         return html`
           <div class="form-field">
             <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
@@ -515,8 +535,8 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${field.placeholder ?? ""}"
-                ?required=${field.isRequired}
+                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
               ></uui-input>
@@ -524,14 +544,17 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                 compact
                 look="secondary"
                 label="${isVisible ? "Hide" : "Show"}"
+                ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
                 <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
               </uui-button>
             </div>
-            ${field.isSensitive && value
-              ? html`<small class="sensitive-note">Value is stored securely</small>`
-              : nothing}
+            ${hasSavedSecret && !value
+              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              : field.isSensitive && value
+                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                : nothing}
           </div>
         `;
       }
@@ -715,10 +738,10 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
             <uui-button
-              look="primary"
+              look="secondary"
               color="danger"
               compact
-              label="Delete"
+              label="Delete ${taxGroup.name}"
               ?disabled=${isDeleting}
               @click=${(e: Event) => this._handleDeleteTaxGroup(e, taxGroup)}
             >

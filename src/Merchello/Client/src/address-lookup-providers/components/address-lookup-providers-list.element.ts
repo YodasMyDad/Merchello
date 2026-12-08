@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
@@ -9,6 +10,8 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { AddressLookupProviderDto } from '@address-lookup-providers/types/address-lookup-providers.types.js';
 import { MERCHELLO_ADDRESS_LOOKUP_PROVIDER_CONFIG_MODAL } from "@address-lookup-providers/modals/address-lookup-provider-config-modal.token.js";
 import { MERCHELLO_TEST_ADDRESS_LOOKUP_PROVIDER_MODAL } from "@address-lookup-providers/modals/test-provider-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-address-lookup-providers-list")
@@ -20,6 +23,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -156,7 +160,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
   private _renderProviderIcon(provider: AddressLookupProviderDto): unknown {
     if (provider.iconSvg) {
-      return html`<span class="provider-icon-svg">${unsafeHTML(provider.iconSvg)}</span>`;
+      return html`<span class="provider-icon-svg">${unsafeHTML(sanitizeSvg(provider.iconSvg))}</span>`;
     }
     return html`<uui-icon name="${provider.icon ?? "icon-map-location"}"></uui-icon>`;
   }
@@ -166,16 +170,20 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
     return html`
       <uui-box headline="Address Lookup Status">
-        <uui-button
-          slot="header-actions"
-          look="secondary"
-          label="Disable"
-          ?disabled=${!activeProvider || this._isDeactivating}
-          @click=${this._deactivateProviders}
-        >
-          ${this._isDeactivating ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-remove"></uui-icon>`}
-          <span>${this._isDeactivating ? "Disabling..." : "Disable"}</span>
-        </uui-button>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
+          ? html`
+              <uui-button
+                slot="header-actions"
+                look="secondary"
+                label="Disable"
+                ?disabled=${!activeProvider || this._isDeactivating}
+                @click=${this._deactivateProviders}
+              >
+                ${this._isDeactivating ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-remove"></uui-icon>`}
+                <span>${this._isDeactivating ? "Disabling..." : "Disable"}</span>
+              </uui-button>
+            `
+          : nothing}
 
         <div class="status-grid">
           <div class="status-card">
@@ -217,6 +225,8 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
   }
 
   private _renderProvider(provider: AddressLookupProviderDto): unknown {
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
+
     return html`
       <div class="provider-card ${provider.isActive ? "active" : ""}">
         <div class="provider-main">
@@ -236,16 +246,18 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
           <div class="provider-actions">
             ${provider.isActive
               ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
-              : html`
-                  <uui-button
-                    look="secondary"
-                    label="Set Active"
-                    @click=${() => this._activateProvider(provider)}
-                  >
-                    Set Active
-                  </uui-button>
-                `}
-            ${provider.isActive
+              : canManage
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label="Set Active"
+                      @click=${() => this._activateProvider(provider)}
+                    >
+                      Set Active
+                    </uui-button>
+                  `
+                : nothing}
+            ${provider.isActive && canManage
               ? html`
                   <uui-button
                     look="secondary"
@@ -258,22 +270,28 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
                   </uui-button>
                 `
               : nothing}
-            <uui-button
-              look="secondary"
-              label="Test ${provider.displayName}"
-              title="Test this provider"
-              @click=${() => this._openTestModal(provider)}
-            >
-              <uui-icon name="icon-lab"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Configure ${provider.displayName}"
-              title="Configure this provider"
-              @click=${() => this._openConfigModal(provider)}
-            >
-              <uui-icon name="icon-settings"></uui-icon>
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    label="Test ${provider.displayName}"
+                    title="Test this provider"
+                    @click=${() => this._openTestModal(provider)}
+                  >
+                    <uui-icon name="icon-lab"></uui-icon>
+                    Test
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Configure ${provider.displayName}"
+                    title="Configure this provider"
+                    @click=${() => this._openConfigModal(provider)}
+                  >
+                    <uui-icon name="icon-settings"></uui-icon>
+                    Configure
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 

@@ -27,6 +27,8 @@ import { MERCHELLO_CREATE_ORDER_MODAL } from "@orders/modals/create-order-modal.
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
 import { getOutstandingListHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
@@ -56,6 +58,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
 
@@ -490,16 +493,17 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderOrdersTable(): unknown {
+    const canDeleteOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
     return html`
       <merchello-order-table
         .orders=${this._orders}
         .columns=${this._tableColumns}
-        .selectable=${true}
+        .selectable=${canDeleteOrders}
         .clickable=${true}
         .sortable=${true}
         .sortBy=${this._sortBy}
         .sortDir=${this._sortDir}
-        .selectedIds=${Array.from(this._selectedOrders)}
+        .selectedIds=${canDeleteOrders ? Array.from(this._selectedOrders) : []}
         @order-click=${this._handleOrderClick}
         @selection-change=${this._handleSelectionChange}
         @sort-change=${this._handleSortChange}
@@ -618,7 +622,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               </uui-input>
             </div>
             <div class="header-actions">
-              ${this._selectedOrders.size > 0
+              ${this._selectedOrders.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete)
                 ? html`
                     <uui-button
                       look="primary"
@@ -631,8 +635,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                     </uui-button>
                   `
                 : nothing}
-              <uui-button look="secondary" label="Export" @click=${this._handleExport}>Export</uui-button>
-              <uui-button look="primary" color="positive" label="Create order" @click=${this._handleCreateOrder}>Create order</uui-button>
+              ${this.#permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport])
+                ? html`<uui-button look="secondary" label="Export" @click=${this._handleExport}>Export</uui-button>`
+                : nothing}
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+                ? html`<uui-button look="primary" color="positive" label="Create order" @click=${this._handleCreateOrder}>Create order</uui-button>`
+                : nothing}
             </div>
           </div>
 

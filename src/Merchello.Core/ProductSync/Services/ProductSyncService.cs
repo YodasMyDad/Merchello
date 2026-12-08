@@ -62,6 +62,7 @@ public class ProductSyncService(
     private const string ImageMediaTypeAlias = "Image";
     private const string ImagePropertyAlias = "umbracoFile";
     private const string FolderMediaTypeAlias = "Folder";
+    private const int MaxInClauseBatchSize = 500;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -223,10 +224,7 @@ public class ProductSyncService(
                     return true;
                 });
 
-                if (queued)
-                {
-                    scope.Complete();
-                }
+                scope.Complete();
             }
             catch
             {
@@ -334,12 +332,15 @@ public class ProductSyncService(
 
     public async Task<ProductSyncRunDto?> GetRunAsync(Guid runId, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductSyncRuns
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
-        scope.Complete();
+        ProductSyncRun? run;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            run = await scope.ExecuteWithContextAsync(async db =>
+                await db.ProductSyncRuns
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
+            scope.Complete();
+        }
 
         return run == null ? null : MapRun(run);
     }
@@ -395,12 +396,15 @@ public class ProductSyncService(
         Guid runId,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductSyncRuns
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
-        scope.Complete();
+        ProductSyncRun? run;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            run = await scope.ExecuteWithContextAsync(async db =>
+                await db.ProductSyncRuns
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
+            scope.Complete();
+        }
 
         if (run == null ||
             run.Direction != ProductSyncDirection.Export ||
@@ -691,26 +695,34 @@ public class ProductSyncService(
             {
                 if (artifactRuns.Count > 0)
                 {
-                    var artifactRunIds = artifactRuns.Select(x => x.Id).ToHashSet();
-                    var runs = await db.ProductSyncRuns
-                        .Where(x => artifactRunIds.Contains(x.Id))
-                        .ToListAsync(cancellationToken);
-
-                    foreach (var run in runs)
+                    var artifactRunIds = artifactRuns.Select(x => x.Id).Distinct().ToList();
+                    foreach (var chunk in artifactRunIds.Chunk(MaxInClauseBatchSize))
                     {
-                        run.InputFilePath = null;
-                        run.OutputFilePath = null;
+                        var chunkIds = chunk.ToList();
+                        var runs = await db.ProductSyncRuns
+                            .Where(x => chunkIds.Contains(x.Id))
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var run in runs)
+                        {
+                            run.InputFilePath = null;
+                            run.OutputFilePath = null;
+                        }
                     }
                 }
 
                 if (oldRuns.Count > 0)
                 {
-                    var oldRunIds = oldRuns.Select(x => x.Id).ToHashSet();
-                    var runs = await db.ProductSyncRuns
-                        .Where(x => oldRunIds.Contains(x.Id))
-                        .ToListAsync(cancellationToken);
+                    var oldRunIds = oldRuns.Select(x => x.Id).Distinct().ToList();
+                    foreach (var chunk in oldRunIds.Chunk(MaxInClauseBatchSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var runs = await db.ProductSyncRuns
+                            .Where(x => chunkIds.Contains(x.Id))
+                            .ToListAsync(cancellationToken);
 
-                    db.ProductSyncRuns.RemoveRange(runs);
+                        db.ProductSyncRuns.RemoveRange(runs);
+                    }
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
@@ -1845,10 +1857,21 @@ public class ProductSyncService(
 
         if (existingProductTypeId.HasValue)
         {
+            var cachedType = productTypeByName.Values.FirstOrDefault(x => x.Id == existingProductTypeId.Value);
+            if (cachedType != null)
+            {
+                return cachedType;
+            }
+
             var types = await productTypeService.GetProductTypes(cancellationToken);
             var existingType = types.FirstOrDefault(x => x.Id == existingProductTypeId.Value);
             if (existingType != null)
             {
+                if (!string.IsNullOrWhiteSpace(existingType.Name))
+                {
+                    productTypeByName[existingType.Name!] = existingType;
+                }
+
                 return existingType;
             }
         }
@@ -1910,10 +1933,21 @@ public class ProductSyncService(
 
         if (existingTaxGroupId.HasValue)
         {
+            var cachedTax = taxGroupByName.Values.FirstOrDefault(x => x.Id == existingTaxGroupId.Value);
+            if (cachedTax != null)
+            {
+                return cachedTax;
+            }
+
             var taxGroups = await taxService.GetTaxGroups(cancellationToken);
             var existingTax = taxGroups.FirstOrDefault(x => x.Id == existingTaxGroupId.Value);
             if (existingTax != null)
             {
+                if (!string.IsNullOrWhiteSpace(existingTax.Name))
+                {
+                    taxGroupByName[existingTax.Name!] = existingTax;
+                }
+
                 return existingTax;
             }
         }

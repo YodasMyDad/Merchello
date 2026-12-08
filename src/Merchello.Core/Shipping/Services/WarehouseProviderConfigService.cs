@@ -144,42 +144,48 @@ public class WarehouseProviderConfigService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage($"Warehouse {config.WarehouseId} not found.");
-                return false;
-            }
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
 
-            var configs = warehouse.ProviderConfigs;
-            if (configs.Any(c => string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+                if (warehouse == null)
+                {
+                    result.AddErrorMessage($"Warehouse {config.WarehouseId} not found.");
+                    return false;
+                }
+
+                var configs = warehouse.ProviderConfigs;
+                if (configs.Any(c => string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+                {
+                    result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
+                    return false;
+                }
+
+                config.Id = config.Id == Guid.Empty ? Guid.NewGuid() : config.Id;
+                config.CreateDate = DateTime.UtcNow;
+                config.UpdateDate = DateTime.UtcNow;
+
+                configs.Add(config);
+                warehouse.SetProviderConfigs(configs);
+                await db.SaveChangesAsync(ct);
+                result.ResultObject = config;
+                return true;
+            });
+
+            if (saved)
             {
-                result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
-                return false;
+                scope.Complete();
             }
-
-            config.Id = config.Id == Guid.Empty ? Guid.NewGuid() : config.Id;
-            config.CreateDate = DateTime.UtcNow;
-            config.UpdateDate = DateTime.UtcNow;
-
-            configs.Add(config);
-            warehouse.SetProviderConfigs(configs);
-            await db.SaveChangesAsync(ct);
-            result.ResultObject = config;
-            return true;
-        });
+        }
 
         if (!saved)
         {
             return result;
         }
-
-        scope.Complete();
 
         if (cacheService != null)
         {
@@ -199,55 +205,61 @@ public class WarehouseProviderConfigService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage($"Warehouse {config.WarehouseId} not found.");
-                return false;
-            }
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
 
-            var configs = warehouse.ProviderConfigs;
-            var existing = configs.FirstOrDefault(c => c.Id == config.Id);
-            if (existing == null)
+                if (warehouse == null)
+                {
+                    result.AddErrorMessage($"Warehouse {config.WarehouseId} not found.");
+                    return false;
+                }
+
+                var configs = warehouse.ProviderConfigs;
+                var existing = configs.FirstOrDefault(c => c.Id == config.Id);
+                if (existing == null)
+                {
+                    result.AddErrorMessage($"Provider config {config.Id} not found.");
+                    return false;
+                }
+
+                if (configs.Any(c =>
+                        c.Id != existing.Id &&
+                        string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+                {
+                    result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
+                    return false;
+                }
+
+                existing.ProviderKey = config.ProviderKey;
+                existing.IsEnabled = config.IsEnabled;
+                existing.DefaultMarkupPercent = config.DefaultMarkupPercent;
+                existing.ServiceMarkupsJson = config.ServiceMarkupsJson;
+                existing.ExcludedServiceTypesJson = config.ExcludedServiceTypesJson;
+                existing.DefaultDaysFromOverride = config.DefaultDaysFromOverride;
+                existing.DefaultDaysToOverride = config.DefaultDaysToOverride;
+                existing.UpdateDate = DateTime.UtcNow;
+
+                warehouse.SetProviderConfigs(configs);
+                await db.SaveChangesAsync(ct);
+                result.ResultObject = existing;
+                return true;
+            });
+
+            if (saved)
             {
-                result.AddErrorMessage($"Provider config {config.Id} not found.");
-                return false;
+                scope.Complete();
             }
-
-            if (configs.Any(c =>
-                    c.Id != existing.Id &&
-                    string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
-            {
-                result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
-                return false;
-            }
-
-            existing.ProviderKey = config.ProviderKey;
-            existing.IsEnabled = config.IsEnabled;
-            existing.DefaultMarkupPercent = config.DefaultMarkupPercent;
-            existing.ServiceMarkupsJson = config.ServiceMarkupsJson;
-            existing.ExcludedServiceTypesJson = config.ExcludedServiceTypesJson;
-            existing.DefaultDaysFromOverride = config.DefaultDaysFromOverride;
-            existing.DefaultDaysToOverride = config.DefaultDaysToOverride;
-            existing.UpdateDate = DateTime.UtcNow;
-
-            warehouse.SetProviderConfigs(configs);
-            await db.SaveChangesAsync(ct);
-            result.ResultObject = existing;
-            return true;
-        });
+        }
 
         if (!saved)
         {
             return result;
         }
-
-        scope.Complete();
 
         if (cacheService != null)
         {
@@ -259,30 +271,33 @@ public class WarehouseProviderConfigService(
 
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouses = await db.Warehouses
-                .ToListAsync(ct);
-
-            foreach (var warehouse in warehouses)
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var configs = warehouse.ProviderConfigs;
-                var existing = configs.FirstOrDefault(c => c.Id == id);
-                if (existing == null)
+                var warehouses = await db.Warehouses
+                    .ToListAsync(ct);
+
+                foreach (var warehouse in warehouses)
                 {
-                    continue;
+                    var configs = warehouse.ProviderConfigs;
+                    var existing = configs.FirstOrDefault(c => c.Id == id);
+                    if (existing == null)
+                    {
+                        continue;
+                    }
+
+                    configs.Remove(existing);
+                    warehouse.SetProviderConfigs(configs);
+                    await db.SaveChangesAsync(ct);
+                    return true;
                 }
 
-                configs.Remove(existing);
-                warehouse.SetProviderConfigs(configs);
-                await db.SaveChangesAsync(ct);
-                return true;
-            }
-
-            return false;
-        });
-        scope.Complete();
+                return false;
+            });
+            scope.Complete();
+        }
 
         if (deleted && cacheService != null)
         {

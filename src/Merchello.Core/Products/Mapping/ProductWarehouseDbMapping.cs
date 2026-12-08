@@ -59,6 +59,7 @@ public class ProductWarehouseDbMapping : IEntityTypeConfiguration<ProductWarehou
         builder
             .Property(pw => pw.RowVersion)
             .IsRequired()
+            .HasMaxLength(16)
             .IsConcurrencyToken();
     }
 }

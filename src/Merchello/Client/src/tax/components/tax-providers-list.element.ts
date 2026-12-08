@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
@@ -10,6 +11,8 @@ import type { TaxProviderDto } from "@tax/types/tax.types.js";
 import { MERCHELLO_TAX_PROVIDER_CONFIG_MODAL } from "@tax/modals/tax-provider-config-modal.token.js";
 import { MERCHELLO_TEST_TAX_PROVIDER_MODAL } from "@tax/modals/test-tax-provider-modal.token.js";
 import { getTaxProviderIconSvg } from "@tax/utils/brand-icons.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-tax-providers-list")
@@ -20,6 +23,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -118,12 +122,14 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
   private _renderProviderIcon(alias: string, iconSvg?: string, fallbackIcon?: string): unknown {
     const svg = iconSvg ?? getTaxProviderIconSvg(alias);
     if (svg) {
-      return html`<span class="provider-icon-svg">${unsafeHTML(svg)}</span>`;
+      return html`<span class="provider-icon-svg">${unsafeHTML(sanitizeSvg(svg))}</span>`;
     }
     return html`<uui-icon name="${fallbackIcon ?? 'icon-calculator'}"></uui-icon>`;
   }
 
   private _renderProvider(provider: TaxProviderDto): unknown {
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
+
     return html`
       <div class="provider-card ${provider.isActive ? "active" : ""}">
         <div class="provider-main">
@@ -143,31 +149,39 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
           <div class="provider-actions">
             ${provider.isActive
               ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
-              : html`
+              : canManage
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label="Set Active"
+                      @click=${() => this._activateProvider(provider)}
+                    >
+                      Set Active
+                    </uui-button>
+                  `
+                : nothing}
+            ${canManage
+              ? html`
                   <uui-button
                     look="secondary"
-                    label="Set Active"
-                    @click=${() => this._activateProvider(provider)}
+                    label="Test ${provider.displayName}"
+                    title="Test this provider"
+                    @click=${() => this._openTestModal(provider)}
                   >
-                    Set Active
+                    <uui-icon name="icon-lab"></uui-icon>
+                    Test
                   </uui-button>
-                `}
-            <uui-button
-              look="secondary"
-              label="Test ${provider.displayName}"
-              title="Test this provider"
-              @click=${() => this._openTestModal(provider)}
-            >
-              <uui-icon name="icon-lab"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Configure ${provider.displayName}"
-              title="Configure this provider"
-              @click=${() => this._openConfigModal(provider)}
-            >
-              <uui-icon name="icon-settings"></uui-icon>
-            </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Configure ${provider.displayName}"
+                    title="Configure this provider"
+                    @click=${() => this._openConfigModal(provider)}
+                  >
+                    <uui-icon name="icon-settings"></uui-icon>
+                    Configure
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 

@@ -90,16 +90,22 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     const labels = this.data.map((d) => this._formatDate(d.date));
     const currentValues = this.data.map((d) => d.value);
     const comparisonValues = this.data.map((d) => d.comparisonValue);
-    const hasComparison = this.showComparison && comparisonValues.some((v) => v !== null);
+    const hasComparison = this.showComparison && comparisonValues.some((v) => v !== null && v !== undefined);
+    const comparisonNonNullCount = comparisonValues.filter((v) => v !== null && v !== undefined && v !== 0).length;
+
+    const computed = getComputedStyle(this);
+    const primaryColor = computed.getPropertyValue("--uui-color-interactive").trim() || "#3544b1";
+    const mutedColor = computed.getPropertyValue("--uui-color-text-alt").trim() || "#64748b";
+    const borderColor = computed.getPropertyValue("--uui-color-divider-standalone").trim() || "#e9e9eb";
 
     const datasets = [
       {
         label: "Current Period",
         data: currentValues,
-        borderColor: "#3b82f6",
-        backgroundColor: "rgba(59, 130, 246, 0.1)",
+        borderColor: primaryColor,
+        backgroundColor: "rgba(53, 68, 177, 0.1)",
         fill: true,
-        tension: 0.4,
+        tension: 0.35,
         pointRadius: 0,
         pointHoverRadius: 4,
         borderWidth: 2,
@@ -110,19 +116,20 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       datasets.push({
         label: "Comparison Period",
         data: comparisonValues as number[],
-        borderColor: "#94a3b8",
+        borderColor: mutedColor,
         backgroundColor: "transparent",
         fill: false,
-        tension: 0.4,
-        pointRadius: 0,
+        spanGaps: true,
+        tension: 0.35,
+        pointRadius: comparisonNonNullCount <= 3 ? 3 : 0,
+        pointBackgroundColor: mutedColor,
         pointHoverRadius: 4,
         borderWidth: 2,
         borderDash: [5, 5],
       } as typeof datasets[0]);
     }
 
-    const chartFontFamily =
-      getComputedStyle(this).fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const chartFontFamily = computed.fontFamily || "sans-serif";
 
     this._chart = new Chart(this._canvas, {
       type: "line",
@@ -180,7 +187,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
                 family: chartFontFamily,
                 size: 11,
               },
-              color: "#64748b",
+              color: mutedColor,
               maxRotation: 0,
               autoSkip: true,
               maxTicksLimit: 8,
@@ -189,14 +196,14 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
           y: {
             beginAtZero: true,
             grid: {
-              color: "rgba(0, 0, 0, 0.05)",
+              color: borderColor,
             },
             ticks: {
               font: {
                 family: chartFontFamily,
                 size: 11,
               },
-              color: "#64748b",
+              color: mutedColor,
               callback: (value) => this._formatAxisValue(Number(value)),
             },
           },
@@ -287,7 +294,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
             : this.data.length === 0
               ? html`<div class="empty">No data available for this period</div>`
-              : html`<canvas></canvas>`}
+              : html`<canvas role="img" aria-label="${this.headline} chart"></canvas>`}
         </div>
       </uui-box>
     `;
@@ -331,13 +338,13 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     }
 
     .change.positive {
-      color: #16a34a;
-      background: rgba(22, 163, 74, 0.1);
+      color: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, transparent);
     }
 
     .change.negative {
-      color: #dc2626;
-      background: rgba(220, 38, 38, 0.1);
+      color: var(--uui-color-danger-standalone);
+      background: color-mix(in srgb, var(--uui-color-danger) 12%, transparent);
     }
 
     .change.neutral {

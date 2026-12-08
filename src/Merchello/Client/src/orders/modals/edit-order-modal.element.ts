@@ -1969,7 +1969,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     .payment-impact-banner.balance-due {
       background: var(--uui-color-surface-alt);
-      border: 1px solid var(--uui-color-current);
+      border: 1px solid var(--uui-color-interactive);
       color: var(--uui-color-text);
     }
 
@@ -2155,7 +2155,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     .discounted-price {
       font-weight: 600;
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .discount-trigger {
@@ -2297,7 +2297,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .line-item.has-error {
-      background: rgba(var(--uui-color-danger-rgb), 0.05);
+      background: color-mix(in srgb, var(--uui-color-danger) 6%, transparent);
     }
 
     /* Child/Add-on Line Items */
@@ -2419,7 +2419,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .custom-items-section .section-header {
-      background: rgba(var(--uui-color-positive-rgb), 0.1);
+      background: color-mix(in srgb, var(--uui-color-positive) 10%, transparent);
     }
 
     .custom-items-section .section-header h4 {
@@ -2428,15 +2428,15 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     /* Pending Products Section */
     .pending-products-section {
-      border-color: var(--uui-color-current);
+      border-color: var(--uui-color-interactive);
     }
 
     .pending-products-section .section-header {
-      background: rgba(var(--uui-color-current-rgb), 0.1);
+      background: color-mix(in srgb, var(--uui-color-interactive) 10%, transparent);
     }
 
     .pending-products-section .section-header h4 {
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .placeholder-image.product {
@@ -2460,7 +2460,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .shipping-info {
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     /* Payment Section */
@@ -2701,7 +2701,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .order-discount-row.pending {
-      background: rgba(var(--uui-color-positive-rgb), 0.05);
+      background: color-mix(in srgb, var(--uui-color-positive) 6%, transparent);
       margin: 0 calc(-1 * var(--uui-size-space-4));
       padding-left: var(--uui-size-space-4);
       padding-right: var(--uui-size-space-4);

@@ -339,17 +339,19 @@ public class DiscountService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
         try
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                db.Discounts.Add(discount);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
+                await scope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    db.Discounts.Add(discount);
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
 
-            scope.Complete();
+                scope.Complete();
+            }
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
@@ -372,15 +374,19 @@ public class DiscountService(
     {
         var result = new CrudResult<Discount>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var discount = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
-                .FirstOrDefaultAsync(d => d.Id == discountId, ct));
+        Discount? discount;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            discount = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Discounts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct));
+            readScope.Complete();
+        }
 
         if (discount == null)
         {
             result.AddErrorMessage("Discount not found.");
-            scope.Complete();
             return result;
         }
 
@@ -390,14 +396,12 @@ public class DiscountService(
             if (string.IsNullOrWhiteSpace(parameters.Name))
             {
                 result.AddErrorMessage("Discount name is required.");
-                scope.Complete();
                 return result;
             }
 
             if (parameters.Name.Trim().Length > 300)
             {
                 result.AddErrorMessage("Discount name cannot exceed 300 characters.");
-                scope.Complete();
                 return result;
             }
         }
@@ -407,14 +411,12 @@ public class DiscountService(
             if (string.IsNullOrWhiteSpace(parameters.Code))
             {
                 result.AddErrorMessage("Discount code is required for code-based discounts.");
-                scope.Complete();
                 return result;
             }
 
             if (parameters.Code.Trim().Length > 50)
             {
                 result.AddErrorMessage("Discount code cannot exceed 50 characters.");
-                scope.Complete();
                 return result;
             }
 
@@ -425,7 +427,6 @@ public class DiscountService(
                 if (!codeAvailable)
                 {
                     result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
-                    scope.Complete();
                     return result;
                 }
             }
@@ -440,14 +441,12 @@ public class DiscountService(
             if (requiresPositiveValue && parameters.Value.Value <= 0)
             {
                 result.AddErrorMessage("Discount value must be greater than zero.");
-                scope.Complete();
                 return result;
             }
 
             if (parameters.Value.Value < 0)
             {
                 result.AddErrorMessage("Discount value cannot be negative.");
-                scope.Complete();
                 return result;
             }
         }
@@ -458,28 +457,24 @@ public class DiscountService(
             effectiveValue > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.TotalUsageLimit.HasValue && parameters.TotalUsageLimit.Value <= 0)
         {
             result.AddErrorMessage("Total usage limit must be greater than zero.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.PerCustomerUsageLimit.HasValue && parameters.PerCustomerUsageLimit.Value <= 0)
         {
             result.AddErrorMessage("Per-customer usage limit must be greater than zero.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.PerOrderUsageLimit.HasValue && parameters.PerOrderUsageLimit.Value <= 0)
         {
             result.AddErrorMessage("Per-order usage limit must be greater than zero.");
-            scope.Complete();
             return result;
         }
 
@@ -490,14 +485,12 @@ public class DiscountService(
         if (effectiveEndsAt.HasValue && effectiveEndsAt.Value < effectiveStartsAt)
         {
             result.AddErrorMessage("End date must be after start date.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.RequirementValue.HasValue && parameters.RequirementValue.Value < 0)
         {
             result.AddErrorMessage("Requirement value cannot be negative.");
-            scope.Complete();
             return result;
         }
 
@@ -507,7 +500,6 @@ public class DiscountService(
             if (bogoError != null)
             {
                 result.AddErrorMessage(bogoError);
-                scope.Complete();
                 return result;
             }
         }
@@ -519,7 +511,6 @@ public class DiscountService(
                 parameters.FreeShippingConfig.ExcludeRatesOverValue.Value < 0)
             {
                 result.AddErrorMessage("Shipping rate exclusion threshold cannot be negative.");
-                scope.Complete();
                 return result;
             }
         }
@@ -530,7 +521,6 @@ public class DiscountService(
             if (!string.IsNullOrEmpty(validationResult))
             {
                 result.AddErrorMessage(validationResult);
-                scope.Complete();
                 return result;
             }
         }
@@ -541,13 +531,12 @@ public class DiscountService(
             if (!string.IsNullOrEmpty(validationResult))
             {
                 result.AddErrorMessage(validationResult);
-                scope.Complete();
                 return result;
             }
         }
 
         // Apply mutations BEFORE publishing DiscountSavingNotification so handlers see proposed changes
-        // and any modifications made by handlers are preserved (scope rolls back if cancelled).
+        // and any modifications made by handlers are preserved (not persisted unless allowed).
         if (parameters.Name != null)
             discount.Name = parameters.Name.Trim();
 
@@ -680,8 +669,16 @@ public class DiscountService(
 
         try
         {
-            await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
-            scope.Complete();
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    db.Discounts.Update(discount);
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                writeScope.Complete();
+            }
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
@@ -704,14 +701,17 @@ public class DiscountService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var discount = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct));
+        Discount? discount;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            discount = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct));
+            readScope.Complete();
+        }
 
         if (discount == null)
         {
             result.AddErrorMessage("Discount not found.");
-            scope.Complete();
             return result;
         }
 
@@ -720,17 +720,32 @@ public class DiscountService(
         if (await notificationPublisher.PublishCancelableAsync(deletingNotification, ct))
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Discount deletion cancelled.");
-            scope.Complete();
             return result;
         }
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.Discounts.Remove(discount);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                if (tracked == null)
+                {
+                    return false;
+                }
+
+                db.Discounts.Remove(tracked);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        if (!deleted)
+        {
+            result.AddErrorMessage("Discount not found.");
+            return result;
+        }
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountDeletedNotification(discount), ct);
@@ -772,18 +787,24 @@ public class DiscountService(
     {
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var activeDiscounts = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
-                .AsNoTracking()
-                .Where(d =>
-                    d.Method == DiscountMethod.Code &&
-                    d.Status == DiscountStatus.Active &&
-                    d.StartsAt <= now &&
-                    (d.EndsAt == null || d.EndsAt >= now))
-                .Select(d => new { d.Id, d.TotalUsageLimit })
-                .ToListAsync(ct));
-        scope.Complete();
+        List<(Guid Id, int? TotalUsageLimit)> activeDiscounts;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            activeDiscounts = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var rows = await db.Discounts
+                    .AsNoTracking()
+                    .Where(d =>
+                        d.Method == DiscountMethod.Code &&
+                        d.Status == DiscountStatus.Active &&
+                        d.StartsAt <= now &&
+                        (d.EndsAt == null || d.EndsAt >= now))
+                    .Select(d => new { d.Id, d.TotalUsageLimit })
+                    .ToListAsync(ct);
+                return rows.Select(d => (d.Id, d.TotalUsageLimit)).ToList();
+            });
+            scope.Complete();
+        }
 
         if (activeDiscounts.Count == 0)
             return false;
@@ -804,12 +825,36 @@ public class DiscountService(
     /// <inheritdoc />
     public async Task<List<Discount>> GetByIdsAsync(List<Guid> discountIds, CancellationToken ct = default)
     {
+        if (discountIds.Count == 0)
+        {
+            return [];
+        }
+
+        var distinctIds = discountIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
-                .AsNoTracking()
-                .Where(d => discountIds.Contains(d.Id))
-                .ToListAsync(ct));
+        {
+            if (distinctIds.Count <= 500)
+            {
+                return await db.Discounts
+                    .AsNoTracking()
+                    .Where(d => distinctIds.Contains(d.Id))
+                    .ToListAsync(ct);
+            }
+
+            List<Discount> loaded = [];
+            foreach (var chunk in distinctIds.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.Discounts
+                    .AsNoTracking()
+                    .Where(d => chunkIds.Contains(d.Id))
+                    .ToListAsync(ct);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }
@@ -856,14 +901,17 @@ public class DiscountService(
     {
         var result = new CrudResult<Discount>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var discount = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct));
+        Discount? discount;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            discount = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct));
+            readScope.Complete();
+        }
 
         if (discount == null)
         {
             result.AddErrorMessage("Discount not found.");
-            scope.Complete();
             return result;
         }
 
@@ -876,15 +924,35 @@ public class DiscountService(
         if (await notificationPublisher.PublishCancelableAsync(statusChangingNotification, ct))
         {
             result.AddErrorMessage(statusChangingNotification.CancelReason ?? cancelledMessage);
-            scope.Complete();
             return result;
         }
 
-        discount.Status = newStatus;
-        discount.DateUpdated = now;
+        Discount? updatedDiscount;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            updatedDiscount = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                if (tracked == null)
+                {
+                    return null;
+                }
 
-        await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
-        scope.Complete();
+                tracked.Status = newStatus;
+                tracked.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return tracked;
+            });
+            writeScope.Complete();
+        }
+
+        if (updatedDiscount == null)
+        {
+            result.AddErrorMessage("Discount not found.");
+            return result;
+        }
+
+        discount = updatedDiscount;
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountStatusChangedNotification(discount, oldStatus, newStatus), ct);
@@ -1033,7 +1101,13 @@ public class DiscountService(
     /// <inheritdoc />
     public string GenerateUniqueCode(int length = 8)
     {
-        return GenerateUniqueCodeAsync(length).GetAwaiter().GetResult();
+        Task<string> task;
+        using (ExecutionContext.SuppressFlow())
+        {
+            task = Task.Run(() => GenerateUniqueCodeAsync(length));
+        }
+
+        return task.GetAwaiter().GetResult();
     }
 
     /// <inheritdoc />

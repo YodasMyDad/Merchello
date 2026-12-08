@@ -60,13 +60,6 @@ export class MerchelloHealthCheckDetailModalElement extends UmbModalBaseElement<
     void this._loadPage(page);
   }
 
-  private _navigateToItem(item: HealthCheckDetailItemDto): void {
-    if (!item.editPath) return;
-    // Navigate within the backoffice using history
-    window.history.pushState({}, "", item.editPath);
-    this._close();
-  }
-
   private _close(): void {
     this.value = { refreshed: true };
     this.modalContext?.submit();
@@ -115,7 +108,8 @@ export class MerchelloHealthCheckDetailModalElement extends UmbModalBaseElement<
                         compact
                         look="secondary"
                         label="Edit ${item.name}"
-                        @click=${() => this._navigateToItem(item)}>
+                        href=${item.editPath}
+                        @click=${this._close}>
                         Edit
                       </uui-button>
                     `

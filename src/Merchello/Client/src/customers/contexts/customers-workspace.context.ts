@@ -7,7 +7,7 @@ import {
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbBooleanState, UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_CUSTOMERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { CustomerSegmentDetailDto } from "@customers/types/segment.types.js";
@@ -39,6 +39,10 @@ export class MerchelloCustomersWorkspaceContext
   #isNew = false;
   #segment = new UmbObjectState<CustomerSegmentDetailDto | undefined>(undefined);
   readonly segment = this.#segment.asObservable();
+  #isLoading = new UmbBooleanState(false);
+  readonly isLoading = this.#isLoading.asObservable();
+  #loadError = new UmbStringState<string | undefined>(undefined);
+  readonly loadError = this.#loadError.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
@@ -60,6 +64,8 @@ export class MerchelloCustomersWorkspaceContext
         setup: () => {
           this.#isNew = true;
           this.#segmentId = undefined;
+          this.#isLoading.setValue(false);
+          this.#loadError.setValue(undefined);
           const empty = this._createEmptySegment();
           this.#segment.setValue(empty);
           this.#name.setValue("New Customer Segment");
@@ -86,6 +92,8 @@ export class MerchelloCustomersWorkspaceContext
           // Reset segment state when viewing list
           this.#segmentId = undefined;
           this.#segment.setValue(undefined);
+          this.#isLoading.setValue(false);
+          this.#loadError.setValue(undefined);
           this.#isNew = false;
           this.#name.setValue(undefined);
           this.#entityContext.setUnique("customers");
@@ -95,6 +103,10 @@ export class MerchelloCustomersWorkspaceContext
       // Default redirect
       {
         path: "",
+        redirectTo: "edit/customers",
+      },
+      {
+        path: "**",
         redirectTo: "edit/customers",
       },
     ]);
@@ -134,8 +146,13 @@ export class MerchelloCustomersWorkspaceContext
 
   async loadSegment(unique: string): Promise<void> {
     this.#setActiveIdentity(unique);
+    this.#isLoading.setValue(true);
+    this.#loadError.setValue(undefined);
     const { data, error } = await MerchelloApi.getCustomerSegment(unique);
+    this.#isLoading.setValue(false);
     if (error) {
+      this.#segment.setValue(undefined);
+      this.#loadError.setValue(error.message || "Failed to load customer segment.");
       return;
     }
     this.#segment.setValue(data);

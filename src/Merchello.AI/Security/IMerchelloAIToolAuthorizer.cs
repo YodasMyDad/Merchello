@@ -18,4 +18,9 @@ public interface IMerchelloAIToolAuthorizer
     /// (e.g., <c>Merchello.Catalog.Read</c>).
     /// </summary>
     bool HasPermission(string permission) => CanAccessMerchello();
+
+    /// <summary>
+    /// Returns the authenticated backoffice user's key and display/username when available.
+    /// </summary>
+    (Guid? UserKey, string? UserName) GetCurrentUser() => (null, null);
 }

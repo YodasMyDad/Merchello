@@ -588,8 +588,21 @@ public class AgentAuthenticationMiddleware(
         return ms.ToArray();
     }
 
+    private static readonly PathString[] McpWellKnownExcludedPrefixes =
+    [
+        new("/.well-known/oauth-protected-resource/merchello"),
+        new("/.well-known/oauth-authorization-server/merchello")
+    ];
+
     private static bool IsProtocolPath(PathString path)
-        => ProtocolPathPrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    {
+        if (McpWellKnownExcludedPrefixes.Any(excluded => path.StartsWithSegments(excluded, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return ProtocolPathPrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static bool IsTransactionalUcpPath(PathString path)
         => TransactionalUcpPrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));

@@ -1,0 +1,103 @@
+import type { ReactiveController, ReactiveControllerHost } from "@umbraco-cms/backoffice/external/lit";
+import { UMB_DISCARD_CHANGES_MODAL, umbOpenModal } from "@umbraco-cms/backoffice/modal";
+import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
+
+export interface MerchelloSaveShortcutOptions {
+  /** Invoked when Ctrl+S / Cmd+S is pressed and canSave() is true. */
+  onSave: () => void | Promise<void>;
+  /** Guard evaluated before invoking onSave. Defaults to true. */
+  canSave?: () => boolean;
+  /** Optional dirty check for unsaved-changes confirmation on navigation / unload. */
+  isDirty?: () => boolean;
+  /**
+   * Optional URL substring or prefix representing the current workspace (e.g.
+   * `edit/products/123`). Navigating to another tab within the same prefix will
+   * NOT trigger the discard-changes dialog.
+   */
+  sameWorkspacePrefix?: () => string | undefined;
+}
+
+/**
+ * Reusable Lit ReactiveController providing:
+ * 1. Ctrl/Cmd+S keyboard shortcut to save the current workspace.
+ * 2. Optional unsaved-changes guard (beforeunload + Umbraco `willchangestate`
+ *    with `UMB_DISCARD_CHANGES_MODAL`), matching Umbraco's native workspace base.
+ */
+export class MerchelloSaveShortcutController implements ReactiveController {
+  #host: ReactiveControllerHost;
+  #options: MerchelloSaveShortcutOptions;
+  #allowNavigateAway = false;
+  #isPromptOpen = false;
+
+  constructor(host: ReactiveControllerHost, options: MerchelloSaveShortcutOptions) {
+    this.#host = host;
+    this.#options = options;
+    if (typeof host.addController === "function") {
+      host.addController(this);
+    }
+  }
+
+  /** Call before intentional programmatic navigation (e.g., after delete or save-redirect). */
+  allowNextNavigation(): void {
+    this.#allowNavigateAway = true;
+  }
+
+  hostConnected(): void {
+    if (typeof window === "undefined") return;
+    this.#allowNavigateAway = false;
+    window.addEventListener("keydown", this.#onKeydown);
+    if (this.#options.isDirty) {
+      window.addEventListener("beforeunload", this.#onBeforeUnload);
+      window.addEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
+    }
+  }
+
+  hostDisconnected(): void {
+    if (typeof window === "undefined") return;
+    window.removeEventListener("keydown", this.#onKeydown);
+    window.removeEventListener("beforeunload", this.#onBeforeUnload);
+    window.removeEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
+  }
+
+  #onKeydown = (e: KeyboardEvent): void => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (e.key.toLowerCase() !== "s") return;
+
+    e.preventDefault();
+    if (this.#options.canSave && !this.#options.canSave()) {
+      return;
+    }
+    void this.#options.onSave();
+  };
+
+  #onBeforeUnload = (e: BeforeUnloadEvent): void => {
+    if (this.#allowNavigateAway || !this.#options.isDirty?.()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  };
+
+  #onWillChangeState = async (e: CustomEvent<{ url?: string }>): Promise<void> => {
+    if (this.#allowNavigateAway || this.#isPromptOpen) return;
+    if (!this.#options.isDirty?.()) return;
+
+    const targetUrl = e.detail?.url ?? "";
+    const prefix = this.#options.sameWorkspacePrefix?.();
+    if (prefix && targetUrl.includes(prefix)) {
+      return;
+    }
+
+    e.preventDefault();
+    this.#isPromptOpen = true;
+    try {
+      await umbOpenModal(this.#host as unknown as UmbControllerHost, UMB_DISCARD_CHANGES_MODAL);
+      this.#allowNavigateAway = true;
+      if (targetUrl) {
+        history.pushState({}, "", targetUrl);
+      }
+    } catch {
+      // User chose to stay and keep editing
+    } finally {
+      this.#isPromptOpen = false;
+    }
+  };
+}

@@ -9,6 +9,8 @@ namespace Merchello.Tests.TestInfrastructure;
 /// </summary>
 public class MockHttpMessageHandler : HttpMessageHandler
 {
+    private readonly Lock _syncLock = new();
+
     public HttpStatusCode ResponseStatusCode { get; set; } = HttpStatusCode.OK;
     public string ResponseContent { get; set; } = "{}";
     public Exception? ExceptionToThrow { get; set; }
@@ -18,12 +20,18 @@ public class MockHttpMessageHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        ReceivedRequests.Add(request);
+        lock (_syncLock)
+        {
+            ReceivedRequests.Add(request);
+        }
 
         if (request.Content != null)
         {
             var body = await request.Content.ReadAsStringAsync(cancellationToken);
-            CapturedRequestBodies.Add(body);
+            lock (_syncLock)
+            {
+                CapturedRequestBodies.Add(body);
+            }
         }
 
         if (ExceptionToThrow != null)
@@ -48,7 +56,10 @@ public class MockHttpMessageHandler : HttpMessageHandler
         ResponseContent = "{}";
         ExceptionToThrow = null;
         CustomResponder = null;
-        ReceivedRequests.Clear();
-        CapturedRequestBodies.Clear();
+        lock (_syncLock)
+        {
+            ReceivedRequests.Clear();
+            CapturedRequestBodies.Clear();
+        }
     }
 }

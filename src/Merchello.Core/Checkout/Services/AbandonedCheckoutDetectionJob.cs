@@ -64,19 +64,37 @@ public class AbandonedCheckoutDetectionJob(
                     continue;
                 }
 
-                var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.CheckIntervalMinutes));
-                var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));
-                var expiryThreshold = TimeSpan.FromDays(Math.Max(1, effectiveSettings.RecoveryExpiryDays));
+                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, _settings.CheckIntervalMinutes));
 
                 if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(AbandonedCheckoutDetectionJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken),
-                        logger,
-                        "abandoned checkout detection cycle",
-                        stoppingToken);
+                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                    checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.CheckIntervalMinutes));
+                    var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));
+                    var expiryThreshold = TimeSpan.FromDays(Math.Max(1, effectiveSettings.RecoveryExpiryDays));
+
+                    try
+                    {
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken),
+                            logger,
+                            "abandoned checkout detection cycle",
+                            stoppingToken);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogDebug("Database not ready yet, skipping abandoned checkout detection cycle.");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Error in abandoned checkout detection cycle");
+                    }
                 }
+
                 await Task.Delay(checkInterval, stoppingToken);
             }
         }
@@ -92,28 +110,25 @@ public class AbandonedCheckoutDetectionJob(
         TimeSpan expiryThreshold,
         CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
+        using var scope = serviceScopeFactory.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
 
-            // Step 1: Detect new abandoned checkouts
-            await service.DetectAbandonedCheckoutsAsync(abandonmentThreshold, ct);
+        // Step 1: Detect new abandoned checkouts
+        await service.DetectAbandonedCheckoutsAsync(abandonmentThreshold, ct);
 
-            // Step 2: Send scheduled recovery emails
-            await service.SendScheduledRecoveryEmailsAsync(ct);
+        // Step 2: Send scheduled recovery emails
+        await service.SendScheduledRecoveryEmailsAsync(ct);
 
-            // Step 3: Expire old recoveries
-            await service.ExpireOldRecoveriesAsync(expiryThreshold, ct);
-        }
-        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error in abandoned checkout detection cycle");
-        }
+        // Step 3: Expire old recoveries
+        await service.ExpireOldRecoveriesAsync(expiryThreshold, ct);
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private async Task<AbandonedCheckoutSettings> GetEffectiveSettingsAsync(CancellationToken ct)

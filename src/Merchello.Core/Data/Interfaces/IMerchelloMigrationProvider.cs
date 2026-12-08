@@ -12,6 +12,13 @@ public interface IMerchelloMigrationProvider
     string ProviderName { get; }
 
     /// <summary>
+    /// Returns the Merchello-owned EF Core migration IDs that have already been applied to the database.
+    /// Excludes migrations belonging to other DbContexts sharing the same history table.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetAppliedMigrationsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>
     /// Applies any pending EF Core migrations for this provider
     /// </summary>
     Task MigrateAsync(CancellationToken cancellationToken = default);

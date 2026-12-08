@@ -192,35 +192,35 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
       <div class="history-page">
         <uui-box headline="Import &amp; Export Run History">
           <div class="filters-bar">
-            <select
-              class="native-select"
-              aria-label="Filter by entity type"
-              .value=${this._entityFilter}
+            <uui-select
+              label="Filter by entity type"
+              .options=${[
+                { name: "All Entities", value: "all", selected: this._entityFilter === "all" },
+                { name: "Products", value: String(DataSyncEntityType.Products), selected: this._entityFilter === String(DataSyncEntityType.Products) },
+                { name: "Inventory", value: String(DataSyncEntityType.Inventory), selected: this._entityFilter === String(DataSyncEntityType.Inventory) },
+                { name: "Customers", value: String(DataSyncEntityType.Customers), selected: this._entityFilter === String(DataSyncEntityType.Customers) },
+                { name: "Orders", value: String(DataSyncEntityType.Orders), selected: this._entityFilter === String(DataSyncEntityType.Orders) },
+              ]}
               @change=${(e: Event) => {
                 this._entityFilter = (e.target as HTMLSelectElement).value;
                 this._page = 1;
                 this._loadRuns();
               }}>
-              <option value="all">All Entities</option>
-              <option value=${DataSyncEntityType.Products}>Products</option>
-              <option value=${DataSyncEntityType.Inventory}>Inventory</option>
-              <option value=${DataSyncEntityType.Customers}>Customers</option>
-              <option value=${DataSyncEntityType.Orders}>Orders</option>
-            </select>
+            </uui-select>
 
-            <select
-              class="native-select"
-              aria-label="Filter by direction"
-              .value=${this._directionFilter}
+            <uui-select
+              label="Filter by direction"
+              .options=${[
+                { name: "Imports & Exports", value: "all", selected: this._directionFilter === "all" },
+                { name: "Imports only", value: String(DataSyncDirection.Import), selected: this._directionFilter === String(DataSyncDirection.Import) },
+                { name: "Exports only", value: String(DataSyncDirection.Export), selected: this._directionFilter === String(DataSyncDirection.Export) },
+              ]}
               @change=${(e: Event) => {
                 this._directionFilter = (e.target as HTMLSelectElement).value;
                 this._page = 1;
                 this._loadRuns();
               }}>
-              <option value="all">Imports &amp; Exports</option>
-              <option value=${DataSyncDirection.Import}>Imports only</option>
-              <option value=${DataSyncDirection.Export}>Exports only</option>
-            </select>
+            </uui-select>
 
             <uui-button label="Refresh history" look="secondary" @click=${this._loadRuns}>
               <uui-icon name="icon-refresh"></uui-icon>
@@ -413,30 +413,26 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
             ? html`<p class="muted">No issues logged for this run.</p>`
             : html`
                 <div class="issue-table-wrap">
-                  <table class="clean-table">
-                    <thead>
-                      <tr>
-                        <th>Severity</th>
-                        <th>Row</th>
-                        <th>Record</th>
-                        <th>Field</th>
-                        <th>Message</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${this._issues.map(
-                        (issue) => html`
-                          <tr>
-                            <td><span class="status-badge status-${issue.severityCssClass}">${issue.severityLabel}</span></td>
-                            <td>${issue.rowNumber ?? "—"}</td>
-                            <td>${issue.entityKey ?? "—"}</td>
-                            <td>${issue.field ?? "—"}</td>
-                            <td>${issue.message}</td>
-                          </tr>
-                        `
-                      )}
-                    </tbody>
-                  </table>
+                  <uui-table class="clean-table">
+                    <uui-table-head>
+                      <uui-table-head-cell>Severity</uui-table-head-cell>
+                      <uui-table-head-cell>Row</uui-table-head-cell>
+                      <uui-table-head-cell>Record</uui-table-head-cell>
+                      <uui-table-head-cell>Field</uui-table-head-cell>
+                      <uui-table-head-cell>Message</uui-table-head-cell>
+                    </uui-table-head>
+                    ${this._issues.map(
+                      (issue) => html`
+                        <uui-table-row>
+                          <uui-table-cell><span class="status-badge status-${issue.severityCssClass}">${issue.severityLabel}</span></uui-table-cell>
+                          <uui-table-cell>${issue.rowNumber ?? "—"}</uui-table-cell>
+                          <uui-table-cell>${issue.entityKey ?? "—"}</uui-table-cell>
+                          <uui-table-cell>${issue.field ?? "—"}</uui-table-cell>
+                          <uui-table-cell>${issue.message}</uui-table-cell>
+                        </uui-table-row>
+                      `
+                    )}
+                  </uui-table>
                 </div>
               `}
       </div>

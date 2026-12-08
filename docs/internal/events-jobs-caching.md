@@ -71,7 +71,7 @@ Both systems share the `OutboundDelivery` entity (`DeliveryType`: `Webhook=0`, `
 - **Topics:** 29 topics across 9 categories (`Constants.EmailTopics`).
 - **Rendering, Sender & Retry:** Razor views (`/Views/Emails/{0}.cshtml` first for host overrides, then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`) + MJML (`IMjmlCompiler`) + `{{token}}` resolution (`IEmailTokenResolver`) + `IEmailAttachmentResolver`. Sender resolves `FromExpression` → `DefaultFromAddress` (formatted `"Display Name" <address>` when `DefaultFromName` is set) → `Store.Email` → `null` (Umbraco SMTP `From` fallback). Template render failure marks entry `Failed` immediately; send failures move to `Retrying` until `Email:MaxRetries`, then `Failed`. Cleanup uses `Email:DeliveryRetentionDays` and excludes active (`Pending`, `Retrying`, `Sending`) rows.
 
-## 3. Background Jobs (17 Hosted `BackgroundService` Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
+## 3. Background Jobs (18 Hosted `BackgroundService` Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
 
 All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (including Umbraco scheduling-node guards `WaitForSchedulingNodeAsync` / `ShouldExecuteTick` via `IServerRoleAccessor`; see [ef-core-and-migrations.md](ef-core-and-migrations.md)).
 
@@ -94,6 +94,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (includ
 | `ProductSyncWorkerJob` | `ProductSync/Services/` | Executes queued CSV product import/export runs |
 | `ProductSyncCleanupJob` | `ProductSync/Services/` | Cleans up expired product sync runs and stored CSV artifacts |
 | `PresenceCleanupHostedService` | `Merchello/Presence/Services/` | Sweeps stale SignalR backoffice editing-presence entries |
+| `McpMaintenanceJob` | `Mcp/Services/` | Expires stale MCP OAuth requests/codes/proposals and purges expired/revoked MCP grants, API keys, and historical proposals |
 
 ## 4. Caching & Rate Limiting
 
@@ -113,4 +114,4 @@ Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)` (asyn
 
 ### Rate Limiting
 - **ASP.NET Core Rate Limiter (`MerchelloBuilderExtensions.Host.cs`):** Partitioned fixed-window `"downloads"` policy (30 req/min per user/IP, queue 5, oldest-first, `429 TooManyRequests`) and `"ucp"` policy (120 req/min per remote IP `ucp-ip:{ip}`, queue 10) mounted in `UmbracoPipelineFilter.PostRouting`.
-- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe bounded (`MaxBuckets = 50_000`) fixed-window per-key rate limiter used across 15 built-in call sites (checkout discount codes, sign-in IP+account, forgot-password, reset-token validation, password reset, address lookup suggestions & resolve, API/browser cart recovery & validation, checkout client log, upsell events, payment session creation, payment webhooks via `IWebhookSecurityService` at 60/min, fulfilment webhooks via `FulfilmentWebhookController` at 120/min). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.
+- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe bounded (`MaxBuckets = 50_000`) fixed-window per-key rate limiter used across 16 built-in call sites (checkout discount codes, sign-in IP+account, forgot-password, reset-token validation, password reset, address lookup suggestions & resolve, API/browser cart recovery & validation, checkout client log, upsell events, payment session creation, payment webhooks via `IWebhookSecurityService` at 60/min, fulfilment webhooks via `FulfilmentWebhookController` at 120/min, and per-credential MCP requests in `McpRequestAuthenticator`). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.

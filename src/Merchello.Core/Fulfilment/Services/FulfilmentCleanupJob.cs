@@ -93,6 +93,10 @@ public class FulfilmentCleanupJob(
             {
                 logger.LogDebug("Database not ready yet, skipping fulfilment log cleanup");
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Error during fulfilment log cleanup");
@@ -119,12 +123,22 @@ public class FulfilmentCleanupJob(
 
         using var scope = efCoreScopeProvider.CreateScope();
 
-        // Clean up old sync logs based on retention period
+        // Clean up old sync logs and expired webhook logs in a single ExecuteWithContextAsync call
         var syncLogCutoff = now.AddDays(-_settings.SyncLogRetentionDays);
-        var deletedSyncLogs = await scope.ExecuteWithContextAsync(async db =>
-            await db.FulfilmentSyncLogs
+        var (deletedSyncLogs, deletedWebhookLogs) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var syncDeleted = await db.FulfilmentSyncLogs
                 .Where(l => l.StartedAt < syncLogCutoff)
-                .ExecuteDeleteAsync(stoppingToken));
+                .ExecuteDeleteAsync(stoppingToken);
+
+            var webhookDeleted = await db.FulfilmentWebhookLogs
+                .Where(l => l.ExpiresAt < now)
+                .ExecuteDeleteAsync(stoppingToken);
+
+            return (syncDeleted, webhookDeleted);
+        });
+
+        scope.Complete();
 
         if (deletedSyncLogs > 0)
         {
@@ -132,18 +146,10 @@ public class FulfilmentCleanupJob(
                 deletedSyncLogs, _settings.SyncLogRetentionDays);
         }
 
-        // Clean up expired webhook logs (they have an explicit ExpiresAt field)
-        var deletedWebhookLogs = await scope.ExecuteWithContextAsync(async db =>
-            await db.FulfilmentWebhookLogs
-                .Where(l => l.ExpiresAt < now)
-                .ExecuteDeleteAsync(stoppingToken));
-
         if (deletedWebhookLogs > 0)
         {
             logger.LogInformation("Cleaned up {Count} expired fulfilment webhook logs",
                 deletedWebhookLogs);
         }
-
-        scope.Complete();
     }
 }

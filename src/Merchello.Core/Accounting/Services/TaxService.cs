@@ -81,20 +81,26 @@ public class TaxService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            db.TaxGroups.Add(taxGroup);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return result.Success;
-        });
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.TaxGroups.Add(taxGroup);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                return result.Success;
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         result.ResultObject = taxGroup;
         await InvalidateTaxCacheAsync(cancellationToken);
@@ -134,46 +140,52 @@ public class TaxService(
     {
         var result = new CrudResult<TaxGroup>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var existing = await db.TaxGroups
-                .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
-
-            if (existing == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Tax group not found");
-                return false;
-            }
+                var existing = await db.TaxGroups
+                    .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
 
-            // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
-            existing.Name = name;
-            existing.TaxPercentage = taxPercentage;
+                if (existing == null)
+                {
+                    result.AddErrorMessage("Tax group not found");
+                    return false;
+                }
 
-            // Publish saving notification (cancelable)
-            var savingNotification = new TaxGroupSavingNotification(existing);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
+                existing.Name = name;
+                existing.TaxPercentage = taxPercentage;
+
+                // Publish saving notification (cancelable)
+                var savingNotification = new TaxGroupSavingNotification(existing);
+                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage("Tax group update was cancelled by a notification handler");
+                    return false;
+                }
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = existing;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                result.AddErrorMessage("Tax group update was cancelled by a notification handler");
-                return false;
+                scope.Complete();
             }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
-            {
-                return false;
-            }
-
-            result.ResultObject = existing;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish saved notification (informational)
         if (result.ResultObject != null)
@@ -195,46 +207,48 @@ public class TaxService(
         var result = new CrudResult<bool>();
         string taxGroupName = string.Empty;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var taxGroup = await db.TaxGroups
-                .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
-
-            if (taxGroup == null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Tax group not found");
-                return false;
-            }
+                var taxGroup = await db.TaxGroups
+                    .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
 
-            // Check if tax group is in use
-            var productsUsingTaxGroup = await db.RootProducts
-                .AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken);
+                if (taxGroup == null)
+                {
+                    result.AddErrorMessage("Tax group not found");
+                    return false;
+                }
 
-            if (productsUsingTaxGroup)
-            {
-                result.AddErrorMessage("Cannot delete tax group - it is in use by products");
-                return false;
-            }
+                // Check if tax group is in use
+                var productsUsingTaxGroup = await db.RootProducts
+                    .AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken);
 
-            // Publish deleting notification (cancelable)
-            var deletingNotification = new TaxGroupDeletingNotification(taxGroup);
-            if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-            {
-                result.AddErrorMessage("Tax group deletion was cancelled by a notification handler");
-                return false;
-            }
+                if (productsUsingTaxGroup)
+                {
+                    result.AddErrorMessage("Cannot delete tax group - it is in use by products");
+                    return false;
+                }
 
-            // Capture name for deleted notification (before entity is removed)
-            taxGroupName = taxGroup.Name ?? string.Empty;
+                // Publish deleting notification (cancelable)
+                var deletingNotification = new TaxGroupDeletingNotification(taxGroup);
+                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage("Tax group deletion was cancelled by a notification handler");
+                    return false;
+                }
 
-            db.TaxGroups.Remove(taxGroup);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                // Capture name for deleted notification (before entity is removed)
+                taxGroupName = taxGroup.Name ?? string.Empty;
 
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+                db.TaxGroups.Remove(taxGroup);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = true;
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish deleted notification (informational)
         if (result.Success)
@@ -377,48 +391,50 @@ public class TaxService(
         var normalizedCountryCode = NormalizeCountryCode(countryCode);
         var normalizedState = NormalizeRegionCode(regionCode);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Check if tax group exists
-            var taxGroupExists = await db.TaxGroups
-                .AnyAsync(tg => tg.Id == taxGroupId, cancellationToken);
-
-            if (!taxGroupExists)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Tax group not found");
-                return false;
-            }
+                // Check if tax group exists
+                var taxGroupExists = await db.TaxGroups
+                    .AnyAsync(tg => tg.Id == taxGroupId, cancellationToken);
 
-            // Check for duplicate rate
-            var duplicateExists = await db.TaxGroupRates
-                .AnyAsync(r =>
-                    r.TaxGroupId == taxGroupId &&
-                    r.CountryCode == normalizedCountryCode &&
-                    r.RegionCode == normalizedState,
-                    cancellationToken);
+                if (!taxGroupExists)
+                {
+                    result.AddErrorMessage("Tax group not found");
+                    return false;
+                }
 
-            if (duplicateExists)
-            {
-                result.AddErrorMessage("A rate for this location already exists");
-                return false;
-            }
+                // Check for duplicate rate
+                var duplicateExists = await db.TaxGroupRates
+                    .AnyAsync(r =>
+                        r.TaxGroupId == taxGroupId &&
+                        r.CountryCode == normalizedCountryCode &&
+                        r.RegionCode == normalizedState,
+                        cancellationToken);
 
-            var rate = new TaxGroupRate
-            {
-                TaxGroupId = taxGroupId,
-                CountryCode = normalizedCountryCode,
-                RegionCode = normalizedState,
-                TaxPercentage = taxPercentage
-            };
+                if (duplicateExists)
+                {
+                    result.AddErrorMessage("A rate for this location already exists");
+                    return false;
+                }
 
-            db.TaxGroupRates.Add(rate);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                var rate = new TaxGroupRate
+                {
+                    TaxGroupId = taxGroupId,
+                    CountryCode = normalizedCountryCode,
+                    RegionCode = normalizedState,
+                    TaxPercentage = taxPercentage
+                };
 
-            result.ResultObject = rate;
-            return true;
-        });
-        scope.Complete();
+                db.TaxGroupRates.Add(rate);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = rate;
+                return true;
+            });
+            scope.Complete();
+        }
 
         if (result.Success)
         {
@@ -445,27 +461,29 @@ public class TaxService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var existing = await db.TaxGroupRates
-                .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
-
-            if (existing == null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Tax rate not found");
-                return false;
-            }
+                var existing = await db.TaxGroupRates
+                    .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
 
-            existing.TaxPercentage = taxPercentage;
-            existing.DateUpdated = DateTime.UtcNow;
+                if (existing == null)
+                {
+                    result.AddErrorMessage("Tax rate not found");
+                    return false;
+                }
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                existing.TaxPercentage = taxPercentage;
+                existing.DateUpdated = DateTime.UtcNow;
 
-            result.ResultObject = existing;
-            return true;
-        });
-        scope.Complete();
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = existing;
+                return true;
+            });
+            scope.Complete();
+        }
 
         if (result.Success)
         {
@@ -484,25 +502,27 @@ public class TaxService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var rate = await db.TaxGroupRates
-                .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
-
-            if (rate == null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Tax rate not found");
-                return false;
-            }
+                var rate = await db.TaxGroupRates
+                    .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
 
-            db.TaxGroupRates.Remove(rate);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (rate == null)
+                {
+                    result.AddErrorMessage("Tax rate not found");
+                    return false;
+                }
 
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+                db.TaxGroupRates.Remove(rate);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = true;
+                return true;
+            });
+            scope.Complete();
+        }
 
         if (result.Success)
         {
@@ -633,42 +653,44 @@ public class TaxService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Check for duplicate
-            var duplicateExists = await db.ShippingTaxOverrides
-                .AnyAsync(o =>
-                    o.CountryCode == entity.CountryCode &&
-                    o.RegionCode == normalizedState,
-                    cancellationToken);
-
-            if (duplicateExists)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("A shipping tax override for this location already exists");
-                return false;
-            }
+                // Check for duplicate
+                var duplicateExists = await db.ShippingTaxOverrides
+                    .AnyAsync(o =>
+                        o.CountryCode == entity.CountryCode &&
+                        o.RegionCode == normalizedState,
+                        cancellationToken);
 
-            // Validate tax group exists if specified
-            if (entity.ShippingTaxGroupId.HasValue)
-            {
-                var taxGroupExists = await db.TaxGroups
-                    .AnyAsync(tg => tg.Id == entity.ShippingTaxGroupId.Value, cancellationToken);
-
-                if (!taxGroupExists)
+                if (duplicateExists)
                 {
-                    result.AddErrorMessage("Tax group not found");
+                    result.AddErrorMessage("A shipping tax override for this location already exists");
                     return false;
                 }
-            }
 
-            db.ShippingTaxOverrides.Add(entity);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                // Validate tax group exists if specified
+                if (entity.ShippingTaxGroupId.HasValue)
+                {
+                    var taxGroupExists = await db.TaxGroups
+                        .AnyAsync(tg => tg.Id == entity.ShippingTaxGroupId.Value, cancellationToken);
 
-            result.ResultObject = entity;
-            return true;
-        });
-        scope.Complete();
+                    if (!taxGroupExists)
+                    {
+                        result.AddErrorMessage("Tax group not found");
+                        return false;
+                    }
+                }
+
+                db.ShippingTaxOverrides.Add(entity);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = entity;
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish created notification (informational)
         if (result.Success)
@@ -691,59 +713,65 @@ public class TaxService(
     {
         var result = new CrudResult<ShippingTaxOverride>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var existing = await db.ShippingTaxOverrides
-                .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
-
-            if (existing == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Shipping tax override not found");
-                return false;
-            }
+                var existing = await db.ShippingTaxOverrides
+                    .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
-            // Validate tax group exists if specified
-            if (dto.ShippingTaxGroupId.HasValue)
-            {
-                var taxGroupExists = await db.TaxGroups
-                    .AnyAsync(tg => tg.Id == dto.ShippingTaxGroupId.Value, cancellationToken);
-
-                if (!taxGroupExists)
+                if (existing == null)
                 {
-                    result.AddErrorMessage("Tax group not found");
+                    result.AddErrorMessage("Shipping tax override not found");
                     return false;
                 }
-            }
 
-            // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
-            existing.ShippingTaxGroupId = dto.ShippingTaxGroupId;
-            existing.DateUpdated = DateTime.UtcNow;
+                // Validate tax group exists if specified
+                if (dto.ShippingTaxGroupId.HasValue)
+                {
+                    var taxGroupExists = await db.TaxGroups
+                        .AnyAsync(tg => tg.Id == dto.ShippingTaxGroupId.Value, cancellationToken);
 
-            // Publish saving notification (cancelable)
-            var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                    if (!taxGroupExists)
+                    {
+                        result.AddErrorMessage("Tax group not found");
+                        return false;
+                    }
+                }
+
+                // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
+                existing.ShippingTaxGroupId = dto.ShippingTaxGroupId;
+                existing.DateUpdated = DateTime.UtcNow;
+
+                // Publish saving notification (cancelable)
+                var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
+                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage("Shipping tax override update was cancelled by a notification handler");
+                    return false;
+                }
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = existing;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                result.AddErrorMessage("Shipping tax override update was cancelled by a notification handler");
-                return false;
+                scope.Complete();
             }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
-            {
-                return false;
-            }
-
-            result.ResultObject = existing;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish saved notification (informational)
         if (result.ResultObject != null)
@@ -767,37 +795,39 @@ public class TaxService(
         string countryCode = string.Empty;
         string? regionCode = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var entity = await db.ShippingTaxOverrides
-                .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
-
-            if (entity == null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Shipping tax override not found");
-                return false;
-            }
+                var entity = await db.ShippingTaxOverrides
+                    .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
-            // Publish deleting notification (cancelable)
-            var deletingNotification = new ShippingTaxOverrideDeletingNotification(entity);
-            if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-            {
-                result.AddErrorMessage("Shipping tax override deletion was cancelled by a notification handler");
-                return false;
-            }
+                if (entity == null)
+                {
+                    result.AddErrorMessage("Shipping tax override not found");
+                    return false;
+                }
 
-            // Capture details for deleted notification
-            countryCode = entity.CountryCode;
-            regionCode = entity.RegionCode;
+                // Publish deleting notification (cancelable)
+                var deletingNotification = new ShippingTaxOverrideDeletingNotification(entity);
+                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage("Shipping tax override deletion was cancelled by a notification handler");
+                    return false;
+                }
 
-            db.ShippingTaxOverrides.Remove(entity);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                // Capture details for deleted notification
+                countryCode = entity.CountryCode;
+                regionCode = entity.RegionCode;
 
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+                db.ShippingTaxOverrides.Remove(entity);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                result.ResultObject = true;
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish deleted notification (informational)
         if (result.Success)

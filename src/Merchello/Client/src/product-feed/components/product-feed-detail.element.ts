@@ -40,6 +40,9 @@ import {
 } from "@shared/utils/navigation.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 const LABEL_SLOT_COUNT = 5;
 
@@ -55,6 +58,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   @state() private _isPreviewLoading = false;
   @state() private _loadError: string | null = null;
   @state() private _validationErrors: Record<string, string> = {};
+  #permissions = new MerchelloPermissionsController(this);
 
   @state() private _productTypes: ProductTypeDto[] = [];
   @state() private _collections: ProductCollectionDto[] = [];
@@ -85,6 +89,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        !this._isLoading &&
+        !this._isSaving &&
+        Boolean(this._feed) &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+    });
     this._initRoutes();
 
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
@@ -1611,7 +1623,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     return html`
       <uui-box headline="Channel & General Settings">
-        <div class="grid two-col-grid">
+        <div class="form-stack">
           <umb-property-layout
             label="Feed Channel"
             description=${channelDescriptor?.description || "Choose the target commerce channel for this feed."}
@@ -1637,7 +1649,6 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           </umb-property-layout>
 
           <umb-property-layout
-            class="full-row"
             label="Slug"
             description="When created, a short random prefix is prepended before this slug. Edit to change the saved URL slug.">
             <uui-input
@@ -3905,7 +3916,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         </umb-body-layout>
 
         <umb-footer-layout slot="footer">
-          ${!this._isNew
+          ${!this._isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
             ? html`
                 <uui-button
                   slot="actions"
@@ -3927,28 +3938,36 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   @click=${this._openValidationModal}>
                   Validate
                 </uui-button>
-                <uui-button
-                  slot="actions"
-                  look="secondary"
-                  label="Rebuild feed now"
-                  ?disabled=${this._isRebuilding}
-                  @click=${this._handleRebuild}>
-                  ${this._isRebuilding ? "Rebuilding..." : "Rebuild Now"}
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label="Rebuild feed now"
+                        ?disabled=${this._isRebuilding}
+                        @click=${this._handleRebuild}>
+                        ${this._isRebuilding ? "Rebuilding..." : "Rebuild Now"}
+                      </uui-button>
+                    `
+                  : nothing}
               `
             : nothing}
 
-          <uui-button
-            slot="actions"
-            look="primary"
-            color="positive"
-            label=${this._isNew ? "Create feed" : "Save changes"}
-            ?disabled=${this._isSaving}
-            @click=${this._handleSave}>
-            ${this._isSaving
-              ? this._isNew ? "Creating..." : "Saving..."
-              : this._isNew ? "Create Feed" : "Save Changes"}
-          </uui-button>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+            ? html`
+                <uui-button
+                  slot="actions"
+                  look="primary"
+                  color="positive"
+                  label=${this._isNew ? "Create feed" : "Save changes"}
+                  ?disabled=${this._isSaving}
+                  @click=${this._handleSave}>
+                  ${this._isSaving
+                    ? this._isNew ? "Creating..." : "Saving..."
+                    : this._isNew ? "Create Feed" : "Save Changes"}
+                </uui-button>
+              `
+            : nothing}
         </umb-footer-layout>
       </umb-body-layout>
     `;
@@ -4303,6 +4322,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     }
 
     .resolver-panel {
+      box-sizing: border-box;
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3);

@@ -55,13 +55,13 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         // Scheduling (normalize UTC Kind on read so JSON always serializes with 'Z')
         builder.Property(x => x.StartsAt)
             .HasConversion(
-                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => NormalizeToUtc(v),
                 v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
             .IsRequired();
 
         builder.Property(x => x.EndsAt)
             .HasConversion(
-                v => v.HasValue ? (v.Value.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc)) : (DateTime?)null,
+                v => v.HasValue ? NormalizeToUtc(v.Value) : (DateTime?)null,
                 v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : (DateTime?)null);
 
         builder.HasIndex(x => new { x.StartsAt, x.EndsAt });
@@ -92,11 +92,11 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         // Audit (normalize UTC Kind on read)
         builder.Property(x => x.DateCreated)
             .HasConversion(
-                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => NormalizeToUtc(v),
                 v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
         builder.Property(x => x.DateUpdated)
             .HasConversion(
-                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => NormalizeToUtc(v),
                 v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
         builder.Property(x => x.CreatedBy);
 
@@ -112,4 +112,11 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Ignore(x => x.BuyXGetYConfig);
         builder.Ignore(x => x.FreeShippingConfig);
     }
+
+    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }

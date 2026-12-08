@@ -338,7 +338,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
 
       case "total":
         return html`
-          <uui-table-cell>
+          <uui-table-cell class="numeric-col">
             <div class="total-cell">
               <div class="total-primary">
                 ${formatCurrency(order.total, order.currencyCode, order.currencySymbol)}
@@ -374,7 +374,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         `;
 
       case "itemCount":
-        return html`<uui-table-cell>${formatItemCount(order.itemCount)}</uui-table-cell>`;
+        return html`<uui-table-cell class="numeric-col">${formatItemCount(order.itemCount)}</uui-table-cell>`;
 
       default:
         return nothing;
@@ -426,11 +426,17 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
 
       .order-table {
         width: 100%;
+        --uui-table-cell-padding: var(--uui-size-space-3) var(--uui-size-space-4);
       }
 
       uui-table-head-cell,
       uui-table-cell {
         white-space: nowrap;
+      }
+
+      .numeric-col {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
       }
 
       uui-table-row.clickable {
@@ -447,7 +453,8 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       }
 
       .checkbox-col {
-        width: 40px;
+        width: 36px;
+        padding-right: 0;
       }
 
       .sort-header-btn {
@@ -496,8 +503,9 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
 
       .order-number {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: var(--uui-size-space-2);
+        gap: var(--uui-size-space-1) var(--uui-size-space-2);
       }
 
       .order-number a {

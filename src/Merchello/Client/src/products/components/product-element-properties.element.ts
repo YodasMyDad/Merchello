@@ -55,9 +55,9 @@ export class MerchelloProductElementPropertiesElement extends UmbElementMixin(Li
       .sort((a, b) => a.sortOrder - b.sortOrder) ?? [];
   }
 
-  private _getGroupsInContainer(containerId: string): ElementTypeContainerDto[] {
+  private _getGroupsInContainer(containerId: string | null): ElementTypeContainerDto[] {
     return this.elementType?.containers
-      .filter(c => c.type === "Group" && c.parentId === containerId)
+      .filter(c => c.type === "Group" && (c.parentId ?? null) === containerId)
       .sort((a, b) => a.sortOrder - b.sortOrder) ?? [];
   }
 
@@ -67,8 +67,8 @@ export class MerchelloProductElementPropertiesElement extends UmbElementMixin(Li
     const containerId = this.activeTabId ?? null;
     const directProperties = this._getPropertiesForContainer(containerId);
 
-    // Also include properties from groups within this tab
-    const groups = containerId ? this._getGroupsInContainer(containerId) : [];
+    // Also include properties from groups within this tab (or root-level groups when containerId is null)
+    const groups = this._getGroupsInContainer(containerId);
     const groupProperties = groups.flatMap(g => this._getPropertiesForContainer(g.id));
 
     return [...directProperties, ...groupProperties];
@@ -78,8 +78,8 @@ export class MerchelloProductElementPropertiesElement extends UmbElementMixin(Li
     const dataset = e.target as UmbPropertyDatasetElement;
     const datasetValues: UmbPropertyValueData[] = dataset.value ?? [];
 
-    // Convert array to record format
-    const values: Record<string, unknown> = {};
+    // Merge updated active-tab values into existing values so other tabs are preserved
+    const values: Record<string, unknown> = { ...this.values };
     for (const item of datasetValues) {
       values[item.alias] = item.value;
     }
@@ -95,7 +95,7 @@ export class MerchelloProductElementPropertiesElement extends UmbElementMixin(Li
     if (!this.elementType) return nothing;
 
     const containerId = this.activeTabId ?? null;
-    const groups = containerId ? this._getGroupsInContainer(containerId) : [];
+    const groups = this._getGroupsInContainer(containerId);
     const directProperties = this._getPropertiesForContainer(containerId);
 
     // If no tab is active (null containerId), get properties without a container

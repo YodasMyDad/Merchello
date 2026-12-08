@@ -23,9 +23,27 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
   @property({ type: Boolean, attribute: "is-running" })
   isRunning = false;
 
-  private _onClick(): void {
+  private _onClick(e: Event): void {
     if (!this.metadata || this.isRunning) return;
+    if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === "UUI-BUTTON")) return;
     this.dispatchEvent(new CustomEvent("check-detail", {
+      detail: { alias: this.metadata.alias },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  private _onKeydown(e: KeyboardEvent): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === "UUI-BUTTON")) return;
+    e.preventDefault();
+    this._onClick(e);
+  }
+
+  private _onRerun(e: Event): void {
+    e.stopPropagation();
+    if (!this.metadata || this.isRunning) return;
+    this.dispatchEvent(new CustomEvent("check-rerun", {
       detail: { alias: this.metadata.alias },
       bubbles: true,
       composed: true,
@@ -70,12 +88,14 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
     const isInteractive = !hasResult || this.result!.affectedCount > 0;
 
     return html`
-      <button
-        type="button"
-        class="card ${isInteractive ? "interactive" : "static"}"
+      <div
+        role=${isInteractive ? "button" : "region"}
+        tabindex=${isInteractive && !this.isRunning ? "0" : "-1"}
+        aria-disabled=${this.isRunning ? "true" : "false"}
+        class="card ${isInteractive ? "interactive" : "static"} ${this.isRunning ? "disabled" : ""}"
         style="--status-color: ${statusColor}"
         @click=${this._onClick}
-        ?disabled=${this.isRunning}>
+        @keydown=${this._onKeydown}>
 
         <div class="card-header">
           <div class="card-icon">
@@ -105,16 +125,24 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="card-footer">
                 <span class="card-summary">${this.result!.summary}</span>
-                ${this.result!.affectedCount > 0
-                  ? html`<span class="affected-count">${this.result!.affectedCount}</span>`
-                  : nothing
-                }
+                <div class="card-footer-actions">
+                  ${this.result!.affectedCount > 0
+                    ? html`<span class="affected-count">${this.result!.affectedCount}</span>`
+                    : nothing}
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${`Re-run ${this.metadata.name}`}
+                    @click=${this._onRerun}>
+                    <uui-icon name="icon-refresh"></uui-icon>
+                  </uui-button>
+                </div>
               </div>
             `
           : nothing
         }
 
-      </button>
+      </div>
     `;
   }
 
@@ -147,7 +175,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       cursor: pointer;
     }
 
-    .card.interactive:hover:not([disabled]) {
+    .card.interactive:hover:not(.disabled) {
       box-shadow: var(--uui-shadow-depth-1);
       border-color: var(--uui-color-border-emphasis);
     }
@@ -157,7 +185,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       outline-offset: 2px;
     }
 
-    .card[disabled] {
+    .card.disabled {
       cursor: default;
       opacity: 0.7;
     }
@@ -234,6 +262,13 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
     .card-summary {
       font-size: var(--uui-type-small-size);
       color: var(--uui-color-text);
+    }
+
+    .card-footer-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-shrink: 0;
     }
 
     .affected-count {

@@ -171,6 +171,40 @@ if (Test-Path $appSettingsPath) {
     $config | ConvertTo-Json -Depth 20 | Set-Content -Path $appSettingsPath
 }
 
+# Emit a clean appsettings.Development.json matching official Umbraco templates (no local credentials)
+$devAppSettings = @"
+{
+  "Serilog": {
+    "MinimumLevel": {
+      "Default": "Information"
+    },
+    "WriteTo": [
+      {
+        "Name": "Async",
+        "Args": {
+          "configure": [
+            {
+              "Name": "Console"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "Umbraco": {
+    "CMS": {
+      "Content": {
+        "MacroErrors": "Throw"
+      },
+      "Hosting": {
+        "Debug": true
+      }
+    }
+  }
+}
+"@
+Set-Content -Path (Join-Path $projectDir "appsettings.Development.json") -Value $devAppSettings
+
 Write-Host "Template content prepared at: $contentDir" -ForegroundColor Green
 
 # Verify the PackageReference was added

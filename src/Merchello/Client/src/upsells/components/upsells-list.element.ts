@@ -21,6 +21,8 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_CREATE_UPSELL_MODAL } from "@upsells/modals/create-upsell-modal.token.js";
 import { getUpsellDetailHref, navigateToUpsellDetail } from "@shared/utils/navigation.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 
@@ -43,6 +45,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
   @state() private _isBulkActionRunning = false;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #permissions = new MerchelloPermissionsController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -239,13 +242,22 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     return anchor !== undefined;
   }
 
+  private _isInteractiveElement(e: Event): boolean {
+    if (this._isAnchorClick(e)) return true;
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "SELECT", "UUI-SELECT"]);
+    return e
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
   private _handleRowClick(e: Event, upsell: UpsellListItemDto): void {
-    if (this._isAnchorClick(e)) return;
+    if (this._isInteractiveElement(e)) return;
     navigateToUpsellDetail(upsell.id);
   }
 
   private _handleRowKeydown(e: KeyboardEvent, upsell: UpsellListItemDto): void {
     if (e.key !== "Enter" && e.key !== " ") return;
+    if (this._isInteractiveElement(e)) return;
     e.preventDefault();
     navigateToUpsellDetail(upsell.id);
   }
@@ -515,11 +527,13 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                     <div class="display-icons">
                       ${this._getDisplayLocationIcons(upsell.displayLocation).map(
                         (icon) =>
-                          html`<uui-icon
-                            name=${icon}
-                            title=${this._getDisplayLocationIconLabel(icon)}
-                            aria-label=${this._getDisplayLocationIconLabel(icon)}
-                          ></uui-icon>`
+                          html`<span class="display-location-chip" title=${this._getDisplayLocationIconLabel(icon)}>
+                            <uui-icon
+                              name=${icon}
+                              aria-hidden="true"
+                            ></uui-icon>
+                            <span>${this._getDisplayLocationIconLabel(icon)}</span>
+                          </span>`
                       )}
                     </div>
                   </div>
@@ -647,7 +661,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                 ></uui-select>
               </div>
               <div class="header-actions">
-                ${this._selectedUpsells.size > 0
+                ${this._selectedUpsells.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
                   ? html`
                       <uui-button
                         look="primary"
@@ -677,9 +691,13 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                       </uui-button>
                     `
                   : nothing}
-                <uui-button look="primary" color="positive" label="Create upsell" @click=${this._handleCreateUpsell}>
-                  Create upsell
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
+                  ? html`
+                      <uui-button look="primary" color="positive" label="Create upsell" @click=${this._handleCreateUpsell}>
+                        Create upsell
+                      </uui-button>
+                    `
+                  : nothing}
               </div>
             </div>
 
@@ -687,9 +705,9 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
               <uui-tab label="All" ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>All</uui-tab>
               <uui-tab label="Active" ?active=${this._activeTab === "active"} @click=${() => this._handleTabClick("active")}>Active</uui-tab>
               <uui-tab label="Scheduled" ?active=${this._activeTab === "scheduled"} @click=${() => this._handleTabClick("scheduled")}>Scheduled</uui-tab>
+              <uui-tab label="Expired" ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>Expired</uui-tab>
               <uui-tab label="Draft" ?active=${this._activeTab === "draft"} @click=${() => this._handleTabClick("draft")}>Draft</uui-tab>
               <uui-tab label="Disabled" ?active=${this._activeTab === "disabled"} @click=${() => this._handleTabClick("disabled")}>Disabled</uui-tab>
-              <uui-tab label="Expired" ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>Expired</uui-tab>
             </uui-tab-group>
           </div>
 
@@ -741,17 +759,21 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     }
 
     uui-table {
-      min-width: 980px;
+      width: 100%;
     }
 
     uui-table-row.clickable {
       cursor: pointer;
     }
 
-    uui-table-row.clickable:hover,
+    uui-table-row.clickable:hover {
+      background: var(--uui-color-surface-emphasis);
+    }
+
     uui-table-row.clickable:focus-visible {
       background: var(--uui-color-surface-emphasis);
-      outline: none;
+      outline: 2px solid var(--uui-color-interactive);
+      outline-offset: -2px;
     }
 
     .checkbox-col {
@@ -797,8 +819,21 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     .display-icons {
       display: flex;
-      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-1);
       color: var(--uui-color-text-alt);
+    }
+
+    .display-location-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      font-size: 0.75rem;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      white-space: nowrap;
     }
 
     .rules-summary {

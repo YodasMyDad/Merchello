@@ -103,6 +103,10 @@ public class UpsellStatusJob(
                     }
                 }
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
                 logger.LogDebug("Database not ready yet, skipping upsell status check");

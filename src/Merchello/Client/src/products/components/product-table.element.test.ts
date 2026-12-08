@@ -50,6 +50,7 @@ vi.mock("@shared/styles/badge.styles.js", () => ({
 }));
 
 vi.mock("@shared/components/warning-popover.element.js", () => ({}));
+vi.mock("@shared/components/product-image.element.js", () => ({}));
 
 import { MerchelloProductTableElement } from "@products/components/product-table.element.js";
 
@@ -131,5 +132,44 @@ describe("product table checkbox accessibility markup", () => {
 
     expect(rowMarkup).toContain('aria-label="Select Art Print Poster"');
     expect(rowMarkup).not.toMatch(/(?:^|\s)label="Select Art Print Poster"/);
+  });
+});
+
+describe("product table sorting and inline indicators", () => {
+  it("toggles sort direction when clicking active sortable column", () => {
+    const element = new MerchelloProductTableElement();
+    element.sortable = true;
+    element.sortBy = "name";
+    element.sortDir = "asc";
+    const dispatchSpy = vi.spyOn(element, "dispatchEvent");
+
+    (element as unknown as { _handleSortClick(columnSortKey: "name" | "price"): void })._handleSortClick("name");
+
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    const emitted = dispatchSpy.mock.calls[0][0] as CustomEvent<{ sortBy: string; sortDir: string }>;
+    expect(emitted.type).toBe("sort-change");
+    expect(emitted.detail).toEqual({ sortBy: "name", sortDir: "desc" });
+  });
+
+  it("renders Digital pill and thumbnail in rootName cell", () => {
+    const element = new MerchelloProductTableElement();
+    element.columns = ["rootName", "sku", "price"];
+    const product = {
+      ...createProduct(),
+      rootName: "E-Book Guide",
+      isDigitalProduct: true,
+      hasWarehouse: false,
+      hasShippingOptions: false,
+      imageUrl: "media-guid-1",
+      collectionNames: ["Guides"],
+    } as ProductListItemDto;
+
+    const cellMarkup = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "rootName"): string }
+    )._renderCell(product, "rootName");
+
+    expect(cellMarkup).toContain("merchello-product-image");
+    expect(cellMarkup).toContain("Digital");
+    expect(cellMarkup).not.toContain("merchello-warning-popover");
   });
 });

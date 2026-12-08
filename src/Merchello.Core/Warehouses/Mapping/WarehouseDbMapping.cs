@@ -17,7 +17,7 @@ public class WarehouseDbMapping : IEntityTypeConfiguration<Warehouse>
         builder.Property(x => x.SupplierId).IsRequired(false);
         builder.Property(x => x.Name).HasMaxLength(250);
         builder.Property(x => x.Code).HasMaxLength(100);
-        builder.Property(x => x.Address).ToJsonConversion(500);
+        builder.Property(x => x.Address).ToJsonConversion(null);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
         builder.Property(x => x.AutomationMethod).HasMaxLength(1000);
         builder.Property(x => x.ServiceRegionsJson);

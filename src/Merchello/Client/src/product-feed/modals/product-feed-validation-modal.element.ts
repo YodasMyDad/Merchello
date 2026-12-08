@@ -12,6 +12,7 @@ import type {
 } from "@product-feed/types/product-feed.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 type ValidationTab = "issues" | "preview";
@@ -528,9 +529,18 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                         <uui-tag color=${this._getSeverityTagColor(issue)}>${issue.severity}</uui-tag>
                       </uui-table-cell>
                       <uui-table-cell>
-                        ${issue.productName
-                          ? html`<span>${issue.productName}</span>`
-                          : html`<span class="hint">${issue.productId ? "Unnamed product" : "Feed-level issue"}</span>`}
+                        ${issue.productRootId
+                          ? html`
+                              <a
+                                class="issue-product-link"
+                                href=${getProductDetailHref(issue.productRootId)}
+                                @click=${this._close}>
+                                ${issue.productName || "Open product"}
+                              </a>
+                            `
+                          : issue.productName
+                            ? html`<span>${issue.productName}</span>`
+                            : html`<span class="hint">${issue.productId ? "Unnamed product" : "Feed-level issue"}</span>`}
                       </uui-table-cell>
                       <uui-table-cell>${this._formatFieldName(issue.field)}</uui-table-cell>
                       <uui-table-cell>
@@ -783,6 +793,21 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
     .issue-code code {
       font-family: var(--uui-font-monospace);
+    }
+
+    .issue-product-link {
+      font-weight: 500;
+      color: var(--uui-color-interactive);
+      text-decoration: none;
+    }
+
+    .issue-product-link:hover {
+      text-decoration: underline;
+    }
+
+    uui-tag[color="warning"] {
+      --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+      --uui-color-warning-contrast: #ffffff;
     }
 
     .preview-picker {

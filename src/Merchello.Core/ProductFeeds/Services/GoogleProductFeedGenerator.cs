@@ -630,29 +630,45 @@ public class GoogleProductFeedGenerator(
         var eligibleDiscounts = new List<(string PromotionId, Discount Discount)>();
         var eligibleManualPromotions = new List<(string PromotionId, ProductFeedManualPromotion Manual)>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var discounts = await scope.ExecuteWithContextAsync(async db =>
-            await db.Discounts
-                .AsNoTracking()
-                .Where(d => d.ShowInFeed)
-                .ToListAsync(cancellationToken)) ?? [];
-
-        var limitedIds = discounts
-            .Where(d => d.TotalUsageLimit.HasValue)
-            .Select(d => d.Id)
-            .ToList();
-
-        var usageCountsByDiscountId = limitedIds.Count > 0
-            ? await scope.ExecuteWithContextAsync(async db =>
-                await db.DiscountUsages
+        List<Discount> discounts;
+        Dictionary<Guid, int> usageCountsByDiscountId;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (discounts, usageCountsByDiscountId) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var loadedDiscounts = await db.Discounts
                     .AsNoTracking()
-                    .Where(u => limitedIds.Contains(u.DiscountId) &&
-                                !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
-                    .GroupBy(u => u.DiscountId)
-                    .Select(g => new { DiscountId = g.Key, Count = g.Count() })
-                    .ToDictionaryAsync(x => x.DiscountId, x => x.Count, cancellationToken)) ?? []
-            : new Dictionary<Guid, int>();
-        scope.Complete();
+                    .Where(d => d.ShowInFeed)
+                    .ToListAsync(cancellationToken);
+
+                var limitedIds = loadedDiscounts
+                    .Where(d => d.TotalUsageLimit.HasValue)
+                    .Select(d => d.Id)
+                    .Distinct()
+                    .ToList();
+
+                var counts = new Dictionary<Guid, int>();
+                foreach (var chunk in limitedIds.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batchCounts = await db.DiscountUsages
+                        .AsNoTracking()
+                        .Where(u => chunkIds.Contains(u.DiscountId) &&
+                                    !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                        .GroupBy(u => u.DiscountId)
+                        .Select(g => new { DiscountId = g.Key, Count = g.Count() })
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var entry in batchCounts)
+                    {
+                        counts[entry.DiscountId] = entry.Count;
+                    }
+                }
+
+                return (loadedDiscounts, counts);
+            });
+            scope.Complete();
+        }
 
         foreach (var discount in discounts)
         {

@@ -96,17 +96,18 @@ public class StoreConfigurationHealthCheck(
         List<string> testModePaymentProviders;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            hasPersistedStore = await scope.ExecuteWithContextAsync(async db =>
-                await db.MerchelloStores.AsNoTracking().AnyAsync(ct));
-            hasDigitalProducts = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct));
-            testModePaymentProviders = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
+            (hasPersistedStore, hasDigitalProducts, testModePaymentProviders) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var persistedStore = await db.MerchelloStores.AsNoTracking().AnyAsync(ct);
+                var digitalProducts = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct);
+                var testProviders = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
                     .AsNoTracking()
                     .Where(p => p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
                     .Select(p => p.DisplayName ?? p.ProviderKey)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+                return (persistedStore, digitalProducts, testProviders);
+            });
             scope.Complete();
         }
 

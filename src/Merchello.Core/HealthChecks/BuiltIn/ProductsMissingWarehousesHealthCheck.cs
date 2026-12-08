@@ -21,14 +21,17 @@ public class ProductsMissingWarehousesHealthCheck(
 
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var count = await scope.ExecuteWithContextAsync(async db =>
-            await db.RootProducts
-                .AsNoTracking()
-                .Where(pr => !pr.IsDigitalProduct)
-                .Where(pr => !pr.ProductRootWarehouses.Any())
-                .CountAsync(ct));
-        scope.Complete();
+        int count;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            count = await scope.ExecuteWithContextAsync(async db =>
+                await db.RootProducts
+                    .AsNoTracking()
+                    .Where(pr => !pr.IsDigitalProduct)
+                    .Where(pr => !pr.ProductRootWarehouses.Any())
+                    .CountAsync(ct));
+            scope.Complete();
+        }
 
         var isSimpleMode = storeSettingsService != null &&
             (await storeSettingsService.GetRuntimeSettingsAsync(ct)).IsSimpleMode;

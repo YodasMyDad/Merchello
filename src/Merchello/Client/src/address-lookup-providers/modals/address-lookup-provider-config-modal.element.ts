@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { AddressLookupProviderFieldDto } from '@address-lookup-providers/types/address-lookup-providers.types.js';
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
 import type {
   AddressLookupProviderConfigModalData,
   AddressLookupProviderConfigModalValue,
@@ -20,6 +21,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
   @state() private _visibleSecrets: Set<string> = new Set();
+  @state() private _savedSecretKeys: Set<string> = new Set();
 
   #isConnected = false;
 
@@ -60,10 +62,18 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
     const existingConfig = provider.configuration ?? {};
     this._values = {};
+    const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
-      this._values[field.key] = existingConfig[field.key] ?? field.defaultValue ?? "";
+      const rawValue = existingConfig[field.key];
+      if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
+        savedSecrets.add(field.key);
+        this._values[field.key] = "";
+      } else {
+        this._values[field.key] = rawValue ?? field.defaultValue ?? "";
+      }
     }
+    this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
   }
@@ -94,7 +104,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     this._errorMessage = null;
 
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key]) {
+      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
         this._errorMessage = `${field.label} is required`;
         this._isSaving = false;
         return;
@@ -166,6 +176,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
+        const hasSavedSecret = this._savedSecretKeys.has(field.key);
         return html`
           <div class="form-field">
             <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
@@ -178,8 +189,8 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${field.placeholder ?? ""}"
-                ?required=${field.isRequired}
+                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
               ></uui-input>
@@ -187,14 +198,17 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                 compact
                 look="secondary"
                 label="${isVisible ? "Hide" : "Show"}"
+                ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
                 <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
               </uui-button>
             </div>
-            ${field.isSensitive && value
-              ? html`<small class="sensitive-note">Value is stored securely</small>`
-              : nothing}
+            ${hasSavedSecret && !value
+              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              : field.isSensitive && value
+                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                : nothing}
           </div>
         `;
       }

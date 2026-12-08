@@ -72,6 +72,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
     itemSelector: ".product-item",
     containerSelector: ".product-list",
     onChange: ({ model }) => {
+      if (this.readonly) return;
       this._selection = model;
       this.#updateValue();
     },
@@ -100,17 +101,27 @@ export class MerchelloPropertyEditorUiProductPickerElement
     this._isLoading = false;
   }
 
-  public set config(config: UmbPropertyEditorConfigCollection | undefined) {
-    // Note: minItems is available via config?.getValueByAlias<number>("minItems") for future validation
-    const maxItems = config?.getValueByAlias<number>("maxItems");
-    this._maxItems = maxItems === 0 ? Infinity : maxItems ?? 1;
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("readonly")) {
+      this.#syncSorterState();
+    }
+  }
 
-    if (this._maxItems === 1) {
+  #syncSorterState(): void {
+    if (this.readonly || this._maxItems === 1) {
       this.#sorter.disable();
     } else {
       this.#sorter.enable();
       this.#sorter.setModel(this._selection);
     }
+  }
+
+  public set config(config: UmbPropertyEditorConfigCollection | undefined) {
+    // Note: minItems is available via config?.getValueByAlias<number>("minItems") for future validation
+    const maxItems = config?.getValueByAlias<number>("maxItems");
+    this._maxItems = maxItems === 0 ? Infinity : maxItems ?? 1;
+    this.#syncSorterState();
 
     // Collection IDs - stored as comma-separated string
     const collectionIds = config?.getValueByAlias<string>("collectionIds");

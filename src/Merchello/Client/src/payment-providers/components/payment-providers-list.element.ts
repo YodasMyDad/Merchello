@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state, query } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
@@ -15,6 +16,8 @@ import { MERCHELLO_TEST_PAYMENT_PROVIDER_MODAL } from "@payment-providers/modals
 import type { MerchelloCheckoutPaymentPreviewElement } from "@payment-providers/components/checkout-payment-preview.element.js";
 import "@payment-providers/components/checkout-payment-preview.element.js";
 import { getProviderIconSvg } from "@payment-providers/utils/brand-icons.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-payment-providers-list")
@@ -29,6 +32,7 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #isReorderInFlight = false;
   #pendingReorderIds: string[] | null = null;
@@ -42,6 +46,7 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
     itemSelector: ".provider-card.configured",
     containerSelector: ".providers-list.configured",
     onChange: ({ model }) => {
+      if (!this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)) return;
       this._configuredProviders = model;
       this._queueProviderReorder(model.map((p) => p.id));
     },
@@ -270,21 +275,26 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
     // Prefer provider-defined iconHtml, fall back to hardcoded brand icons
     const svg = iconHtml ?? getProviderIconSvg(alias);
     if (svg) {
-      return html`<span class="provider-icon-svg">${unsafeHTML(svg)}</span>`;
+      return html`<span class="provider-icon-svg">${unsafeHTML(sanitizeSvg(svg))}</span>`;
     }
     return html`<uui-icon name="${fallbackIcon ?? 'icon-credit-card'}"></uui-icon>`;
   }
 
   private _renderConfiguredProvider(setting: PaymentProviderSettingDto): unknown {
     const provider = setting.provider;
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
 
     return html`
       <div class="provider-card configured ${setting.isEnabled ? "enabled" : "disabled"}" data-provider-id=${setting.id}>
         <div class="provider-header">
           <div class="provider-left">
-            <div class="provider-drag-handle">
-              <uui-icon name="icon-navigation"></uui-icon>
-            </div>
+            ${canManage
+              ? html`
+                  <div class="provider-drag-handle">
+                    <uui-icon name="icon-navigation"></uui-icon>
+                  </div>
+                `
+              : nothing}
             <div class="provider-info">
               ${this._renderProviderIcon(setting.providerAlias, provider?.iconHtml, provider?.icon)}
               <div class="provider-details">
@@ -294,35 +304,42 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
             </div>
           </div>
           <div class="provider-actions">
-            <uui-toggle
-              .checked=${setting.isEnabled}
-              @change=${() => this._toggleProvider(setting)}
-              label="${setting.isEnabled ? 'In Checkout' : 'Hidden'}"
-            ></uui-toggle>
-            <uui-button
-              look="secondary"
-              label="Methods"
-              title="Configure payment methods"
-              @click=${() => this._openMethodsModal(setting)}
-            >
-              <uui-icon name="icon-list"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Test"
-              title="Test this provider configuration"
-              @click=${() => this._openTestModal(setting)}
-            >
-              <uui-icon name="icon-lab"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Configure ${setting.displayName}"
-              title="Configure this provider"
-              @click=${() => provider && this._openConfigModal(provider, setting)}
-            >
-              <uui-icon name="icon-settings"></uui-icon>
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-toggle
+                    .checked=${setting.isEnabled}
+                    @change=${() => this._toggleProvider(setting)}
+                    label="${setting.isEnabled ? 'In Checkout' : 'Hidden'}"
+                  ></uui-toggle>
+                  <uui-button
+                    look="secondary"
+                    label="Methods"
+                    title="Configure payment methods"
+                    @click=${() => this._openMethodsModal(setting)}
+                  >
+                    <uui-icon name="icon-list"></uui-icon>
+                    Methods
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Test"
+                    title="Test this provider configuration"
+                    @click=${() => this._openTestModal(setting)}
+                  >
+                    <uui-icon name="icon-lab"></uui-icon>
+                    Test
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Configure ${setting.displayName}"
+                    title="Configure this provider"
+                    @click=${() => provider && this._openConfigModal(provider, setting)}
+                  >
+                    <uui-icon name="icon-settings"></uui-icon>
+                    Configure
+                  </uui-button>
+                `
+              : nothing}
             ${provider?.setupInstructions
               ? html`
                   <uui-button
@@ -335,15 +352,19 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   </uui-button>
                 `
               : nothing}
-            <uui-button
-              look="secondary"
-              color="danger"
-              label="Remove ${setting.displayName}"
-              title="Remove this provider"
-              @click=${() => this._deleteProvider(setting)}
-            >
-              <uui-icon name="icon-trash"></uui-icon>
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    label="Remove ${setting.displayName}"
+                    title="Remove this provider"
+                    @click=${() => this._deleteProvider(setting)}
+                  >
+                    <uui-icon name="icon-trash"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
         ${provider?.description
@@ -354,6 +375,8 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
   }
 
   private _renderAvailableProvider(provider: PaymentProviderDto): unknown {
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
+
     return html`
       <div class="provider-card available">
         <div class="provider-header">
@@ -377,14 +400,18 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   </uui-button>
                 `
               : nothing}
-            <uui-button
-              look="primary"
-              color="positive"
-              label="Install ${provider.displayName}"
-              @click=${() => this._openConfigModal(provider)}
-            >
-              Install
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Install ${provider.displayName}"
+                    @click=${() => this._openConfigModal(provider)}
+                  >
+                    Install
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
         ${provider.description

@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ShippingProviderFieldDto } from "@shipping/types/shipping.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
 import type {
   ShippingProviderConfigModalData,
   ShippingProviderConfigModalValue,
@@ -22,6 +23,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
   @state() private _visibleSecrets: Set<string> = new Set();
+  @state() private _savedSecretKeys: Set<string> = new Set();
 
   #isConnected = false;
 
@@ -70,10 +72,18 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     // Initialize values from existing configuration or defaults
     const existingConfig = configuration?.configuration ?? {};
     this._values = {};
+    const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
-      this._values[field.key] = existingConfig[field.key] ?? field.defaultValue ?? "";
+      const rawValue = existingConfig[field.key];
+      if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
+        savedSecrets.add(field.key);
+        this._values[field.key] = "";
+      } else {
+        this._values[field.key] = rawValue ?? field.defaultValue ?? "";
+      }
     }
+    this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
   }
@@ -105,9 +115,9 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     this._isSaving = true;
     this._errorMessage = null;
 
-    // Validate required fields
+    // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key]) {
+      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
         this._errorMessage = `${field.label} is required`;
         this._isSaving = false;
         return;
@@ -202,18 +212,23 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
+        const hasSavedSecret = this._savedSecretKeys.has(field.key);
+        const secretHint = hasSavedSecret && !value
+          ? "Saved securely — leave blank to keep existing value, or enter a new value to replace."
+          : "";
+        const descriptionText = [field.description, secretHint].filter(Boolean).join(" ");
         return html`
           <umb-property-layout
             label="${field.label}"
-            description="${field.description ?? ""}${field.isSensitive && value ? " (stored securely)" : ""}"
-            ?mandatory=${field.isRequired}>
+            description="${descriptionText}"
+            ?mandatory=${field.isRequired && !hasSavedSecret}>
             <div slot="editor" class="password-field-wrapper">
               <uui-input
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${field.placeholder ?? ""}"
-                ?required=${field.isRequired}
+                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
               ></uui-input>
@@ -221,6 +236,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                 compact
                 look="secondary"
                 label="${isVisible ? "Hide" : "Show"}"
+                ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
                 <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>

@@ -192,133 +192,153 @@ public class WebhookService(
     {
         var result = new CrudResult<WebhookSubscription>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var subscription = await scope.ExecuteWithContextAsync(async db =>
-            await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == parameters.Id, ct));
+        WebhookSubscription? updatedSubscription = null;
+        string? errorMessage = null;
 
-        if (subscription == null)
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            return AddError(result, "Subscription not found.");
-        }
-
-        if (parameters.Name != null)
-        {
-            var trimmedName = parameters.Name.Trim();
-            if (string.IsNullOrWhiteSpace(trimmedName))
+            await scope.ExecuteWithContextAsync(async db =>
             {
-                return AddError(result, "Name cannot be empty.");
-            }
+                var subscription = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == parameters.Id, ct);
+                if (subscription == null)
+                {
+                    errorMessage = "Subscription not found.";
+                    return false;
+                }
 
-            if (trimmedName.Length > MaxNameLength)
-            {
-                return AddError(result, $"Name must be {MaxNameLength} characters or fewer.");
-            }
+                if (parameters.Name != null)
+                {
+                    var trimmedName = parameters.Name.Trim();
+                    if (string.IsNullOrWhiteSpace(trimmedName))
+                    {
+                        errorMessage = "Name cannot be empty.";
+                        return false;
+                    }
 
-            subscription.Name = trimmedName;
+                    if (trimmedName.Length > MaxNameLength)
+                    {
+                        errorMessage = $"Name must be {MaxNameLength} characters or fewer.";
+                        return false;
+                    }
+
+                    subscription.Name = trimmedName;
+                }
+
+                if (parameters.TargetUrl != null)
+                {
+                    var trimmedUrl = parameters.TargetUrl.Trim();
+                    if (string.IsNullOrWhiteSpace(trimmedUrl))
+                    {
+                        errorMessage = "Target URL cannot be empty.";
+                        return false;
+                    }
+
+                    if (trimmedUrl.Length > MaxTargetUrlLength)
+                    {
+                        errorMessage = $"Target URL must be {MaxTargetUrlLength} characters or fewer.";
+                        return false;
+                    }
+
+                    if (!TryValidateWebhookUrl(trimmedUrl, out var urlError))
+                    {
+                        errorMessage = $"Target URL is not allowed: {urlError}";
+                        return false;
+                    }
+
+                    subscription.TargetUrl = trimmedUrl;
+                }
+
+                if (parameters.FilterExpression is { Length: > MaxFilterExpressionLength })
+                {
+                    errorMessage = $"Filter expression must be {MaxFilterExpressionLength} characters or fewer.";
+                    return false;
+                }
+
+                if (parameters.AuthType.HasValue && !Enum.IsDefined(parameters.AuthType.Value))
+                {
+                    errorMessage = $"Invalid authentication type: {parameters.AuthType.Value}.";
+                    return false;
+                }
+
+                var originalAuthType = subscription.AuthType;
+                var effectiveAuthType = parameters.AuthType ?? originalAuthType;
+                var isAuthTypeChanged = effectiveAuthType != originalAuthType;
+                var existingPlaintextAuthValue = UnprotectString(subscription.AuthHeaderValue);
+                var candidateAuthHeaderName = parameters.AuthHeaderName ?? subscription.AuthHeaderName;
+
+                if (!TryValidateAuthConfiguration(
+                        effectiveAuthType,
+                        candidateAuthHeaderName,
+                        parameters.AuthHeaderValue,
+                        existingPlaintextAuthValue,
+                        isAuthTypeChanged,
+                        out var normalizedAuthHeaderName,
+                        out var effectiveAuthHeaderValue,
+                        out var authError))
+                {
+                    errorMessage = authError;
+                    return false;
+                }
+
+                var protectedAuthHeaderValue = ProtectString(effectiveAuthHeaderValue);
+                if (protectedAuthHeaderValue is { Length: > MaxProtectedAuthHeaderValueLength })
+                {
+                    errorMessage = "Authentication credential exceeds the maximum supported length.";
+                    return false;
+                }
+
+                Dictionary<string, string>? protectedHeadersToSave = null;
+                if (parameters.Headers != null)
+                {
+                    if (!TryValidateAndNormalizeHeaders(parameters.Headers, out var normalizedHeaders, out var headersError))
+                    {
+                        errorMessage = headersError;
+                        return false;
+                    }
+
+                    protectedHeadersToSave = ProtectHeaders(normalizedHeaders);
+                    if (JsonSerializer.Serialize(protectedHeadersToSave).Length > MaxProtectedHeadersJsonLength)
+                    {
+                        errorMessage = "Custom headers exceed the maximum supported size.";
+                        return false;
+                    }
+                }
+
+                if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
+                subscription.AuthType = effectiveAuthType;
+                subscription.AuthHeaderName = normalizedAuthHeaderName;
+                subscription.AuthHeaderValue = protectedAuthHeaderValue;
+
+                if (parameters.TimeoutSeconds.HasValue)
+                {
+                    subscription.TimeoutSeconds = ClampTimeoutSeconds(parameters.TimeoutSeconds.Value);
+                }
+
+                if (parameters.FilterExpression != null) subscription.FilterExpression = parameters.FilterExpression;
+                if (protectedHeadersToSave != null) subscription.Headers = protectedHeadersToSave;
+
+                if (!string.IsNullOrEmpty(subscription.Secret) && !_settingsProtector.IsProtected(subscription.Secret))
+                {
+                    subscription.Secret = ProtectString(subscription.Secret) ?? subscription.Secret;
+                }
+
+                subscription.DateUpdated = DateTime.UtcNow;
+
+                await db.SaveChangesAsync(ct);
+                updatedSubscription = subscription;
+                return true;
+            });
+            scope.Complete();
         }
 
-        if (parameters.TargetUrl != null)
+        if (errorMessage != null || updatedSubscription == null)
         {
-            var trimmedUrl = parameters.TargetUrl.Trim();
-            if (string.IsNullOrWhiteSpace(trimmedUrl))
-            {
-                return AddError(result, "Target URL cannot be empty.");
-            }
-
-            if (trimmedUrl.Length > MaxTargetUrlLength)
-            {
-                return AddError(result, $"Target URL must be {MaxTargetUrlLength} characters or fewer.");
-            }
-
-            if (!TryValidateWebhookUrl(trimmedUrl, out var urlError))
-            {
-                return AddError(result, $"Target URL is not allowed: {urlError}");
-            }
-
-            subscription.TargetUrl = trimmedUrl;
+            return AddError(result, errorMessage ?? "Subscription not found.");
         }
 
-        if (parameters.FilterExpression is { Length: > MaxFilterExpressionLength })
-        {
-            return AddError(result, $"Filter expression must be {MaxFilterExpressionLength} characters or fewer.");
-        }
+        logger.LogInformation("Updated webhook subscription {SubscriptionId}", updatedSubscription.Id);
 
-        if (parameters.AuthType.HasValue && !Enum.IsDefined(parameters.AuthType.Value))
-        {
-            return AddError(result, $"Invalid authentication type: {parameters.AuthType.Value}.");
-        }
-
-        var originalAuthType = subscription.AuthType;
-        var effectiveAuthType = parameters.AuthType ?? originalAuthType;
-        var isAuthTypeChanged = effectiveAuthType != originalAuthType;
-        var existingPlaintextAuthValue = UnprotectString(subscription.AuthHeaderValue);
-        var candidateAuthHeaderName = parameters.AuthHeaderName ?? subscription.AuthHeaderName;
-
-        if (!TryValidateAuthConfiguration(
-                effectiveAuthType,
-                candidateAuthHeaderName,
-                parameters.AuthHeaderValue,
-                existingPlaintextAuthValue,
-                isAuthTypeChanged,
-                out var normalizedAuthHeaderName,
-                out var effectiveAuthHeaderValue,
-                out var authError))
-        {
-            return AddError(result, authError);
-        }
-
-        var protectedAuthHeaderValue = ProtectString(effectiveAuthHeaderValue);
-        if (protectedAuthHeaderValue is { Length: > MaxProtectedAuthHeaderValueLength })
-        {
-            return AddError(result, "Authentication credential exceeds the maximum supported length.");
-        }
-
-        Dictionary<string, string>? protectedHeadersToSave = null;
-        if (parameters.Headers != null)
-        {
-            if (!TryValidateAndNormalizeHeaders(parameters.Headers, out var normalizedHeaders, out var headersError))
-            {
-                return AddError(result, headersError);
-            }
-
-            protectedHeadersToSave = ProtectHeaders(normalizedHeaders);
-            if (JsonSerializer.Serialize(protectedHeadersToSave).Length > MaxProtectedHeadersJsonLength)
-            {
-                return AddError(result, "Custom headers exceed the maximum supported size.");
-            }
-        }
-
-        if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
-        subscription.AuthType = effectiveAuthType;
-        subscription.AuthHeaderName = normalizedAuthHeaderName;
-        subscription.AuthHeaderValue = protectedAuthHeaderValue;
-
-        if (parameters.TimeoutSeconds.HasValue)
-        {
-            subscription.TimeoutSeconds = ClampTimeoutSeconds(parameters.TimeoutSeconds.Value);
-        }
-
-        if (parameters.FilterExpression != null) subscription.FilterExpression = parameters.FilterExpression;
-        if (protectedHeadersToSave != null) subscription.Headers = protectedHeadersToSave;
-
-        if (!string.IsNullOrEmpty(subscription.Secret) && !_settingsProtector.IsProtected(subscription.Secret))
-        {
-            subscription.Secret = ProtectString(subscription.Secret) ?? subscription.Secret;
-        }
-
-        subscription.DateUpdated = DateTime.UtcNow;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            db.WebhookSubscriptions.Update(subscription);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
-
-        logger.LogInformation("Updated webhook subscription {SubscriptionId}", subscription.Id);
-
-        result.ResultObject = UnprotectSubscription(subscription);
+        result.ResultObject = UnprotectSubscription(updatedSubscription);
         return result;
     }
 
@@ -578,30 +598,34 @@ public class WebhookService(
             else
             {
                 using var semaphore = new SemaphoreSlim(MaxInlineConcurrency);
-                var tasks = readyDeliveries.Select(async item =>
+                List<Task> tasks;
+                using (ExecutionContext.SuppressFlow())
                 {
-                    var acquired = false;
-                    try
+                    tasks = readyDeliveries.Select(item => Task.Run(async () =>
                     {
-                        await semaphore.WaitAsync(inlineCts.Token);
-                        acquired = true;
-                        await TryDeliverInlineAsync(item.Delivery.Id, inlineCts.Token, ct);
-                    }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                    {
-                        logger.LogWarning(
-                            "Immediate webhook delivery {DeliveryId} exceeded {TimeoutSeconds}s inline budget; left queued for background job",
-                            item.Delivery.Id,
-                            InlineDeliveryTimeoutSeconds);
-                    }
-                    finally
-                    {
-                        if (acquired)
+                        var acquired = false;
+                        try
                         {
-                            semaphore.Release();
+                            await semaphore.WaitAsync(inlineCts.Token);
+                            acquired = true;
+                            await TryDeliverInlineAsync(item.Delivery.Id, inlineCts.Token, ct);
                         }
-                    }
-                });
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            logger.LogWarning(
+                                "Immediate webhook delivery {DeliveryId} exceeded {TimeoutSeconds}s inline budget; left queued for background job",
+                                item.Delivery.Id,
+                                InlineDeliveryTimeoutSeconds);
+                        }
+                        finally
+                        {
+                            if (acquired)
+                            {
+                                semaphore.Release();
+                            }
+                        }
+                    })).ToList();
+                }
 
                 await Task.WhenAll(tasks);
             }
@@ -835,23 +859,25 @@ public class WebhookService(
             subscription.TargetUrl,
             JsonSerializer.Serialize(testPayload, WebhookJsonOptions));
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            db.OutboundDeliveries.Add(delivery);
-
-            var sub = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscription.Id, ct);
-            if (sub != null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var now = DateTime.UtcNow;
-                sub.LastTriggeredUtc = now;
-                sub.DateUpdated = now;
-            }
+                db.OutboundDeliveries.Add(delivery);
 
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                var sub = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscription.Id, ct);
+                if (sub != null)
+                {
+                    var now = DateTime.UtcNow;
+                    sub.LastTriggeredUtc = now;
+                    sub.DateUpdated = now;
+                }
+
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }
 
         return await DeliverAsync(delivery.Id, ct);
     }
@@ -915,9 +941,10 @@ public class WebhookService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
-            abandonedStaleSendingRows = await scope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
+            (abandonedStaleSendingRows, recoveredStaleSendingRows, pendingDeliveries) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
+                var abandoned = await db.OutboundDeliveries
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status == OutboundDeliveryStatus.Sending &&
                                 d.AttemptNumber >= maxAttempts &&
@@ -927,11 +954,10 @@ public class WebhookService(
                             .SetProperty(d => d.DateCompleted, _ => (DateTime?)utcNow)
                             .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
                             .SetProperty(d => d.ErrorMessage, _ => "Delivery abandoned after timing out in Sending state at max retry limit."),
-                        ct));
+                        ct);
 
-            // Only requeue stale Sending deliveries that still have retry attempts remaining
-            recoveredStaleSendingRows = await scope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
+                // Only requeue stale Sending deliveries that still have retry attempts remaining
+                var recovered = await db.OutboundDeliveries
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status == OutboundDeliveryStatus.Sending &&
                                 d.AttemptNumber < maxAttempts &&
@@ -939,10 +965,9 @@ public class WebhookService(
                     .ExecuteUpdateAsync(setters => setters
                             .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
                             .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null),
-                        ct));
+                        ct);
 
-            pendingDeliveries = await scope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
+                var pending = await db.OutboundDeliveries
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.AttemptNumber < maxAttempts &&
                                 (d.Status == OutboundDeliveryStatus.Pending ||
@@ -952,7 +977,10 @@ public class WebhookService(
                     .OrderBy(d => d.NextRetryUtc ?? d.DateCreated)
                     .Take(100)
                     .Select(d => d.Id)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+
+                return (abandoned, recovered, pending);
+            });
             scope.Complete();
         }
 

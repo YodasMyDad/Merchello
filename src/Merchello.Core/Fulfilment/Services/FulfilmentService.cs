@@ -50,39 +50,46 @@ public class FulfilmentService(
         FulfilmentProviderConfiguration? providerConfig;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            order = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
+            (order, providerConfig) = await readScope.ExecuteWithContextAsync(async db =>
+            {
+                var foundOrder = await db.Orders
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
-            if (order == null)
-            {
-                readScope.Complete();
-                result.AddErrorMessage($"Order {orderId} not found.");
-                return result;
-            }
+                if (foundOrder == null ||
+                    !string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference) ||
+                    IsSubmissionInProgress(foundOrder))
+                {
+                    return (foundOrder, (FulfilmentProviderConfiguration?)null);
+                }
 
-            // Guard: Already submitted
-            if (!string.IsNullOrEmpty(order.FulfilmentProviderReference))
-            {
-                readScope.Complete();
-                result.AddWarningMessage("Order has already been submitted to fulfilment provider.");
-                result.ResultObject = order;
-                return result;
-            }
-
-            // Guard: Already processing (submission in progress).
-            // Allow retries when a previous attempt recorded an error.
-            if (IsSubmissionInProgress(order))
-            {
-                readScope.Complete();
-                result.AddWarningMessage("Order submission is already in progress.");
-                result.ResultObject = order;
-                return result;
-            }
-
-            providerConfig = await ResolveProviderForWarehouseInternalAsync(readScope, order.WarehouseId, cancellationToken);
+                var resolvedProvider = await ResolveProviderForWarehouseInternalAsync(db, foundOrder.WarehouseId, cancellationToken);
+                return (foundOrder, resolvedProvider);
+            });
             readScope.Complete();
+        }
+
+        if (order == null)
+        {
+            result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        // Guard: Already submitted
+        if (!string.IsNullOrEmpty(order.FulfilmentProviderReference))
+        {
+            result.AddWarningMessage("Order has already been submitted to fulfilment provider.");
+            result.ResultObject = order;
+            return result;
+        }
+
+        // Guard: Already processing (submission in progress).
+        // Allow retries when a previous attempt recorded an error.
+        if (IsSubmissionInProgress(order))
+        {
+            result.AddWarningMessage("Order submission is already in progress.");
+            result.ResultObject = order;
+            return result;
         }
 
         // If no provider configured, this is manual fulfilment - not an error
@@ -117,12 +124,15 @@ public class FulfilmentService(
         }
 
         // Phase 1b: Short claim transaction - atomically mark Processing & build fulfilment request, then commit BEFORE external I/O
-        FulfilmentOrderRequest request;
+        FulfilmentOrderRequest? request = null;
+        Order? unclaimableOrder = null;
+        var claimMissingOrder = false;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             var claimTimestamp = DateTime.UtcNow;
-            var claimedRows = await claimScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
+            await claimScope.ExecuteWithContextAsync(async db =>
+            {
+                var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
                         && (o.FulfilmentProviderReference == null || o.FulfilmentProviderReference == "")
                         && !(o.Status == OrderStatus.Processing
@@ -132,49 +142,56 @@ public class FulfilmentService(
                         .SetProperty(o => o.FulfilmentProviderConfigurationId, providerConfig.Id)
                         .SetProperty(o => o.Status, OrderStatus.Processing)
                         .SetProperty(o => o.FulfilmentErrorMessage, (string?)null)
-                        .SetProperty(o => o.DateUpdated, claimTimestamp), cancellationToken));
+                        .SetProperty(o => o.DateUpdated, claimTimestamp), cancellationToken);
 
-            if (claimedRows == 0)
-            {
-                var currentOrder = await claimScope.ExecuteWithContextAsync(async db =>
-                    await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
-                claimScope.Complete();
-
-                if (currentOrder == null)
+                if (claimedRows == 0)
                 {
-                    result.AddErrorMessage($"Order {orderId} not found.");
-                    return result;
+                    unclaimableOrder = await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                    if (unclaimableOrder == null)
+                    {
+                        claimMissingOrder = true;
+                    }
+
+                    return false;
                 }
 
-                if (!string.IsNullOrEmpty(currentOrder.FulfilmentProviderReference))
-                {
-                    result.AddWarningMessage("Order has already been submitted to fulfilment provider.");
-                }
-                else
-                {
-                    result.AddWarningMessage("Order submission is already in progress.");
-                }
-
-                result.ResultObject = currentOrder;
-                return result;
-            }
-
-            var claimedOrder = await claimScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
+                var claimedOrder = await db.Orders
                     .Include(o => o.Invoice)
                     .Include(o => o.LineItems)
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
-            if (claimedOrder == null)
+                if (claimedOrder == null)
+                {
+                    claimMissingOrder = true;
+                    return false;
+                }
+
+                request = await BuildFulfilmentRequestInternalAsync(db, claimedOrder, providerConfig, cancellationToken);
+                return true;
+            });
+            claimScope.Complete();
+        }
+
+        if (claimMissingOrder)
+        {
+            result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        if (unclaimableOrder != null)
+        {
+            if (!string.IsNullOrEmpty(unclaimableOrder.FulfilmentProviderReference))
             {
-                claimScope.Complete();
-                result.AddErrorMessage($"Order {orderId} not found.");
-                return result;
+                result.AddWarningMessage("Order has already been submitted to fulfilment provider.");
+            }
+            else
+            {
+                result.AddWarningMessage("Order submission is already in progress.");
             }
 
-            request = await BuildFulfilmentRequestInternalAsync(claimScope, claimedOrder, providerConfig, cancellationToken);
-            claimScope.Complete();
+            result.ResultObject = unclaimableOrder;
+            return result;
         }
 
         // Phase 2: External provider call with NO database scope held open
@@ -182,7 +199,7 @@ public class FulfilmentService(
         Exception? providerException = null;
         try
         {
-            providerResult = await registeredProvider.Provider.SubmitOrderAsync(request, cancellationToken);
+            providerResult = await registeredProvider.Provider.SubmitOrderAsync(request!, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -193,35 +210,92 @@ public class FulfilmentService(
 
         // Phase 3: Short persist transaction - record outcome so order is never stranded in Processing
         var persistToken = cancellationToken.IsCancellationRequested ? CancellationToken.None : cancellationToken;
-        using var persistScope = efCoreScopeProvider.CreateScope();
-        var persistedOrder = await persistScope.ExecuteWithContextAsync(async db =>
-            await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, persistToken));
+        Order? persistedOrder;
+        using (var persistScope = efCoreScopeProvider.CreateScope())
+        {
+            persistedOrder = await persistScope.ExecuteWithContextAsync(async db =>
+            {
+                var trackedOrder = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, persistToken);
+                if (trackedOrder == null)
+                {
+                    return null;
+                }
+
+                if (providerException != null)
+                {
+                    trackedOrder.FulfilmentErrorMessage = providerException.Message;
+                    trackedOrder.FulfilmentRetryCount++;
+                    trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                    if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                    {
+                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                    }
+                }
+                else if (providerResult!.Success)
+                {
+                    trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
+                    trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
+                    trackedOrder.FulfilmentErrorMessage = null;
+                    trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                    if (providerResult.ExtendedData.Count > 0)
+                    {
+                        foreach (var kvp in providerResult.ExtendedData)
+                        {
+                            trackedOrder.ExtendedData[$"Fulfilment:{kvp.Key}"] = kvp.Value;
+                        }
+                    }
+                }
+                else
+                {
+                    trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
+                    if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
+                    {
+                        trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
+                    }
+                    trackedOrder.FulfilmentRetryCount++;
+                    trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                    var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
+                    if (!isRetryableError)
+                    {
+                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                        // Prevent retry job from re-processing non-retryable failures.
+                        trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
+                        logger.LogError(
+                            "Order {OrderId} fulfilment failed with non-retryable error code {ErrorCode}. Error: {Error}",
+                            orderId,
+                            providerResult.ErrorCode,
+                            providerResult.ErrorMessage);
+                    }
+                    else if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                    {
+                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                        logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
+                            orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
+                    }
+                    else
+                    {
+                        logger.LogWarning("Order {OrderId} fulfilment attempt {RetryCount} failed. Error: {Error}. Will retry.",
+                            orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
+                    }
+                }
+
+                await db.SaveChangesAsync(persistToken);
+                return trackedOrder;
+            });
+            persistScope.Complete();
+        }
 
         if (persistedOrder == null)
         {
-            persistScope.Complete();
             result.AddErrorMessage($"Order {orderId} not found after submission.");
             return result;
         }
 
         if (providerException != null)
         {
-            persistedOrder.FulfilmentErrorMessage = providerException.Message;
-            persistedOrder.FulfilmentRetryCount++;
-            persistedOrder.DateUpdated = DateTime.UtcNow;
-
-            if (persistedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
-            {
-                persistedOrder.Status = OrderStatus.FulfilmentFailed;
-            }
-
-            await persistScope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                await db.SaveChangesAsync(persistToken);
-                return true;
-            });
-            persistScope.Complete();
-
             result.AddErrorMessage($"Exception during fulfilment submission: {providerException.Message}");
             result.ResultObject = persistedOrder;
             return result;
@@ -229,26 +303,6 @@ public class FulfilmentService(
 
         if (providerResult!.Success)
         {
-            persistedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
-            persistedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
-            persistedOrder.FulfilmentErrorMessage = null;
-            persistedOrder.DateUpdated = DateTime.UtcNow;
-
-            if (providerResult.ExtendedData.Count > 0)
-            {
-                foreach (var kvp in providerResult.ExtendedData)
-                {
-                    persistedOrder.ExtendedData[$"Fulfilment:{kvp.Key}"] = kvp.Value;
-                }
-            }
-
-            await persistScope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                await db.SaveChangesAsync(persistToken);
-                return true;
-            });
-            persistScope.Complete();
-
             logger.LogInformation("Order {OrderId} successfully submitted to {ProviderKey}. Reference: {Reference}",
                 orderId, registeredProvider.Metadata.Key, providerResult.ProviderReference);
 
@@ -256,46 +310,6 @@ public class FulfilmentService(
             result.AddSuccessMessage($"Order submitted to {registeredProvider.Metadata.DisplayName}.");
             return result;
         }
-
-        // Submission failed
-        persistedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
-        if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
-        {
-            persistedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
-        }
-        persistedOrder.FulfilmentRetryCount++;
-        persistedOrder.DateUpdated = DateTime.UtcNow;
-
-        var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
-        if (!isRetryableError)
-        {
-            persistedOrder.Status = OrderStatus.FulfilmentFailed;
-            // Prevent retry job from re-processing non-retryable failures.
-            persistedOrder.FulfilmentRetryCount = Math.Max(persistedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
-            logger.LogError(
-                "Order {OrderId} fulfilment failed with non-retryable error code {ErrorCode}. Error: {Error}",
-                orderId,
-                providerResult.ErrorCode,
-                providerResult.ErrorMessage);
-        }
-        else if (persistedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
-        {
-            persistedOrder.Status = OrderStatus.FulfilmentFailed;
-            logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
-                orderId, persistedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
-        }
-        else
-        {
-            logger.LogWarning("Order {OrderId} fulfilment attempt {RetryCount} failed. Error: {Error}. Will retry.",
-                orderId, persistedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
-        }
-
-        await persistScope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            await db.SaveChangesAsync(persistToken);
-            return true;
-        });
-        persistScope.Complete();
 
         result.AddErrorMessage(providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.");
         result.ResultObject = persistedOrder;
@@ -312,10 +326,13 @@ public class FulfilmentService(
     {
         var result = new CrudResult<Order>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var order = await scope.ExecuteWithContextAsync(async db =>
-            await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
-        scope.Complete();
+        Order? order;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            order = await scope.ExecuteWithContextAsync(async db =>
+                await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+            scope.Complete();
+        }
 
         if (order == null)
         {
@@ -350,10 +367,13 @@ public class FulfilmentService(
     {
         var result = new CrudResult<Order>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var order = await scope.ExecuteWithContextAsync(async db =>
-            await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
-        scope.Complete();
+        Order? order;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            order = await scope.ExecuteWithContextAsync(async db =>
+                await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+            scope.Complete();
+        }
 
         if (order == null)
         {
@@ -427,76 +447,81 @@ public class FulfilmentService(
     {
         var result = new CrudResult<Order>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var order = await scope.ExecuteWithContextAsync(async db =>
-            await db.Orders
-                .Include(o => o.Invoice)
-                .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken));
-
-        if (order == null && Guid.TryParse(update.ProviderReference, out var orderId))
+        Order? order;
+        OrderStatus oldStatus = default;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Some providers emit our internal order ID in webhooks instead of the provider reference.
-            // Fallback so those events still resolve to the correct order.
             order = await scope.ExecuteWithContextAsync(async db =>
-                await db.Orders
+            {
+                var tracked = await db.Orders
                     .Include(o => o.Invoice)
-                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                    .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken);
+
+                if (tracked == null && Guid.TryParse(update.ProviderReference, out var orderId))
+                {
+                    // Some providers emit our internal order ID in webhooks instead of the provider reference.
+                    // Fallback so those events still resolve to the correct order.
+                    tracked = await db.Orders
+                        .Include(o => o.Invoice)
+                        .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                }
+
+                if (tracked == null)
+                {
+                    return null;
+                }
+
+                oldStatus = tracked.Status;
+                if (oldStatus != update.MappedStatus && statusHandler != null)
+                {
+                    await statusHandler.OnStatusChangingAsync(tracked, oldStatus, update.MappedStatus, cancellationToken);
+                }
+
+                tracked.Status = update.MappedStatus;
+                tracked.DateUpdated = DateTime.UtcNow;
+
+                // Store provider status in extended data for reference
+                tracked.ExtendedData["Fulfilment:ProviderStatus"] = update.ProviderStatus;
+                tracked.ExtendedData["Fulfilment:StatusUpdatedAt"] = update.StatusDate.ToString("O", CultureInfo.InvariantCulture);
+
+                if (!string.IsNullOrEmpty(update.ErrorMessage))
+                {
+                    tracked.FulfilmentErrorMessage = update.ErrorMessage;
+                }
+
+                // Update date fields based on status
+                switch (update.MappedStatus)
+                {
+                    case OrderStatus.Processing:
+                        tracked.ProcessingStartedDate ??= DateTime.UtcNow;
+                        break;
+                    case OrderStatus.Shipped:
+                        tracked.ShippedDate ??= DateTime.UtcNow;
+                        break;
+                    case OrderStatus.Completed:
+                        tracked.CompletedDate = DateTime.UtcNow;
+                        break;
+                    case OrderStatus.Cancelled:
+                        tracked.CancelledDate = DateTime.UtcNow;
+                        break;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                return tracked;
+            });
+            scope.Complete();
         }
 
         if (order == null)
         {
-            scope.Complete();
             result.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
             return result;
         }
-
-        var oldStatus = order.Status;
-        if (oldStatus != update.MappedStatus && statusHandler != null)
-        {
-            await statusHandler.OnStatusChangingAsync(order, oldStatus, update.MappedStatus, cancellationToken);
-        }
-
-        order.Status = update.MappedStatus;
-        order.DateUpdated = DateTime.UtcNow;
-
-        // Store provider status in extended data for reference
-        order.ExtendedData["Fulfilment:ProviderStatus"] = update.ProviderStatus;
-        order.ExtendedData["Fulfilment:StatusUpdatedAt"] = update.StatusDate.ToString("O", CultureInfo.InvariantCulture);
-
-        if (!string.IsNullOrEmpty(update.ErrorMessage))
-        {
-            order.FulfilmentErrorMessage = update.ErrorMessage;
-        }
-
-        // Update date fields based on status
-        switch (update.MappedStatus)
-        {
-            case OrderStatus.Processing:
-                order.ProcessingStartedDate ??= DateTime.UtcNow;
-                break;
-            case OrderStatus.Shipped:
-                order.ShippedDate ??= DateTime.UtcNow;
-                break;
-            case OrderStatus.Completed:
-                order.CompletedDate = DateTime.UtcNow;
-                break;
-            case OrderStatus.Cancelled:
-                order.CancelledDate = DateTime.UtcNow;
-                break;
-        }
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
 
         if (oldStatus != update.MappedStatus && statusHandler != null)
         {
             await statusHandler.OnStatusChangedAsync(order, oldStatus, update.MappedStatus, cancellationToken);
         }
-
-        scope.Complete();
 
         if (notificationPublisher != null)
         {
@@ -541,122 +566,123 @@ public class FulfilmentService(
                 update.ProviderReference);
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        // Find the order
-        var order = await scope.ExecuteWithContextAsync(async db =>
-            await db.Orders
-                .Include(o => o.Invoice)
-                .Include(o => o.Shipments)
-                .Include(o => o.LineItems)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken));
-
-        if (order == null && Guid.TryParse(update.ProviderReference, out var orderId))
+        Order? order;
+        Shipment? shipment;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            order = await scope.ExecuteWithContextAsync(async db =>
-                await db.Orders
+            (order, shipment) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                // Find the order
+                var foundOrder = await db.Orders
                     .Include(o => o.Invoice)
                     .Include(o => o.Shipments)
                     .Include(o => o.LineItems)
                     .AsSplitQuery()
-                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                    .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken);
+
+                if (foundOrder == null && Guid.TryParse(update.ProviderReference, out var orderId))
+                {
+                    foundOrder = await db.Orders
+                        .Include(o => o.Invoice)
+                        .Include(o => o.Shipments)
+                        .Include(o => o.LineItems)
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                }
+
+                if (foundOrder == null)
+                {
+                    return ((Order?)null, (Shipment?)null);
+                }
+
+                // Check if shipment already exists (by provider shipment ID)
+                var existingShipment = foundOrder.Shipments?
+                    .FirstOrDefault(s => s.ExtendedData.TryGetValue("Fulfilment:ProviderShipmentId", out var id) &&
+                                         string.Equals(id?.UnwrapJsonElement()?.ToString(), update.ProviderShipmentId, StringComparison.Ordinal));
+
+                Shipment targetShipment;
+
+                if (existingShipment != null)
+                {
+                    // Update existing shipment
+                    targetShipment = existingShipment;
+                    targetShipment.TrackingNumber = update.TrackingNumber ?? targetShipment.TrackingNumber;
+                    targetShipment.TrackingUrl = sanitizedTrackingUrl ?? targetShipment.TrackingUrl;
+                    targetShipment.Carrier = update.Carrier ?? targetShipment.Carrier;
+
+                    if (update.ShippedDate.HasValue && targetShipment.Status == ShipmentStatus.Preparing)
+                    {
+                        targetShipment.Status = ShipmentStatus.Shipped;
+                        targetShipment.ShippedDate = update.ShippedDate;
+                    }
+                }
+                else
+                {
+                    isNewShipment = true;
+
+                    // Create new shipment
+                    targetShipment = shipmentFactory.CreateFromWebhook(
+                        foundOrder,
+                        trackingNumber: update.TrackingNumber,
+                        trackingUrl: sanitizedTrackingUrl,
+                        carrier: update.Carrier,
+                        shippedDate: update.ShippedDate);
+
+                    targetShipment.ExtendedData["Fulfilment:ProviderShipmentId"] = update.ProviderShipmentId;
+
+                    // Assign line items to shipment
+                    if (update.Items != null && update.Items.Count > 0)
+                    {
+                        // Partial shipment - assign specified items
+                        foreach (var item in update.Items
+                                     .Where(i => !string.IsNullOrWhiteSpace(i.Sku) && i.QuantityShipped > 0)
+                                     .GroupBy(i => i.Sku, StringComparer.OrdinalIgnoreCase)
+                                     .Select(g => new { Sku = g.Key, Quantity = g.Sum(i => i.QuantityShipped) }))
+                        {
+                            var lineItem = foundOrder.LineItems?.FirstOrDefault(li =>
+                                string.Equals(li.Sku, item.Sku, StringComparison.OrdinalIgnoreCase));
+
+                            if (lineItem != null && IsShippableLineItem(lineItem))
+                            {
+                                targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, item.Quantity));
+                                if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
+                                {
+                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, item.Quantity, lineItem.Id));
+                                }
+                            }
+                        }
+                    }
+                    else if (foundOrder.LineItems != null)
+                    {
+                        // Full shipment - assign all shippable items
+                        foreach (var li in foundOrder.LineItems.Where(IsShippableLineItem))
+                        {
+                            targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity));
+                            if (li.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty && li.Quantity > 0)
+                            {
+                                allocations.Add((li.ProductId.Value, foundOrder.WarehouseId, li.Quantity, li.Id));
+                            }
+                        }
+                    }
+
+                    db.Shipments.Add(targetShipment);
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+
+                // Update order status based on shipments
+                await UpdateOrderShipmentStatusInternalAsync(db, foundOrder, cancellationToken);
+
+                return (foundOrder, targetShipment);
+            });
+            scope.Complete();
         }
 
-        if (order == null)
+        if (order == null || shipment == null)
         {
-            scope.Complete();
             result.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
             return result;
         }
-
-        // Check if shipment already exists (by provider shipment ID)
-        var existingShipment = order.Shipments?
-            .FirstOrDefault(s => s.ExtendedData.TryGetValue("Fulfilment:ProviderShipmentId", out var id) &&
-                                 string.Equals(id?.UnwrapJsonElement()?.ToString(), update.ProviderShipmentId, StringComparison.Ordinal));
-
-        Shipment shipment;
-
-        if (existingShipment != null)
-        {
-            // Update existing shipment
-            shipment = existingShipment;
-            shipment.TrackingNumber = update.TrackingNumber ?? shipment.TrackingNumber;
-            shipment.TrackingUrl = sanitizedTrackingUrl ?? shipment.TrackingUrl;
-            shipment.Carrier = update.Carrier ?? shipment.Carrier;
-
-            if (update.ShippedDate.HasValue && shipment.Status == ShipmentStatus.Preparing)
-            {
-                shipment.Status = ShipmentStatus.Shipped;
-                shipment.ShippedDate = update.ShippedDate;
-            }
-        }
-        else
-        {
-            isNewShipment = true;
-
-            // Create new shipment
-            shipment = shipmentFactory.CreateFromWebhook(
-                order,
-                trackingNumber: update.TrackingNumber,
-                trackingUrl: sanitizedTrackingUrl,
-                carrier: update.Carrier,
-                shippedDate: update.ShippedDate);
-
-            shipment.ExtendedData["Fulfilment:ProviderShipmentId"] = update.ProviderShipmentId;
-
-            // Assign line items to shipment
-            if (update.Items != null && update.Items.Count > 0)
-            {
-                // Partial shipment - assign specified items
-                foreach (var item in update.Items
-                             .Where(i => !string.IsNullOrWhiteSpace(i.Sku) && i.QuantityShipped > 0)
-                             .GroupBy(i => i.Sku, StringComparer.OrdinalIgnoreCase)
-                             .Select(g => new { Sku = g.Key, Quantity = g.Sum(i => i.QuantityShipped) }))
-                {
-                    var lineItem = order.LineItems?.FirstOrDefault(li =>
-                        string.Equals(li.Sku, item.Sku, StringComparison.OrdinalIgnoreCase));
-
-                    if (lineItem != null && IsShippableLineItem(lineItem))
-                    {
-                        shipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, item.Quantity));
-                        if (lineItem.ProductId.HasValue && order.WarehouseId != Guid.Empty)
-                        {
-                            allocations.Add((lineItem.ProductId.Value, order.WarehouseId, item.Quantity, lineItem.Id));
-                        }
-                    }
-                }
-            }
-            else if (order.LineItems != null)
-            {
-                // Full shipment - assign all shippable items
-                foreach (var li in order.LineItems.Where(IsShippableLineItem))
-                {
-                    shipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity));
-                    if (li.ProductId.HasValue && order.WarehouseId != Guid.Empty && li.Quantity > 0)
-                    {
-                        allocations.Add((li.ProductId.Value, order.WarehouseId, li.Quantity, li.Id));
-                    }
-                }
-            }
-
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                db.Shipments.Add(shipment);
-                return true;
-            });
-        }
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-
-        // Update order status based on shipments
-        await UpdateOrderShipmentStatusInternalAsync(scope, order, cancellationToken);
-
-        scope.Complete();
 
         // Allocate stock for newly created webhook shipments outside write scope
         if (isNewShipment && inventoryService != null)
@@ -735,23 +761,23 @@ public class FulfilmentService(
     public async Task<FulfilmentProviderConfiguration?> ResolveProviderForWarehouseAsync(Guid warehouseId, CancellationToken cancellationToken = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var result = await ResolveProviderForWarehouseInternalAsync(scope, warehouseId, cancellationToken);
+        var result = await scope.ExecuteWithContextAsync(async db =>
+            await ResolveProviderForWarehouseInternalAsync(db, warehouseId, cancellationToken));
         scope.Complete();
         return result;
     }
 
-    private async Task<FulfilmentProviderConfiguration?> ResolveProviderForWarehouseInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+    private static async Task<FulfilmentProviderConfiguration?> ResolveProviderForWarehouseInternalAsync(
+        MerchelloDbContext db,
         Guid warehouseId,
         CancellationToken cancellationToken)
     {
-        var warehouse = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
-                .Include(w => w.FulfilmentProviderConfiguration)
-                .Include(w => w.Supplier)
-                .ThenInclude(s => s!.DefaultFulfilmentProviderConfiguration)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken));
+        var warehouse = await db.Warehouses
+            .Include(w => w.FulfilmentProviderConfiguration)
+            .Include(w => w.Supplier)
+            .ThenInclude(s => s!.DefaultFulfilmentProviderConfiguration)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
 
         if (warehouse == null)
         {
@@ -792,7 +818,7 @@ public class FulfilmentService(
     }
 
     private async Task<FulfilmentOrderRequest> BuildFulfilmentRequestInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+        MerchelloDbContext db,
         Order order,
         FulfilmentProviderConfiguration providerConfig,
         CancellationToken cancellationToken)
@@ -801,22 +827,20 @@ public class FulfilmentService(
         var invoice = order.Invoice;
         if (invoice == null)
         {
-            invoice = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
-                    .Include(i => i.BillingAddress)
-                    .Include(i => i.ShippingAddress)
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(i => i.Id == order.InvoiceId, cancellationToken));
+            invoice = await db.Invoices
+                .Include(i => i.BillingAddress)
+                .Include(i => i.ShippingAddress)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(i => i.Id == order.InvoiceId, cancellationToken);
         }
 
         var lineItems = order.LineItems;
         if (lineItems == null)
         {
-            lineItems = await scope.ExecuteWithContextAsync(async db =>
-                await db.LineItems
-                    .Where(li => li.OrderId == order.Id)
-                    .AsNoTracking()
-                    .ToListAsync(cancellationToken));
+            lineItems = await db.LineItems
+                .Where(li => li.OrderId == order.Id)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
         }
 
         var fulfilmentLineItems = lineItems
@@ -864,11 +888,10 @@ public class FulfilmentService(
         // Load warehouse and supplier context
         if (order.WarehouseId != Guid.Empty)
         {
-            var warehouse = await scope.ExecuteWithContextAsync(async db =>
-                await db.Warehouses
-                    .Include(w => w.Supplier)
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(w => w.Id == order.WarehouseId, cancellationToken));
+            var warehouse = await db.Warehouses
+                .Include(w => w.Supplier)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(w => w.Id == order.WarehouseId, cancellationToken);
 
             if (warehouse != null)
             {
@@ -1031,15 +1054,14 @@ public class FulfilmentService(
     }
 
     private async Task UpdateOrderShipmentStatusInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+        MerchelloDbContext db,
         Order order,
         CancellationToken cancellationToken)
     {
         // Reload shipments
-        var shipments = await scope.ExecuteWithContextAsync(async db =>
-            await db.Shipments
-                .Where(s => s.OrderId == order.Id)
-                .ToListAsync(cancellationToken));
+        var shipments = await db.Shipments
+            .Where(s => s.OrderId == order.Id)
+            .ToListAsync(cancellationToken);
 
         if (shipments.Count == 0)
         {
@@ -1049,10 +1071,9 @@ public class FulfilmentService(
         var lineItems = order.LineItems;
         if (lineItems == null)
         {
-            lineItems = await scope.ExecuteWithContextAsync(async db =>
-                await db.LineItems
-                    .Where(li => li.OrderId == order.Id)
-                    .ToListAsync(cancellationToken));
+            lineItems = await db.LineItems
+                .Where(li => li.OrderId == order.Id)
+                .ToListAsync(cancellationToken);
         }
 
         var totalOrdered = lineItems
@@ -1085,11 +1106,7 @@ public class FulfilmentService(
         if (oldStatus != order.Status)
         {
             order.DateUpdated = DateTime.UtcNow;
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
+            await db.SaveChangesAsync(cancellationToken);
 
             logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} based on shipments",
                 order.Id, oldStatus, order.Status);

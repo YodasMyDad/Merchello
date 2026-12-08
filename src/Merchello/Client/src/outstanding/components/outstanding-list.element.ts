@@ -15,6 +15,8 @@ import { MERCHELLO_MARK_AS_PAID_MODAL } from "@outstanding/modals/mark-as-paid-m
 import { getOrderDetailHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 
@@ -35,7 +37,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
   @state() private _activeTab: FilterTab = "all";
-  @state() private _accountCustomersOnly = true;
+  @state() private _accountCustomersOnly = false;
   @state() private _customerId: string | null = null;
   @state() private _sortBy: OutstandingSortBy = "dueDate";
   @state() private _sortDirection: OutstandingSortDirection = "asc";
@@ -46,6 +48,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -115,8 +118,8 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     if (this._customerId) {
       params.set("customerId", this._customerId);
     }
-    if (!this._accountCustomersOnly) {
-      params.set("accountCustomersOnly", "false");
+    if (this._accountCustomersOnly) {
+      params.set("accountCustomersOnly", "true");
     }
     if (this._activeTab !== "all") {
       params.set("tab", this._activeTab);
@@ -234,7 +237,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     return (
       this._activeTab !== "all" ||
       this._searchTerm.trim().length > 0 ||
-      !this._accountCustomersOnly ||
+      this._accountCustomersOnly ||
       this._customerId !== null
     );
   }
@@ -563,6 +566,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderSelectionBar(): unknown {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) return nothing;
     if (this._isLoading || this._errorMessage || this._selectedInvoiceIds.size === 0) return nothing;
     const totalInfo = this._getSelectedTotalInfo();
 
@@ -695,8 +699,8 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     `;
   }
 
-  private _renderRow(invoice: OrderListItemDto): unknown {
-    const isSelected = this._selectedInvoiceIds.has(invoice.id);
+  private _renderRow(invoice: OrderListItemDto, canSelect: boolean): unknown {
+    const isSelected = canSelect && this._selectedInvoiceIds.has(invoice.id);
     const amount = invoice.balanceDue ?? invoice.total;
     const dueCountdown = this._formatDueCountdown(invoice.daysUntilDue);
 
@@ -707,13 +711,17 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
         @click=${(e: Event) => this._handleRowClick(e, invoice)}
         @keydown=${(e: KeyboardEvent) => this._handleRowKeyDown(e, invoice)}
       >
-        <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
-          <uui-checkbox
-            aria-label="Select invoice ${invoice.invoiceNumber || invoice.id}"
-            ?checked=${isSelected}
-            @change=${(e: Event) => this._handleSelectInvoice(invoice.id, e)}
-          ></uui-checkbox>
-        </uui-table-cell>
+        ${canSelect
+          ? html`
+              <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
+                <uui-checkbox
+                  aria-label="Select invoice ${invoice.invoiceNumber || invoice.id}"
+                  ?checked=${isSelected}
+                  @change=${(e: Event) => this._handleSelectInvoice(invoice.id, e)}
+                ></uui-checkbox>
+              </uui-table-cell>
+            `
+          : nothing}
         <uui-table-cell>
           <a class="invoice-link" href=${getOrderDetailHref(invoice.id)}>
             ${invoice.invoiceNumber || invoice.id}
@@ -753,30 +761,36 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderTable(): unknown {
+    const canSelect = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
     const allSelected =
+      canSelect &&
       this._invoices.length > 0 &&
       this._invoices.every((invoice) => this._selectedInvoiceIds.has(invoice.id));
-    const someSelected = this._selectedInvoiceIds.size > 0 && !allSelected;
+    const someSelected = canSelect && this._selectedInvoiceIds.size > 0 && !allSelected;
 
     return html`
       <div class="table-container">
         <uui-table class="outstanding-table">
           <uui-table-head>
-            <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
-              <uui-checkbox
-                aria-label="Select all outstanding invoices"
-                ?checked=${allSelected}
-                .indeterminate=${someSelected}
-                @change=${this._handleSelectAll}
-              ></uui-checkbox>
-            </uui-table-head-cell>
+            ${canSelect
+              ? html`
+                  <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
+                    <uui-checkbox
+                      aria-label="Select all outstanding invoices"
+                      ?checked=${allSelected}
+                      .indeterminate=${someSelected}
+                      @change=${this._handleSelectAll}
+                    ></uui-checkbox>
+                  </uui-table-head-cell>
+                `
+              : nothing}
             ${this._renderSortableHeader("invoiceNumber", "Invoice")}
             ${this._renderSortableHeader("customer", "Customer")}
             ${this._renderSortableHeader("total", "Amount due")}
             ${this._renderSortableHeader("dueDate", "Due date")}
             <uui-table-head-cell>Status</uui-table-head-cell>
           </uui-table-head>
-          ${this._invoices.map((invoice) => this._renderRow(invoice))}
+          ${this._invoices.map((invoice) => this._renderRow(invoice, canSelect))}
         </uui-table>
       </div>
     `;
@@ -983,7 +997,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     }
 
     uui-table-row.selected {
-      background: color-mix(in srgb, var(--uui-color-current) 10%, transparent);
+      background: color-mix(in srgb, var(--uui-color-selected) 10%, transparent);
     }
 
     uui-table-row.overdue {

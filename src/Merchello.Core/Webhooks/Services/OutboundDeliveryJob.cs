@@ -145,6 +145,10 @@ public class OutboundDeliveryJob(
         {
             throw;
         }
+        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+        {
+            throw;
+        }
         catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
         {
             logger.LogError(ex, "Error processing pending webhook delivery retries");
@@ -159,6 +163,10 @@ public class OutboundDeliveryJob(
                 await emailService.ProcessPendingRetriesAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
             {
                 throw;
             }
@@ -185,19 +193,22 @@ public class OutboundDeliveryJob(
         var emailCutoff = now.AddDays(-emailRetentionDays);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deletedWebhookRows = await scope.ExecuteWithContextAsync(async db =>
-            await db.OutboundDeliveries
+        var (deletedWebhookRows, deletedEmailRows) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var webhooks = await db.OutboundDeliveries
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                             d.DateCreated < webhookCutoff &&
                             !activeStatuses.Contains(d.Status))
-                .ExecuteDeleteAsync(stoppingToken));
+                .ExecuteDeleteAsync(stoppingToken);
 
-        var deletedEmailRows = await scope.ExecuteWithContextAsync(async db =>
-            await db.OutboundDeliveries
+            var emails = await db.OutboundDeliveries
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Email &&
                             d.DateCreated < emailCutoff &&
                             !activeStatuses.Contains(d.Status))
-                .ExecuteDeleteAsync(stoppingToken));
+                .ExecuteDeleteAsync(stoppingToken);
+
+            return (webhooks, emails);
+        });
         scope.Complete();
 
         if (deletedWebhookRows > 0 || deletedEmailRows > 0)

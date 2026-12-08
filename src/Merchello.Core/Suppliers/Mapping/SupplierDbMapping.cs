@@ -16,7 +16,7 @@ public class SupplierDbMapping : IEntityTypeConfiguration<Supplier>
         builder.Property(x => x.Id).IsRequired();
         builder.Property(x => x.Name).HasMaxLength(250).IsRequired();
         builder.Property(x => x.Code).HasMaxLength(100);
-        builder.Property(x => x.Address).ToJsonConversion(500);
+        builder.Property(x => x.Address).ToJsonConversion(null);
         builder.Property(x => x.ContactName).HasMaxLength(250);
         builder.Property(x => x.ContactEmail).HasMaxLength(250);
         builder.Property(x => x.ContactPhone).HasMaxLength(50);

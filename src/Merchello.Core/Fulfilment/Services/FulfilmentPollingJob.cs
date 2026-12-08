@@ -68,12 +68,12 @@ public class FulfilmentPollingJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(FulfilmentPollingJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => PollAllProvidersAsync(stoppingToken),
-                        logger,
-                        "fulfilment polling",
-                        stoppingToken);
+                    await PollAllProvidersAsync(stoppingToken);
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
@@ -115,7 +115,11 @@ public class FulfilmentPollingJob(
         var fulfilmentService = scope.ServiceProvider.GetRequiredService<IFulfilmentService>();
 
         // Get all enabled providers that support polling
-        var providers = await providerManager.GetEnabledProvidersAsync(stoppingToken);
+        var providers = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => providerManager.GetEnabledProvidersAsync(stoppingToken),
+            logger,
+            "load enabled fulfilment providers for polling",
+            stoppingToken);
         var pollingProviders = providers
             .Where(p => p.Metadata.SupportsPolling && p.Configuration != null)
             .ToList();
@@ -139,9 +143,9 @@ public class FulfilmentPollingJob(
             {
                 await PollProviderAsync(registeredProvider, fulfilmentService, stoppingToken);
             }
-            catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                throw;
+                break;
             }
             catch (Exception ex)
             {
@@ -159,7 +163,11 @@ public class FulfilmentPollingJob(
         var configId = registeredProvider.Configuration!.Id;
 
         // Get orders that need polling for this provider
-        var orders = await fulfilmentService.GetOrdersForPollingAsync(configId, stoppingToken);
+        var orders = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => fulfilmentService.GetOrdersForPollingAsync(configId, stoppingToken),
+            logger,
+            $"load orders for polling provider {providerKey}",
+            stoppingToken);
 
         if (orders.Count == 0)
         {
@@ -181,7 +189,7 @@ public class FulfilmentPollingJob(
 
         logger.LogDebug("Polling {Count} orders from provider {ProviderKey}", providerReferences.Count, providerKey);
 
-        // Poll the provider
+        // Poll the provider (outside any SQLite lock retry loop so external API calls are not duplicated)
         var statusUpdates = await registeredProvider.Provider.PollOrderStatusAsync(providerReferences, stoppingToken);
 
         if (statusUpdates.Count == 0)
@@ -193,7 +201,7 @@ public class FulfilmentPollingJob(
         logger.LogInformation("Received {Count} status updates from provider {ProviderKey}",
             statusUpdates.Count, providerKey);
 
-        // Process each status update
+        // Process each status update with per-update SQLite lock retry
         foreach (var update in statusUpdates)
         {
             if (stoppingToken.IsCancellationRequested)
@@ -203,7 +211,11 @@ public class FulfilmentPollingJob(
 
             try
             {
-                var result = await fulfilmentService.ProcessStatusUpdateAsync(update, stoppingToken);
+                var result = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => fulfilmentService.ProcessStatusUpdateAsync(update, stoppingToken),
+                    logger,
+                    $"process fulfilment status update {update.ProviderReference}",
+                    stoppingToken);
 
                 if (result.Success)
                 {
@@ -216,9 +228,9 @@ public class FulfilmentPollingJob(
                         update.ProviderReference, string.Join(", ", result.Messages.Select(m => m.Message)));
                 }
             }
-            catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                throw;
+                break;
             }
             catch (Exception ex)
             {

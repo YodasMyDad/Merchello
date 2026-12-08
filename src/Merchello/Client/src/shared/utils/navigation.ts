@@ -293,6 +293,13 @@ export function navigateToSegmentDetail(segmentId: string): void {
 }
 
 /**
+ * Replace current history entry with a customer segment detail URL (used after creating a new segment).
+ */
+export function replaceToSegmentDetail(segmentId: string): void {
+  history.replaceState({}, "", getSegmentDetailHref(segmentId));
+}
+
+/**
  * Navigate programmatically to create a new customer segment.
  */
 export function navigateToSegmentCreate(): void {
@@ -580,6 +587,18 @@ export function getStoreSettingsHref(): string {
   return getMerchelloWorkspaceHref(ROOT_ENTITY_TYPE, "edit/root");
 }
 
+export function getStoreSettingsMcpHref(): string {
+  return `${getStoreSettingsHref()}?tab=mcp`;
+}
+
+export function getStoreSettingsProposalHref(proposalId: string): string {
+  return `${getStoreSettingsHref()}?tab=mcp&mcpProposal=${encodeURIComponent(proposalId)}`;
+}
+
+export function getProviderHandoffHref(proposalId: string): string {
+  return `${getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, "edit/providers")}?mcpHandoff=${encodeURIComponent(proposalId)}`;
+}
+
 export function getSimpleShippingHref(): string {
   return getMerchelloWorkspaceHref(SHIPPING_ENTITY_TYPE, "edit/shipping");
 }
@@ -602,6 +621,10 @@ export function getChecklistTargetHref(target: string): string {
       return getProvidersViewHref("payments");
     case "products":
       return getProductsListHref();
+    case "suppliers":
+      return getSuppliersListHref();
+    case "webhooks":
+      return getWebhooksListHref();
     default:
       return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
   }

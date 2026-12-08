@@ -11,5 +11,6 @@ public enum ProductOrderBy
     /// <summary>
     /// Order by warehouse priority. Only applies when WarehouseId filter is set.
     /// </summary>
-    WarehousePriority
+    WarehousePriority,
+    ProductRootDesc
 }

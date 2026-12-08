@@ -140,12 +140,15 @@ public class PaymentService(
         }
 
         // Load the invoice to get amount and details (required for non-DirectForm methods)
-        using var scope = efCoreScopeProvider.CreateScope();
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
-        scope.Complete();
+        Invoice? invoice;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
+            scope.Complete();
+        }
 
         if (invoice == null)
         {
@@ -448,8 +451,9 @@ public class PaymentService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
                 .AsNoTracking()
@@ -706,8 +710,9 @@ public class PaymentService(
             }
 
             return true;
-        });
-        scope.Complete();
+            });
+            scope.Complete();
+        }
 
         // Publish notification AFTER scope completion to avoid nested scope issues
         if (createdPayment != null)
@@ -1391,85 +1396,112 @@ public class PaymentService(
             }
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        try
         {
-            var invoice = await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
-            if (invoice == null)
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                result.AddErrorMessage("Invoice not found.");
-                return false;
+                await scope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var invoice = await db.Invoices
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
+                    if (invoice == null)
+                    {
+                        result.AddErrorMessage("Invoice not found.");
+                        return false;
+                    }
+
+                    if (invoice.IsDeleted || invoice.IsCancelled)
+                    {
+                        logger.LogWarning(
+                            "Refusing to record manual payment against {State} invoice {InvoiceId}.",
+                            invoice.IsDeleted ? "deleted" : "cancelled",
+                            parameters.InvoiceId);
+                        result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
+                        return false;
+                    }
+
+                    var roundedManualAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
+                    if (roundedManualAmount <= 0m)
+                    {
+                        result.AddErrorMessage("Payment amount must be greater than zero.");
+                        return false;
+                    }
+
+                    var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
+                    var trimmedRef = parameters.Reference?.Trim();
+                    var trimmedDesc = parameters.Description?.Trim();
+                    var combinedDescription = (trimmedRef, trimmedDesc) switch
+                    {
+                        ({ Length: > 0 }, { Length: > 0 }) => $"Ref: {trimmedRef} - {trimmedDesc}",
+                        ({ Length: > 0 }, _) => $"{normalizedMethod} - Ref: {trimmedRef}",
+                        (_, { Length: > 0 }) => trimmedDesc,
+                        _ => null
+                    };
+
+                    var payment = paymentFactory.CreateManualPayment(
+                        invoiceId: parameters.InvoiceId,
+                        amount: roundedManualAmount,
+                        currencyCode: invoice.CurrencyCode,
+                        storeCurrencyCode: invoice.StoreCurrencyCode,
+                        pricingExchangeRate: invoice.PricingExchangeRate,
+                        paymentMethod: normalizedMethod,
+                        description: combinedDescription);
+
+                    if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+                    {
+                        payment.IdempotencyKey = parameters.IdempotencyKey;
+                    }
+
+                    if (parameters.DateReceived.HasValue)
+                    {
+                        payment.DateCreated = ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value);
+                    }
+
+                    // Publish "Before" notification - handlers can cancel or modify
+                    var creatingNotification = new PaymentCreatingNotification(payment);
+                    if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+                    {
+                        result.AddErrorMessage(creatingNotification.CancelReason ?? "Payment creation cancelled");
+                        return false;
+                    }
+
+                    db.Payments.Add(payment);
+                    await db.SaveChangesAsync(cancellationToken);
+
+                    result.ResultObject = payment;
+                    createdPayment = payment;
+                    logger.LogInformation(
+                        "Manual payment recorded: {PaymentId} for invoice {InvoiceId}, amount {Amount}, method: {Method}",
+                        payment.Id, parameters.InvoiceId, parameters.Amount, parameters.PaymentMethod);
+
+                    return true;
+                });
+                scope.Complete();
+            }
+        }
+        catch (DbUpdateException) when (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+        {
+            var existingByKey = await GetAnyPaymentByIdempotencyKeyAsync(
+                parameters.IdempotencyKey,
+                cancellationToken);
+            if (existingByKey == null)
+            {
+                throw;
             }
 
-            if (invoice.IsDeleted || invoice.IsCancelled)
+            if (existingByKey.InvoiceId != parameters.InvoiceId || existingByKey.PaymentType != PaymentType.Payment)
             {
                 logger.LogWarning(
-                    "Refusing to record manual payment against {State} invoice {InvoiceId}.",
-                    invoice.IsDeleted ? "deleted" : "cancelled",
-                    parameters.InvoiceId);
-                result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
-                return false;
+                    "Concurrent manual payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId} ({PaymentType}); rejecting for invoice {RequestedInvoiceId}.",
+                    parameters.IdempotencyKey, existingByKey.InvoiceId, existingByKey.PaymentType, parameters.InvoiceId);
+                result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                return result;
             }
 
-            var roundedManualAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
-            if (roundedManualAmount <= 0m)
-            {
-                result.AddErrorMessage("Payment amount must be greater than zero.");
-                return false;
-            }
-
-            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
-            var trimmedRef = parameters.Reference?.Trim();
-            var trimmedDesc = parameters.Description?.Trim();
-            var combinedDescription = (trimmedRef, trimmedDesc) switch
-            {
-                ({ Length: > 0 }, { Length: > 0 }) => $"Ref: {trimmedRef} - {trimmedDesc}",
-                ({ Length: > 0 }, _) => $"{normalizedMethod} - Ref: {trimmedRef}",
-                (_, { Length: > 0 }) => trimmedDesc,
-                _ => null
-            };
-
-            var payment = paymentFactory.CreateManualPayment(
-                invoiceId: parameters.InvoiceId,
-                amount: roundedManualAmount,
-                currencyCode: invoice.CurrencyCode,
-                storeCurrencyCode: invoice.StoreCurrencyCode,
-                pricingExchangeRate: invoice.PricingExchangeRate,
-                paymentMethod: normalizedMethod,
-                description: combinedDescription);
-
-            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
-            {
-                payment.IdempotencyKey = parameters.IdempotencyKey;
-            }
-
-            if (parameters.DateReceived.HasValue)
-            {
-                payment.DateCreated = ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value);
-            }
-
-            // Publish "Before" notification - handlers can cancel or modify
-            var creatingNotification = new PaymentCreatingNotification(payment);
-            if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
-            {
-                result.AddErrorMessage(creatingNotification.CancelReason ?? "Payment creation cancelled");
-                return false;
-            }
-
-            db.Payments.Add(payment);
-            await db.SaveChangesAsync(cancellationToken);
-
-            result.ResultObject = payment;
-            createdPayment = payment;
-            logger.LogInformation(
-                "Manual payment recorded: {PaymentId} for invoice {InvoiceId}, amount {Amount}, method: {Method}",
-                payment.Id, parameters.InvoiceId, parameters.Amount, parameters.PaymentMethod);
-
-            return true;
-        });
-        scope.Complete();
+            result.ResultObject = existingByKey;
+            return result;
+        }
 
         // Publish notification AFTER scope completion to avoid nested scope issues
         if (createdPayment != null)
@@ -1915,89 +1947,98 @@ public class PaymentService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var distinctInvoiceIds = parameters.InvoiceIds.Distinct().ToList();
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Load all invoices with their payments
-            var invoices = await db.Invoices
-                .Include(i => i.Payments)
-                .Where(i => parameters.InvoiceIds.Contains(i.Id) && !i.IsDeleted && !i.IsCancelled)
-                .ToListAsync(cancellationToken);
-
-            // Track which invoices weren't found
-            var foundIds = invoices.Select(i => i.Id).ToHashSet();
-            var missingIds = parameters.InvoiceIds.Where(id => !foundIds.Contains(id)).ToList();
-
-            foreach (var missingId in missingIds)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddWarningMessage($"Invoice {missingId} not found, deleted, or cancelled.");
-            }
-
-            var paymentDate = parameters.DateReceived.HasValue
-                ? ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value)
-                : DateTime.UtcNow;
-            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
-
-            foreach (var invoice in invoices)
-            {
-                // Calculate outstanding balance
-                var status = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                // Load all invoices with their payments (chunked for SQL Server parameter limits)
+                var invoices = new List<Invoice>();
+                foreach (var chunk in distinctInvoiceIds.Chunk(500))
                 {
-                    Payments = invoice.Payments ?? [],
-                    InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode
-                });
-
-                if (status.Status == InvoicePaymentStatus.Refunded || status.BalanceDue <= 0)
-                {
-                    result.AddWarningMessage($"Invoice {invoice.InvoiceNumber} has no outstanding balance.");
-                    continue;
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Invoices
+                        .Include(i => i.Payments)
+                        .Where(i => chunkIds.Contains(i.Id) && !i.IsDeleted && !i.IsCancelled)
+                        .ToListAsync(cancellationToken);
+                    invoices.AddRange(batch);
                 }
 
-                // Create payment for outstanding balance
-                var description = !string.IsNullOrWhiteSpace(parameters.Reference)
-                    ? $"{normalizedMethod} - Ref: {parameters.Reference.Trim()}"
-                    : normalizedMethod;
+                // Track which invoices weren't found
+                var foundIds = invoices.Select(i => i.Id).ToHashSet();
+                var missingIds = distinctInvoiceIds.Where(id => !foundIds.Contains(id)).ToList();
 
-                var payment = paymentFactory.CreateManualPayment(
-                    invoiceId: invoice.Id,
-                    amount: status.BalanceDue,
-                    currencyCode: invoice.CurrencyCode,
-                    storeCurrencyCode: invoice.StoreCurrencyCode,
-                    pricingExchangeRate: invoice.PricingExchangeRate,
-                    paymentMethod: normalizedMethod,
-                    description: description);
-
-                // Override the date created if custom date provided
-                if (parameters.DateReceived.HasValue)
+                foreach (var missingId in missingIds)
                 {
-                    payment.DateCreated = paymentDate;
+                    result.AddWarningMessage($"Invoice {missingId} not found, deleted, or cancelled.");
                 }
 
-                // Publish "Before" notification - handlers can cancel or modify
-                var creatingNotification = new PaymentCreatingNotification(payment);
-                if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+                var paymentDate = parameters.DateReceived.HasValue
+                    ? ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value)
+                    : DateTime.UtcNow;
+                var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
+
+                foreach (var invoice in invoices)
                 {
-                    result.AddWarningMessage($"Payment for invoice {invoice.InvoiceNumber} cancelled: {creatingNotification.CancelReason}");
-                    continue;
+                    // Calculate outstanding balance
+                    var status = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                    {
+                        Payments = invoice.Payments ?? [],
+                        InvoiceTotal = invoice.Total,
+                        CurrencyCode = invoice.CurrencyCode
+                    });
+
+                    if (status.Status == InvoicePaymentStatus.Refunded || status.BalanceDue <= 0)
+                    {
+                        result.AddWarningMessage($"Invoice {invoice.InvoiceNumber} has no outstanding balance.");
+                        continue;
+                    }
+
+                    // Create payment for outstanding balance
+                    var description = !string.IsNullOrWhiteSpace(parameters.Reference)
+                        ? $"{normalizedMethod} - Ref: {parameters.Reference.Trim()}"
+                        : normalizedMethod;
+
+                    var payment = paymentFactory.CreateManualPayment(
+                        invoiceId: invoice.Id,
+                        amount: status.BalanceDue,
+                        currencyCode: invoice.CurrencyCode,
+                        storeCurrencyCode: invoice.StoreCurrencyCode,
+                        pricingExchangeRate: invoice.PricingExchangeRate,
+                        paymentMethod: normalizedMethod,
+                        description: description);
+
+                    // Override the date created if custom date provided
+                    if (parameters.DateReceived.HasValue)
+                    {
+                        payment.DateCreated = paymentDate;
+                    }
+
+                    // Publish "Before" notification - handlers can cancel or modify
+                    var creatingNotification = new PaymentCreatingNotification(payment);
+                    if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+                    {
+                        result.AddWarningMessage($"Payment for invoice {invoice.InvoiceNumber} cancelled: {creatingNotification.CancelReason}");
+                        continue;
+                    }
+
+                    db.Payments.Add(payment);
+                    createdPayments.Add(payment);
+
+                    logger.LogInformation(
+                        "Batch payment created: {PaymentId} for invoice {InvoiceId} ({InvoiceNumber}), amount {Amount}",
+                        payment.Id, invoice.Id, invoice.InvoiceNumber, status.BalanceDue);
                 }
 
-                db.Payments.Add(payment);
-                createdPayments.Add(payment);
+                if (createdPayments.Count > 0)
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
 
-                logger.LogInformation(
-                    "Batch payment created: {PaymentId} for invoice {InvoiceId} ({InvoiceNumber}), amount {Amount}",
-                    payment.Id, invoice.Id, invoice.InvoiceNumber, status.BalanceDue);
-            }
-
-            if (createdPayments.Count > 0)
-            {
-                await db.SaveChangesAsync(cancellationToken);
-            }
-
-            return true;
-        });
-        scope.Complete();
+                return true;
+            });
+            scope.Complete();
+        }
 
         // Publish notifications AFTER scope completion to avoid nested scope issues
         foreach (var payment in createdPayments)

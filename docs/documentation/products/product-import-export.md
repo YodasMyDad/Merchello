@@ -99,8 +99,29 @@ Keep these current limitations in mind:
 - **Variant option cap:** Shopify CSV supports at most 3 variant options (`Option1`–`Option3`); exporting a product with more than 3 variant options truncates to the first 3 with a `variant_options_truncated` warning.
 - **Variant extended data & metafields:** `Merchello:VariantExtendedDataJson` and `Metafield:*` values are not imported.
 
+## AI-Assisted Catalog Staging via Built-In MCP
+
+When Merchello's [Built-In MCP Server](../ai/mcp-server.md) is enabled with **Allow AI Write Proposals** turned on, AI assistants (Claude, ChatGPT, Cursor, Claude Code) can normalize messy supplier spreadsheets, Shopify exports, or plain-English product drafts into a validated Backoffice **DataSync Import Workbench** session without committing anything automatically:
+
+- `stage_product_import` converts structured product JSON or raw CSV (up to 500 rows / 5 MB) into a real `DataSyncSession`, runs full validation, and returns a direct Backoffice deep link (`/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={id}`).
+- `patch_datasync_session` and `apply_datasync_autofix` let the AI iteratively repair blocking validation issues on uncommitted sessions before handing over to you.
+- Committing the import (`POST /umbraco/api/v1/data-sync/sessions/{id}/commit`) is **Backoffice-only** — you inspect the spreadsheet grid and dry-run diff, click **Commit & Import Products**, and keep 1-click **Revert Run** safety afterward.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId=...</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![AI-Staged Catalog Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
+
+<figcaption><strong>AI-Staged Import Workbench:</strong> Deep-linking a session staged by <code>stage_product_import</code> opens directly to Pre-Flight Issue Triage and the inline spreadsheet grid, ready for Dry-Run Diff and human Commit.</figcaption>
+</figure>
+
 ## Related Guides
 
+- [Built-In MCP Server](../ai/mcp-server.md): staging product imports and guided catalog audits with AI
 - [Products Overview](./products-overview.md): `ProductRoot`, `Product`, variants, and add-ons
 - [Inventory and Stock](./inventory-and-stock.md): assigning warehouses and managing stock after import
 - [Backoffice UI Development](../backoffice/backoffice-overview.md): extending the Merchello backoffice workspace

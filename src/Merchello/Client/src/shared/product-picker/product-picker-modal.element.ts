@@ -1615,7 +1615,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
     .addon-product-summary .total-price {
       font-weight: 700;
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .addon-product-summary .product-pricing.loading {

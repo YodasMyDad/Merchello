@@ -46,27 +46,69 @@ internal static class ProductFeedValidator
             .GroupBy(x => x.ProductId.ToString(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().ItemId!, StringComparer.OrdinalIgnoreCase);
 
-        if (channel == Constants.ProductFeedChannels.OpenAi)
-        {
-            return ValidateOpenAi(
+        var validation = channel == Constants.ProductFeedChannels.OpenAi
+            ? ValidateOpenAi(
                 feed,
                 format,
                 productResult,
                 warnings,
                 emittedIdByProductGuid,
                 requestedPreviewProductIds,
+                maxIssues)
+            : ValidateGoogle(
+                feed,
+                format,
+                productResult,
+                promotionResult,
+                warnings,
+                emittedIdByProductGuid,
+                requestedPreviewProductIds,
                 maxIssues);
+
+        HydrateIssueProductRootIds(validation.Issues, productResult.Items);
+        return validation;
+    }
+
+    private static void HydrateIssueProductRootIds(
+        List<ProductFeedValidationIssueDto> issues,
+        List<ProductFeedGeneratedItem> items)
+    {
+        if (issues.Count == 0 || items.Count == 0)
+        {
+            return;
         }
 
-        return ValidateGoogle(
-            feed,
-            format,
-            productResult,
-            promotionResult,
-            warnings,
-            emittedIdByProductGuid,
-            requestedPreviewProductIds,
-            maxIssues);
+        var rootIdByKey = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (item.ProductRootId == Guid.Empty)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.ItemId))
+            {
+                rootIdByKey.TryAdd(item.ItemId, item.ProductRootId);
+            }
+
+            if (item.ProductId != Guid.Empty)
+            {
+                rootIdByKey.TryAdd(item.ProductId.ToString(), item.ProductRootId);
+            }
+        }
+
+        foreach (var issue in issues)
+        {
+            if (issue.ProductRootId.HasValue || string.IsNullOrWhiteSpace(issue.ProductId))
+            {
+                continue;
+            }
+
+            if (rootIdByKey.TryGetValue(issue.ProductId, out var rootId))
+            {
+                issue.ProductRootId = rootId;
+            }
+        }
     }
 
     private static ProductFeedValidationDto ValidateGoogle(

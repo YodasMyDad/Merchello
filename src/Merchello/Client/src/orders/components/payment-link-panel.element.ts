@@ -8,6 +8,8 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-providers/types/payment-providers.types.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 /**
  * Payment link panel for generating and managing shareable payment links.
@@ -32,6 +34,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadedInvoiceId?: string;
   #loadRequestId = 0;
@@ -354,33 +357,37 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
             : nothing}
         </div>
 
-        <div class="link-actions">
-          ${this.balanceDue > 0 && regenerateProvider
-            ? html`
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+          ? html`
+              <div class="link-actions">
+                ${this.balanceDue > 0 && regenerateProvider
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        label="Regenerate payment link"
+                        @click=${() => this._generateLink(regenerateProvider)}
+                        ?disabled=${this._isGenerating || this._isDeactivating}
+                      >
+                        ${this._isGenerating
+                          ? html`<uui-loader-circle></uui-loader-circle> Regenerating...`
+                          : html`<uui-icon name="icon-refresh"></uui-icon> Regenerate Link`}
+                      </uui-button>
+                    `
+                  : nothing}
                 <uui-button
                   look="secondary"
-                  label="Regenerate payment link"
-                  @click=${() => this._generateLink(regenerateProvider)}
-                  ?disabled=${this._isGenerating || this._isDeactivating}
+                  color="danger"
+                  label="Deactivate payment link"
+                  @click=${this._deactivateLink}
+                  ?disabled=${this._isDeactivating || this._isGenerating}
                 >
-                  ${this._isGenerating
-                    ? html`<uui-loader-circle></uui-loader-circle> Regenerating...`
-                    : html`<uui-icon name="icon-refresh"></uui-icon> Regenerate Link`}
+                  ${this._isDeactivating
+                    ? html`<uui-loader-circle></uui-loader-circle> Deactivating...`
+                    : html`<uui-icon name="icon-delete"></uui-icon> Deactivate Link`}
                 </uui-button>
-              `
-            : nothing}
-          <uui-button
-            look="secondary"
-            color="danger"
-            label="Deactivate payment link"
-            @click=${this._deactivateLink}
-            ?disabled=${this._isDeactivating || this._isGenerating}
-          >
-            ${this._isDeactivating
-              ? html`<uui-loader-circle></uui-loader-circle> Deactivating...`
-              : html`<uui-icon name="icon-delete"></uui-icon> Deactivate Link`}
-          </uui-button>
-        </div>
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -406,6 +413,9 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   }
 
   private _renderGenerator(): unknown {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) {
+      return nothing;
+    }
     // Don't show generator if active link exists, invoice is paid/settled, or invoice is cancelled
     if (
       this._linkInfo?.hasActiveLink ||

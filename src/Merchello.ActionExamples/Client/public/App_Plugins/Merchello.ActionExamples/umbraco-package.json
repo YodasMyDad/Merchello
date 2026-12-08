@@ -8,7 +8,7 @@
       "name": "Merchello Action Examples Bundle",
       "alias": "Merchello.ActionExamples.Bundle",
       "type": "bundle",
-      "js": "/_content/Merchello.ActionExamples/merchello-action-examples.js"
+      "js": "/merchello-action-examples.js"
     }
   ]
 }

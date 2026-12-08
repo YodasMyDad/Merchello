@@ -35,6 +35,8 @@ public class WarehouseService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     InventoryMovementFactory? inventoryMovementFactory = null) : IWarehouseService
 {
+    private const int MaxConcurrencyRetries = 3;
+    private const int MaxInClauseBatchSize = 500;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
     /// <summary>
     /// Selects the best warehouse for a product based on priority, region serviceability, and stock availability.
@@ -398,24 +400,30 @@ public class WarehouseService(
             }
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Explicitly add all entities - don't rely on cascade
-            db.Warehouses.Add(warehouse);
-            if (shippingOptions.Count > 0)
-                db.ShippingOptions.AddRange(shippingOptions);
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                // Explicitly add all entities - don't rely on cascade
+                db.Warehouses.Add(warehouse);
+                if (shippingOptions.Count > 0)
+                    db.ShippingOptions.AddRange(shippingOptions);
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return result.Success;
-        });
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                return result.Success;
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         await InvalidateLocationCachesAsync(cancellationToken);
 
@@ -436,68 +444,75 @@ public class WarehouseService(
         var result = new CrudResult<Warehouse>();
         Warehouse? warehouse = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == parameters.WarehouseId, cancellationToken);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == parameters.WarehouseId, cancellationToken);
+
+                if (warehouse == null)
                 {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            // Apply mutations BEFORE publishing Saving notification so handlers see the proposed state
-            if (parameters.Name != null)
-                warehouse.Name = parameters.Name;
+                // Apply mutations BEFORE publishing Saving notification so handlers see the proposed state
+                if (parameters.Name != null)
+                    warehouse.Name = parameters.Name;
 
-            if (parameters.Code != null)
-                warehouse.Code = parameters.Code;
+                if (parameters.Code != null)
+                    warehouse.Code = parameters.Code;
 
-            if (parameters.ShouldClearSupplierId)
-                warehouse.SupplierId = null;
-            else if (parameters.SupplierId.HasValue)
-                warehouse.SupplierId = parameters.SupplierId;
+                if (parameters.ShouldClearSupplierId)
+                    warehouse.SupplierId = null;
+                else if (parameters.SupplierId.HasValue)
+                    warehouse.SupplierId = parameters.SupplierId;
 
-            if (parameters.Address != null)
-                warehouse.Address = parameters.Address;
+                if (parameters.Address != null)
+                    warehouse.Address = parameters.Address;
 
-            if (parameters.AutomationMethod != null)
-                warehouse.AutomationMethod = parameters.AutomationMethod;
+                if (parameters.AutomationMethod != null)
+                    warehouse.AutomationMethod = parameters.AutomationMethod;
 
-            if (parameters.ExtendedData != null)
-                warehouse.ExtendedData = parameters.ExtendedData;
+                if (parameters.ExtendedData != null)
+                    warehouse.ExtendedData = parameters.ExtendedData;
 
-            if (parameters.ShouldClearFulfilmentProviderId)
-                warehouse.FulfilmentProviderConfigurationId = null;
-            else if (parameters.FulfilmentProviderConfigurationId.HasValue)
-                warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
+                if (parameters.ShouldClearFulfilmentProviderId)
+                    warehouse.FulfilmentProviderConfigurationId = null;
+                else if (parameters.FulfilmentProviderConfigurationId.HasValue)
+                    warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
 
-            warehouse.DateUpdated = DateTime.UtcNow;
+                warehouse.DateUpdated = DateTime.UtcNow;
 
-            // Publish saving notification (cancelable)
-            var savingNotification = new WarehouseSavingNotification(warehouse);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                // Publish saving notification (cancelable)
+                var savingNotification = new WarehouseSavingNotification(warehouse);
+                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage(savingNotification.CancelReason ?? "Warehouse update was cancelled by a notification handler");
+                    return false;
+                }
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                return result.Success;
+            });
+
+            if (saved && result.Success && warehouse != null)
             {
-                result.AddErrorMessage(savingNotification.CancelReason ?? "Warehouse update was cancelled by a notification handler");
-                return false;
+                scope.Complete();
             }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return result.Success;
-        });
+        }
 
         if (!saved || !result.Success || warehouse == null)
         {
             return result;
         }
 
-        scope.Complete();
         result.ResultObject = warehouse;
 
         await InvalidateLocationCachesAsync(cancellationToken);
@@ -519,97 +534,119 @@ public class WarehouseService(
         var result = new CrudResult<bool>();
         string? warehouseName = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouse = await db.Warehouses
-                .Include(w => w.ProductRootWarehouses)
-                .Include(w => w.ProductWarehouses)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
-
-            if (warehouse == null)
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
-                {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                var warehouse = await db.Warehouses
+                    .Include(w => w.ProductRootWarehouses)
+                    .Include(w => w.ProductWarehouses)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
 
-            // Check for dependencies
-            var hasProductRootReferences = warehouse.ProductRootWarehouses.Any();
-            var hasStockRecords = warehouse.ProductWarehouses.Any();
-
-            if (!force && (hasProductRootReferences || hasStockRecords))
-            {
-                if (hasProductRootReferences)
+                if (warehouse == null)
                 {
                     result.Messages.Add(new Shared.Models.ResultMessage
                     {
-                        Message = $"Warehouse is assigned to {warehouse.ProductRootWarehouses.Count} product(s). Use force=true to delete anyway.",
+                        Message = "Warehouse not found",
                         ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
                     });
+                    return false;
                 }
 
-                if (hasStockRecords)
+                // Preserve historical shipment records: never delete a warehouse referenced by shipments
+                var shipmentCount = await db.Shipments
+                    .AsNoTracking()
+                    .CountAsync(s => s.WarehouseId == warehouseId, cancellationToken);
+
+                if (shipmentCount > 0)
                 {
                     result.Messages.Add(new Shared.Models.ResultMessage
                     {
-                        Message = $"Warehouse has {warehouse.ProductWarehouses.Count} stock record(s). Use force=true to delete anyway.",
+                        Message = $"Cannot delete warehouse: it is referenced by {shipmentCount} historical shipment(s).",
                         ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
                     });
+                    return false;
                 }
 
-                return false;
-            }
+                // Check for dependencies
+                var hasProductRootReferences = warehouse.ProductRootWarehouses.Any();
+                var hasStockRecords = warehouse.ProductWarehouses.Any();
 
-            // Publish deleting notification (cancelable)
-            var deletingNotification = new WarehouseDeletingNotification(warehouse);
-            if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-            {
-                result.AddErrorMessage(deletingNotification.CancelReason ?? "Warehouse deletion was cancelled by a notification handler");
-                return false;
-            }
-
-            // Capture name for deleted notification (before entity is removed)
-            warehouseName = warehouse.Name;
-
-            // Force delete - cleanup dependencies
-            if (force)
-            {
-                if (hasStockRecords)
+                if (!force && (hasProductRootReferences || hasStockRecords))
                 {
-                    db.ProductWarehouses.RemoveRange(warehouse.ProductWarehouses);
-                    logger.LogWarning(
-                        "Force deleting warehouse {WarehouseId} - removed {Count} stock records",
-                        warehouseId,
-                        warehouse.ProductWarehouses.Count);
+                    if (hasProductRootReferences)
+                    {
+                        result.Messages.Add(new Shared.Models.ResultMessage
+                        {
+                            Message = $"Warehouse is assigned to {warehouse.ProductRootWarehouses.Count} product(s). Use force=true to delete anyway.",
+                            ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                        });
+                    }
+
+                    if (hasStockRecords)
+                    {
+                        result.Messages.Add(new Shared.Models.ResultMessage
+                        {
+                            Message = $"Warehouse has {warehouse.ProductWarehouses.Count} stock record(s). Use force=true to delete anyway.",
+                            ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                        });
+                    }
+
+                    return false;
                 }
 
-                if (hasProductRootReferences)
+                // Publish deleting notification (cancelable)
+                var deletingNotification = new WarehouseDeletingNotification(warehouse);
+                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
                 {
-                    db.ProductRootWarehouses.RemoveRange(warehouse.ProductRootWarehouses);
-                    logger.LogWarning(
-                        "Force deleting warehouse {WarehouseId} - removed {Count} product root references",
-                        warehouseId,
-                        warehouse.ProductRootWarehouses.Count);
+                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Warehouse deletion was cancelled by a notification handler");
+                    return false;
                 }
+
+                // Capture name for deleted notification (before entity is removed)
+                warehouseName = warehouse.Name;
+
+                // Force delete - cleanup dependencies
+                if (force)
+                {
+                    if (hasStockRecords)
+                    {
+                        db.ProductWarehouses.RemoveRange(warehouse.ProductWarehouses);
+                        logger.LogWarning(
+                            "Force deleting warehouse {WarehouseId} - removed {Count} stock records",
+                            warehouseId,
+                            warehouse.ProductWarehouses.Count);
+                    }
+
+                    if (hasProductRootReferences)
+                    {
+                        db.ProductRootWarehouses.RemoveRange(warehouse.ProductRootWarehouses);
+                        logger.LogWarning(
+                            "Force deleting warehouse {WarehouseId} - removed {Count} product root references",
+                            warehouseId,
+                            warehouse.ProductRootWarehouses.Count);
+                    }
+                }
+
+                db.Warehouses.Remove(warehouse);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                return result.Success;
+            });
+
+            if (deleted && result.Success)
+            {
+                scope.Complete();
             }
-
-            db.Warehouses.Remove(warehouse);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-
-            return result.Success;
-        });
+        }
 
         if (!deleted || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         result.ResultObject = true;
 
         await InvalidateLocationCachesAsync(cancellationToken);
@@ -834,20 +871,41 @@ public class WarehouseService(
                 return false;
             }
 
-            // Get existing associations to avoid duplicates
-            var existingProductRootIds = (await db.ProductRootWarehouses
-                .Where(prw => prw.WarehouseId == warehouseId && uniqueProductRootIds.Contains(prw.ProductRootId))
-                .Select(prw => prw.ProductRootId)
-                .ToListAsync(cancellationToken))
-                .ToHashSet();
+            // Get existing associations to avoid duplicates (chunked for SQLite parameter limit safety)
+            var existingProductRootIds = new HashSet<Guid>();
+            var existingPrioritiesByProductRoot = new Dictionary<Guid, int>();
 
-            // Get max priority order per ProductRoot (SQLite-safe: project minimal columns, aggregate in memory)
-            var existingPrioritiesByProductRoot = (await db.ProductRootWarehouses
-                .Where(prw => uniqueProductRootIds.Contains(prw.ProductRootId))
-                .Select(prw => new { prw.ProductRootId, prw.PriorityOrder })
-                .ToListAsync(cancellationToken))
-                .GroupBy(x => x.ProductRootId)
-                .ToDictionary(g => g.Key, g => g.Max(x => x.PriorityOrder));
+            foreach (var chunk in uniqueProductRootIds.Chunk(MaxInClauseBatchSize))
+            {
+                var chunkIds = chunk.ToList();
+
+                var existingChunk = await db.ProductRootWarehouses
+                    .AsNoTracking()
+                    .Where(prw => prw.WarehouseId == warehouseId && chunkIds.Contains(prw.ProductRootId))
+                    .Select(prw => prw.ProductRootId)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var id in existingChunk)
+                {
+                    existingProductRootIds.Add(id);
+                }
+
+                // Get max priority order per ProductRoot (SQLite-safe: project minimal columns, aggregate in memory)
+                var priorityRows = await db.ProductRootWarehouses
+                    .AsNoTracking()
+                    .Where(prw => chunkIds.Contains(prw.ProductRootId))
+                    .Select(prw => new { prw.ProductRootId, prw.PriorityOrder })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var row in priorityRows)
+                {
+                    if (!existingPrioritiesByProductRoot.TryGetValue(row.ProductRootId, out var currentMax) ||
+                        row.PriorityOrder > currentMax)
+                    {
+                        existingPrioritiesByProductRoot[row.ProductRootId] = row.PriorityOrder;
+                    }
+                }
+            }
 
             foreach (var productRootId in uniqueProductRootIds)
             {
@@ -901,13 +959,21 @@ public class WarehouseService(
             return result;
         }
 
+        var uniqueProductRootIds = productRootIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            // Get ProductRootWarehouse records to remove
-            var toRemove = await db.ProductRootWarehouses
-                .Where(prw => prw.WarehouseId == warehouseId && productRootIds.Contains(prw.ProductRootId))
-                .ToListAsync(cancellationToken);
+            // Get ProductRootWarehouse records to remove (chunked for SQLite parameter limit safety)
+            List<ProductRootWarehouse> toRemove = [];
+            List<Guid> productIds = [];
+
+            foreach (var chunk in uniqueProductRootIds.Chunk(MaxInClauseBatchSize))
+            {
+                var chunkIds = chunk.ToList();
+                toRemove.AddRange(await db.ProductRootWarehouses
+                    .Where(prw => prw.WarehouseId == warehouseId && chunkIds.Contains(prw.ProductRootId))
+                    .ToListAsync(cancellationToken));
+            }
 
             if (toRemove.Count == 0)
             {
@@ -916,17 +982,27 @@ public class WarehouseService(
             }
 
             // Get all variant product IDs for these product roots
-            var productIds = await db.Products
-                .Where(p => productRootIds.Contains(p.ProductRootId))
-                .Select(p => p.Id)
-                .ToListAsync(cancellationToken);
+            foreach (var chunk in uniqueProductRootIds.Chunk(MaxInClauseBatchSize))
+            {
+                var chunkIds = chunk.ToList();
+                productIds.AddRange(await db.Products
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.ProductRootId))
+                    .Select(p => p.Id)
+                    .ToListAsync(cancellationToken));
+            }
 
             // Remove variant-level stock records at this warehouse
             if (productIds.Count > 0)
             {
-                var stockRecords = await db.ProductWarehouses
-                    .Where(pw => pw.WarehouseId == warehouseId && productIds.Contains(pw.ProductId))
-                    .ToListAsync(cancellationToken);
+                List<ProductWarehouse> stockRecords = [];
+                foreach (var chunk in productIds.Distinct().Chunk(MaxInClauseBatchSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    stockRecords.AddRange(await db.ProductWarehouses
+                        .Where(pw => pw.WarehouseId == warehouseId && chunkIds.Contains(pw.ProductId))
+                        .ToListAsync(cancellationToken));
+                }
 
                 if (stockRecords.Count > 0)
                 {
@@ -990,149 +1066,190 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
-            // Validate product exists and get default status
-            var product = await db.Products
-                .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
+            result = new CrudResult<bool>();
+            shouldCheckDefaultReassignment = false;
+            productRootId = null;
+            previousStock = 0;
+            stockChanged = false;
+            isTracked = false;
+            effectiveReorderPoint = null;
+            productName = null;
 
-            if (product == null)
+            try
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    Message = "Product not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        // Validate product exists and get default status
+                        var product = await db.Products
+                            .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
+
+                        if (product == null)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = "Product not found",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // Validate warehouse exists
+                        var warehouseExists = await db.Warehouses
+                            .AnyAsync(w => w.Id == warehouseId, cancellationToken);
+
+                        if (!warehouseExists)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = "Warehouse not found",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // Get or create ProductWarehouse record
+                        var productWarehouse = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+
+                        productName = product.Name;
+
+                        if (productWarehouse == null)
+                        {
+                            productWarehouse = new ProductWarehouse
+                            {
+                                ProductId = productId,
+                                WarehouseId = warehouseId,
+                                Stock = stock,
+                                ReorderPoint = reorderPoint,
+                                ReorderQuantity = reorderQuantity
+                            };
+                            db.ProductWarehouses.Add(productWarehouse);
+
+                            await EnsureProductRootWarehouseAssociationAsync(
+                                db,
+                                product.ProductRootId,
+                                warehouseId,
+                                cancellationToken);
+
+                            previousStock = 0;
+                            stockChanged = true;
+                            isTracked = productWarehouse.TrackStock;
+                            effectiveReorderPoint = productWarehouse.ReorderPoint;
+
+                            db.InventoryMovements.Add(_movementFactory.Create(
+                                productId,
+                                warehouseId,
+                                InventoryMovementType.ManualSet,
+                                stockBefore: 0,
+                                stockAfter: stock,
+                                reservedBefore: 0,
+                                reservedAfter: 0,
+                                reason: parameters.Reason ?? "Stock initialized",
+                                actorName: parameters.ActorName));
+
+                            // New record with tracking
+                            if (productWarehouse.TrackStock)
+                            {
+                                // Check if this is setting a default variant to 0 stock
+                                if (product.Default && stock == 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                                // Check if a non-default variant is becoming available (new record with stock > 0)
+                                else if (!product.Default && stock > 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            var oldStock = productWarehouse.Stock;
+                            var oldAvailable = oldStock - productWarehouse.ReservedStock;
+                            previousStock = oldStock;
+
+                            productWarehouse.Stock = stock;
+                            if (reorderPoint.HasValue)
+                                productWarehouse.ReorderPoint = reorderPoint;
+                            if (reorderQuantity.HasValue)
+                                productWarehouse.ReorderQuantity = reorderQuantity;
+
+                            isTracked = productWarehouse.TrackStock;
+                            effectiveReorderPoint = productWarehouse.ReorderPoint;
+
+                            if (oldStock != stock)
+                            {
+                                stockChanged = true;
+                                db.InventoryMovements.Add(_movementFactory.Create(
+                                    productId,
+                                    warehouseId,
+                                    InventoryMovementType.ManualSet,
+                                    stockBefore: oldStock,
+                                    stockAfter: stock,
+                                    reservedBefore: productWarehouse.ReservedStock,
+                                    reservedAfter: productWarehouse.ReservedStock,
+                                    reason: parameters.Reason ?? "Stock set manually",
+                                    actorName: parameters.ActorName));
+                            }
+
+                            if (productWarehouse.TrackStock)
+                            {
+                                var newAvailable = stock - productWarehouse.ReservedStock;
+
+                                // Check if default variant becoming unavailable (stock going to 0)
+                                if (product.Default && newAvailable <= 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                                // Check if non-default variant becoming available (was 0, now > 0)
+                                else if (!product.Default && oldAvailable <= 0 && newAvailable > 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                            }
+                        }
+
+                        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+                    scope.Complete();
+                }
+
+                break;
             }
-
-            // Validate warehouse exists
-            var warehouseExists = await db.Warehouses
-                .AnyAsync(w => w.Id == warehouseId, cancellationToken);
-
-            if (!warehouseExists)
+            catch (DbUpdateConcurrencyException) when (attempt < MaxConcurrencyRetries)
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
-                {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
-
-            // Get or create ProductWarehouse record
-            var productWarehouse = await db.ProductWarehouses
-                .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
-
-            productName = product.Name;
-
-            if (productWarehouse == null)
-            {
-                productWarehouse = new ProductWarehouse
-                {
-                    ProductId = productId,
-                    WarehouseId = warehouseId,
-                    Stock = stock,
-                    ReorderPoint = reorderPoint,
-                    ReorderQuantity = reorderQuantity
-                };
-                db.ProductWarehouses.Add(productWarehouse);
-
-                await EnsureProductRootWarehouseAssociationAsync(
-                    db,
-                    product.ProductRootId,
-                    warehouseId,
-                    cancellationToken);
-
-                previousStock = 0;
-                stockChanged = true;
-                isTracked = productWarehouse.TrackStock;
-                effectiveReorderPoint = productWarehouse.ReorderPoint;
-
-                db.InventoryMovements.Add(_movementFactory.Create(
+                logger.LogWarning(
+                    "Concurrency conflict setting stock for product {ProductId} at warehouse {WarehouseId}, retry {Attempt}/{MaxRetries}",
                     productId,
                     warehouseId,
-                    InventoryMovementType.ManualSet,
-                    stockBefore: 0,
-                    stockAfter: stock,
-                    reservedBefore: 0,
-                    reservedAfter: 0,
-                    reason: parameters.Reason ?? "Stock initialized",
-                    actorName: parameters.ActorName));
-
-                // New record with tracking
-                if (productWarehouse.TrackStock)
-                {
-                    // Check if this is setting a default variant to 0 stock
-                    if (product.Default && stock == 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                    // Check if a non-default variant is becoming available (new record with stock > 0)
-                    else if (!product.Default && stock > 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                }
+                    attempt,
+                    MaxConcurrencyRetries);
+                await Task.Delay(attempt * 50, cancellationToken);
             }
-            else
+            catch (DbUpdateConcurrencyException ex)
             {
-                var oldStock = productWarehouse.Stock;
-                var oldAvailable = oldStock - productWarehouse.ReservedStock;
-                previousStock = oldStock;
-
-                productWarehouse.Stock = stock;
-                if (reorderPoint.HasValue)
-                    productWarehouse.ReorderPoint = reorderPoint;
-                if (reorderQuantity.HasValue)
-                    productWarehouse.ReorderQuantity = reorderQuantity;
-
-                isTracked = productWarehouse.TrackStock;
-                effectiveReorderPoint = productWarehouse.ReorderPoint;
-
-                if (oldStock != stock)
-                {
-                    stockChanged = true;
-                    db.InventoryMovements.Add(_movementFactory.Create(
-                        productId,
-                        warehouseId,
-                        InventoryMovementType.ManualSet,
-                        stockBefore: oldStock,
-                        stockAfter: stock,
-                        reservedBefore: productWarehouse.ReservedStock,
-                        reservedAfter: productWarehouse.ReservedStock,
-                        reason: parameters.Reason ?? "Stock set manually",
-                        actorName: parameters.ActorName));
-                }
-
-                if (productWarehouse.TrackStock)
-                {
-                    var newAvailable = stock - productWarehouse.ReservedStock;
-
-                    // Check if default variant becoming unavailable (stock going to 0)
-                    if (product.Default && newAvailable <= 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                    // Check if non-default variant becoming available (was 0, now > 0)
-                    else if (!product.Default && oldAvailable <= 0 && newAvailable > 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                }
+                logger.LogError(
+                    ex,
+                    "Concurrency conflict setting stock for product {ProductId} at warehouse {WarehouseId} after {MaxRetries} retries",
+                    productId,
+                    warehouseId,
+                    MaxConcurrencyRetries);
+                result = new CrudResult<bool>();
+                result.AddErrorMessage("Stock was modified concurrently. Please try again.");
+                return result;
             }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+        }
 
         if (result.Success && stockChanged)
         {
@@ -1184,90 +1301,131 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
-            var productWarehouse = await db.ProductWarehouses
-                .Include(pw => pw.Product)
-                .FirstOrDefaultAsync(
-                    pw => pw.ProductId == parameters.ProductId && pw.WarehouseId == parameters.WarehouseId,
-                    cancellationToken);
+            result = new CrudResult<bool>();
+            shouldCheckDefaultReassignment = false;
+            productRootId = null;
+            previousStock = 0;
+            updatedStock = 0;
+            isTracked = false;
+            effectiveReorderPoint = null;
+            productName = null;
 
-            if (productWarehouse == null)
+            try
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    Message = "Product stock record not found at this warehouse",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .Include(pw => pw.Product)
+                            .FirstOrDefaultAsync(
+                                pw => pw.ProductId == parameters.ProductId && pw.WarehouseId == parameters.WarehouseId,
+                                cancellationToken);
 
-            var oldStock = productWarehouse.Stock;
-            var oldAvailable = oldStock - productWarehouse.ReservedStock;
-            var newStock = oldStock + parameters.Adjustment;
+                        if (productWarehouse == null)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = "Product stock record not found at this warehouse",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
 
-            if (newStock < 0)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
-                {
-                    Message = $"Cannot adjust stock: would result in negative stock ({newStock})",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                        var oldStock = productWarehouse.Stock;
+                        var oldAvailable = oldStock - productWarehouse.ReservedStock;
+                        var newStock = oldStock + parameters.Adjustment;
 
-            productWarehouse.Stock = newStock;
-            previousStock = oldStock;
-            updatedStock = newStock;
-            isTracked = productWarehouse.TrackStock;
-            effectiveReorderPoint = productWarehouse.ReorderPoint;
-            productName = productWarehouse.Product?.Name;
+                        if (newStock < 0)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = $"Cannot adjust stock: would result in negative stock ({newStock})",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
 
-            db.InventoryMovements.Add(_movementFactory.Create(
-                parameters.ProductId,
-                parameters.WarehouseId,
-                InventoryMovementType.ManualAdjustment,
-                stockBefore: oldStock,
-                stockAfter: newStock,
-                reservedBefore: productWarehouse.ReservedStock,
-                reservedAfter: productWarehouse.ReservedStock,
-                reason: parameters.Reason,
-                actorName: parameters.ActorName));
+                        productWarehouse.Stock = newStock;
+                        previousStock = oldStock;
+                        updatedStock = newStock;
+                        isTracked = productWarehouse.TrackStock;
+                        effectiveReorderPoint = productWarehouse.ReorderPoint;
+                        productName = productWarehouse.Product?.Name;
 
-            if (productWarehouse.TrackStock && productWarehouse.Product != null)
-            {
-                var newAvailable = newStock - productWarehouse.ReservedStock;
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            parameters.ProductId,
+                            parameters.WarehouseId,
+                            InventoryMovementType.ManualAdjustment,
+                            stockBefore: oldStock,
+                            stockAfter: newStock,
+                            reservedBefore: productWarehouse.ReservedStock,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: parameters.Reason,
+                            actorName: parameters.ActorName));
 
-                // Check if default variant becoming unavailable (stock going to 0)
-                if (productWarehouse.Product.Default && newAvailable <= 0)
-                {
-                    shouldCheckDefaultReassignment = true;
-                    productRootId = productWarehouse.Product.ProductRootId;
+                        if (productWarehouse.TrackStock && productWarehouse.Product != null)
+                        {
+                            var newAvailable = newStock - productWarehouse.ReservedStock;
+
+                            // Check if default variant becoming unavailable (stock going to 0)
+                            if (productWarehouse.Product.Default && newAvailable <= 0)
+                            {
+                                shouldCheckDefaultReassignment = true;
+                                productRootId = productWarehouse.Product.ProductRootId;
+                            }
+                            // Check if non-default variant becoming available (was 0, now > 0)
+                            else if (!productWarehouse.Product.Default && oldAvailable <= 0 && newAvailable > 0)
+                            {
+                                shouldCheckDefaultReassignment = true;
+                                productRootId = productWarehouse.Product.ProductRootId;
+                            }
+                        }
+
+                        logger.LogInformation(
+                            "Stock adjusted for product {ProductId} at warehouse {WarehouseId}: {OldStock} -> {NewStock} (adjustment: {Adjustment}, reason: {Reason})",
+                            parameters.ProductId,
+                            parameters.WarehouseId,
+                            oldStock,
+                            newStock,
+                            parameters.Adjustment,
+                            parameters.Reason ?? "Not specified");
+
+                        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+                    scope.Complete();
                 }
-                // Check if non-default variant becoming available (was 0, now > 0)
-                else if (!productWarehouse.Product.Default && oldAvailable <= 0 && newAvailable > 0)
-                {
-                    shouldCheckDefaultReassignment = true;
-                    productRootId = productWarehouse.Product.ProductRootId;
-                }
+
+                break;
             }
-
-            logger.LogInformation(
-                "Stock adjusted for product {ProductId} at warehouse {WarehouseId}: {OldStock} -> {NewStock} (adjustment: {Adjustment}, reason: {Reason})",
-                parameters.ProductId,
-                parameters.WarehouseId,
-                oldStock,
-                newStock,
-                parameters.Adjustment,
-                parameters.Reason ?? "Not specified");
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+            catch (DbUpdateConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                logger.LogWarning(
+                    "Concurrency conflict adjusting stock for product {ProductId} at warehouse {WarehouseId}, retry {Attempt}/{MaxRetries}",
+                    parameters.ProductId,
+                    parameters.WarehouseId,
+                    attempt,
+                    MaxConcurrencyRetries);
+                await Task.Delay(attempt * 50, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Concurrency conflict adjusting stock for product {ProductId} at warehouse {WarehouseId} after {MaxRetries} retries",
+                    parameters.ProductId,
+                    parameters.WarehouseId,
+                    MaxConcurrencyRetries);
+                result = new CrudResult<bool>();
+                result.AddErrorMessage("Stock was modified concurrently. Please try again.");
+                return result;
+            }
+        }
 
         if (result.Success && result.ResultObject)
         {
@@ -1343,140 +1501,183 @@ public class WarehouseService(
         int? fromReorderPoint = null;
         string? productName = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
-            // Get source warehouse stock (include Product so we can ensure destination ProductRootWarehouse exists)
-            var fromStock = await db.ProductWarehouses
-                .Include(pw => pw.Product)
-                .FirstOrDefaultAsync(
-                    pw => pw.ProductId == productId && pw.WarehouseId == fromWarehouseId,
-                    cancellationToken);
+            result = new CrudResult<bool>();
+            fromStockBefore = 0;
+            fromStockAfter = 0;
+            toStockBefore = 0;
+            toStockAfter = 0;
+            fromTracked = false;
+            fromReorderPoint = null;
+            productName = null;
 
-            if (fromStock == null)
+            try
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    Message = "Source warehouse does not have this product",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
-
-            // Check available stock (Stock - ReservedStock) if tracking is enabled
-            var availableStock = fromStock.TrackStock
-                ? fromStock.Stock - fromStock.ReservedStock
-                : fromStock.Stock;
-
-            if (availableStock < quantity)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
-                {
-                    Message = fromStock.TrackStock
-                        ? $"Insufficient available stock in source warehouse: {availableStock} available ({fromStock.Stock} total - {fromStock.ReservedStock} reserved)"
-                        : $"Insufficient stock in source warehouse: {fromStock.Stock} < {quantity}",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
-
-            // Get or create destination warehouse stock
-            var toStock = await db.ProductWarehouses
-                .FirstOrDefaultAsync(
-                    pw => pw.ProductId == productId && pw.WarehouseId == toWarehouseId,
-                    cancellationToken);
-
-            if (toStock == null)
-            {
-                // Validate destination warehouse exists
-                var warehouseExists = await db.Warehouses
-                    .AnyAsync(w => w.Id == toWarehouseId, cancellationToken);
-
-                if (!warehouseExists)
-                {
-                    result.Messages.Add(new Shared.Models.ResultMessage
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
                     {
-                        Message = "Destination warehouse not found",
-                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                        // Get source warehouse stock (include Product so we can ensure destination ProductRootWarehouse exists)
+                        var fromStock = await db.ProductWarehouses
+                            .Include(pw => pw.Product)
+                            .FirstOrDefaultAsync(
+                                pw => pw.ProductId == productId && pw.WarehouseId == fromWarehouseId,
+                                cancellationToken);
+
+                        if (fromStock == null)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = "Source warehouse does not have this product",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // Check available stock (Stock - ReservedStock) if tracking is enabled
+                        var availableStock = fromStock.TrackStock
+                            ? fromStock.Stock - fromStock.ReservedStock
+                            : fromStock.Stock;
+
+                        if (availableStock < quantity)
+                        {
+                            result.Messages.Add(new Shared.Models.ResultMessage
+                            {
+                                Message = fromStock.TrackStock
+                                    ? $"Insufficient available stock in source warehouse: {availableStock} available ({fromStock.Stock} total - {fromStock.ReservedStock} reserved)"
+                                    : $"Insufficient stock in source warehouse: {fromStock.Stock} < {quantity}",
+                                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // Get or create destination warehouse stock
+                        var toStock = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(
+                                pw => pw.ProductId == productId && pw.WarehouseId == toWarehouseId,
+                                cancellationToken);
+
+                        if (toStock == null)
+                        {
+                            // Validate destination warehouse exists
+                            var warehouseExists = await db.Warehouses
+                                .AnyAsync(w => w.Id == toWarehouseId, cancellationToken);
+
+                            if (!warehouseExists)
+                            {
+                                result.Messages.Add(new Shared.Models.ResultMessage
+                                {
+                                    Message = "Destination warehouse not found",
+                                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                                });
+                                return false;
+                            }
+
+                            toStock = new ProductWarehouse
+                            {
+                                ProductId = productId,
+                                WarehouseId = toWarehouseId,
+                                Stock = 0,
+                                TrackStock = fromStock.TrackStock
+                            };
+                            db.ProductWarehouses.Add(toStock);
+
+                            if (fromStock.Product != null)
+                            {
+                                await EnsureProductRootWarehouseAssociationAsync(
+                                    db,
+                                    fromStock.Product.ProductRootId,
+                                    toWarehouseId,
+                                    cancellationToken);
+                            }
+                        }
+
+                        fromStockBefore = fromStock.Stock;
+                        toStockBefore = toStock.Stock;
+                        fromTracked = fromStock.TrackStock;
+                        fromReorderPoint = fromStock.ReorderPoint;
+                        productName = fromStock.Product?.Name;
+
+                        // Perform transfer
+                        fromStock.Stock -= quantity;
+                        toStock.Stock += quantity;
+                        fromStockAfter = fromStock.Stock;
+                        toStockAfter = toStock.Stock;
+
+                        var transferId = GuidExtensions.NewSequentialGuid;
+                        var transferReason = string.IsNullOrWhiteSpace(parameters.Reason)
+                            ? "Warehouse stock transfer"
+                            : parameters.Reason.Trim();
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            fromWarehouseId,
+                            InventoryMovementType.TransferOut,
+                            stockBefore: fromStockBefore,
+                            stockAfter: fromStockAfter,
+                            reservedBefore: fromStock.ReservedStock,
+                            reservedAfter: fromStock.ReservedStock,
+                            reason: transferReason,
+                            referenceId: transferId,
+                            referenceType: "Transfer",
+                            actorName: parameters.ActorName));
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            toWarehouseId,
+                            InventoryMovementType.TransferIn,
+                            stockBefore: toStockBefore,
+                            stockAfter: toStockAfter,
+                            reservedBefore: toStock.ReservedStock,
+                            reservedAfter: toStock.ReservedStock,
+                            reason: transferReason,
+                            referenceId: transferId,
+                            referenceType: "Transfer",
+                            actorName: parameters.ActorName));
+
+                        logger.LogInformation(
+                            "Transferred {Quantity} units of product {ProductId} from warehouse {FromWarehouse} to {ToWarehouse}",
+                            quantity,
+                            productId,
+                            fromWarehouseId,
+                            toWarehouseId);
+
+                        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                        result.ResultObject = true;
+                        return true;
                     });
-                    return false;
+                    scope.Complete();
                 }
 
-                toStock = new ProductWarehouse
-                {
-                    ProductId = productId,
-                    WarehouseId = toWarehouseId,
-                    Stock = 0,
-                    TrackStock = fromStock.TrackStock
-                };
-                db.ProductWarehouses.Add(toStock);
-
-                if (fromStock.Product != null)
-                {
-                    await EnsureProductRootWarehouseAssociationAsync(
-                        db,
-                        fromStock.Product.ProductRootId,
-                        toWarehouseId,
-                        cancellationToken);
-                }
+                break;
             }
-
-            fromStockBefore = fromStock.Stock;
-            toStockBefore = toStock.Stock;
-            fromTracked = fromStock.TrackStock;
-            fromReorderPoint = fromStock.ReorderPoint;
-            productName = fromStock.Product?.Name;
-
-            // Perform transfer
-            fromStock.Stock -= quantity;
-            toStock.Stock += quantity;
-            fromStockAfter = fromStock.Stock;
-            toStockAfter = toStock.Stock;
-
-            var transferId = GuidExtensions.NewSequentialGuid;
-            var transferReason = string.IsNullOrWhiteSpace(parameters.Reason)
-                ? "Warehouse stock transfer"
-                : parameters.Reason.Trim();
-
-            db.InventoryMovements.Add(_movementFactory.Create(
-                productId,
-                fromWarehouseId,
-                InventoryMovementType.TransferOut,
-                stockBefore: fromStockBefore,
-                stockAfter: fromStockAfter,
-                reservedBefore: fromStock.ReservedStock,
-                reservedAfter: fromStock.ReservedStock,
-                reason: transferReason,
-                referenceId: transferId,
-                referenceType: "Transfer",
-                actorName: parameters.ActorName));
-
-            db.InventoryMovements.Add(_movementFactory.Create(
-                productId,
-                toWarehouseId,
-                InventoryMovementType.TransferIn,
-                stockBefore: toStockBefore,
-                stockAfter: toStockAfter,
-                reservedBefore: toStock.ReservedStock,
-                reservedAfter: toStock.ReservedStock,
-                reason: transferReason,
-                referenceId: transferId,
-                referenceType: "Transfer",
-                actorName: parameters.ActorName));
-
-            logger.LogInformation(
-                "Transferred {Quantity} units of product {ProductId} from warehouse {FromWarehouse} to {ToWarehouse}",
-                quantity,
-                productId,
-                fromWarehouseId,
-                toWarehouseId);
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+            catch (DbUpdateConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                logger.LogWarning(
+                    "Concurrency conflict transferring stock for product {ProductId} from {FromWarehouse} to {ToWarehouse}, retry {Attempt}/{MaxRetries}",
+                    productId,
+                    fromWarehouseId,
+                    toWarehouseId,
+                    attempt,
+                    MaxConcurrencyRetries);
+                await Task.Delay(attempt * 50, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Concurrency conflict transferring stock for product {ProductId} from {FromWarehouse} to {ToWarehouse} after {MaxRetries} retries",
+                    productId,
+                    fromWarehouseId,
+                    toWarehouseId,
+                    MaxConcurrencyRetries);
+                result = new CrudResult<bool>();
+                result.AddErrorMessage("Stock was modified concurrently. Please try again.");
+                return result;
+            }
+        }
 
         if (result.Success && result.ResultObject)
         {
@@ -1860,69 +2061,76 @@ public class WarehouseService(
     {
         var result = new CrudResult<WarehouseServiceRegion>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Validate warehouse exists
-            var warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                // Validate warehouse exists
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
+
+                if (warehouse == null)
                 {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            // Check for duplicate
-            var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
-            var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
+                // Check for duplicate
+                var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
+                var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
 
-            var regions = warehouse.ServiceRegions;
-            var exists = regions.Any(r =>
-                string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
+                var regions = warehouse.ServiceRegions;
+                var exists = regions.Any(r =>
+                    string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
 
-            if (exists)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                if (exists)
                 {
-                    Message = "A service region with this country and state/province already exists",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "A service region with this country and state/province already exists",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            var region = new WarehouseServiceRegion
+                var region = new WarehouseServiceRegion
+                {
+                    CountryCode = normalizedCountry,
+                    RegionCode = normalizedState,
+                    IsExcluded = dto.IsExcluded
+                };
+
+                regions.Add(region);
+                warehouse.SetServiceRegions(regions);
+                warehouse.DateUpdated = DateTime.UtcNow;
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = region;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                CountryCode = normalizedCountry,
-                RegionCode = normalizedState,
-                IsExcluded = dto.IsExcluded
-            };
-
-            regions.Add(region);
-            warehouse.SetServiceRegions(regions);
-            warehouse.DateUpdated = DateTime.UtcNow;
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
-            {
-                return false;
+                scope.Complete();
             }
-
-            result.ResultObject = region;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
@@ -1939,76 +2147,83 @@ public class WarehouseService(
     {
         var result = new CrudResult<WarehouseServiceRegion>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
+
+                if (warehouse == null)
                 {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            var regions = warehouse.ServiceRegions;
-            var region = regions.FirstOrDefault(r => r.Id == regionId);
-            if (region == null)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                var regions = warehouse.ServiceRegions;
+                var region = regions.FirstOrDefault(r => r.Id == regionId);
+                if (region == null)
                 {
-                    Message = "Service region not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Service region not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
-            var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
+                var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
+                var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
 
-            // Check for duplicate (excluding current region)
-            var duplicate = regions.Any(r =>
-                r.Id != regionId &&
-                string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
+                // Check for duplicate (excluding current region)
+                var duplicate = regions.Any(r =>
+                    r.Id != regionId &&
+                    string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
 
-            if (duplicate)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                if (duplicate)
                 {
-                    Message = "A service region with this country and state/province already exists",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "A service region with this country and state/province already exists",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            region.CountryCode = normalizedCountry;
-            region.RegionCode = normalizedState;
-            region.IsExcluded = dto.IsExcluded;
+                region.CountryCode = normalizedCountry;
+                region.RegionCode = normalizedState;
+                region.IsExcluded = dto.IsExcluded;
 
-            warehouse.SetServiceRegions(regions);
-            warehouse.DateUpdated = DateTime.UtcNow;
+                warehouse.SetServiceRegions(regions);
+                warehouse.DateUpdated = DateTime.UtcNow;
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = region;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                return false;
+                scope.Complete();
             }
-
-            result.ResultObject = region;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
@@ -2024,53 +2239,60 @@ public class WarehouseService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var warehouse = await db.Warehouses
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
-
-            if (warehouse == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
+
+                if (warehouse == null)
                 {
-                    Message = "Warehouse not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            var regions = warehouse.ServiceRegions;
-            var removed = regions.RemoveAll(r => r.Id == regionId);
-            if (removed == 0)
-            {
-                result.Messages.Add(new Shared.Models.ResultMessage
+                var regions = warehouse.ServiceRegions;
+                var removed = regions.RemoveAll(r => r.Id == regionId);
+                if (removed == 0)
                 {
-                    Message = "Service region not found",
-                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Service region not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            warehouse.SetServiceRegions(regions);
-            warehouse.DateUpdated = DateTime.UtcNow;
+                warehouse.SetServiceRegions(regions);
+                warehouse.DateUpdated = DateTime.UtcNow;
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = true;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                return false;
+                scope.Complete();
             }
-
-            result.ResultObject = true;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
@@ -2122,7 +2344,8 @@ public class WarehouseService(
             var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
 
             var rows = await query
-                .OrderBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
+                .OrderBy(pw => pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : string.Empty)
+                .ThenBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
                 .ThenBy(pw => pw.Product != null ? pw.Product.Sku : string.Empty)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
@@ -2130,6 +2353,7 @@ public class WarehouseService(
                 {
                     pw.ProductId,
                     ProductRootId = pw.Product != null ? pw.Product.ProductRootId : Guid.Empty,
+                    ProductRootName = pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : null,
                     ProductName = pw.Product != null ? pw.Product.Name : null,
                     Sku = pw.Product != null ? pw.Product.Sku : null,
                     pw.Stock,
@@ -2144,11 +2368,16 @@ public class WarehouseService(
             {
                 var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : int.MaxValue;
                 var effectiveThreshold = r.ReorderPoint ?? fallbackThreshold;
+                var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
+                                  !string.IsNullOrWhiteSpace(r.ProductName) &&
+                                  !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
+                    ? $"{r.ProductRootName} — {r.ProductName}"
+                    : r.ProductName ?? r.ProductRootName;
                 return new WarehouseInventoryItemDto
                 {
                     ProductId = r.ProductId,
                     ProductRootId = r.ProductRootId,
-                    ProductName = r.ProductName,
+                    ProductName = displayName,
                     Sku = r.Sku,
                     Stock = r.Stock,
                     ReservedStock = r.ReservedStock,

@@ -51,11 +51,14 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
 
     const pathD = `M ${points.join(" L ")}`;
     const isPositive = this.change >= 0;
-    const strokeColor = isPositive ? "#3b82f6" : "#94a3b8";
+    const strokeColor = isPositive
+      ? "var(--uui-color-interactive, #3544b1)"
+      : "var(--uui-color-text-alt, #64748b)";
 
     return svg`
       <svg
         class="sparkline"
+        aria-hidden="true"
         viewBox="0 0 ${width} ${height}"
         preserveAspectRatio="none">
         <path
@@ -100,15 +103,15 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
             `
           : html`
               <div class="card-content">
-                <div class="info">
-                  <div class="label">${this.label}</div>
+                <div class="label" title=${this.label}>${this.label}</div>
+                <div class="metric-row">
                   <div class="value-row">
                     <span class="value">${this.value}</span>
                     ${this._renderChangeIndicator()}
                   </div>
-                </div>
-                <div class="sparkline-container">
-                  ${this._renderSparkline()}
+                  <div class="sparkline-container">
+                    ${this._renderSparkline()}
+                  </div>
                 </div>
               </div>
             `}
@@ -135,20 +138,20 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
 
     .card-content {
       display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: var(--uui-size-space-3);
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
     }
 
-    .info {
-      flex: 1;
-      min-width: 0;
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: var(--uui-size-space-3);
     }
 
     .label {
       font-size: var(--uui-type-small-size);
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-2);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -159,30 +162,33 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
       align-items: baseline;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+      flex: 1;
+      min-width: 0;
     }
 
     .value {
       font-size: var(--uui-type-h4-size);
       font-weight: 700;
       line-height: 1.2;
+      font-variant-numeric: tabular-nums;
     }
 
     .change {
       font-size: var(--uui-type-small-size);
       font-weight: 500;
       padding: 1px 4px;
-      border-radius: 3px;
+      border-radius: var(--uui-border-radius);
       white-space: nowrap;
     }
 
     .change.positive {
-      color: #16a34a;
-      background: rgba(22, 163, 74, 0.1);
+      color: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, transparent);
     }
 
     .change.negative {
-      color: #dc2626;
-      background: rgba(220, 38, 38, 0.1);
+      color: var(--uui-color-danger-standalone);
+      background: color-mix(in srgb, var(--uui-color-danger) 12%, transparent);
     }
 
     .change.neutral {
@@ -191,8 +197,8 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
 
     .sparkline-container {
       flex-shrink: 0;
-      width: 80px;
-      height: 32px;
+      width: 64px;
+      height: 28px;
     }
 
     .sparkline {

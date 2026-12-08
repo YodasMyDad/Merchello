@@ -180,17 +180,17 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
             ? html`
                 <div class="format-row">
                   <uui-label for="export-format">Product CSV format</uui-label>
-                  <select
+                  <uui-select
                     id="export-format"
-                    class="native-select"
-                    aria-label="Product export CSV format"
-                    .value=${this._formatAlias}
+                    label="Product export CSV format"
+                    .options=${[
+                      { name: "Shopify Compatible CSV", value: "shopify-csv", selected: this._formatAlias === "shopify-csv" },
+                      { name: "Merchello Extended CSV (includes add-ons & extended data)", value: "merchello-extended-csv", selected: this._formatAlias === "merchello-extended-csv" },
+                    ]}
                     @change=${(e: Event) => {
                       this._formatAlias = (e.target as HTMLSelectElement).value;
                     }}>
-                    <option value="shopify-csv">Shopify Compatible CSV</option>
-                    <option value="merchello-extended-csv">Merchello Extended CSV (includes add-ons &amp; extended data)</option>
-                  </select>
+                  </uui-select>
                 </div>
               `
             : nothing}

@@ -60,13 +60,16 @@ public class ExchangeRateProviderManager(
                     .Cast<IExchangeRateProvider>()
                     .ToList();
 
-                using var scope = efCoreScopeProvider.CreateScope();
-                var settings = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<ExchangeRateProviderSetting>()
-                        .AsNoTracking()
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
+                List<ExchangeRateProviderSetting> settings;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    settings = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<ExchangeRateProviderSetting>()
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
+                }
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 

@@ -66,6 +66,10 @@ vi.mock("@webhooks/modals/webhook-test-modal.token.js", () => ({
   MERCHELLO_WEBHOOK_TEST_MODAL: Symbol("modal"),
 }));
 
+vi.mock("@webhooks/modals/webhook-integration-guide-modal.token.js", () => ({
+  MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL: Symbol("modal"),
+}));
+
 vi.mock("@shared/components/pagination.element.js", () => ({}));
 vi.mock("@shared/components/merchello-empty-state.element.js", () => ({}));
 

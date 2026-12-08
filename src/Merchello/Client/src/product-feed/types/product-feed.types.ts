@@ -227,6 +227,7 @@ export interface ProductFeedValidationIssueDto {
   code: string;
   message: string;
   productId: string | null;
+  productRootId: string | null;
   productName: string | null;
   field: string | null;
 }

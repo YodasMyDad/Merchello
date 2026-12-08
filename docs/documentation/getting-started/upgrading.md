@@ -12,6 +12,43 @@ Starting after `v1.0.1`, Merchello uses **sequential major versions**, with one 
 | **`3.x.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `net10.0` |
 | **`4.x.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Upcoming |
 
+## Automated v1 → v2 Upgrade Assistant & Pre-Flight Scanner
+
+Merchello ships two built-in upgrade tools so moving from `v1.x` to `v2.x` does not require manually hunting through every breaking change below:
+
+### 1. Pre-Flight CLI Scanner *(Run Before `dotnet build`)*
+
+Run [scripts/upgrade-v1-to-v2.ps1](https://github.com/YodasMyDad/Merchello/blob/main/scripts/upgrade-v1-to-v2.ps1) against your project folder **before** building to catch compile-time and source-file breaking changes that cannot be inspected at runtime:
+
+```powershell
+# Audit your repository (add -Json for CI/automation output)
+.\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore
+
+# Optional: apply safe local source fixes (bumps Merchello 1.x PackageReferences
+# and adds missing --color-*-rgb CSS custom properties in Views/Checkout/_Layout.cshtml)
+.\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore -ApplyFixes -TargetVersion 2.4.0
+```
+
+It inspects:
+- **`.csproj` / `Directory.Packages.props`:** verifies Umbraco CMS `>= 17.4.0` (or flags Umbraco 18 → use Merchello `3.x`), flags Merchello `1.x` references, and checks whether your code uses any of the 9 removed transitive NuGet packages without direct `<PackageReference>` entries.
+- **C# public APIs:** flags `GetDownloadLinkExpiryDays()` (`int?`), `WorldPayValue.Amount` (`long`), `QuotedShippingCost`, `IPresenceTrackingService`, `SectionAccessContent`, duplicate `AddMerchello()` calls, custom `IOrderGroupingStrategy` notification publishing, and custom implementers/mocks of updated interfaces.
+- **Custom Razor views & scripts:** flags deleted `~/Views/Checkout/` partials (`_AddressForm.cshtml`, `_ExpressCheckout.cshtml`), Alpine.js directives, removed checkout JS modules/globals, missing `--color-*-rgb` variables, and `~/Views/Emails/` request-context usage.
+- **`appsettings*.json`:** detects lingering v1 merchant keys, short `DownloadTokenSecret` values, and non-Development `InstallSeedData`.
+
+### 2. Interactive Backoffice Upgrade Assistant *(Runs Automatically on First v2 Boot)*
+
+When you boot your upgraded app for the first time:
+1. Before running migrations, `RunMerchMigration` inspects Merchello's applied EF Core migrations (`GetAppliedMigrationsAsync()`).
+2. When a `v1.x` schema is detected (`Initial` / `AddAutoDiscountConfigToProductFeed` with no v2 migrations yet), Merchello records the upgrade state in Umbraco's key-value store and **automatically pauses `UnpaidInvoiceExpirationJob`** so legacy unpaid checkout invoices are protected until you choose how to handle them.
+3. The first time an Administrator opens the **Merchello** section, the **4-step Upgrade Assistant** opens automatically (and can be deferred to a dashboard banner or re-opened anytime from **Merchello → Overview** or **Merchello → Health Checks** via `v1-upgrade-readiness`):
+
+| Step | What It Checks | Built-In 1-Click Actions / Guidance |
+| --- | --- | --- |
+| **1. Permissions & Mode** | Non-Admin Umbraco User Groups missing `Merchello.Section`; preserved Store Mode (`Advanced` vs `Simple`) | Select user groups, choose a granular permission preset (`Full Access`, `Store Manager`, `Catalog Editor`, `Order Fulfilment`, `Read-Only`), and click **Grant Access** (Admin-only). |
+| **2. Settings, Secrets & Invoices** | v1 merchant keys in `appsettings.json`; plaintext provider/webhook/FTP/UCP secrets; legacy unpaid checkout invoices | **Import to Backoffice Settings** (+ copyable list of removable keys), **Encrypt All Secrets Now** (`dp::v1::`), and **Protect Legacy Invoices & Resume Job** (or **Allow Auto-Expiration & Resume**). |
+| **3. Security & Providers** | `DownloadTokenSecret` (when digital products exist); WorldPay `webhookSecret`; Stripe/Mollie test-mode key consistency; Braintree multi-currency mapping; Supplier Direct SFTP `HostFingerprint`; outbound webhook SSRF/redirects/`FormUrlEncoded`; Data Protection key persistence | **Generate Secure 64-Char Secret** (+ `dotnet user-secrets` / env var snippets), inline **Save WorldPay Secret**, live SSH.NET **Fetch Fingerprint** probe + **Pin Fingerprint** per SFTP supplier, and direct edit links for flagged webhooks/providers. |
+| **4. Views, Extensions & Finish** | `~/Views/Checkout/*` overrides; custom `IPaymentProvider` / JS adapters; `~/Views/Emails/*`; custom `IOrderGroupingStrategy` | Shows green pass automatically if using built-in views, or exact `file:line` findings with copyable v2 `<merchello-checkout>` / `window.MerchelloPaymentAdapters` snippets, then marks the upgrade complete. |
+
 ## Quick Triage: What Affects Your Upgrade?
 
 Not every breaking change applies to every site. Find your setup below to jump straight to what requires action:
@@ -36,10 +73,21 @@ All 6 packages in a release line ship together in lockstep:
 - `Umbraco.Community.Merchello.AI` *(optional companion package for Umbraco.AI)*
 - `Umbraco.Community.Merchello.StarterSite` *(.NET project template)*
 
+### Highlights in `v2.4.0` & `v3.4.0` *(Zero Breaking Changes)*
+
+Upgrading from `2.x` → `2.4.0` (Umbraco 17 LTS) or `3.x` → `3.4.0` (Umbraco 18) is **100% backwards-compatible**:
+
+- **Built-In MCP Server & Guarded AI Setup:** Streamable HTTP JSON-RPC 2.0 MCP server at `/merchello/mcp` (off by default) with OAuth 2.1 + PKCE (`S256`) + RFC 7591 Dynamic Client Registration, Scoped API Keys, 63 tools (43 read + 20 `stage_*`), 7 `merchello://store/*` resources, 8 guided prompts, 10-layer Backoffice proposal review guardrails, zero-secret provider handoff, expanded `Umbraco.Community.Merchello.AI` (18 tools across 7 scopes), and `llms.txt` / Agent Skill onboarding.
+- **Backoffice UI/UX Overhaul:** Umbraco v17/v18 parity polish across dashboards, workspaces, tables, modals, and store operations, plus mode-aware copy and smooth Setup Wizard navigation.
+- **Interactive v1 → v2 Upgrade Assistant & Fresh-Install Accuracy:** Pre-flight CLI scanner (`scripts/upgrade-v1-to-v2.ps1`) and 4-step Backoffice Upgrade Assistant with clean fresh-install detection so brand-new v2/v3 stores never see false-positive v1 upgrade prompts.
+- **EF Core & Dual-Provider Hardening:** Hardened `EFCoreScope` lifetimes, SQLite lock resilience, concurrency token rotation, Roslyn architecture analyzers (`MERCH028`/`MERCH029`), and automatic dual-provider migration `HardenSchemaConstraintsAndIndexes`.
+- **Starter Site Template Polish:** Clean `appsettings.Development.json` emitted automatically by `dotnet new merchello-starter` with Serilog console logging and Umbraco Debug mode enabled.
+
 ### Highlights in `v2.3.0` & `v3.3.0` *(Zero Breaking Changes)*
 
 Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 18) is **100% backwards-compatible**:
 
+- **Interactive v1 → v2 Upgrade Assistant & Pre-Flight CLI Scanner:** Automatic v1 schema detection in `RunMerchMigration`, automatic pause of `UnpaidInvoiceExpirationJob` until confirmed, a 4-step Backoffice Upgrade Assistant with 1-click fixes (`UpgradeApiController`, `v1-upgrade-readiness` health check), and `scripts/upgrade-v1-to-v2.ps1` for pre-build source scanning.
 - **Granular Role-Based Permissions (RBAC) & Store-Currency Refund Caps:** Native Umbraco User Group permissions (`18` `Merchello.*` capability verbs) and `MerchelloRefundCap` granular refund caps (per-refund or cumulative per-invoice). On first boot, `EnsureMerchelloPermissionsHandler` automatically backfills all 18 verbs onto every existing User Group that already has `Merchello.Section` access (`Merchello.GranularPermissionsSeeded.v1`), so zero existing editors or API users lose access. Optional staged rollout via `Merchello:Authorization:EnforcementMode` (`Enforce` | `AuditOnly` | `LegacySectionOnly`). See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
 - **GDPR Compliance & Customer Lifecycle:** Manual customer creation (`POST /customers`), zero-history hard-delete (`DELETE /customers/{id}`), atomic Customer Merge (`/customers/merge`), GDPR Art. 15/20 DSAR JSON export (`/dsar-export` + `IDsarExportContributor`), and GDPR Art. 17 Right-to-Erasure PII anonymization across 24 tables (`POST /customers/{id}/erase`) preserving financial totals, FX rates, and tax jurisdiction codes. See [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md).
 - **Manual Payment Capture, Void & Webhook Reconciliation:** Full/partial capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), async failure/refund/dispute webhook reconciliation, and automatic `OnHold` placement for unshipped orders on opened chargebacks (`PaymentDisputeOrderHoldHandler`).
@@ -68,10 +116,10 @@ Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 
 2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
 3. **Update NuGet packages:**
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 2.3.0
+   dotnet add package Umbraco.Community.Merchello --version 2.4.0
    # Optional: Umbraco.AI integration (install alongside Umbraco.AI >= 17.9.0)
-   dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+   dotnet add package Umbraco.AI --version 17.*
+   dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
    ```
 4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
 5. **Review required configuration before first boot:**
@@ -79,7 +127,7 @@ Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 
    - **Supplier Direct SFTP:** configure `HostFingerprint` (SHA-256 or MD5) for every SFTP supplier warehouse unless you explicitly opt in with `AllowUntrustedHostKey = true`.
    - **WorldPay:** configure `webhookSecret` before receiving webhooks (webhooks now fail closed without it).
    - **Braintree multi-currency:** ensure every non-default currency you charge has a mapped Braintree Merchant Account ID.
-   - **Unpaid checkout invoices:** `UnpaidInvoiceExpirationJob` is enabled by default (`Merchello:Checkout:UnpaidInvoiceExpirationHours = 24`). If you have legacy unpaid checkout invoices without `PurchaseOrder` or `ExtendedData["NotificationsPublished"]` that should not be auto-cancelled, set `UnpaidInvoiceExpirationHours` to `0` before upgrading.
+   - **Unpaid checkout invoices:** `UnpaidInvoiceExpirationJob` is enabled by default (`Merchello:Checkout:UnpaidInvoiceExpirationHours = 24`). When `RunMerchMigration` detects a v1 → v2 upgrade, Merchello **automatically pauses `UnpaidInvoiceExpirationJob`** until you choose in Step 2 of the **Backoffice Upgrade Assistant** whether to exempt legacy pre-upgrade unpaid invoices or allow automatic expiration. You can also set `UnpaidInvoiceExpirationHours` to `0` to disable automatic expiration globally.
    - **Multi-instance / container hosting:** persist and share ASP.NET Core Data Protection keys across instances. Provider secrets, outbound webhook credentials (`Secret`, `AuthHeaderValue`, custom `Headers`), Supplier Direct FTP passwords, UCP signing private keys, and checkout confirmation cookies now use ASP.NET Core Data Protection.
 6. **Boot the application** so `RunMerchMigration` automatically applies all 5 new EF Core migrations (SQLite & SQL Server):
    - `AuditSchemaHardening`: narrows `merchelloProviderConfigurations.ProviderKey` to `nvarchar(100)`, deduplicates `(ProviderType, LOWER(ProviderKey))`, adds unique index `IX_merchelloProviderConfigurations_ProviderType_ProviderKey`, and removes SQL `DEFAULT GETUTCDATE()` from `merchelloDownloadLinks.DateCreated`.
@@ -87,8 +135,8 @@ Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 
    - `AddAbandonedCheckoutStoreCurrencyTotal`: adds nullable store-currency total tracking to abandoned checkouts.
    - `AddUcpProtocolSessionsAndIdempotency`: adds persistent UCP protocol session and idempotency tables.
    - `UnifyStoreSettingsDefaults`: aligns `merchelloStores` column defaults (`DisplayPricesIncTax = false`, `ShowStockLevels = false`, `StoreName = ""`, `StoreAddress = ""`) with C#/DTO/UI defaults without altering existing rows.
-7. **Check backoffice user group permissions:** `Administrators` is granted the `Merchello` section automatically once on startup, but **all non-Administrator groups and Management API service users** must be explicitly granted **Merchello** section access under **Settings → User Groups**.
-8. **Review custom checkout views, payment adapters, webhooks, and generated OpenAPI clients** against the breaking changes below.
+7. **Complete the Backoffice Upgrade Assistant:** Open the **Merchello** section as an Administrator. The 4-step Upgrade Assistant launches automatically to grant **Merchello** section access + granular permission presets to non-Administrator groups, import `appsettings.json` store settings, encrypt legacy secrets, handle pre-upgrade unpaid invoices, verify WorldPay/SFTP/webhook hardening, and review any custom checkout/email view overrides.
+8. **Review custom C# providers and generated OpenAPI clients** against the breaking changes below (or run `.\scripts\upgrade-v1-to-v2.ps1` before building).
 
 ---
 
@@ -192,10 +240,10 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
 2. Upgrade Merchello packages from `2.x` to **`3.x`**:
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 3.3.0
+   dotnet add package Umbraco.Community.Merchello --version 3.4.0
    # If using Umbraco.AI:
-   dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
+   dotnet add package Umbraco.AI --version 18.*
+   dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
    ```
 3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0`. No destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**

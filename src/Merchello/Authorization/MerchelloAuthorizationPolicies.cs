@@ -69,6 +69,13 @@ public static class MerchelloAuthorizationPolicies
     public const string SettingsWriteOrCatalogWrite = nameof(SettingsWriteOrCatalogWrite);
     public const string ReportsReadOrSettingsRead = nameof(ReportsReadOrSettingsRead);
 
+    /// <summary>
+    /// Requires <c>Merchello.Section</c> access plus at least one Merchello granular capability verb.
+    /// Used for MCP OAuth consent and proposal endpoints that enforce exact per-scope/per-proposal
+    /// permissions against the authorizing user inside the service layer.
+    /// </summary>
+    public const string AnyMerchelloCapability = nameof(AnyMerchelloCapability);
+
     internal static void Register(AuthorizationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -179,6 +186,12 @@ public static class MerchelloAuthorizationPolicies
             options,
             ReportsReadOrSettingsRead,
             [MerchelloPermissions.Reports.Read, MerchelloPermissions.Settings.Read],
+            requireAll: false);
+
+        AddCompositePolicy(
+            options,
+            AnyMerchelloCapability,
+            MerchelloPermissions.All,
             requireAll: false);
     }
 

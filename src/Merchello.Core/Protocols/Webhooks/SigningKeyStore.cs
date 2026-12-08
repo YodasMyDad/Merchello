@@ -335,13 +335,16 @@ public class SigningKeyStore(
 
         await EnsureInitializedAsync(ct);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var activeKeys = await scope.ExecuteWithContextAsync(async db =>
-            await db.SigningKeys
-                .AsNoTracking()
-                .Where(k => k.IsActive)
-                .ToListAsync(ct));
-        scope.Complete();
+        List<SigningKey> activeKeys;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            activeKeys = await scope.ExecuteWithContextAsync(async db =>
+                await db.SigningKeys
+                    .AsNoTracking()
+                    .Where(k => k.IsActive)
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
 
         var activeKey = activeKeys
             .OrderByDescending(k => k.CreatedAt)
@@ -437,12 +440,16 @@ public class SigningKeyStore(
             }
 
             // Check if there's an active key in the database
-            using var scope = efCoreScopeProvider.CreateScope();
-            var activeKeys = await scope.ExecuteWithContextAsync(async db =>
-                await db.SigningKeys
-                    .AsNoTracking()
-                    .Where(k => k.IsActive)
-                    .ToListAsync(ct));
+            List<SigningKey> activeKeys;
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                activeKeys = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.SigningKeys
+                        .AsNoTracking()
+                        .Where(k => k.IsActive)
+                        .ToListAsync(ct));
+                readScope.Complete();
+            }
 
             var activeKey = activeKeys
                 .OrderByDescending(k => k.CreatedAt)
@@ -453,7 +460,6 @@ public class SigningKeyStore(
                 _currentKeyId = activeKey.KeyId;
                 _currentKeyIdLoadedAt = DateTimeOffset.UtcNow;
                 logger.LogInformation("SigningKeyStore loaded active key {KeyId} from database", _currentKeyId);
-                scope.Complete();
             }
             else
             {
@@ -474,13 +480,16 @@ public class SigningKeyStore(
 
                 try
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    using (var writeScope = efCoreScopeProvider.CreateScope())
                     {
-                        db.SigningKeys.Add(signingKey);
-                        await db.SaveChangesAsync(ct);
-                        return true;
-                    });
-                    scope.Complete();
+                        await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                        {
+                            db.SigningKeys.Add(signingKey);
+                            await db.SaveChangesAsync(ct);
+                            return true;
+                        });
+                        writeScope.Complete();
+                    }
 
                     _currentKeyId = keyId;
                     _currentKeyIdLoadedAt = DateTimeOffset.UtcNow;
@@ -489,13 +498,16 @@ public class SigningKeyStore(
                 catch (DbUpdateException ex)
                 {
                     logger.LogWarning(ex, "Concurrent signing key initialization detected; loading existing active key.");
-                    using var retryScope = efCoreScopeProvider.CreateScope();
-                    var existingKeys = await retryScope.ExecuteWithContextAsync(async db =>
-                        await db.SigningKeys
-                            .AsNoTracking()
-                            .Where(k => k.IsActive)
-                            .ToListAsync(ct));
-                    retryScope.Complete();
+                    List<SigningKey> existingKeys;
+                    using (var retryScope = efCoreScopeProvider.CreateScope())
+                    {
+                        existingKeys = await retryScope.ExecuteWithContextAsync(async db =>
+                            await db.SigningKeys
+                                .AsNoTracking()
+                                .Where(k => k.IsActive)
+                                .ToListAsync(ct));
+                        retryScope.Complete();
+                    }
 
                     var existingActive = existingKeys
                         .OrderByDescending(k => k.CreatedAt)

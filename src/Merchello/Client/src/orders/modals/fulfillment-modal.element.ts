@@ -364,6 +364,12 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
 
     this._isCreating = false;
     this._shipmentsCreated += successCount;
+    if (successCount > 0) {
+      this.modalContext?.setValue({
+        shipmentsCreated: this._shipmentsCreated,
+        hasChanges: true,
+      });
+    }
 
     if (successCount > 0) {
       this.#notificationContext?.peek("positive", {
@@ -423,12 +429,21 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       },
     });
 
+    this.modalContext?.setValue({
+      shipmentsCreated: this._shipmentsCreated,
+      hasChanges: true,
+    });
+
     // Reload the summary
     await this._loadFulfillmentSummary();
   }
 
   private _handleClose(): void {
-    this.modalContext?.setValue({ shipmentsCreated: this._shipmentsCreated });
+    const existing = this.modalContext?.getValue();
+    this.modalContext?.setValue({
+      shipmentsCreated: this._shipmentsCreated,
+      hasChanges: existing?.hasChanges || this._shipmentsCreated > 0,
+    });
     this.modalContext?.submit();
   }
 

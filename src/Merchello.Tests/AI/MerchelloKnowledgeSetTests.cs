@@ -19,10 +19,11 @@ public class MerchelloKnowledgeSetTests
 
         var items = await knowledgeSet.GetItemsAsync(CancellationToken.None);
 
-        items.Count.ShouldBe(3);
+        items.Count.ShouldBe(4);
         items.Select(i => i.Key).ShouldContain("catalog-and-variants");
         items.Select(i => i.Key).ShouldContain("orders-payments-fulfilment");
         items.Select(i => i.Key).ShouldContain("pricing-currency-promotions");
+        items.Select(i => i.Key).ShouldContain("setup-datasync-and-mcp-handoff");
 
         foreach (var item in items)
         {

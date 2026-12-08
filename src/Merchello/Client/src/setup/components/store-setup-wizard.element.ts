@@ -13,6 +13,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import { applyStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { getStoreSettingsMcpHref } from "@shared/utils/navigation.js";
 import { getRegionalStorePreset } from "@setup/utils/regional-presets.js";
 import type {
   CompleteStoreSetupDto,
@@ -315,10 +316,26 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     return true;
   }
 
+  private _scrollStepToTop(): void {
+    void this.updateComplete.then(() => {
+      const bodyLayout = this.shadowRoot?.querySelector("umb-body-layout");
+      const scrollContainer = bodyLayout?.shadowRoot?.querySelector("#main") as HTMLElement | null | undefined;
+      if (scrollContainer && typeof scrollContainer.scrollTo === "function") {
+        scrollContainer.scrollTo({ top: 0, behavior: "auto" });
+        return;
+      }
+      const header = this.shadowRoot?.querySelector(".wizard-header");
+      if (header && typeof header.scrollIntoView === "function") {
+        header.scrollIntoView({ block: "start", behavior: "auto" });
+      }
+    });
+  }
+
   private _goNext(): void {
     if (!this._validateCurrentStep()) return;
     if (this._step < 5) {
       this._step = (this._step + 1) as WizardStep;
+      this._scrollStepToTop();
     }
   }
 
@@ -326,6 +343,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._errorMessage = null;
     if (this._step > 1) {
       this._step = (this._step - 1) as WizardStep;
+      this._scrollStepToTop();
     }
   }
 
@@ -334,10 +352,12 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     if (target < this._step) {
       this._errorMessage = null;
       this._step = target;
+      this._scrollStepToTop();
       return;
     }
     if (this._validateCurrentStep()) {
       this._step = target;
+      this._scrollStepToTop();
     }
   }
 
@@ -1264,6 +1284,20 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             </uui-button>
           </div>
 
+          <div class="ai-setup-banner">
+            <div class="ai-setup-copy">
+              <umb-icon name="icon-wand"></umb-icon>
+              <span><strong>Prefer to set up with Claude or ChatGPT?</strong> Connect Merchello's built-in MCP server to configure settings, import products, and stage providers with guided Backoffice approval.</span>
+            </div>
+            <uui-button
+              look="secondary"
+              compact
+              label="Connect Claude or ChatGPT in AI and MCP settings"
+              href=${getStoreSettingsMcpHref()}>
+              Set up with AI
+            </uui-button>
+          </div>
+
           ${this._renderStepper()}
 
           ${this._errorMessage
@@ -1380,6 +1414,27 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     .wizard-brand p {
       margin: 0;
       color: var(--uui-color-text-alt);
+    }
+
+    .ai-setup-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-interactive);
+      background: color-mix(in srgb, var(--uui-color-interactive) 8%, transparent);
+    }
+
+    .ai-setup-copy {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex: 1;
+      min-width: 240px;
+      font-size: var(--uui-type-small-size);
     }
 
     .stepper {

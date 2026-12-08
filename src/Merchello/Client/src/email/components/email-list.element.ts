@@ -12,11 +12,13 @@ import type {
 } from "@email/types/email.types.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getStoreSettings } from "@api/store-settings.js";
+import { getStoreSettings, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import { navigateToEmailCreate, navigateToEmailDetail } from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-email-list")
@@ -33,10 +35,13 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   @state() private _selectedCategory: string | null = null;
   @state() private _isDeletingEmailId: string | null = null;
   @state() private _isTogglingEmailIds = new Set<string>();
+  @state() private _isSimpleMode = isSimpleMode();
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #unsubscribeStoreSettings?: () => void;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -52,12 +57,17 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this._isSimpleMode = settings.isSimpleMode;
+    });
     this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
@@ -346,15 +356,19 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                 : nothing}
             </uui-input>
           </div>
-          <div class="header-actions">
-            <uui-button
-              look="primary"
-              color="positive"
-              label="Add Email"
-              @click=${this._handleCreateEmail}>
-              Add Email
-            </uui-button>
-          </div>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <div class="header-actions">
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Add Email"
+                    @click=${this._handleCreateEmail}>
+                    Add Email
+                  </uui-button>
+                </div>
+              `
+            : nothing}
         </div>
 
         ${this._categories.length > 0
@@ -366,7 +380,13 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                   @click=${() => this._handleCategoryChange(null)}>
                   All
                 </uui-tab>
-                ${this._categories.map(
+                ${this._categories
+                  .filter((cat) => {
+                    if (!this._isSimpleMode) return true;
+                    const normalized = cat.category.toLowerCase();
+                    return normalized !== "fulfilment" && normalized !== "fulfillment";
+                  })
+                  .map(
                   (cat) => html`
                     <uui-tab
                       label=${cat.category}
@@ -387,6 +407,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     const isDeleting = this._isDeletingEmailId === email.id;
     const isToggling = this._isTogglingEmailIds.has(email.id);
     const isBusy = isDeleting || isToggling;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
       <uui-table-row
@@ -418,7 +439,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         <uui-table-cell class="center">
           <uui-toggle
             .checked=${email.enabled}
-            ?disabled=${isBusy}
+            ?disabled=${isBusy || !canWriteSettings}
             @click=${(e: Event) => e.stopPropagation()}
             @change=${(e: Event) => this._handleToggleEnabled(e, email)}
             label=${`Toggle ${email.name} enabled status`}>
@@ -445,17 +466,21 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                 e.stopPropagation();
                 this._handleEditEmail(email);
               }}>
-              <uui-icon name="icon-edit"></uui-icon>
+              <uui-icon name=${canWriteSettings ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
-            <uui-button
-              look="secondary"
-              compact
-              color="danger"
-              ?disabled=${isBusy}
-              label=${`Delete email ${email.name}`}
-              @click=${(e: Event) => this._handleDeleteEmail(e, email)}>
-              <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
-            </uui-button>
+            ${canWriteSettings
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    compact
+                    color="danger"
+                    ?disabled=${isBusy}
+                    label=${`Delete email ${email.name}`}
+                    @click=${(e: Event) => this._handleDeleteEmail(e, email)}>
+                    <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </uui-table-cell>
       </uui-table-row>

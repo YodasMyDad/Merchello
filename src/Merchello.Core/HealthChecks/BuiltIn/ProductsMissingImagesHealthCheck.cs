@@ -8,6 +8,8 @@ namespace Merchello.Core.HealthChecks.BuiltIn;
 public class ProductsMissingImagesHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
 {
+    private const int MaxInClauseBatchSize = 500;
+
     public HealthCheckMetadata Metadata => new()
     {
         Alias = "products-missing-images",
@@ -36,17 +38,25 @@ public class ProductsMissingImagesHealthCheck(
 
             if (noImageRootIds.Count == 0) return 0;
 
-            // Load variant images only for roots that have no root images
-            var variants = await db.Products
-                .AsNoTracking()
-                .Where(p => noImageRootIds.Contains(p.ProductRootId))
-                .Select(p => new { p.ProductRootId, p.Images })
-                .ToListAsync(ct);
+            // Load variant images only for roots that have no root images (chunked for SQLite parameter limit safety)
+            var rootsWithVariantImages = new HashSet<Guid>();
+            foreach (var chunk in noImageRootIds.Chunk(MaxInClauseBatchSize))
+            {
+                var chunkIds = chunk.ToList();
+                var variants = await db.Products
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.ProductRootId))
+                    .Select(p => new { p.ProductRootId, p.Images })
+                    .ToListAsync(ct);
 
-            var rootsWithVariantImages = variants
-                .Where(v => v.Images.Count > 0)
-                .Select(v => v.ProductRootId)
-                .ToHashSet();
+                foreach (var v in variants)
+                {
+                    if (v.Images.Count > 0)
+                    {
+                        rootsWithVariantImages.Add(v.ProductRootId);
+                    }
+                }
+            }
 
             return noImageRootIds.Count(id => !rootsWithVariantImages.Contains(id));
         });
@@ -93,17 +103,25 @@ public class ProductsMissingImagesHealthCheck(
 
             var noImageRootIds = noImageRoots.Select(r => r.Id).ToHashSet();
 
-            // Load variant images for those roots
-            var variants = await db.Products
-                .AsNoTracking()
-                .Where(p => noImageRootIds.Contains(p.ProductRootId))
-                .Select(p => new { p.ProductRootId, p.Images })
-                .ToListAsync(ct);
+            // Load variant images for those roots (chunked for SQLite parameter limit safety)
+            var rootsWithVariantImages = new HashSet<Guid>();
+            foreach (var chunk in noImageRootIds.Chunk(MaxInClauseBatchSize))
+            {
+                var chunkIds = chunk.ToList();
+                var variants = await db.Products
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.ProductRootId))
+                    .Select(p => new { p.ProductRootId, p.Images })
+                    .ToListAsync(ct);
 
-            var rootsWithVariantImages = variants
-                .Where(v => v.Images.Count > 0)
-                .Select(v => v.ProductRootId)
-                .ToHashSet();
+                foreach (var v in variants)
+                {
+                    if (v.Images.Count > 0)
+                    {
+                        rootsWithVariantImages.Add(v.ProductRootId);
+                    }
+                }
+            }
 
             var filtered = noImageRoots
                 .Where(r => !rootsWithVariantImages.Contains(r.Id))

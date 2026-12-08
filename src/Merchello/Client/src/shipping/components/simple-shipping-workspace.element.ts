@@ -20,6 +20,8 @@ import type { CountryInfo, ServiceRegionDto, WarehouseDetailDto } from "@warehou
 import type { ShippingOptionDto } from "@shipping/types/shipping.types.js";
 import { MERCHELLO_SERVICE_REGION_MODAL } from "@warehouses/modals/service-region-modal.token.js";
 import { MERCHELLO_SHIPPING_OPTION_DETAIL_MODAL } from "@shipping/modals/shipping-option-detail-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 function createEmptyAddress(): AddressDto {
   return {
@@ -55,6 +57,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -335,21 +338,27 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       `;
     }
 
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     if (!this._location) {
       return html`
         <uui-box headline="Set Up Shipping">
           <p class="section-description">
             Initialize your store's shipping location so you can define where you ship and configure delivery rates.
           </p>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Initialize Shipping Location"
-            .state=${this._isInitializingLocation ? "waiting" : undefined}
-            ?disabled=${this._isInitializingLocation}
-            @click=${this._initializeDefaultLocation}>
-            Initialize Shipping Location
-          </uui-button>
+          ${canWriteSettings
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Initialize Shipping Location"
+                  .state=${this._isInitializingLocation ? "waiting" : undefined}
+                  ?disabled=${this._isInitializingLocation}
+                  @click=${this._initializeDefaultLocation}>
+                  Initialize Shipping Location
+                </uui-button>
+              `
+            : nothing}
         </uui-box>
       `;
     }
@@ -362,13 +371,17 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
           <uui-button look="secondary" label="Carrier Providers" href=${getProvidersViewHref("shipping")}>
             Carrier Providers
           </uui-button>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Add Shipping Rate"
-            @click=${() => this._openShippingOptionModal()}>
-            Add Shipping Rate
-          </uui-button>
+          ${canWriteSettings
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Add Shipping Rate"
+                  @click=${() => this._openShippingOptionModal()}>
+                  Add Shipping Rate
+                </uui-button>
+              `
+            : nothing}
         </div>
         <p class="section-description">
           Configure flat-rate delivery methods, country price overrides, weight tiers, and postcode rules. Live carrier quotes (FedEx, UPS) can also be enabled under Carrier Providers.
@@ -384,7 +397,9 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                     <uui-table-head-cell>Delivery</uui-table-head-cell>
                     <uui-table-head-cell>Base Rate</uui-table-head-cell>
                     <uui-table-head-cell>Rules</uui-table-head-cell>
-                    <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                    ${canWriteSettings
+                      ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                      : nothing}
                   </uui-table-head>
                   ${this._shippingOptions.map(
                     (opt) => html`
@@ -410,16 +425,20 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                             ${opt.exclusionCount} exclusion${opt.exclusionCount === 1 ? "" : "s"}
                           </span>
                         </uui-table-cell>
-                        <uui-table-cell class="actions-col">
-                          <div class="row-actions">
-                            <uui-button look="secondary" compact label="Edit ${opt.name}" @click=${() => this._openShippingOptionModal(opt)}>
-                              Edit
-                            </uui-button>
-                            <uui-button look="secondary" color="danger" compact label="Delete ${opt.name}" @click=${() => this._deleteShippingOption(opt)}>
-                              <uui-icon name="icon-trash"></uui-icon>
-                            </uui-button>
-                          </div>
-                        </uui-table-cell>
+                        ${canWriteSettings
+                          ? html`
+                              <uui-table-cell class="actions-col">
+                                <div class="row-actions">
+                                  <uui-button look="secondary" compact label="Edit ${opt.name}" @click=${() => this._openShippingOptionModal(opt)}>
+                                    Edit
+                                  </uui-button>
+                                  <uui-button look="secondary" color="danger" compact label="Delete ${opt.name}" @click=${() => this._deleteShippingOption(opt)}>
+                                    <uui-icon name="icon-trash"></uui-icon>
+                                  </uui-button>
+                                </div>
+                              </uui-table-cell>
+                            `
+                          : nothing}
                       </uui-table-row>
                     `,
                   )}
@@ -429,9 +448,13 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       </uui-box>
 
       <uui-box headline="Shipping Destinations">
-        <uui-button slot="header-actions" look="primary" color="positive" label="Add Destination" @click=${() => this._openRegionModal()}>
-          Add Destination
-        </uui-button>
+        ${canWriteSettings
+          ? html`
+              <uui-button slot="header-actions" look="primary" color="positive" label="Add Destination" @click=${() => this._openRegionModal()}>
+                Add Destination
+              </uui-button>
+            `
+          : nothing}
         <p class="section-description">
           Control which countries and states/provinces you deliver to. You can include countries broadly and add state-level exclusions (for example, exclude remote regions).
         </p>
@@ -444,7 +467,9 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                   <uui-table-head>
                     <uui-table-head-cell>Destination</uui-table-head-cell>
                     <uui-table-head-cell>Rule</uui-table-head-cell>
-                    <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                    ${canWriteSettings
+                      ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                      : nothing}
                   </uui-table-head>
                   ${regions.map(
                     (region) => html`
@@ -457,16 +482,20 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                             ${region.isExcluded ? "Excluded" : "Included"}
                           </uui-tag>
                         </uui-table-cell>
-                        <uui-table-cell class="actions-col">
-                          <div class="row-actions">
-                            <uui-button look="secondary" compact label="Edit ${region.regionDisplay || region.countryCode}" @click=${() => this._openRegionModal(region)}>
-                              Edit
-                            </uui-button>
-                            <uui-button look="secondary" color="danger" compact label="Remove ${region.regionDisplay || region.countryCode}" @click=${() => this._deleteRegion(region)}>
-                              <uui-icon name="icon-trash"></uui-icon>
-                            </uui-button>
-                          </div>
-                        </uui-table-cell>
+                        ${canWriteSettings
+                          ? html`
+                              <uui-table-cell class="actions-col">
+                                <div class="row-actions">
+                                  <uui-button look="secondary" compact label="Edit ${region.regionDisplay || region.countryCode}" @click=${() => this._openRegionModal(region)}>
+                                    Edit
+                                  </uui-button>
+                                  <uui-button look="secondary" color="danger" compact label="Remove ${region.regionDisplay || region.countryCode}" @click=${() => this._deleteRegion(region)}>
+                                    <uui-icon name="icon-trash"></uui-icon>
+                                  </uui-button>
+                                </div>
+                              </uui-table-cell>
+                            `
+                          : nothing}
                       </uui-table-row>
                     `,
                   )}
@@ -490,12 +519,32 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
           </div>
         </umb-property-layout>
 
+        <umb-property-layout label="Address Line 2">
+          <div slot="editor">
+            <uui-input
+              label="Address Line 2"
+              .value=${this._addressForm.addressTwo ?? ""}
+              @input=${(e: Event) => this._updateAddressField("addressTwo", (e.target as HTMLInputElement).value)}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+
         <umb-property-layout label="Town / City">
           <div slot="editor">
             <uui-input
               label="Town or City"
               .value=${this._addressForm.townCity ?? ""}
               @input=${(e: Event) => this._updateAddressField("townCity", (e.target as HTMLInputElement).value)}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout label="County / State">
+          <div slot="editor">
+            <uui-input
+              label="County or State"
+              .value=${this._addressForm.countyState ?? ""}
+              @input=${(e: Event) => this._updateAddressField("countyState", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
@@ -520,24 +569,28 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
           </div>
         </umb-property-layout>
 
-        <div class="save-address-bar">
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Save Dispatch Address"
-            .state=${this._isSavingAddress ? "waiting" : undefined}
-            ?disabled=${this._isSavingAddress}
-            @click=${this._saveDispatchAddress}>
-            Save Dispatch Address
-          </uui-button>
-        </div>
+        ${canWriteSettings
+          ? html`
+              <div class="save-address-bar">
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Save Dispatch Address"
+                  .state=${this._isSavingAddress ? "waiting" : undefined}
+                  ?disabled=${this._isSavingAddress}
+                  @click=${this._saveDispatchAddress}>
+                  Save Dispatch Address
+                </uui-button>
+              </div>
+            `
+          : nothing}
       </uui-box>
     `;
   }
 
   override render() {
     return html`
-      <umb-workspace-editor headline="Shipping" enforceNoFooter>
+      <umb-workspace-editor headline="Shipping" .enforceNoFooter=${true}>
         <div class="content">
           ${this._renderBody()}
         </div>

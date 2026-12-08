@@ -1,0 +1,233 @@
+using System.Text;
+using Merchello.Core.Mcp.Models;
+using Merchello.Core.Mcp.Protocol;
+using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace Merchello.Controllers;
+
+/// <summary>
+/// Stateless Streamable HTTP MCP endpoint (<c>POST /merchello/mcp</c>, MCP <c>2025-03-26</c> / <c>2025-06-18</c>).
+/// Off by default behind double kill-switch (<c>Merchello:Mcp:AllowEnable</c> AND <c>MerchelloStore.Mcp.Enabled</c>).
+/// </summary>
+[ApiController]
+[Route("merchello/mcp")]
+[AllowAnonymous]
+public class McpEndpointController(
+    IMcpOAuthService oauthService,
+    IMcpRequestAuthenticator authenticator,
+    IMcpJsonRpcDispatcher dispatcher,
+    IMerchelloStoreSettingsService storeSettingsService,
+    IOptionsMonitor<McpOptions> mcpOptions) : ControllerBase
+{
+    [HttpOptions]
+    public IActionResult Preflight()
+    {
+        ApplyCorsHeaders();
+        Response.Headers.Allow = "POST, DELETE, OPTIONS";
+        return NoContent();
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetStream(CancellationToken ct = default)
+    {
+        ApplyCorsHeaders();
+        if (!await oauthService.IsMcpEnabledAsync(ct))
+        {
+            return NotFound();
+        }
+
+        // Stateless Streamable HTTP endpoint does not open persistent SSE streams on GET
+        Response.Headers.Allow = "POST, DELETE, OPTIONS";
+        return StatusCode(StatusCodes.Status405MethodNotAllowed);
+    }
+
+    [HttpDelete]
+    public async Task<IActionResult> DeleteSession(CancellationToken ct = default)
+    {
+        ApplyCorsHeaders();
+        if (!await oauthService.IsMcpEnabledAsync(ct))
+        {
+            return NotFound();
+        }
+
+        return NoContent();
+    }
+
+    [HttpPost]
+    [Consumes("application/json")]
+    [Produces("application/json")]
+    public async Task<IActionResult> PostRpc(CancellationToken ct = default)
+    {
+        ApplyCorsHeaders();
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers.Pragma = "no-cache";
+
+        var authHeader = Request.Headers.Authorization.FirstOrDefault();
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
+        var authOutcome = await authenticator.AuthenticateAsync(authHeader, clientIp, ct);
+
+        if (authOutcome.Status == McpAuthStatus.Disabled)
+        {
+            return NotFound();
+        }
+
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var baseUrl = McpUrlHelper.ResolveBaseUrl(
+            runtimeSettings,
+            Request.Scheme,
+            Request.Host.Value,
+            Request.PathBase.Value);
+
+        if (authOutcome.Status is McpAuthStatus.MissingOrInvalidToken or McpAuthStatus.UserUnavailable)
+        {
+            Response.Headers.WWWAuthenticate =
+                $"Bearer resource_metadata=\"{baseUrl}{McpUrlHelper.ProtectedResourceMetadataPath}\"";
+            return Unauthorized(new
+            {
+                error = authOutcome.ErrorCode ?? "invalid_token",
+                error_description = authOutcome.ErrorDescription ?? "Unauthorized."
+            });
+        }
+
+        ApplyRateLimitHeaders(authOutcome.RateLimitLimit, authOutcome.RateLimitRemaining, authOutcome.RateLimitResetUnixSeconds);
+
+        if (authOutcome.Status == McpAuthStatus.RateLimited || !authOutcome.IsAuthenticated)
+        {
+            if (authOutcome.RetryAfterSeconds.HasValue)
+            {
+                Response.Headers.RetryAfter = authOutcome.RetryAfterSeconds.Value.ToString();
+            }
+
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                error = authOutcome.ErrorCode ?? "rate_limit_exceeded",
+                error_description = authOutcome.ErrorDescription ?? "Too many requests."
+            });
+        }
+
+        var opts = mcpOptions.CurrentValue;
+        var maxStandardBytes = Math.Max(1024, opts.MaxPayloadBytes);
+        var maxImportBytes = Math.Max(maxStandardBytes, opts.MaxImportCsvBytes);
+
+        if (Request.ContentLength.HasValue && Request.ContentLength.Value > maxImportBytes)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new
+            {
+                error = "payload_too_large",
+                error_description = $"Request body exceeds maximum allowed size ({maxImportBytes} bytes)."
+            });
+        }
+
+        var (rawBody, exceededCap) = await ReadBodyBoundedAsync(Request.Body, maxImportBytes, ct);
+        if (exceededCap)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new
+            {
+                error = "payload_too_large",
+                error_description = $"Request body exceeds maximum allowed size ({maxImportBytes} bytes)."
+            });
+        }
+
+        if (Encoding.UTF8.GetByteCount(rawBody) > maxStandardBytes &&
+            !rawBody.Contains("\"stage_product_import\"", StringComparison.Ordinal))
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new
+            {
+                error = "payload_too_large",
+                error_description = $"Standard MCP RPC body exceeds maximum allowed size ({maxStandardBytes} bytes)."
+            });
+        }
+
+        var requestId = HttpContext?.TraceIdentifier ?? Guid.NewGuid().ToString("N");
+        var clientVersion = Request.Headers["MCP-Protocol-Version"].FirstOrDefault();
+
+        var dispatchResult = await dispatcher.DispatchAsync(
+            rawBody,
+            authOutcome.Context!,
+            baseUrl,
+            requestId,
+            clientVersion,
+            ct);
+
+        Response.Headers["MCP-Protocol-Version"] = dispatchResult.NegotiatedProtocolVersion;
+        Response.Headers["X-Request-Id"] = requestId;
+
+        if (dispatchResult.RetryAfterSeconds.HasValue)
+        {
+            Response.Headers.RetryAfter = dispatchResult.RetryAfterSeconds.Value.ToString();
+        }
+
+        if (dispatchResult.HttpStatusCode == StatusCodes.Status202Accepted || dispatchResult.JsonBody == null)
+        {
+            return StatusCode(dispatchResult.HttpStatusCode);
+        }
+
+        return new ContentResult
+        {
+            StatusCode = dispatchResult.HttpStatusCode,
+            ContentType = "application/json; charset=utf-8",
+            Content = dispatchResult.JsonBody
+        };
+    }
+
+    private void ApplyCorsHeaders()
+    {
+        Response.Headers.AccessControlAllowOrigin = "*";
+        Response.Headers.AccessControlAllowMethods = "POST, DELETE, OPTIONS";
+        Response.Headers.AccessControlAllowHeaders = "Authorization, Content-Type, MCP-Protocol-Version, Accept";
+        Response.Headers.AccessControlMaxAge = "86400";
+    }
+
+    private void ApplyRateLimitHeaders(int? limit, int? remaining, long? resetUnix)
+    {
+        if (limit.HasValue)
+        {
+            Response.Headers["X-RateLimit-Limit"] = limit.Value.ToString();
+        }
+
+        if (remaining.HasValue)
+        {
+            Response.Headers["X-RateLimit-Remaining"] = remaining.Value.ToString();
+        }
+
+        if (resetUnix.HasValue)
+        {
+            Response.Headers["X-RateLimit-Reset"] = resetUnix.Value.ToString();
+        }
+    }
+
+    private static async Task<(string Body, bool ExceededCap)> ReadBodyBoundedAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return (string.Empty, true);
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return (Encoding.UTF8.GetString(ms.ToArray()), false);
+    }
+}

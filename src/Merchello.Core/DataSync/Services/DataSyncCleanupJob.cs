@@ -51,10 +51,13 @@ public class DataSyncCleanupJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DataSyncCleanupJob)))
                 {
-                    using var scope = serviceScopeFactory.CreateScope();
-                    var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => dataSyncService.CleanupExpiredAsync(stoppingToken),
+                        async () =>
+                        {
+                            using var scope = serviceScopeFactory.CreateScope();
+                            var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
+                            await dataSyncService.CleanupExpiredAsync(stoppingToken);
+                        },
                         logger,
                         "data sync cleanup cycle",
                         stoppingToken);
@@ -63,6 +66,10 @@ public class DataSyncCleanupJob(
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+            {
+                logger.LogDebug("Database not ready yet, skipping DataSyncCleanupJob cycle.");
             }
             catch (Exception ex)
             {
@@ -78,5 +85,13 @@ public class DataSyncCleanupJob(
                 break;
             }
         }
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 }
