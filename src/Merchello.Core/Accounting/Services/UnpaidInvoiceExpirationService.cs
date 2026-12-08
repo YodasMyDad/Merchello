@@ -37,109 +37,142 @@ public class UnpaidInvoiceExpirationService(
         var cutoffUtc = now - maxAge;
 
         var stockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
-        int expiredCount;
+        var expiredCount = 0;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             expiredCount = await scope.ExecuteWithContextAsync(async db =>
             {
-                var candidates = await db.Invoices
-                    .Include(i => i.Payments)
-                    .Include(i => i.Orders!)
-                        .ThenInclude(o => o.LineItems)
-                    .AsSplitQuery()
-                    .Where(i => i.BasketId != null &&
-                                !i.IsDeleted &&
-                                !i.IsCancelled &&
-                                i.DateCreated < cutoffUtc &&
-                                (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
-                                !i.Payments!.Any())
-                    .OrderBy(i => i.DateCreated)
-                    .Take(BatchSize)
-                    .ToListAsync(cancellationToken);
-
-                if (candidates.Count == 0)
-                {
-                    return 0;
-                }
-
                 var cancelledCount = 0;
+                DateTime? lastSeenDateCreated = null;
+                Guid? lastSeenId = null;
 
-                foreach (var invoice in candidates)
+                // Keyset pagination ensures >BatchSize unpaid confirmed/offline invoices (e.g., NotificationsPublished)
+                // never starve newer stale pre-payment ghost invoices.
+                while (cancelledCount < BatchSize)
                 {
-                    // Defense in depth: never touch confirmed invoices whose deferred notifications were already published
-                    // (e.g. Purchase Orders or accepted offline/redirect orders).
-                    if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
+                    var query = db.Invoices
+                        .Include(i => i.Payments)
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.LineItems)
+                        .AsSplitQuery()
+                        .Where(i => i.BasketId != null &&
+                                    !i.IsDeleted &&
+                                    !i.IsCancelled &&
+                                    i.DateCreated < cutoffUtc &&
+                                    (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
+                                    !i.Payments!.Any());
+
+                    if (lastSeenDateCreated.HasValue && lastSeenId.HasValue)
                     {
-                        continue;
+                        var cursorDate = lastSeenDateCreated.Value;
+                        var cursorId = lastSeenId.Value;
+                        query = query.Where(i =>
+                            i.DateCreated > cursorDate ||
+                            (i.DateCreated == cursorDate && i.Id.CompareTo(cursorId) > 0));
                     }
 
-                    // Defense in depth: double check payments collection and PO number in memory
-                    if (invoice.Payments is { Count: > 0 } || !string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+                    var candidates = await query
+                        .OrderBy(i => i.DateCreated)
+                        .ThenBy(i => i.Id)
+                        .Take(BatchSize)
+                        .ToListAsync(cancellationToken);
+
+                    if (candidates.Count == 0)
                     {
-                        continue;
+                        break;
                     }
 
-                    var activeOrders = (invoice.Orders ?? [])
-                        .Where(o => o.Status != OrderStatus.Cancelled)
-                        .ToList();
+                    var lastCandidate = candidates[^1];
+                    lastSeenDateCreated = lastCandidate.DateCreated;
+                    lastSeenId = lastCandidate.Id;
 
-                    if (activeOrders.Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed))
+                    foreach (var invoice in candidates)
                     {
-                        logger.LogWarning(
-                            "Skipping expiration for unpaid invoice {InvoiceId}: contains shipped/partially shipped/completed orders.",
-                            invoice.Id);
-                        continue;
-                    }
-
-                    var canCancelAll = true;
-                    foreach (var order in activeOrders)
-                    {
-                        if (!await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken))
+                        if (cancelledCount >= BatchSize)
                         {
-                            logger.LogWarning(
-                                "Skipping expiration for unpaid invoice {InvoiceId}: order {OrderId} cannot transition to Cancelled.",
-                                invoice.Id,
-                                order.Id);
-                            canCancelAll = false;
                             break;
                         }
-                    }
 
-                    if (!canCancelAll)
-                    {
-                        continue;
-                    }
-
-                    foreach (var order in activeOrders)
-                    {
-                        foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li)))
+                        // Defense in depth: never touch confirmed invoices whose deferred notifications were already published
+                        // (e.g. Purchase Orders or accepted offline/redirect orders).
+                        if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
                         {
-                            stockReleases.Add((invoice.Id, order.Id, lineItem.Id, lineItem.ProductId!.Value, order.WarehouseId, lineItem.Quantity));
+                            continue;
                         }
 
-                        var oldStatus = order.Status;
-                        await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                        order.Status = OrderStatus.Cancelled;
-                        order.CancellationReason = ExpirationReason;
-                        order.DateUpdated = now;
-                        await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                        // Defense in depth: double check payments collection and PO number in memory
+                        if (invoice.Payments is { Count: > 0 } || !string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+                        {
+                            continue;
+                        }
+
+                        var activeOrders = (invoice.Orders ?? [])
+                            .Where(o => o.Status != OrderStatus.Cancelled)
+                            .ToList();
+
+                        if (activeOrders.Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed))
+                        {
+                            logger.LogWarning(
+                                "Skipping expiration for unpaid invoice {InvoiceId}: contains shipped/partially shipped/completed orders.",
+                                invoice.Id);
+                            continue;
+                        }
+
+                        var canCancelAll = true;
+                        foreach (var order in activeOrders)
+                        {
+                            if (!await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken))
+                            {
+                                logger.LogWarning(
+                                    "Skipping expiration for unpaid invoice {InvoiceId}: order {OrderId} cannot transition to Cancelled.",
+                                    invoice.Id,
+                                    order.Id);
+                                canCancelAll = false;
+                                break;
+                            }
+                        }
+
+                        if (!canCancelAll)
+                        {
+                            continue;
+                        }
+
+                        foreach (var order in activeOrders)
+                        {
+                            foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li)))
+                            {
+                                stockReleases.Add((invoice.Id, order.Id, lineItem.Id, lineItem.ProductId!.Value, order.WarehouseId, lineItem.Quantity));
+                            }
+
+                            var oldStatus = order.Status;
+                            await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                            order.Status = OrderStatus.Cancelled;
+                            order.CancellationReason = ExpirationReason;
+                            order.DateUpdated = now;
+                            await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                        }
+
+                        invoice.IsCancelled = true;
+                        invoice.DateCancelled = now;
+                        invoice.CancellationReason = ExpirationReason;
+                        invoice.CancelledBy = "System";
+                        invoice.DateUpdated = now;
+                        invoice.Notes.Add(new InvoiceNote
+                        {
+                            DateCreated = now,
+                            Author = "System",
+                            VisibleToCustomer = false,
+                            Description = $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
+                        });
+
+                        cancelledCount++;
                     }
 
-                    invoice.IsCancelled = true;
-                    invoice.DateCancelled = now;
-                    invoice.CancellationReason = ExpirationReason;
-                    invoice.CancelledBy = "System";
-                    invoice.DateUpdated = now;
-                    invoice.Notes.Add(new InvoiceNote
+                    if (candidates.Count < BatchSize)
                     {
-                        DateCreated = now,
-                        Author = "System",
-                        VisibleToCustomer = false,
-                        Description = $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
-                    });
-
-                    cancelledCount++;
+                        break;
+                    }
                 }
 
                 if (cancelledCount > 0)

@@ -2,8 +2,10 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Mcp.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
@@ -72,13 +74,17 @@ public sealed class GetAbandonedCheckoutsTool(
             items = result.Items.Select(a => new
             {
                 id = a.Id,
-                customerEmail = a.CustomerEmail,
-                customerName = a.CustomerName,
+                customerEmailMasked = AbandonedCheckoutService.MaskEmail(a.CustomerEmail),
+                customerName = string.IsNullOrWhiteSpace(a.CustomerName)
+                    ? null
+                    : McpUntrustedWrapper.WrapText(a.CustomerName),
                 basketTotal = a.BasketTotal,
                 formattedTotal = a.FormattedTotal,
                 currencyCode = a.CurrencyCode,
                 itemCount = a.ItemCount,
                 status = a.StatusDisplay,
+                acceptsMarketing = a.AcceptsMarketing,
+                isUnsubscribed = a.IsUnsubscribed,
                 lastActivityUtc = a.LastActivityUtc,
                 dateAbandonedUtc = a.DateAbandoned,
                 recoveryEmailsSent = a.RecoveryEmailsSent

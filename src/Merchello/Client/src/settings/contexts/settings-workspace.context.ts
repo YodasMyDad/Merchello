@@ -1,6 +1,7 @@
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
+import { UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import { UMB_WORKSPACE_CONTEXT, UmbWorkspaceRouteManager } from "@umbraco-cms/backoffice/workspace";
 import { MERCHELLO_ROOT_ENTITY_TYPE } from "@tree/types/tree.types.js";
@@ -14,6 +15,8 @@ export class MerchelloSettingsWorkspaceContext
   readonly workspaceAlias = MERCHELLO_ROOT_WORKSPACE_ALIAS;
   readonly routes: UmbWorkspaceRouteManager;
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState("root");
+  readonly unique = this.#unique.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
@@ -27,7 +30,7 @@ export class MerchelloSettingsWorkspaceContext
         path: "edit/:unique",
         component: () => import("@settings/components/settings-workspace-editor.element.js"),
         setup: () => {
-          // Static workspace
+          this.#unique.setValue("root");
         },
       },
       {
@@ -42,7 +45,7 @@ export class MerchelloSettingsWorkspaceContext
   }
 
   getUnique(): string {
-    return "root";
+    return this.#unique.getValue();
   }
 }
 

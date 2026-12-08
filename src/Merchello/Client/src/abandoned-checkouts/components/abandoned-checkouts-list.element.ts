@@ -14,6 +14,7 @@ import type {
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatRelativeDate, formatNumber, formatItemCount } from "@shared/utils/formatting.js";
+import { getEmailsListHref, getStoreSettingsHref } from "@shared/utils/navigation.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -22,15 +23,17 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
-type FilterTab = "all" | "abandoned" | "recovered" | "converted";
+type FilterTab = "all" | "active" | "abandoned" | "recovered" | "converted" | "expired";
+type SortColumn = "DateAbandoned" | "LastActivity" | "Total" | "Email";
 type RowAction = "copy" | "resend";
 
-const MAX_RECOVERY_EMAILS = 3;
 const SEARCH_DEBOUNCE_MS = 300;
 const TAB_TO_STATUS: Record<Exclude<FilterTab, "all">, AbandonedCheckoutQueryParams["status"]> = {
+  active: "Active",
   abandoned: "Abandoned",
   recovered: "Recovered",
   converted: "Converted",
+  expired: "Expired",
 };
 
 @customElement("merchello-abandoned-checkouts-list")
@@ -45,11 +48,15 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
   @state() private _activeTab: FilterTab = "all";
-  #permissions = new MerchelloPermissionsController(this);
   @state() private _searchTerm = "";
   @state() private _searchInputValue = "";
+  @state() private _fromDate = "";
+  @state() private _toDate = "";
+  @state() private _orderBy: SortColumn = "DateAbandoned";
+  @state() private _descending = true;
   @state() private _busyActions = new Set<string>();
 
+  #permissions = new MerchelloPermissionsController(this);
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
@@ -70,7 +77,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._initializeAndLoad();
+    void this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
@@ -98,8 +105,8 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     const params: AbandonedCheckoutQueryParams = {
       page: this._page,
       pageSize: this._pageSize,
-      orderBy: "DateAbandoned",
-      descending: true,
+      orderBy: this._orderBy,
+      descending: this._descending,
     };
 
     const search = this._searchTerm.trim();
@@ -109,6 +116,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
     if (this._activeTab !== "all") {
       params.status = TAB_TO_STATUS[this._activeTab];
+    }
+
+    if (this._fromDate) {
+      params.fromDate = new Date(`${this._fromDate}T00:00:00Z`).toISOString();
+    }
+
+    if (this._toDate) {
+      params.toDate = new Date(`${this._toDate}T23:59:59Z`).toISOString();
     }
 
     return params;
@@ -124,7 +139,16 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _hasActiveFilters(): boolean {
-    return this._activeTab !== "all" || this._searchTerm.trim().length > 0;
+    return (
+      this._activeTab !== "all" ||
+      this._searchTerm.trim().length > 0 ||
+      this._fromDate.length > 0 ||
+      this._toDate.length > 0
+    );
+  }
+
+  private _getMaxEmails(checkout?: AbandonedCheckoutListItemDto): number {
+    return checkout?.maxRecoveryEmails ?? this._stats?.maxRecoveryEmails ?? 3;
   }
 
   private _getActionKey(action: RowAction, checkoutId: string): string {
@@ -148,10 +172,19 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     this._busyActions = next;
   }
 
+  private _canCopyLink(checkout: AbandonedCheckoutListItemDto): boolean {
+    return checkout.status === "Abandoned" || checkout.status === "Recovered";
+  }
+
   private _canResend(checkout: AbandonedCheckoutListItemDto): boolean {
-    return checkout.status === "Abandoned" &&
+    const maxEmails = this._getMaxEmails(checkout);
+    return (
+      checkout.status === "Abandoned" &&
       !!checkout.customerEmail &&
-      checkout.recoveryEmailsSent < MAX_RECOVERY_EMAILS;
+      !checkout.isUnsubscribed &&
+      maxEmails > 0 &&
+      checkout.recoveryEmailsSent < maxEmails
+    );
   }
 
   private _getResendTitle(checkout: AbandonedCheckoutListItemDto): string {
@@ -159,15 +192,24 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       return "No customer email available for resend";
     }
 
-    if (checkout.recoveryEmailsSent >= MAX_RECOVERY_EMAILS) {
-      return `Maximum ${MAX_RECOVERY_EMAILS} recovery emails already sent`;
+    if (checkout.isUnsubscribed) {
+      return "Customer unsubscribed from recovery emails";
+    }
+
+    const maxEmails = this._getMaxEmails(checkout);
+    if (maxEmails <= 0) {
+      return "Recovery emails are disabled (Max Recovery Emails is 0)";
+    }
+
+    if (checkout.recoveryEmailsSent >= maxEmails) {
+      return `Maximum ${maxEmails} recovery email(s) already sent`;
     }
 
     if (checkout.status !== "Abandoned") {
       return "Recovery email is available only for abandoned checkouts";
     }
 
-    return "Resend recovery email";
+    return "Send next recovery email";
   }
 
   private _formatDateTitle(dateString: string): string {
@@ -191,7 +233,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     this._isStatsLoading = true;
     const requestToken = ++this.#statsRequestToken;
 
-    const { data, error } = await MerchelloApi.getAbandonedCheckoutStats();
+    const fromIso = this._fromDate ? new Date(`${this._fromDate}T00:00:00Z`).toISOString() : undefined;
+    const toIso = this._toDate ? new Date(`${this._toDate}T23:59:59Z`).toISOString() : undefined;
+
+    const { data, error } = await MerchelloApi.getAbandonedCheckoutStats(fromIso, toIso);
     if (!this.#isConnected || requestToken !== this.#statsRequestToken) return;
 
     if (error) {
@@ -230,7 +275,18 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     if (this._activeTab === tab) return;
     this._activeTab = tab;
     this._page = 1;
-    this._loadCheckouts();
+    void this._loadCheckouts();
+  }
+
+  private _handleSort(column: SortColumn): void {
+    if (this._orderBy === column) {
+      this._descending = !this._descending;
+    } else {
+      this._orderBy = column;
+      this._descending = column !== "Email";
+    }
+    this._page = 1;
+    void this._loadCheckouts();
   }
 
   private _handleSearchInput(event: Event): void {
@@ -244,7 +300,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       if (!this.#isConnected) return;
       this._searchTerm = this._searchInputValue.trim();
       this._page = 1;
-      this._loadCheckouts();
+      void this._loadCheckouts();
     }, SEARCH_DEBOUNCE_MS);
   }
 
@@ -257,7 +313,19 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     this._searchInputValue = "";
     this._searchTerm = "";
     this._page = 1;
-    this._loadCheckouts();
+    void this._loadCheckouts();
+  }
+
+  private _handleFromDateChange(event: Event): void {
+    this._fromDate = (event.target as HTMLInputElement).value;
+    this._page = 1;
+    void Promise.all([this._loadStats(), this._loadCheckouts()]);
+  }
+
+  private _handleToDateChange(event: Event): void {
+    this._toDate = (event.target as HTMLInputElement).value;
+    this._page = 1;
+    void Promise.all([this._loadStats(), this._loadCheckouts()]);
   }
 
   private _handleResetFilters(): void {
@@ -268,26 +336,33 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     this._activeTab = "all";
     this._searchInputValue = "";
     this._searchTerm = "";
+    this._fromDate = "";
+    this._toDate = "";
+    this._orderBy = "DateAbandoned";
+    this._descending = true;
     this._page = 1;
-    this._loadCheckouts();
+    void Promise.all([this._loadStats(), this._loadCheckouts()]);
   }
 
   private _handlePageChange(event: CustomEvent<PageChangeEventDetail>): void {
     if (this._page === event.detail.page) return;
     this._page = event.detail.page;
-    this._loadCheckouts();
+    void this._loadCheckouts();
   }
 
   private async _handleRowClick(checkout: AbandonedCheckoutListItemDto): Promise<void> {
     if (!this.#modalManager) return;
 
     const modal = this.#modalManager.open(this, MERCHELLO_ABANDONED_CHECKOUT_DETAIL_MODAL, {
-      data: { checkoutId: checkout.id },
+      data: {
+        checkoutId: checkout.id,
+        maxRecoveryEmails: this._getMaxEmails(checkout),
+      },
     });
 
     const result = await modal?.onSubmit().catch(() => modal?.getValue());
     if (!this.#isConnected) return;
-    if (result?.resent) {
+    if (result?.resent || result?.expired || result?.regenerated) {
       await Promise.all([this._loadCheckouts(), this._loadStats()]);
     }
   }
@@ -307,18 +382,19 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private async _handleCopyLink(checkout: AbandonedCheckoutListItemDto): Promise<void> {
-    if (this._isActionBusy("copy", checkout.id)) return;
+    if (!this._canCopyLink(checkout) || this._isActionBusy("copy", checkout.id)) return;
     this._setActionBusy("copy", checkout.id, true);
 
     try {
-      const { data, error } = await MerchelloApi.regenerateRecoveryLink(checkout.id);
+      // Read existing recovery link without rotating or invalidating links already sent in emails
+      const { data, error } = await MerchelloApi.getRecoveryLink(checkout.id);
       if (!this.#isConnected) return;
 
       if (error || !data?.recoveryLink) {
         this.#notificationContext?.peek("danger", {
           data: {
-            headline: "Link generation failed",
-            message: error?.message || "Failed to generate recovery link.",
+            headline: "Link unavailable",
+            message: error?.message || "No active recovery link exists for this checkout. Open details to regenerate one.",
           },
         });
         return;
@@ -333,7 +409,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         this.#notificationContext?.peek("positive", {
           data: {
             headline: "Recovery link copied",
-            message: "The recovery link was copied to your clipboard.",
+            message: "Existing recovery link copied to your clipboard.",
           },
         });
       } catch {
@@ -385,14 +461,50 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _handleRetry(): void {
-    this._loadCheckouts();
-    this._loadStats();
+    void Promise.all([this._loadCheckouts(), this._loadStats()]);
+  }
+
+  private _renderSetupBanner(): unknown {
+    if (!this._stats) return nothing;
+
+    if (!this._stats.isEnabled) {
+      return html`
+        <div class="setup-banner warning" role="status">
+          <uui-icon name="icon-alert"></uui-icon>
+          <div class="setup-banner-text">
+            <strong>Abandoned checkout detection is currently disabled.</strong>
+            <span>Enable it in Store Settings &gt; Checkout to track abandoned baskets and send recovery emails.</span>
+          </div>
+          <uui-button look="secondary" compact label="Open Store Settings" href=${getStoreSettingsHref()}>
+            Store Settings
+          </uui-button>
+        </div>
+      `;
+    }
+
+    if (!this._stats.hasEnabledRecoveryEmails) {
+      return html`
+        <div class="setup-banner warning" role="status">
+          <uui-icon name="icon-alert"></uui-icon>
+          <div class="setup-banner-text">
+            <strong>No recovery emails are enabled.</strong>
+            <span>Abandoned checkouts are being tracked, but automated recovery emails will not be sent until at least one abandoned cart email configuration is enabled.</span>
+          </div>
+          <uui-button look="secondary" compact label="Configure Emails" href=${getEmailsListHref()}>
+            Configure Emails
+          </uui-button>
+        </div>
+      `;
+    }
+
+    return nothing;
   }
 
   private _renderStats(): unknown {
     if (this._isStatsLoading && !this._stats) {
       return html`
         <div class="stats-grid">
+          <uui-box><uui-loader-bar></uui-loader-bar></uui-box>
           <uui-box><uui-loader-bar></uui-loader-bar></uui-box>
           <uui-box><uui-loader-bar></uui-loader-bar></uui-box>
           <uui-box><uui-loader-bar></uui-loader-bar></uui-box>
@@ -422,6 +534,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
           <div class="stat-meta">${formatNumber(this._stats.conversionRate, 1)}% conversion rate</div>
         </uui-box>
         <uui-box class="stat-card">
+          <div class="stat-label">Value Abandoned</div>
+          <div class="stat-value">${this._stats.formattedValueAbandoned}</div>
+        </uui-box>
+        <uui-box class="stat-card">
           <div class="stat-label">Value Recovered</div>
           <div class="stat-value">${this._stats.formattedValueRecovered}</div>
         </uui-box>
@@ -437,7 +553,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             <uui-input
               type="search"
               .value=${this._searchInputValue}
-              placeholder="Search by customer email..."
+              placeholder="Search by customer email or name..."
               label="Search abandoned checkouts"
               @input=${this._handleSearchInput}
             >
@@ -458,6 +574,27 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             </uui-input>
           </div>
 
+          <div class="date-filters">
+            <label class="date-filter-field">
+              <span>From</span>
+              <input
+                type="date"
+                aria-label="Filter from date"
+                .value=${this._fromDate}
+                @change=${this._handleFromDateChange}
+              />
+            </label>
+            <label class="date-filter-field">
+              <span>To</span>
+              <input
+                type="date"
+                aria-label="Filter to date"
+                .value=${this._toDate}
+                @change=${this._handleToDateChange}
+              />
+            </label>
+          </div>
+
           ${this._hasActiveFilters()
             ? html`
                 <div class="header-actions">
@@ -474,36 +611,41 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         </div>
 
         <uui-tab-group class="tabs">
-          <uui-tab
-            label="All"
-            ?active=${this._activeTab === "all"}
-            @click=${() => this._handleTabClick("all")}
-          >
+          <uui-tab label="All" ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>
             All
           </uui-tab>
-          <uui-tab
-            label="Abandoned"
-            ?active=${this._activeTab === "abandoned"}
-            @click=${() => this._handleTabClick("abandoned")}
-          >
+          <uui-tab label="Active" ?active=${this._activeTab === "active"} @click=${() => this._handleTabClick("active")}>
+            Active
+          </uui-tab>
+          <uui-tab label="Abandoned" ?active=${this._activeTab === "abandoned"} @click=${() => this._handleTabClick("abandoned")}>
             Abandoned
           </uui-tab>
-          <uui-tab
-            label="Recovered"
-            ?active=${this._activeTab === "recovered"}
-            @click=${() => this._handleTabClick("recovered")}
-          >
+          <uui-tab label="Recovered" ?active=${this._activeTab === "recovered"} @click=${() => this._handleTabClick("recovered")}>
             Recovered
           </uui-tab>
-          <uui-tab
-            label="Converted"
-            ?active=${this._activeTab === "converted"}
-            @click=${() => this._handleTabClick("converted")}
-          >
+          <uui-tab label="Converted" ?active=${this._activeTab === "converted"} @click=${() => this._handleTabClick("converted")}>
             Converted
+          </uui-tab>
+          <uui-tab label="Expired" ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>
+            Expired
           </uui-tab>
         </uui-tab-group>
       </div>
+    `;
+  }
+
+  private _renderSortHeader(label: string, column: SortColumn): unknown {
+    const isActive = this._orderBy === column;
+    const iconName = isActive ? (this._descending ? "icon-navigation-down" : "icon-navigation-up") : "icon-navigation-down";
+    return html`
+      <button
+        type="button"
+        class="sort-button ${isActive ? "active" : ""}"
+        @click=${() => this._handleSort(column)}
+        aria-label=${`Sort by ${label}`}>
+        <span>${label}</span>
+        <uui-icon name=${iconName} class="sort-icon ${isActive ? "visible" : ""}"></uui-icon>
+      </button>
     `;
   }
 
@@ -537,7 +679,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         <merchello-empty-state
           icon="icon-search"
           headline="No abandoned checkouts match your filters"
-          message="Try a different search term or reset filters."
+          message="Try a different search term, date range, or status filter."
         >
           <uui-button slot="actions" look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
             Reset filters
@@ -557,9 +699,11 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _renderRow(checkout: AbandonedCheckoutListItemDto, canWriteOrders: boolean): unknown {
+    const canCopy = this._canCopyLink(checkout);
     const canResend = this._canResend(checkout);
     const isCopyBusy = this._isActionBusy("copy", checkout.id);
     const isResendBusy = this._isActionBusy("resend", checkout.id);
+    const maxEmails = this._getMaxEmails(checkout);
 
     return html`
       <uui-table-row
@@ -572,6 +716,9 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             <span class="customer-email">${checkout.customerEmail || "Guest checkout"}</span>
             ${checkout.customerName
               ? html`<span class="customer-name">${checkout.customerName}</span>`
+              : nothing}
+            ${checkout.isUnsubscribed
+              ? html`<span class="unsubscribed-tag">Unsubscribed</span>`
               : nothing}
           </div>
         </uui-table-cell>
@@ -591,46 +738,42 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         <uui-table-cell>${this._renderDateValue(checkout.lastActivityUtc)}</uui-table-cell>
         <uui-table-cell>
           <div class="email-count-cell">
-            <span>${checkout.recoveryEmailsSent} / ${MAX_RECOVERY_EMAILS}</span>
-            ${checkout.recoveryEmailsSent >= MAX_RECOVERY_EMAILS
+            <span class="tabular">${checkout.recoveryEmailsSent} / ${maxEmails}</span>
+            ${maxEmails > 0 && checkout.recoveryEmailsSent >= maxEmails
               ? html`<span class="email-limit-label">Max reached</span>`
               : nothing}
           </div>
         </uui-table-cell>
-        ${canWriteOrders
-          ? html`
-              <uui-table-cell class="actions-cell">
+        <uui-table-cell class="actions-cell">
+          <uui-button
+            compact
+            look="secondary"
+            label="Copy recovery link"
+            title=${canCopy
+              ? "Copy existing recovery link (does not invalidate sent links)"
+              : `Recovery links are only available for abandoned or recovered checkouts (${checkout.statusDisplay})`}
+            ?disabled=${!canCopy || isCopyBusy}
+            @click=${(e: Event) => { e.stopPropagation(); void this._handleCopyLink(checkout); }}
+          >
+            <uui-icon name="icon-link"></uui-icon>
+            ${isCopyBusy ? "Copying..." : "Copy link"}
+          </uui-button>
+          ${canWriteOrders && checkout.customerEmail
+            ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Copy recovery link"
-                  title=${checkout.status === "Abandoned"
-                    ? "Copy recovery link"
-                    : `Recovery links are only available for abandoned checkouts (${checkout.statusDisplay})`}
-                  ?disabled=${checkout.status !== "Abandoned" || isCopyBusy}
-                  @click=${(e: Event) => { e.stopPropagation(); this._handleCopyLink(checkout); }}
+                  label="Resend recovery email"
+                  title=${this._getResendTitle(checkout)}
+                  ?disabled=${!canResend || isResendBusy}
+                  @click=${(e: Event) => { e.stopPropagation(); void this._handleResendEmail(checkout); }}
                 >
-                  <uui-icon name="icon-link"></uui-icon>
-                  ${isCopyBusy ? "Copying..." : "Copy link"}
+                  <uui-icon name="icon-message"></uui-icon>
+                  ${isResendBusy ? "Sending..." : "Resend"}
                 </uui-button>
-                ${checkout.customerEmail
-                  ? html`
-                      <uui-button
-                        compact
-                        look="secondary"
-                        label="Resend recovery email"
-                        title=${this._getResendTitle(checkout)}
-                        ?disabled=${!canResend || isResendBusy}
-                        @click=${(e: Event) => { e.stopPropagation(); this._handleResendEmail(checkout); }}
-                      >
-                        <uui-icon name="icon-message"></uui-icon>
-                        ${isResendBusy ? "Sending..." : "Resend"}
-                      </uui-button>
-                    `
-                  : nothing}
-              </uui-table-cell>
-            `
-          : nothing}
+              `
+            : nothing}
+        </uui-table-cell>
       </uui-table-row>
     `;
   }
@@ -646,15 +789,13 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       <div class="table-container">
         <uui-table class="checkouts-table">
           <uui-table-head>
-            <uui-table-head-cell>Customer</uui-table-head-cell>
-            <uui-table-head-cell>Total</uui-table-head-cell>
+            <uui-table-head-cell>${this._renderSortHeader("Customer", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell>${this._renderSortHeader("Total", "Total")}</uui-table-head-cell>
             <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>Date Abandoned</uui-table-head-cell>
-            <uui-table-head-cell>Last Activity</uui-table-head-cell>
+            <uui-table-head-cell>${this._renderSortHeader("Date Abandoned", "DateAbandoned")}</uui-table-head-cell>
+            <uui-table-head-cell>${this._renderSortHeader("Last Activity", "LastActivity")}</uui-table-head-cell>
             <uui-table-head-cell>Emails Sent</uui-table-head-cell>
-            ${canWriteOrders
-              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
-              : nothing}
+            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
           </uui-table-head>
           ${this._checkouts.map((checkout) => this._renderRow(checkout, canWriteOrders))}
         </uui-table>
@@ -676,6 +817,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="abandoned-checkouts-container layout-container">
+          ${this._renderSetupBanner()}
           ${this._renderStats()}
           ${this._renderFilters()}
           ${this._renderContent()}
@@ -702,9 +844,36 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       background: var(--uui-color-background);
     }
 
+    .setup-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      color: var(--uui-color-text);
+    }
+
+    .setup-banner uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
+    }
+
+    .setup-banner-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+      min-width: 220px;
+      font-size: var(--uui-type-small-size);
+    }
+
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: var(--uui-size-space-4);
     }
 
@@ -724,19 +893,47 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
     .stat-value {
       color: var(--uui-color-text);
-      font-size: 1.75rem;
+      font-size: 1.5rem;
       font-weight: 700;
-      line-height: 1.1;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
     }
 
     .stat-meta {
       color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
+      font-variant-numeric: tabular-nums;
     }
 
     .search-box {
       width: 100%;
-      max-width: 460px;
+      max-width: 360px;
+    }
+
+    .date-filters {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+    }
+
+    .date-filter-field {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .date-filter-field input[type="date"] {
+      height: var(--uui-size-11, 34px);
+      padding: 0 var(--uui-size-space-2);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font-family: inherit;
+      font-size: var(--uui-type-small-size);
     }
 
     .table-container {
@@ -748,6 +945,33 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
     .checkouts-table {
       width: 100%;
+    }
+
+    .sort-button {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 0;
+      border: none;
+      background: none;
+      color: inherit;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .sort-button:hover {
+      color: var(--uui-color-interactive);
+    }
+
+    .sort-icon {
+      opacity: 0.25;
+      font-size: 0.75rem;
+    }
+
+    .sort-icon.visible {
+      opacity: 1;
+      color: var(--uui-color-interactive);
     }
 
     uui-table-head-cell,
@@ -783,6 +1007,23 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       color: var(--uui-color-interactive);
     }
 
+    .unsubscribed-tag {
+      display: inline-block;
+      align-self: flex-start;
+      padding: 1px 6px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+      font-size: 0.7rem;
+      font-weight: 600;
+    }
+
+    .amount-value,
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
     .amount-value {
       font-weight: 600;
       color: var(--uui-color-text);
@@ -798,11 +1039,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
     .date-value {
       font-size: var(--uui-type-small-size);
-    }
-
-    .email-limit-label {
-      color: var(--uui-color-danger);
-      font-weight: 600;
+      color: var(--uui-color-text);
     }
 
     .actions-header {
@@ -828,15 +1065,12 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     .error-banner {
       display: flex;
       align-items: center;
-      gap: var(--uui-size-space-2);
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
       padding: var(--uui-size-space-4);
-      border-radius: var(--uui-border-radius);
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
-    }
-
-    .error-banner span {
-      flex: 1;
+      border-radius: var(--uui-border-radius);
     }
   `,
   ];

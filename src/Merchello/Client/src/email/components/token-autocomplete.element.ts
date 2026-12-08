@@ -13,6 +13,7 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
   @property({ type: Array }) tokens: TokenInfoDto[] = [];
   @property({ type: String }) placeholder = "";
   @property({ type: String }) label = "Expression";
+  @property({ type: Boolean }) disabled = false;
 
   @state() private _showDropdown = false;
   @state() private _filteredTokens: TokenInfoDto[] = [];
@@ -21,17 +22,10 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
 
   @query("#input") private _inputElement!: HTMLInputElement;
 
-  #blurTimer?: ReturnType<typeof setTimeout>;
-
-  override disconnectedCallback(): void {
-    super.disconnectedCallback();
-    if (this.#blurTimer) {
-      clearTimeout(this.#blurTimer);
-      this.#blurTimer = undefined;
-    }
-  }
+  private readonly _listboxId = `token-listbox-${Math.random().toString(36).slice(2, 9)}`;
 
   private _handleInput(e: Event): void {
+    if (this.disabled) return;
     const input = e.target as HTMLInputElement;
     const value = input.value;
     this._cursorPosition = input.selectionStart ?? 0;
@@ -39,17 +33,20 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
     this.value = value;
     this._dispatchValueChanged();
 
-    // Check if we should show autocomplete
     this._checkForAutocomplete(value, this._cursorPosition);
   }
 
   private _checkForAutocomplete(value: string, cursorPos: number): void {
+    if (this.disabled) {
+      this._hideAutocomplete();
+      return;
+    }
+
     const beforeCursor = value.slice(0, cursorPos);
     const lastOpenBrace = beforeCursor.lastIndexOf("{{");
     const lastCloseBrace = beforeCursor.lastIndexOf("}}");
 
     if (lastOpenBrace > lastCloseBrace && lastOpenBrace !== -1) {
-      // We're inside a token (between {{ and before }})
       const partialToken = beforeCursor.slice(lastOpenBrace + 2);
       this._showAutocomplete(partialToken);
     } else {
@@ -64,7 +61,7 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
       this._filteredTokens = this.tokens.filter(
         (token) =>
           token.path.toLowerCase().includes(normalizedFilter) ||
-          token.displayName.toLowerCase().includes(normalizedFilter)
+          token.displayName.toLowerCase().includes(normalizedFilter),
       );
     } else {
       this._filteredTokens = [...this.tokens];
@@ -80,17 +77,28 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
     this._selectedIndex = 0;
   }
 
+  private _scrollSelectedIntoView(): void {
+    void this.updateComplete.then(() => {
+      const optionEl = this.shadowRoot?.querySelector<HTMLElement>(
+        `#${this._listboxId}-opt-${this._selectedIndex}`,
+      );
+      optionEl?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   private _handleKeyDown(e: KeyboardEvent): void {
-    if (!this._showDropdown) return;
+    if (!this._showDropdown || this.disabled) return;
 
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
         this._selectedIndex = Math.min(this._selectedIndex + 1, this._filteredTokens.length - 1);
+        this._scrollSelectedIntoView();
         break;
       case "ArrowUp":
         e.preventDefault();
         this._selectedIndex = Math.max(this._selectedIndex - 1, 0);
+        this._scrollSelectedIntoView();
         break;
       case "Enter":
       case "Tab":
@@ -107,28 +115,34 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
   }
 
   private _selectToken(token: TokenInfoDto): void {
-    if (this.#blurTimer) {
-      clearTimeout(this.#blurTimer);
-      this.#blurTimer = undefined;
-    }
-    const value = this.value;
-    const cursorPos = this._cursorPosition;
+    if (this.disabled) return;
 
-    // Find the position of the {{ before the cursor
+    const value = this.value;
+    const cursorPos = this._inputElement?.selectionStart ?? this._cursorPosition;
+
     const beforeCursor = value.slice(0, cursorPos);
     const lastOpenBrace = beforeCursor.lastIndexOf("{{");
 
     if (lastOpenBrace !== -1) {
-      // Replace from {{ to cursor with the full token
       const before = value.slice(0, lastOpenBrace);
-      const after = value.slice(cursorPos);
-      const newValue = `${before}{{${token.path}}}${after}`;
+      let after = value.slice(cursorPos);
 
+      // Avoid duplicating closing braces when editing an existing {{token}} expression
+      const nextClose = after.indexOf("}}");
+      const nextOpen = after.indexOf("{{");
+      if (nextClose !== -1 && (nextOpen === -1 || nextClose < nextOpen)) {
+        // Consume any trailing partial token chars up to and including the existing closing "}}"
+        const between = after.slice(0, nextClose);
+        if (/^[a-zA-Z0-9_.\s]*$/.test(between)) {
+          after = after.slice(nextClose + 2);
+        }
+      }
+
+      const newValue = `${before}{{${token.path}}}${after}`;
       this.value = newValue;
       this._dispatchValueChanged();
 
-      // Move cursor to after the inserted token
-      const newCursorPos = lastOpenBrace + token.path.length + 4; // +4 for {{ and }}
+      const newCursorPos = lastOpenBrace + token.path.length + 4;
       requestAnimationFrame(() => {
         this._inputElement?.setSelectionRange(newCursorPos, newCursorPos);
         this._inputElement?.focus();
@@ -139,22 +153,14 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
   }
 
   private _handleBlur(): void {
-    if (this.#blurTimer) {
-      clearTimeout(this.#blurTimer);
-    }
-    // Delay hiding to allow click on dropdown items
-    this.#blurTimer = setTimeout(() => {
-      this.#blurTimer = undefined;
-      if (this.isConnected) {
-        this._hideAutocomplete();
-      }
-    }, 200);
+    this._hideAutocomplete();
   }
 
   private _handleFocus(): void {
-    // Check if we should show autocomplete on focus
+    if (this.disabled) return;
     if (this._inputElement) {
       const cursorPos = this._inputElement.selectionStart ?? 0;
+      this._cursorPosition = cursorPos;
       this._checkForAutocomplete(this.value, cursorPos);
     }
   }
@@ -165,22 +171,29 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
         detail: { value: this.value },
         bubbles: true,
         composed: true,
-      })
+      }),
     );
   }
 
   private _renderDropdown(): unknown {
-    if (!this._showDropdown || this._filteredTokens.length === 0) {
+    if (!this._showDropdown || this._filteredTokens.length === 0 || this.disabled) {
       return nothing;
     }
 
     return html`
-      <div class="dropdown">
+      <div class="dropdown" id=${this._listboxId} role="listbox" aria-label=${`${this.label} token suggestions`}>
         ${this._filteredTokens.map(
           (token, index) => html`
             <div
+              id=${`${this._listboxId}-opt-${index}`}
+              role="option"
+              aria-selected=${index === this._selectedIndex ? "true" : "false"}
               class="dropdown-item ${index === this._selectedIndex ? "selected" : ""}"
-              @click=${() => this._selectToken(token)}
+              @mousedown=${(e: MouseEvent) => {
+                // Prevent input blur before selection completes (eliminates setTimeout blur race)
+                e.preventDefault();
+                this._selectToken(token);
+              }}
               @mouseenter=${() => {
                 this._selectedIndex = index;
               }}>
@@ -190,22 +203,30 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
                 ? html`<span class="token-description">${token.description}</span>`
                 : nothing}
             </div>
-          `
+          `,
         )}
       </div>
     `;
   }
 
   override render() {
-    // Using native <input> instead of uui-input because we need access to
-    // selectionStart/setSelectionRange for cursor position detection.
-    // This matches Umbraco's approach in search-modal.element.ts.
+    const activeDescendant =
+      this._showDropdown && this._filteredTokens.length > 0
+        ? `${this._listboxId}-opt-${this._selectedIndex}`
+        : undefined;
+
     return html`
       <div class="autocomplete-container">
         <input
           id="input"
           type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded=${this._showDropdown ? "true" : "false"}
+          aria-controls=${this._showDropdown ? this._listboxId : nothing}
+          aria-activedescendant=${activeDescendant ?? nothing}
           .value=${this.value}
+          ?disabled=${this.disabled}
           placeholder=${this.placeholder}
           aria-label=${this.label}
           @input=${this._handleInput}
@@ -229,7 +250,6 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
         position: relative;
       }
 
-      /* Native input styled to match uui-input */
       input {
         width: 100%;
         height: var(--uui-size-11, 36px);
@@ -243,7 +263,7 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
         box-sizing: border-box;
       }
 
-      input:hover {
+      input:hover:not(:disabled) {
         border-color: var(--uui-color-border-emphasis);
       }
 
@@ -251,6 +271,12 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
         outline: none;
         border-color: var(--uui-color-focus);
         box-shadow: 0 0 0 1px var(--uui-color-focus);
+      }
+
+      input:disabled {
+        background: var(--uui-color-disabled);
+        color: var(--uui-color-disabled-contrast);
+        cursor: not-allowed;
       }
 
       input::placeholder {

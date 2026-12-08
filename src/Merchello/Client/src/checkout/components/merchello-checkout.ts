@@ -183,6 +183,41 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
         <!-- Left Column: Delivery-First Checkout Flow -->
         <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pr-10">
+          <!-- Abandoned Cart Recovery Banner -->
+          ${s.recoveryNotice || s.recoveryWarnings.length > 0
+            ? html`
+                <div
+                  role="status"
+                  class="mb-6 rounded-xl border ${s.recoveryWarnings.length > 0
+                    ? "border-amber-200 bg-amber-50"
+                    : "border-blue-200 bg-blue-50"} p-4 flex items-start justify-between gap-3"
+                >
+                  <div class="space-y-1">
+                    ${s.recoveryNotice
+                      ? html`<p class="text-sm font-medium ${s.recoveryWarnings.length > 0 ? "text-amber-900" : "text-blue-900"}">${s.recoveryNotice}</p>`
+                      : nothing}
+                    ${s.recoveryWarnings.length > 0
+                      ? html`
+                          <ul class="list-disc pl-4 space-y-0.5 text-xs text-amber-800">
+                            ${s.recoveryWarnings.map((warning) => html`<li>${warning}</li>`)}
+                          </ul>
+                        `
+                      : nothing}
+                  </div>
+                  <button
+                    type="button"
+                    @click=${() => this.engine!.dismissRecoveryNotice()}
+                    aria-label="Dismiss recovery notice"
+                    class="flex-shrink-0 text-gray-500 hover:text-gray-800"
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                  </button>
+                </div>
+              `
+            : nothing}
+
           <!-- General Error Banner (shown on both interstitial and checkout form) -->
           ${s.generalError
             ? html`

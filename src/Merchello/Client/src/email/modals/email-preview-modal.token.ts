@@ -1,7 +1,9 @@
 import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
+import type { PreviewEmailDraftDto } from "@email/types/email.types.js";
 
 export interface EmailPreviewModalData {
-  configurationId: string;
+  configurationId?: string;
+  draft?: PreviewEmailDraftDto;
 }
 
 export interface EmailPreviewModalValue {

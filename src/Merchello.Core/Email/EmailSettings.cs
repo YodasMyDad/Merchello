@@ -28,6 +28,11 @@ public class EmailSettings
     public string? DefaultFromName { get; set; }
 
     /// <summary>
+    /// Default Reply-To email address. Used when no ReplyToExpression is specified on an email configuration.
+    /// </summary>
+    public string? DefaultReplyToAddress { get; set; }
+
+    /// <summary>
     /// Maximum number of retry attempts for failed email deliveries.
     /// </summary>
     public int MaxRetries { get; set; } = 3;

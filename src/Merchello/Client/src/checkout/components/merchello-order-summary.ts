@@ -322,13 +322,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               </p>
             `,
           )}
-          ${item.isAutoAdded
+          ${this._canRemoveLineItem(item)
             ? html`
                 <button
                   type="button"
                   ?disabled=${this.engine.state.removingLineItemId === item.id}
                   @click=${() => void this.engine.removeBasketLineItem(item.id)}
-                  aria-label=${`Remove optional add-on ${item.productRootName || item.name}`}
+                  aria-label=${item.isAutoAdded
+                    ? `Remove optional add-on ${item.productRootName || item.name}`
+                    : `Remove ${item.productRootName || item.name}`}
                   class="mt-1 text-xs font-medium text-gray-500 hover:text-red-600 underline disabled:opacity-40"
                 >
                   ${this.engine.state.removingLineItemId === item.id ? "Removing..." : "Remove"}
@@ -340,6 +342,31 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
         <div class="text-sm font-medium text-gray-900 flex-shrink-0">${linePrice}</div>
       </div>
     `;
+  }
+
+  private _canRemoveLineItem(item: CheckoutLineItemDto): boolean {
+    if (item.isAutoAdded) {
+      return true;
+    }
+
+    const errors = this.engine.state.basket.errors;
+    if (errors.length === 0) {
+      return false;
+    }
+
+    // Allow removing items that have stock/shipping errors (explicitly linked by lineItemId or matched by name/SKU,
+    // or any item when the basket has unlinked stock/shipping errors so recovered shoppers are never trapped).
+    const availabilityErrors = errors.filter((e) => e.isStockError || e.isShippingError);
+    if (availabilityErrors.length === 0) {
+      return false;
+    }
+
+    const hasExplicitMatches = availabilityErrors.some((e) => Boolean(e.relatedLineItemId));
+    if (hasExplicitMatches) {
+      return availabilityErrors.some((e) => e.relatedLineItemId === item.id);
+    }
+
+    return true;
   }
 
   private _renderInlineUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult | typeof nothing {

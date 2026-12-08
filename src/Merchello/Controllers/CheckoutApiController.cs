@@ -9,6 +9,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Strategies.Models;
@@ -85,6 +86,7 @@ public class CheckoutApiController(
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
     private const int MaxRecoveryAttemptsPerMinute = 10;
+    private const int MaxCaptureAttemptsPerMinute = 30;
     private static readonly TimeSpan RecoveryRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxCheckEmailAttemptsPerMinute = 10;
     private static readonly TimeSpan CheckEmailRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -1480,6 +1482,18 @@ public class CheckoutApiController(
     [HttpPost("capture-email")]
     public async Task<IActionResult> CaptureEmail([FromBody] CheckEmailRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"checkout-capture:{clientIp}", MaxCaptureAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again shortly.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
         if (!checkoutValidator.IsValidEmail(request.Email))
         {
             return BadRequest(new { success = false, message = "Invalid email format." });
@@ -1518,6 +1532,18 @@ public class CheckoutApiController(
     [HttpPost("capture-address")]
     public async Task<IActionResult> CaptureAddress([FromBody] SaveAddressesRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"checkout-capture:{clientIp}", MaxCaptureAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again shortly.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
         try
         {
             var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -1602,9 +1628,40 @@ public class CheckoutApiController(
         }
 
         var basket = result.ResultObject;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        var isUnauthenticatedCustomerBasket = basket.CustomerId.HasValue && (memberManager == null || !memberManager.IsLoggedIn());
+
+        if (isUnauthenticatedCustomerBasket)
+        {
+            basket.BillingAddress = new Address
+            {
+                CountryCode = basket.BillingAddress?.CountryCode,
+                Country = basket.BillingAddress?.Country,
+                CountyState = basket.BillingAddress?.CountyState ?? new()
+            };
+            basket.ShippingAddress = new Address
+            {
+                CountryCode = basket.ShippingAddress?.CountryCode,
+                Country = basket.ShippingAddress?.Country,
+                CountyState = basket.ShippingAddress?.CountyState ?? new()
+            };
+        }
+
+        // Refresh catalog prices, totals, and promotional discounts
+        var recoveryWarnings = await checkoutService.RefreshRecoveredBasketAsync(basket, ct);
+
+        // Sync restored addresses into session
+        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = basket.Id,
+            Billing = basket.BillingAddress ?? new Address(),
+            Shipping = basket.ShippingAddress ?? new Address(),
+            SameAsBilling = string.IsNullOrWhiteSpace(basket.ShippingAddress?.AddressOne) ||
+                            string.Equals(basket.BillingAddress?.AddressOne, basket.ShippingAddress?.AddressOne, StringComparison.OrdinalIgnoreCase),
+            AcceptsMarketing = false
+        }, ct);
+
         EnsureBasketCookie(basket);
-        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
         {
             storefrontContext.SetShippingCountry(
                 basket.ShippingAddress.CountryCode,
@@ -1620,8 +1677,8 @@ public class CheckoutApiController(
         // Check availability of recovered items (stock may have changed since abandonment)
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
             basket.LineItems,
-            basket.ShippingAddress.CountryCode,
-            basket.ShippingAddress.CountyState?.RegionCode,
+            basket.ShippingAddress?.CountryCode,
+            basket.ShippingAddress?.CountyState?.RegionCode,
             ct);
 
         // Build a lookup of line items by ID for enriching availability info
@@ -1651,10 +1708,13 @@ public class CheckoutApiController(
             success = true,
             message = unavailableItems.Count > 0
                 ? "Your basket has been restored, but some items may no longer be available."
-                : "Your basket has been restored.",
+                : isUnauthenticatedCustomerBasket
+                    ? "Your basket has been restored. Sign in to use your saved shipping and billing details."
+                    : "Your basket has been restored.",
             basket = basketDto,
             hasUnavailableItems = unavailableItems.Count > 0,
-            unavailableItems
+            unavailableItems,
+            warnings = recoveryWarnings
         });
     }
 
@@ -1711,6 +1771,12 @@ public class CheckoutApiController(
             return Ok(new { valid = false, message = "This checkout has already been completed." });
         }
 
+        if (!abandonedCheckout.BasketId.HasValue ||
+            !await abandonedCheckoutService.HasValidBasketAsync(abandonedCheckout.BasketId.Value, ct))
+        {
+            return Ok(new { valid = false, message = "The basket for this checkout no longer exists." });
+        }
+
         var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)
             ? currencyService.FormatAmount(abandonedCheckout.BasketTotal, abandonedCheckout.CurrencyCode)
             : (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2");
@@ -1721,7 +1787,49 @@ public class CheckoutApiController(
             basketTotal = abandonedCheckout.BasketTotal,
             formattedTotal = formattedRecoveryTotal,
             itemCount = abandonedCheckout.ItemCount,
-            customerEmail = abandonedCheckout.Email
+            customerEmail = AbandonedCheckoutService.MaskEmail(abandonedCheckout.Email)
+        });
+    }
+
+    /// <summary>
+    /// Unsubscribes a customer from abandoned-cart recovery emails using a signed token (for headless SPAs).
+    /// </summary>
+    [HttpPost("recover/unsubscribe")]
+    public async Task<IActionResult> UnsubscribeRecovery([FromBody] RecoveryUnsubscribeRequestDto request, CancellationToken ct)
+    {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"cart-unsubscribe:{clientIp}", MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again later.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
+        if (abandonedCheckoutService == null)
+        {
+            return StatusCode(503, new { success = false, message = "Cart recovery service is not available." });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Token))
+        {
+            return BadRequest(new { success = false, message = "Unsubscribe token is required." });
+        }
+
+        var result = await abandonedCheckoutService.UnsubscribeAsync(request.Token, ct);
+        if (!result.Success)
+        {
+            return BadRequest(new { success = false, message = result.Message });
+        }
+
+        return Ok(new
+        {
+            success = true,
+            message = result.Message,
+            maskedEmail = result.MaskedEmail
         });
     }
 

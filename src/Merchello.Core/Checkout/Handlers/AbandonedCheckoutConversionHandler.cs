@@ -1,7 +1,8 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Microsoft.Extensions.Logging;
@@ -10,8 +11,10 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.Checkout.Handlers;
 
 /// <summary>
-/// Marks tracked checkouts as converted only after a successful payment is recorded.
-/// This prevents pre-payment invoice creation from prematurely ending abandoned-cart recovery.
+/// Completes abandoned-checkout tracking once an order is confirmed/paid:
+/// deletes never-abandoned Active records, converts genuinely abandoned/recovered records,
+/// and suppresses cross-basket open checkouts for the same customer.
+/// Handles both payment notifications and confirmed non-payment checkout orders (e.g., Purchase Orders / $0 orders).
 /// </summary>
 [NotificationHandlerPriority(1500)]
 public class AbandonedCheckoutConversionHandler(
@@ -19,15 +22,53 @@ public class AbandonedCheckoutConversionHandler(
     IInvoiceService invoiceService,
     ILogger<AbandonedCheckoutConversionHandler> logger)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoiceSavedNotification>
 {
+    private const string NotificationsPublishedKey = "NotificationsPublished";
+
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
         => HandlePaymentAsync(notification.Payment, ct);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentAsync(notification.Payment, ct);
 
-    private async Task HandlePaymentAsync(Accounting.Models.Payment payment, CancellationToken ct)
+    public async Task HandleAsync(InvoiceSavedNotification notification, CancellationToken ct)
+    {
+        var invoice = notification.Invoice;
+        try
+        {
+            if (invoice.IsCancelled || invoice.IsDeleted)
+            {
+                return;
+            }
+
+            // Only complete tracking for confirmed checkout orders (Purchase Orders, $0 orders,
+            // or orders whose deferred post-confirmation notifications have been published).
+            // Pre-payment unpaid invoices created before payment confirmation must keep tracking active.
+            var isConfirmedOrder = !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
+                                   invoice.Total <= 0m ||
+                                   invoice.ExtendedData.ContainsKey(NotificationsPublishedKey);
+
+            if (!isConfirmedOrder)
+            {
+                return;
+            }
+
+            await abandonedCheckoutService.CompleteCheckoutForBasketAsync(
+                invoice.BasketId,
+                invoice.Id,
+                invoice.CustomerId,
+                invoice.BillingAddress?.Email,
+                ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to complete abandoned checkout tracking for saved invoice {InvoiceId}.", invoice.Id);
+        }
+    }
+
+    private async Task HandlePaymentAsync(Payment payment, CancellationToken ct)
     {
         try
         {
@@ -36,33 +77,26 @@ public class AbandonedCheckoutConversionHandler(
                 return;
             }
 
-            var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
-            if (invoice?.BasketId == null)
+            var invoice = payment.Invoice ?? await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
+            if (invoice == null)
             {
                 return;
             }
 
-            var abandonedCheckout = await abandonedCheckoutService.GetByBasketIdAsync(invoice.BasketId.Value, ct);
-            if (abandonedCheckout == null)
-            {
-                return;
-            }
-
-            if (abandonedCheckout.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired)
-            {
-                return;
-            }
-
-            await abandonedCheckoutService.MarkAsConvertedAsync(abandonedCheckout.Id, invoice.Id, ct);
+            await abandonedCheckoutService.CompleteCheckoutForBasketAsync(
+                invoice.BasketId,
+                invoice.Id,
+                invoice.CustomerId,
+                invoice.BillingAddress?.Email,
+                ct);
 
             logger.LogDebug(
-                "Marked abandoned checkout {AbandonedCheckoutId} as converted after successful payment for invoice {InvoiceId}.",
-                abandonedCheckout.Id,
+                "Completed abandoned checkout tracking after successful payment for invoice {InvoiceId}.",
                 invoice.Id);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to mark abandoned checkout as converted for invoice {InvoiceId}.", payment.InvoiceId);
+            logger.LogError(ex, "Failed to complete abandoned checkout tracking for invoice {InvoiceId}.", payment.InvoiceId);
         }
     }
 }

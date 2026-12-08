@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Notifications.Order;
@@ -150,7 +151,7 @@ public class OrderInvoicePdfAttachment(
                 {
                     if (invoiceOrder.LineItems == null) continue;
 
-                    foreach (var item in invoiceOrder.LineItems)
+                    foreach (var item in invoiceOrder.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
                     {
                         rows.Add(
                         [

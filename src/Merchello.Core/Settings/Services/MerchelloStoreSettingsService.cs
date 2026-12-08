@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Merchello.Core.Accounting;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
@@ -49,8 +50,12 @@ public class MerchelloStoreSettingsService(
     private const int MaxStorePhoneLength = 50;
     private const int MaxStoreWebsiteUrlLength = 500;
     private const int MaxStoreAddressLength = 2000;
+    private const int MaxEmailFromNameLength = 200;
+    private const int MaxFontFamilyLength = 200;
     private const int MinWebhookTimeoutSeconds = 1;
     private const int MaxWebhookTimeoutSeconds = 300;
+    private static readonly Regex HexColorRegex = new(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
+    private static readonly Regex SafeFontFamilyRegex = new(@"^[a-zA-Z0-9\s,'-]+$", RegexOptions.Compiled);
 
     public StoreConfigurationDto GetStoreConfiguration() =>
         GetStoreConfigurationAsync().GetAwaiter().GetResult();
@@ -130,13 +135,15 @@ public class MerchelloStoreSettingsService(
         checkout.OrderTerms.CheckboxRequired = orderTermsSection.CheckboxRequired;
 
         var abandonedCheckout = CloneAbandonedCheckoutSettings(abandonedCheckoutOptions.CurrentValue);
+        abandonedCheckout.Enabled = abandonedSection.Enabled;
+        abandonedCheckout.RequireMarketingConsent = abandonedSection.RequireMarketingConsent;
         abandonedCheckout.AbandonmentThresholdHours = abandonedSection.AbandonmentThresholdHours;
         abandonedCheckout.RecoveryExpiryDays = abandonedSection.RecoveryExpiryDays;
         abandonedCheckout.CheckIntervalMinutes = abandonedSection.CheckIntervalMinutes;
         abandonedCheckout.FirstEmailDelayHours = abandonedSection.FirstEmailDelayHours;
         abandonedCheckout.ReminderEmailDelayHours = abandonedSection.ReminderEmailDelayHours;
         abandonedCheckout.FinalEmailDelayHours = abandonedSection.FinalEmailDelayHours;
-        abandonedCheckout.MaxRecoveryEmails = abandonedSection.MaxRecoveryEmails;
+        abandonedCheckout.MaxRecoveryEmails = Math.Clamp(abandonedSection.MaxRecoveryEmails, 0, 3);
 
         var invoiceReminders = CloneInvoiceReminderSettings(invoiceReminderOptions.CurrentValue);
         invoiceReminders.ReminderDaysBeforeDue = remindersSection.ReminderDaysBeforeDue;
@@ -147,6 +154,7 @@ public class MerchelloStoreSettingsService(
         var email = CloneEmailSettings(emailOptions.CurrentValue);
         email.DefaultFromAddress = emailSection.DefaultFromAddress;
         email.DefaultFromName = emailSection.DefaultFromName;
+        email.DefaultReplyToAddress = emailSection.DefaultReplyToAddress;
         email.Theme.PrimaryColor = emailThemeSection.PrimaryColor;
         email.Theme.TextColor = emailThemeSection.TextColor;
         email.Theme.BackgroundColor = emailThemeSection.BackgroundColor;
@@ -904,18 +912,21 @@ public class MerchelloStoreSettingsService(
             },
             AbandonedCheckout = new StoreConfigurationAbandonedCheckoutDto
             {
+                Enabled = abandoned.Enabled,
+                RequireMarketingConsent = abandoned.RequireMarketingConsent,
                 AbandonmentThresholdHours = abandoned.AbandonmentThresholdHours,
                 RecoveryExpiryDays = abandoned.RecoveryExpiryDays,
                 CheckIntervalMinutes = abandoned.CheckIntervalMinutes,
                 FirstEmailDelayHours = abandoned.FirstEmailDelayHours,
                 ReminderEmailDelayHours = abandoned.ReminderEmailDelayHours,
                 FinalEmailDelayHours = abandoned.FinalEmailDelayHours,
-                MaxRecoveryEmails = abandoned.MaxRecoveryEmails
+                MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
             },
             Email = new StoreConfigurationEmailDto
             {
                 DefaultFromAddress = email.DefaultFromAddress,
                 DefaultFromName = email.DefaultFromName,
+                DefaultReplyToAddress = email.DefaultReplyToAddress,
                 Theme = new StoreConfigurationEmailThemeDto
                 {
                     PrimaryColor = theme.PrimaryColor,
@@ -1108,6 +1119,55 @@ public class MerchelloStoreSettingsService(
                     result.AddErrorMessage("Default from address must be a valid email address.");
                 }
             }
+
+            var defaultFromName = NullIfWhiteSpace(email.DefaultFromName);
+            if (defaultFromName != null)
+            {
+                if (defaultFromName.Length > MaxEmailFromNameLength)
+                {
+                    result.AddErrorMessage($"Default from name must be {MaxEmailFromNameLength} characters or fewer.");
+                }
+                else if (defaultFromName.Contains('\r') || defaultFromName.Contains('\n'))
+                {
+                    result.AddErrorMessage("Default from name cannot contain newline characters.");
+                }
+            }
+
+            var defaultReplyToAddress = NullIfWhiteSpace(email.DefaultReplyToAddress);
+            if (defaultReplyToAddress != null)
+            {
+                if (defaultReplyToAddress.Length > MaxStoreEmailLength)
+                {
+                    result.AddErrorMessage($"Default reply-to address must be {MaxStoreEmailLength} characters or fewer.");
+                }
+                else if (!IsValidEmailAddress(defaultReplyToAddress))
+                {
+                    result.AddErrorMessage("Default reply-to address must be a valid email address.");
+                }
+            }
+
+            var emailTheme = email.Theme;
+            if (emailTheme != null)
+            {
+                ValidateHexColor(emailTheme.PrimaryColor, "Email primary color", result);
+                ValidateHexColor(emailTheme.TextColor, "Email text color", result);
+                ValidateHexColor(emailTheme.BackgroundColor, "Email background color", result);
+                ValidateHexColor(emailTheme.SecondaryTextColor, "Email secondary text color", result);
+                ValidateHexColor(emailTheme.ContentBackgroundColor, "Email content background color", result);
+
+                var fontFamily = NullIfWhiteSpace(emailTheme.FontFamily);
+                if (fontFamily != null)
+                {
+                    if (fontFamily.Length > MaxFontFamilyLength)
+                    {
+                        result.AddErrorMessage($"Email font family must be {MaxFontFamilyLength} characters or fewer.");
+                    }
+                    else if (!SafeFontFamilyRegex.IsMatch(fontFamily))
+                    {
+                        result.AddErrorMessage("Email font family contains invalid characters.");
+                    }
+                }
+            }
         }
 
         var policies = configuration.Policies;
@@ -1213,6 +1273,15 @@ public class MerchelloStoreSettingsService(
                     result.AddErrorMessage($"Unknown MCP scope(s): {string.Join(", ", invalidScopes)}.");
                 }
             }
+        }
+    }
+
+    private static void ValidateHexColor(string? value, string label, CrudResult<StoreConfigurationDto> result)
+    {
+        var trimmed = NullIfWhiteSpace(value);
+        if (trimmed != null && !HexColorRegex.IsMatch(trimmed))
+        {
+            result.AddErrorMessage($"{label} must be a valid hex color (e.g., #007bff).");
         }
     }
 
@@ -1365,27 +1434,30 @@ public class MerchelloStoreSettingsService(
 
         store.AbandonedCheckout = new MerchelloStoreAbandonedCheckoutSettings
         {
+            Enabled = abandoned.Enabled,
+            RequireMarketingConsent = abandoned.RequireMarketingConsent,
             AbandonmentThresholdHours = Math.Max(0.5, abandoned.AbandonmentThresholdHours),
             RecoveryExpiryDays = Math.Max(1, abandoned.RecoveryExpiryDays),
             CheckIntervalMinutes = Math.Max(5, abandoned.CheckIntervalMinutes),
             FirstEmailDelayHours = Math.Max(0, abandoned.FirstEmailDelayHours),
             ReminderEmailDelayHours = Math.Max(0, abandoned.ReminderEmailDelayHours),
             FinalEmailDelayHours = Math.Max(0, abandoned.FinalEmailDelayHours),
-            MaxRecoveryEmails = Math.Max(0, abandoned.MaxRecoveryEmails)
+            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
         };
 
         store.Email = new MerchelloStoreEmailSettings
         {
             DefaultFromAddress = NullIfWhiteSpace(email.DefaultFromAddress),
             DefaultFromName = NullIfWhiteSpace(email.DefaultFromName),
+            DefaultReplyToAddress = NullIfWhiteSpace(email.DefaultReplyToAddress),
             Theme = new MerchelloStoreEmailThemeSettings
             {
-                PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#007bff" : theme.PrimaryColor,
-                TextColor = string.IsNullOrWhiteSpace(theme.TextColor) ? "#333333" : theme.TextColor,
-                BackgroundColor = string.IsNullOrWhiteSpace(theme.BackgroundColor) ? "#f4f4f4" : theme.BackgroundColor,
-                FontFamily = string.IsNullOrWhiteSpace(theme.FontFamily) ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : theme.FontFamily,
-                SecondaryTextColor = string.IsNullOrWhiteSpace(theme.SecondaryTextColor) ? "#666666" : theme.SecondaryTextColor,
-                ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor
+                PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#007bff" : theme.PrimaryColor.Trim(),
+                TextColor = string.IsNullOrWhiteSpace(theme.TextColor) ? "#333333" : theme.TextColor.Trim(),
+                BackgroundColor = string.IsNullOrWhiteSpace(theme.BackgroundColor) ? "#f4f4f4" : theme.BackgroundColor.Trim(),
+                FontFamily = string.IsNullOrWhiteSpace(theme.FontFamily) ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : theme.FontFamily.Trim(),
+                SecondaryTextColor = string.IsNullOrWhiteSpace(theme.SecondaryTextColor) ? "#666666" : theme.SecondaryTextColor.Trim(),
+                ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor.Trim()
             }
         };
 
@@ -1515,6 +1587,8 @@ public class MerchelloStoreSettingsService(
 
         return new AbandonedCheckoutSettings
         {
+            Enabled = source.Enabled,
+            RequireMarketingConsent = source.RequireMarketingConsent,
             AbandonmentThresholdHours = source.AbandonmentThresholdHours,
             RecoveryExpiryDays = source.RecoveryExpiryDays,
             CheckIntervalMinutes = source.CheckIntervalMinutes,
@@ -1522,7 +1596,7 @@ public class MerchelloStoreSettingsService(
             FirstEmailDelayHours = source.FirstEmailDelayHours,
             ReminderEmailDelayHours = source.ReminderEmailDelayHours,
             FinalEmailDelayHours = source.FinalEmailDelayHours,
-            MaxRecoveryEmails = source.MaxRecoveryEmails
+            MaxRecoveryEmails = Math.Clamp(source.MaxRecoveryEmails, 0, 3)
         };
     }
 
@@ -1554,6 +1628,7 @@ public class MerchelloStoreSettingsService(
             TemplateViewLocations = source.TemplateViewLocations != null ? [.. source.TemplateViewLocations] : [],
             DefaultFromAddress = source.DefaultFromAddress,
             DefaultFromName = source.DefaultFromName,
+            DefaultReplyToAddress = source.DefaultReplyToAddress,
             MaxRetries = source.MaxRetries,
             RetryDelaysSeconds = source.RetryDelaysSeconds != null ? [.. source.RetryDelaysSeconds] : [],
             DeliveryRetentionDays = source.DeliveryRetentionDays,
@@ -1868,13 +1943,15 @@ public class MerchelloStoreSettingsService(
             },
             AbandonedCheckout = new MerchelloStoreAbandonedCheckoutSettings
             {
+                Enabled = baseAbandoned.Enabled,
+                RequireMarketingConsent = baseAbandoned.RequireMarketingConsent,
                 AbandonmentThresholdHours = Math.Max(0.5, baseAbandoned.AbandonmentThresholdHours),
                 RecoveryExpiryDays = Math.Max(1, baseAbandoned.RecoveryExpiryDays),
                 CheckIntervalMinutes = Math.Max(5, baseAbandoned.CheckIntervalMinutes),
                 FirstEmailDelayHours = Math.Max(0, baseAbandoned.FirstEmailDelayHours),
                 ReminderEmailDelayHours = Math.Max(0, baseAbandoned.ReminderEmailDelayHours),
                 FinalEmailDelayHours = Math.Max(0, baseAbandoned.FinalEmailDelayHours),
-                MaxRecoveryEmails = Math.Max(0, baseAbandoned.MaxRecoveryEmails)
+                MaxRecoveryEmails = Math.Clamp(baseAbandoned.MaxRecoveryEmails, 0, 3)
             },
             InvoiceReminders = new MerchelloStoreInvoiceRemindersSettings
             {
@@ -1887,6 +1964,7 @@ public class MerchelloStoreSettingsService(
             {
                 DefaultFromAddress = NullIfWhiteSpace(baseEmail.DefaultFromAddress),
                 DefaultFromName = NullIfWhiteSpace(baseEmail.DefaultFromName),
+                DefaultReplyToAddress = NullIfWhiteSpace(baseEmail.DefaultReplyToAddress),
                 Theme = new MerchelloStoreEmailThemeSettings
                 {
                     PrimaryColor = string.IsNullOrWhiteSpace(baseEmailTheme.PrimaryColor) ? "#007bff" : baseEmailTheme.PrimaryColor,

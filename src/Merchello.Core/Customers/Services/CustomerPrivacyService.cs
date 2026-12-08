@@ -1,7 +1,9 @@
+using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -59,7 +61,9 @@ public class CustomerPrivacyService(
     {
         "cc",
         "bcc",
-        "attachments"
+        "replyTo",
+        "attachments",
+        "attachmentNames"
     };
 
     /// <inheritdoc />
@@ -137,17 +141,34 @@ public class CustomerPrivacyService(
                     shipmentIds.AddRange(batch);
                 }
 
+                var paymentIds = new List<Guid>();
+                foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Payments.AsNoTracking()
+                        .Where(p => chunkIds.Contains(p.InvoiceId))
+                        .Select(p => p.Id)
+                        .ToListAsync(ct);
+                    paymentIds.AddRange(batch);
+                }
+
                 var addressCount = await db.CustomerAddresses.AsNoTracking()
                     .CountAsync(a => a.CustomerId == customerId, ct);
                 var savedPaymentMethodCount = await db.SavedPaymentMethods.AsNoTracking()
                     .CountAsync(m => m.CustomerId == customerId, ct);
                 var segmentCount = await db.CustomerSegmentMembers.AsNoTracking()
                     .CountAsync(m => m.CustomerId == customerId, ct);
-                var basketCount = await db.Baskets.AsNoTracking()
-                    .CountAsync(b => b.CustomerId == customerId, ct);
-                var abandonedCount = await db.AbandonedCheckouts.AsNoTracking()
-                    .CountAsync(a => a.CustomerId == customerId ||
-                                     (a.Email != null && a.Email.ToLower() == normalizedEmail), ct);
+                var basketIds = await db.Baskets.AsNoTracking()
+                    .Where(b => b.CustomerId == customerId)
+                    .Select(b => b.Id)
+                    .ToListAsync(ct);
+                var basketCount = basketIds.Count;
+                var abandonedCheckoutIds = await db.AbandonedCheckouts.AsNoTracking()
+                    .Where(a => a.CustomerId == customerId ||
+                                (a.Email != null && a.Email.ToLower() == normalizedEmail))
+                    .Select(a => a.Id)
+                    .ToListAsync(ct);
+                var abandonedCount = abandonedCheckoutIds.Count;
                 var downloadLinkIds = (await db.DownloadLinks.AsNoTracking()
                         .Where(d => d.CustomerId == customerId)
                         .Select(d => d.Id)
@@ -194,8 +215,11 @@ public class CustomerPrivacyService(
                     invoiceIds,
                     orderIds,
                     shipmentIds,
+                    paymentIds,
+                    abandonedCheckoutIds,
+                    basketIds,
                     normalizedEmail,
-                    emailOnly: false,
+                    emailOnly: true,
                     ct);
                 var outboundCount = matchingOutboundIds.Count;
 
@@ -365,6 +389,7 @@ public class CustomerPrivacyService(
                 var invoiceIds = invoices.Select(i => i.Id).ToList();
                 var orderIds = invoices.SelectMany(i => i.Orders ?? []).Select(o => o.Id).ToList();
                 var shipmentIds = invoices.SelectMany(i => i.Orders ?? []).SelectMany(o => o.Shipments ?? []).Select(s => s.Id).ToList();
+                var paymentIds = invoices.SelectMany(i => i.Payments ?? []).Select(p => p.Id).ToList();
 
                 List<DsarInvoiceDto> invoiceDtos = [];
                 foreach (var invoice in invoices)
@@ -524,27 +549,37 @@ public class CustomerPrivacyService(
                     DateUpdatedUtc = b.DateUpdated
                 }).ToList();
 
-                var abandonedCheckouts = await db.AbandonedCheckouts.AsNoTracking()
+                var basketIds = baskets.Select(b => b.Id).ToList();
+
+                var abandonedCheckoutEntities = await db.AbandonedCheckouts.AsNoTracking()
                     .Where(a => a.CustomerId == customer.Id ||
                                 (a.Email != null && a.Email.ToLower() == normalizedEmail))
                     .OrderByDescending(a => a.DateCreated)
-                    .Select(a => new DsarAbandonedCheckoutDto
-                    {
-                        Id = a.Id,
-                        Status = a.Status.ToString(),
-                        Email = a.Email,
-                        CustomerName = a.CustomerName,
-                        BasketTotal = a.BasketTotal,
-                        CurrencyCode = a.CurrencyCode,
-                        ItemCount = a.ItemCount,
-                        RecoveryEmailsSent = a.RecoveryEmailsSent,
-                        DateCreatedUtc = a.DateCreated,
-                        LastActivityUtc = a.LastActivityUtc,
-                        DateAbandonedUtc = a.DateAbandoned,
-                        DateRecoveredUtc = a.DateRecovered,
-                        DateConvertedUtc = a.DateConverted
-                    })
                     .ToListAsync(ct);
+
+                var abandonedCheckoutIds = abandonedCheckoutEntities.Select(a => a.Id).ToList();
+                var abandonedCheckouts = abandonedCheckoutEntities.Select(a => new DsarAbandonedCheckoutDto
+                {
+                    Id = a.Id,
+                    Status = a.Status.ToString(),
+                    Email = a.Email,
+                    CustomerName = a.CustomerName,
+                    AcceptsMarketing = a.AcceptsMarketing,
+                    IsUnsubscribed = a.IsUnsubscribed,
+                    DateUnsubscribedUtc = a.DateUnsubscribedUtc,
+                    BasketTotal = a.BasketTotal,
+                    CurrencyCode = a.CurrencyCode,
+                    ItemCount = a.ItemCount,
+                    RecoveryEmailsSent = a.RecoveryEmailsSent,
+                    DateCreatedUtc = a.DateCreated,
+                    LastActivityUtc = a.LastActivityUtc,
+                    DateAbandonedUtc = a.DateAbandoned,
+                    DateRecoveredUtc = a.DateRecovered,
+                    DateConvertedUtc = a.DateConverted,
+                    BillingAddress = TryDeserializeAddressFromExtendedData(a.ExtendedData, "BillingAddressJson"),
+                    ShippingAddress = TryDeserializeAddressFromExtendedData(a.ExtendedData, "ShippingAddressJson"),
+                    LineItems = AbandonedCheckoutService.DeserializeLineItemSnapshots(a.ExtendedData)
+                }).ToList();
 
                 var downloadLinkById = new Dictionary<Guid, DsarDownloadLinkDto>();
                 var customerLinks = await db.DownloadLinks.AsNoTracking()
@@ -710,6 +745,9 @@ public class CustomerPrivacyService(
                         invoiceIds,
                         orderIds,
                         shipmentIds,
+                        paymentIds,
+                        abandonedCheckoutIds,
+                        basketIds,
                         normalizedEmail,
                         emailOnly: true,
                         ct);
@@ -1161,19 +1199,21 @@ public class CustomerPrivacyService(
                 }
             }
 
+            var abandonedCheckoutIds = abandonedCheckouts.Select(a => a.Id).ToList();
             foreach (var abandoned in abandonedCheckouts)
             {
                 abandoned.BasketId = null;
                 abandoned.CustomerId = null;
                 abandoned.Email = null;
                 abandoned.CustomerName = null;
+                abandoned.AcceptsMarketing = false;
+                abandoned.IsUnsubscribed = false;
+                abandoned.DateUnsubscribedUtc = null;
                 abandoned.RecoveryToken = null;
                 abandoned.RecoveryTokenExpiresUtc = null;
 
-                var cleanedExtendedData = new Dictionary<string, object>(abandoned.ExtendedData, StringComparer.OrdinalIgnoreCase);
-                cleanedExtendedData.Remove("BillingAddressJson");
-                cleanedExtendedData.Remove("ShippingAddressJson");
-                abandoned.ExtendedData = cleanedExtendedData;
+                // Clear all ExtendedData (addresses, item snapshots, and any custom PII metadata)
+                abandoned.ExtendedData = [];
 
                 if (abandoned.Status != AbandonedCheckoutStatus.Converted)
                 {
@@ -1199,6 +1239,7 @@ public class CustomerPrivacyService(
             var invoiceIds = invoices.Select(i => i.Id).ToList();
             List<Guid> orderIds = [];
             List<Guid> shipmentIds = [];
+            List<Guid> paymentIds = [];
             List<string> fulfilmentRefs = [];
             var ordersScrubbed = 0;
             var shipmentsScrubbed = 0;
@@ -1302,6 +1343,7 @@ public class CustomerPrivacyService(
                 // Scrub Payments
                 foreach (var payment in invoice.Payments ?? [])
                 {
+                    paymentIds.Add(payment.Id);
                     paymentsScrubbed++;
                     payment.FraudResponse = null;
                     payment.Description = RedactCustomerTokens(payment.Description, originalEmail, originalFullName);
@@ -1358,6 +1400,9 @@ public class CustomerPrivacyService(
                 invoiceIds,
                 orderIds,
                 shipmentIds,
+                paymentIds,
+                abandonedCheckoutIds,
+                basketIdsToDelete.ToList(),
                 normalizedOriginalEmail,
                 emailOnly: false,
                 ct);
@@ -1657,8 +1702,10 @@ public class CustomerPrivacyService(
             {
                 try
                 {
-                    emailAttachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-                    attachmentFoldersDeleted++;
+                    if (emailAttachmentStorageService.DeleteDeliveryAttachments(deliveryId))
+                    {
+                        attachmentFoldersDeleted++;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1722,6 +1769,9 @@ public class CustomerPrivacyService(
         List<Guid> invoiceIds,
         List<Guid> orderIds,
         List<Guid> shipmentIds,
+        List<Guid> paymentIds,
+        List<Guid> abandonedCheckoutIds,
+        List<Guid> basketIds,
         string normalizedEmail,
         bool emailOnly,
         CancellationToken ct)
@@ -1732,45 +1782,137 @@ public class CustomerPrivacyService(
             baseQuery = baseQuery.Where(d => d.DeliveryType == OutboundDeliveryType.Email);
         }
 
+        // Direct Customer entity matches
         var matchingIds = (await baseQuery
-                .Where(d =>
-                    (d.EntityType == "Customer" && d.EntityId == customerId) ||
-                    (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail)))
+                .Where(d => d.EntityType == "Customer" && d.EntityId == customerId)
                 .Select(d => d.Id)
                 .ToListAsync(ct))
             .ToHashSet();
 
-        foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+        // Exact email address matches in EmailRecipients (SQL prefilter + exact token match so ann@ never matches joann@)
+        if (!string.IsNullOrWhiteSpace(normalizedEmail))
         {
-            var chunkIds = chunk.ToList();
-            var ids = await baseQuery
-                .Where(d => d.EntityType == "Invoice" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
-                .Select(d => d.Id)
+            var recipientCandidates = await baseQuery
+                .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))
+                .Select(d => new { d.Id, d.EmailRecipients })
                 .ToListAsync(ct);
-            foreach (var id in ids) matchingIds.Add(id);
+
+            foreach (var candidate in recipientCandidates)
+            {
+                if (ContainsExactEmailAddress(candidate.EmailRecipients, normalizedEmail))
+                {
+                    matchingIds.Add(candidate.Id);
+                }
+            }
+
+            // Exact email address matches in CC/BCC stored inside ExtendedData (for email deliveries)
+            var ccBccCandidates = await db.OutboundDeliveries.AsNoTracking()
+                .Where(d => d.DeliveryType == OutboundDeliveryType.Email)
+                .Select(d => new { d.Id, d.ExtendedData })
+                .ToListAsync(ct);
+
+            foreach (var candidate in ccBccCandidates)
+            {
+                if (candidate.ExtendedData == null || candidate.ExtendedData.Count == 0)
+                {
+                    continue;
+                }
+
+                var cc = candidate.ExtendedData.TryGetValue("cc", out var ccObj) ? ccObj?.UnwrapJsonElement()?.ToString() : null;
+                var bcc = candidate.ExtendedData.TryGetValue("bcc", out var bccObj) ? bccObj?.UnwrapJsonElement()?.ToString() : null;
+                if (ContainsExactEmailAddress(cc, normalizedEmail) || ContainsExactEmailAddress(bcc, normalizedEmail))
+                {
+                    matchingIds.Add(candidate.Id);
+                }
+            }
         }
 
-        foreach (var chunk in orderIds.Chunk(SqlInClauseChunkSize))
-        {
-            var chunkIds = chunk.ToList();
-            var ids = await baseQuery
-                .Where(d => d.EntityType == "Order" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
-                .Select(d => d.Id)
-                .ToListAsync(ct);
-            foreach (var id in ids) matchingIds.Add(id);
-        }
-
-        foreach (var chunk in shipmentIds.Chunk(SqlInClauseChunkSize))
-        {
-            var chunkIds = chunk.ToList();
-            var ids = await baseQuery
-                .Where(d => d.EntityType == "Shipment" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
-                .Select(d => d.Id)
-                .ToListAsync(ct);
-            foreach (var id in ids) matchingIds.Add(id);
-        }
+        await AddEntityMatchesAsync(baseQuery, "Invoice", invoiceIds, matchingIds, ct);
+        await AddEntityMatchesAsync(baseQuery, "Order", orderIds, matchingIds, ct);
+        await AddEntityMatchesAsync(baseQuery, "Shipment", shipmentIds, matchingIds, ct);
+        await AddEntityMatchesAsync(baseQuery, "Payment", paymentIds, matchingIds, ct);
+        await AddEntityMatchesAsync(baseQuery, "AbandonedCheckout", abandonedCheckoutIds, matchingIds, ct);
+        await AddEntityMatchesAsync(baseQuery, "Basket", basketIds, matchingIds, ct);
 
         return matchingIds;
+    }
+
+    private static async Task AddEntityMatchesAsync(
+        IQueryable<OutboundDelivery> baseQuery,
+        string entityType,
+        List<Guid> entityIds,
+        HashSet<Guid> matchingIds,
+        CancellationToken ct)
+    {
+        if (entityIds.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var chunk in entityIds.Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var ids = await baseQuery
+                .Where(d => d.EntityType == entityType && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
+                .Select(d => d.Id)
+                .ToListAsync(ct);
+            foreach (var id in ids)
+            {
+                matchingIds.Add(id);
+            }
+        }
+    }
+
+    internal static bool ContainsExactEmailAddress(string? recipientList, string normalizedEmail)
+    {
+        if (string.IsNullOrWhiteSpace(recipientList) || string.IsNullOrWhiteSpace(normalizedEmail))
+        {
+            return false;
+        }
+
+        var parts = recipientList.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var part in parts)
+        {
+            var candidate = part;
+            var ltIndex = candidate.IndexOf('<');
+            var gtIndex = candidate.IndexOf('>');
+            if (ltIndex >= 0 && gtIndex > ltIndex)
+            {
+                candidate = candidate[(ltIndex + 1)..gtIndex];
+            }
+
+            candidate = candidate.Trim().Trim('"', '\'');
+            if (string.Equals(candidate, normalizedEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static AddressDto? TryDeserializeAddressFromExtendedData(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var json = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var address = JsonSerializer.Deserialize<Address>(json);
+            return address != null ? MapAddressToDto(address) : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string BuildAnonymizedEmail(Guid customerId) =>

@@ -31,7 +31,13 @@ public class AbandonedCheckoutDetailDto
     public string? RecoveryLink { get; set; }
     public DateTime? RecoveryTokenExpiresUtc { get; set; }
     public int RecoveryEmailsSent { get; set; }
+    public int MaxRecoveryEmails { get; set; } = 3;
     public DateTime? LastRecoveryEmailSentUtc { get; set; }
+
+    // Consent & opt-out
+    public bool AcceptsMarketing { get; set; }
+    public bool IsUnsubscribed { get; set; }
+    public DateTime? DateUnsubscribedUtc { get; set; }
 
     // Basket info
     public decimal BasketTotal { get; set; }

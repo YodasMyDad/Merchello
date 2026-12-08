@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -155,8 +156,10 @@ public class CustomerMergeService(
                 .AnyAsync(b => b.CustomerId == targetCustomerId, ct);
             var basketsToTransfer = !targetHasBasket && sourceBasketCount > 0 ? 1 : 0;
 
+            var normalizedSourceEmail = source.Email.Trim().ToLowerInvariant();
             var abandonedToTransfer = await db.AbandonedCheckouts.AsNoTracking()
-                .CountAsync(a => a.CustomerId == sourceCustomerId, ct);
+                .CountAsync(a => a.CustomerId == sourceCustomerId ||
+                                 (a.CustomerId == null && a.Email != null && a.Email.ToLower() == normalizedSourceEmail), ct);
             var downloadLinksCount = await db.DownloadLinks.AsNoTracking()
                 .CountAsync(d => d.CustomerId == sourceCustomerId, ct);
             var discountUsagesCount = await db.DiscountUsages.AsNoTracking()
@@ -430,9 +433,11 @@ public class CustomerMergeService(
                 }
             }
 
-            // 6. Merge Baskets & AbandonedCheckouts
+            // 6. Merge Baskets & AbandonedCheckouts (including guest abandoned checkouts matching source email)
+            var normalizedSourceEmail = source.Email.Trim().ToLowerInvariant();
             var sourceAbandonedCheckouts = await db.AbandonedCheckouts
-                .Where(a => a.CustomerId == source.Id)
+                .Where(a => a.CustomerId == source.Id ||
+                            (a.CustomerId == null && a.Email != null && a.Email.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
             foreach (var abandoned in sourceAbandonedCheckouts)
             {
@@ -468,6 +473,13 @@ public class CustomerMergeService(
                 foreach (var abandoned in linkedAbandoned)
                 {
                     abandoned.BasketId = null;
+                    if (abandoned.Status is not AbandonedCheckoutStatus.Converted and not AbandonedCheckoutStatus.Expired)
+                    {
+                        abandoned.Status = AbandonedCheckoutStatus.Expired;
+                        abandoned.DateExpired ??= mergedAtUtc;
+                        abandoned.RecoveryToken = null;
+                        abandoned.RecoveryTokenExpiresUtc = null;
+                    }
                 }
 
                 var basketsToDelete = sourceBaskets.Where(b => basketsToDeleteIds.Contains(b.Id)).ToList();
@@ -564,6 +576,24 @@ public class CustomerMergeService(
             foreach (var delivery in outboundDeliveries)
             {
                 delivery.EntityId = target.Id;
+            }
+
+            // Reassign any legacy email deliveries that targeted source's email without a Customer/Invoice/AbandonedCheckout entity link
+            if (!string.IsNullOrWhiteSpace(normalizedSourceEmail))
+            {
+                var unlinkedEmailDeliveries = await db.OutboundDeliveries
+                    .Where(d => d.EntityId == null &&
+                                d.EmailRecipients != null &&
+                                d.EmailRecipients.ToLower().Contains(normalizedSourceEmail))
+                    .ToListAsync(ct);
+                foreach (var delivery in unlinkedEmailDeliveries)
+                {
+                    if (CustomerPrivacyService.ContainsExactEmailAddress(delivery.EmailRecipients, normalizedSourceEmail))
+                    {
+                        delivery.EntityType = "Customer";
+                        delivery.EntityId = target.Id;
+                    }
+                }
             }
 
             // 9. Rewrite SpecificCustomers arrays in Discount & UpsellRule EligibilityRulesJson

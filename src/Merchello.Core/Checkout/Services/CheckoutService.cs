@@ -297,10 +297,44 @@ public class CheckoutService(
                     {
                         // No existing user basket, so assign the anonymous basket to the user
                         anonBasket.CustomerId = resolvedCustomerId;
+
+                        var anonAbandoned = await db.AbandonedCheckouts
+                            .FirstOrDefaultAsync(ac => ac.BasketId == anonBasket.Id, cancellationToken);
+                        if (anonAbandoned != null)
+                        {
+                            anonAbandoned.CustomerId = resolvedCustomerId;
+                        }
                     }
                     else
                     {
                         MergeAnonymousBasketItems(userBasket, anonBasket);
+
+                        // Re-link or retire any abandoned checkout record pointing at the anonymous basket before removing it
+                        var anonAbandoned = await db.AbandonedCheckouts
+                            .FirstOrDefaultAsync(ac => ac.BasketId == anonBasket.Id, cancellationToken);
+                        if (anonAbandoned != null)
+                        {
+                            var userAbandoned = await db.AbandonedCheckouts
+                                .FirstOrDefaultAsync(ac => ac.BasketId == userBasket.Id, cancellationToken);
+                            if (userAbandoned == null &&
+                                anonAbandoned.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired))
+                            {
+                                anonAbandoned.BasketId = userBasket.Id;
+                                anonAbandoned.CustomerId = resolvedCustomerId;
+                                anonAbandoned.LastActivityUtc = DateTime.UtcNow;
+                            }
+                            else
+                            {
+                                anonAbandoned.BasketId = null;
+                                if (anonAbandoned.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired))
+                                {
+                                    anonAbandoned.Status = AbandonedCheckoutStatus.Expired;
+                                    anonAbandoned.DateExpired = DateTime.UtcNow;
+                                    anonAbandoned.RecoveryToken = null;
+                                    anonAbandoned.RecoveryTokenExpiresUtc = null;
+                                }
+                            }
+                        }
 
                         // Remove the anonymous basket from the database
                         db.Baskets.Remove(anonBasket);
@@ -623,6 +657,11 @@ public class CheckoutService(
                 await notificationPublisher.PublishAsync(
                     new BasketItemAddedNotification(basket, parameters.ItemToAdd, addedProduct, addedQuantity),
                     cancellationToken);
+            }
+
+            if (!isNewBasket && abandonedCheckoutService != null)
+            {
+                await abandonedCheckoutService.TrackCheckoutActivityAsync(basket.Id, cancellationToken);
             }
         }
 
@@ -1116,10 +1155,16 @@ public class CheckoutService(
             }
         }
 
-        // Phase 4 (after commit): Clear stale quotes & publish notification
+        // Phase 4 (after commit): Clear stale quotes, track checkout activity & publish notification
         if (basket != null && removedItem != null)
         {
             await ClearSessionShippingQuotesAsync(basket.Id, cancellationToken);
+
+            if (abandonedCheckoutService != null)
+            {
+                await abandonedCheckoutService.TrackCheckoutActivityAsync(basket.Id, cancellationToken);
+            }
+
             await notificationPublisher.PublishAsync(
                 new BasketItemRemovedNotification(basket, removedItem),
                 cancellationToken);
@@ -1984,13 +2029,14 @@ public class CheckoutService(
                     if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
 
                     var session = await checkoutSessionService.GetSessionAsync(updatedBasket.Id, cancellationToken);
+                    var effectiveAcceptsMarketing = parameters.AcceptsMarketing;
                     await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
                     {
                         BasketId = updatedBasket.Id,
                         Billing = updatedBasket.BillingAddress,
                         Shipping = updatedBasket.ShippingAddress,
                         SameAsBilling = parameters.ShippingSameAsBilling,
-                        AcceptsMarketing = session.AcceptsMarketing
+                        AcceptsMarketing = effectiveAcceptsMarketing
                     }, cancellationToken);
 
                     if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
@@ -1998,6 +2044,7 @@ public class CheckoutService(
                         await abandonedCheckoutService.TrackCheckoutActivityAsync(
                             updatedBasket,
                             updatedBasket.BillingAddress.Email,
+                            effectiveAcceptsMarketing,
                             cancellationToken);
                     }
 
@@ -2230,7 +2277,11 @@ public class CheckoutService(
                 // Track checkout activity for abandoned cart recovery (creates record on first email capture)
                 if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(parameters.Email))
                 {
-                    await abandonedCheckoutService.TrackCheckoutActivityAsync(fullUpdatedBasket, parameters.Email, cancellationToken);
+                    await abandonedCheckoutService.TrackCheckoutActivityAsync(
+                        fullUpdatedBasket,
+                        parameters.Email,
+                        parameters.AcceptsMarketing,
+                        cancellationToken);
                 }
 
                 // Create member account if password provided
@@ -3502,6 +3553,96 @@ public class CheckoutService(
 
         return !string.IsNullOrEmpty(candidate.DependantLineItemSku) &&
                string.Equals(candidate.DependantLineItemSku, parentItem.Sku, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<List<string>> RefreshRecoveredBasketAsync(Basket basket, CancellationToken cancellationToken = default)
+    {
+        var warnings = new List<string>();
+        var productIds = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        var pricesUpdated = false;
+        if (productIds.Count > 0)
+        {
+            Dictionary<Guid, (decimal Price, decimal Cost, bool AvailableForPurchase)> currentProducts;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                currentProducts = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Products
+                        .AsNoTracking()
+                        .Where(p => productIds.Contains(p.Id))
+                        .ToDictionaryAsync(
+                            p => p.Id,
+                            p => (p.Price, p.CostOfGoods, p.AvailableForPurchase),
+                            cancellationToken));
+                scope.Complete();
+            }
+
+            foreach (var li in basket.LineItems.Where(i => i.LineItemType == LineItemType.Product && i.ProductId.HasValue))
+            {
+                if (!currentProducts.TryGetValue(li.ProductId!.Value, out var current))
+                {
+                    warnings.Add($"\"{li.GetProductRootName()}\" is no longer available.");
+                    continue;
+                }
+
+                if (!current.AvailableForPurchase)
+                {
+                    warnings.Add($"\"{li.GetProductRootName()}\" is currently unavailable for purchase.");
+                }
+
+                // Do not overwrite active Google auto-discount line pricing
+                var hasGoogleAutoDiscount = li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.GoogleAutoDiscountCode);
+                if (!hasGoogleAutoDiscount && li.Amount != current.Price)
+                {
+                    li.OriginalAmount ??= li.Amount;
+                    li.Amount = current.Price;
+                    li.Cost = current.Cost;
+                    pricesUpdated = true;
+                }
+            }
+        }
+
+        if (pricesUpdated)
+        {
+            warnings.Add("Some item prices have been updated to current store pricing.");
+        }
+
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+            ? basket.ShippingAddress.CountryCode
+            : effectiveSettings.DefaultShippingCountry ?? "US";
+
+        await CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = countryCode
+        }, cancellationToken);
+
+        if (checkoutDiscountService != null)
+        {
+            var refreshResult = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
+                basket,
+                countryCode,
+                cancellationToken);
+            if (refreshResult.ResultObject != null)
+            {
+                basket = refreshResult.ResultObject;
+            }
+
+            foreach (var msg in refreshResult.Messages.Where(m => !string.IsNullOrWhiteSpace(m.Message)))
+            {
+                warnings.Add(msg.Message!);
+            }
+        }
+
+        basket.DateUpdated = DateTime.UtcNow;
+        await SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+
+        return warnings.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private const string AuthenticatedCustomerIdCacheKey = "merchello:AuthenticatedCustomerId";

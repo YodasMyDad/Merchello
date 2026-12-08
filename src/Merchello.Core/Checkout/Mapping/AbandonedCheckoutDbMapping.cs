@@ -59,6 +59,11 @@ public class AbandonedCheckoutDbMapping : IEntityTypeConfiguration<AbandonedChec
                 v => v,
                 v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
 
+        builder.Property(x => x.DateUnsubscribedUtc)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
         // Indexes for common query patterns
         builder.HasIndex(x => x.BasketId)
             .IsUnique()

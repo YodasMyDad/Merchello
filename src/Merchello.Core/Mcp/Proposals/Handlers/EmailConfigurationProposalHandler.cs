@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Authorization;
+using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Mcp.Models;
@@ -12,7 +13,8 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 public class EmailConfigurationProposalHandler(
     IEmailConfigurationService emailConfigurationService,
     IEmailTopicRegistry topicRegistry,
-    IEmailTemplateDiscoveryService templateDiscovery) : IMcpProposalHandler
+    IEmailTemplateDiscoveryService templateDiscovery,
+    IEmailAttachmentResolver? attachmentResolver = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -71,6 +73,12 @@ public class EmailConfigurationProposalHandler(
         payload.ToExpression = payload.ToExpression.Trim();
         payload.SubjectExpression = payload.SubjectExpression.Trim();
 
+        if (!IsSafeTemplatePathSyntax(payload.TemplatePath))
+        {
+            result.AddErrorMessage($"Email template path '{payload.TemplatePath}' contains invalid path characters or traversal segments.");
+            return result;
+        }
+
         if (!topicRegistry.TopicExists(payload.Topic))
         {
             result.AddErrorMessage($"Unknown email topic '{payload.Topic}'. Call list_email_topics_and_templates to inspect valid topics.");
@@ -89,6 +97,15 @@ public class EmailConfigurationProposalHandler(
 
             warnings.Add($"Template '{payload.TemplatePath}' could not be verified on disk in this environment.");
         }
+        else
+        {
+            var templateInfo = templateDiscovery.GetTemplate(payload.TemplatePath);
+            if (templateInfo?.CompatibleTopics is { Count: > 0 } &&
+                !templateInfo.CompatibleTopics.Contains(payload.Topic, StringComparer.OrdinalIgnoreCase))
+            {
+                warnings.Add($"Template '{payload.TemplatePath}' expects model '{templateInfo.ModelTypeName}', which may not match topic '{payload.Topic}'.");
+            }
+        }
 
         var targetIds = new List<string>();
         var changes = new List<McpProposalChangeItem>();
@@ -100,6 +117,36 @@ public class EmailConfigurationProposalHandler(
             {
                 result.AddErrorMessage($"Email configuration '{payload.Id}' was not found.");
                 return result;
+            }
+
+            // Preserve existing optional fields when omitted from the update payload
+            if (!HasJsonProperty(arguments, "enabled"))
+            {
+                payload.Enabled = existing.Enabled;
+            }
+            if (!HasJsonProperty(arguments, "ccExpression"))
+            {
+                payload.CcExpression = existing.CcExpression;
+            }
+            if (!HasJsonProperty(arguments, "bccExpression"))
+            {
+                payload.BccExpression = existing.BccExpression;
+            }
+            if (!HasJsonProperty(arguments, "fromExpression"))
+            {
+                payload.FromExpression = existing.FromExpression;
+            }
+            if (!HasJsonProperty(arguments, "replyToExpression"))
+            {
+                payload.ReplyToExpression = existing.ReplyToExpression;
+            }
+            if (!HasJsonProperty(arguments, "description"))
+            {
+                payload.Description = existing.Description;
+            }
+            if (!HasJsonProperty(arguments, "attachmentAliases"))
+            {
+                payload.AttachmentAliases = existing.AttachmentAliases.ToList();
             }
 
             targetIds.Add($"emailConfig:{existing.Id:D}");
@@ -121,6 +168,17 @@ public class EmailConfigurationProposalHandler(
                 Operation = "create",
                 NewValue = $"{payload.Name} on '{payload.Topic}' -> {payload.ToExpression} ({payload.TemplatePath}, Enabled={payload.Enabled})"
             });
+        }
+
+        // Validate attachment aliases after preserving existing values on update
+        if (attachmentResolver != null && payload.AttachmentAliases is { Count: > 0 })
+        {
+            var invalidAliases = attachmentResolver.ValidateAliases(payload.AttachmentAliases, payload.Topic);
+            if (invalidAliases.Count > 0)
+            {
+                result.AddErrorMessage($"Invalid or incompatible attachment aliases for topic '{payload.Topic}': {string.Join(", ", invalidAliases)}");
+                return result;
+            }
         }
 
         var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
@@ -172,6 +230,12 @@ public class EmailConfigurationProposalHandler(
                     existing.TemplatePath,
                     existing.ToExpression,
                     existing.SubjectExpression,
+                    existing.CcExpression,
+                    existing.BccExpression,
+                    existing.FromExpression,
+                    existing.ReplyToExpression,
+                    existing.Description,
+                    existing.AttachmentAliases,
                     existing.Enabled,
                     existing.DateModified
                 };
@@ -215,6 +279,7 @@ public class EmailConfigurationProposalHandler(
                 CcExpression = payload.CcExpression,
                 BccExpression = payload.BccExpression,
                 FromExpression = payload.FromExpression,
+                ReplyToExpression = payload.ReplyToExpression,
                 Description = payload.Description,
                 AttachmentAliases = payload.AttachmentAliases
             }, ct);
@@ -249,6 +314,7 @@ public class EmailConfigurationProposalHandler(
             CcExpression = payload.CcExpression,
             BccExpression = payload.BccExpression,
             FromExpression = payload.FromExpression,
+            ReplyToExpression = payload.ReplyToExpression,
             Description = payload.Description,
             AttachmentAliases = payload.AttachmentAliases
         }, ct);
@@ -272,6 +338,49 @@ public class EmailConfigurationProposalHandler(
         return result;
     }
 
+    private static bool HasJsonProperty(JsonElement obj, string name)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSafeTemplatePathSyntax(string templatePath)
+    {
+        if (string.IsNullOrWhiteSpace(templatePath))
+        {
+            return false;
+        }
+
+        if (templatePath.Contains('\0') ||
+            templatePath.Contains(':') ||
+            templatePath.Contains('\\') ||
+            templatePath.Contains("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = templatePath.TrimStart('~').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Any(s => s is "." or ".."))
+        {
+            return false;
+        }
+
+        var ext = Path.GetExtension(templatePath);
+        return string.IsNullOrEmpty(ext) || string.Equals(ext, ".cshtml", StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class EmailConfigPayload
     {
         public Guid? Id { get; set; }
@@ -284,6 +393,7 @@ public class EmailConfigurationProposalHandler(
         public string? CcExpression { get; set; }
         public string? BccExpression { get; set; }
         public string? FromExpression { get; set; }
+        public string? ReplyToExpression { get; set; }
         public string? Description { get; set; }
         public List<string>? AttachmentAliases { get; set; }
     }

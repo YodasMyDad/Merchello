@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
@@ -132,7 +133,9 @@ public class MjmlHelper : IMjmlHelper
         return new HtmlString(sb.ToString());
     }
 
-    public IHtmlContent Footer(EmailStoreContext store)
+    public IHtmlContent Footer(EmailStoreContext store) => Footer(store, null);
+
+    public IHtmlContent Footer(EmailStoreContext store, string? unsubscribeUrl)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(_theme.BackgroundColor)}\" padding=\"20px\">");
@@ -172,6 +175,15 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("    </mj-text>");
         }
 
+        // Unsubscribe link (for abandoned cart / marketing emails)
+        var safeUnsubscribeUrl = ResolveSafeEmailUrl(unsubscribeUrl, store.WebsiteUrl);
+        if (!string.IsNullOrEmpty(safeUnsubscribeUrl))
+        {
+            sb.AppendLine($"    <mj-text align=\"center\" color=\"{HtmlEncode(_theme.SecondaryTextColor)}\" font-size=\"11px\" padding-top=\"8px\">");
+            sb.AppendLine($"      Don't want cart reminder emails? <a href=\"{HtmlEncode(safeUnsubscribeUrl)}\" style=\"color: {HtmlEncode(_theme.SecondaryTextColor)}; text-decoration: underline;\">Unsubscribe</a>");
+            sb.AppendLine("    </mj-text>");
+        }
+
         sb.AppendLine("  </mj-column>");
         sb.AppendLine("</mj-section>");
 
@@ -180,8 +192,14 @@ public class MjmlHelper : IMjmlHelper
 
     public IHtmlContent Button(string text, string url, string? backgroundColor = null)
     {
+        var safeUrl = ResolveSafeEmailUrl(url);
+        if (string.IsNullOrEmpty(safeUrl))
+        {
+            return HtmlString.Empty;
+        }
+
         var bg = backgroundColor ?? _theme.PrimaryColor;
-        return new HtmlString($"<mj-button href=\"{HtmlEncode(url)}\" background-color=\"{HtmlEncode(bg)}\">{HtmlEncode(text)}</mj-button>");
+        return new HtmlString($"<mj-button href=\"{HtmlEncode(safeUrl)}\" background-color=\"{HtmlEncode(bg)}\">{HtmlEncode(text)}</mj-button>");
     }
 
     public IHtmlContent Text(string content, bool bold = false, string? fontSize = null)
@@ -390,9 +408,15 @@ public class MjmlHelper : IMjmlHelper
         return new HtmlString(sb.ToString());
     }
 
-    public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null)
+    public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null) =>
+        LineItemsTable(items, _defaultCurrencyCode, currencySymbol);
+
+    public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol)
     {
-        var symbol = ResolveCurrencySymbol(_defaultCurrencyCode, currencySymbol);
+        var effectiveCurrencyCode = !string.IsNullOrWhiteSpace(currencyCode)
+            ? currencyCode.Trim().ToUpperInvariant()
+            : _defaultCurrencyCode;
+        var symbol = ResolveCurrencySymbol(effectiveCurrencyCode, currencySymbol);
         var sb = new StringBuilder();
         var allLineItems = items
             .Where(li => li.LineItemType == LineItemType.Product
@@ -440,15 +464,85 @@ public class MjmlHelper : IMjmlHelper
                 var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
                 var addonAmount = Math.Abs(addon.Amount);
                 sb.AppendLine(
-                    $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, _defaultCurrencyCode, symbol))})</div>");
+                    $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, effectiveCurrencyCode, symbol))})</div>");
             }
             sb.AppendLine("    </td>");
             sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
-            sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, _defaultCurrencyCode, symbol))}</td>");
+            sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, effectiveCurrencyCode, symbol))}</td>");
             sb.AppendLine("  </tr>");
         }
 
         sb.AppendLine("</mj-table>");
+
+        return new HtmlString(sb.ToString());
+    }
+
+    public IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items)
+    {
+        var itemList = items?.ToList();
+        if (itemList is not { Count: > 0 })
+        {
+            return HtmlString.Empty;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("<mj-section padding=\"0 20px\">");
+        sb.AppendLine("  <mj-column>");
+        sb.AppendLine("    <mj-table>");
+        sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
+        sb.AppendLine("        <th style=\"padding: 10px 0; text-align: left;\">Item</th>");
+        sb.AppendLine("        <th style=\"padding: 10px 0; text-align: center;\">Qty</th>");
+        sb.AppendLine("        <th style=\"padding: 10px 0; text-align: right;\">Price</th>");
+        sb.AppendLine("      </tr>");
+
+        foreach (var item in itemList)
+        {
+            var title = !string.IsNullOrWhiteSpace(item.ProductRootName)
+                ? item.ProductRootName
+                : (!string.IsNullOrWhiteSpace(item.Name) ? item.Name : item.Sku);
+            var safeImageUrl = ResolveSafeEmailUrl(item.ImageUrl);
+            var priceText = !string.IsNullOrWhiteSpace(item.FormattedLineTotal)
+                ? item.FormattedLineTotal
+                : FormatCurrency(item.LineTotal, _defaultCurrencyCode, _defaultCurrencySymbol);
+
+            sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
+            sb.AppendLine("        <td style=\"padding: 10px 0;\">");
+            if (!string.IsNullOrEmpty(safeImageUrl))
+            {
+                sb.AppendLine("          <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>");
+                sb.AppendLine($"            <td style=\"padding-right: 12px; vertical-align: top;\"><img src=\"{HtmlEncode(safeImageUrl)}\" alt=\"{HtmlEncode(title)}\" width=\"48\" style=\"display: block; border-radius: 4px; max-width: 48px; height: auto;\" /></td>");
+                sb.AppendLine("            <td style=\"vertical-align: top;\">");
+            }
+
+            sb.AppendLine($"          <div style=\"font-weight: 500;\">{HtmlEncode(title)}</div>");
+            if (item.SelectedOptions is { Count: > 0 })
+            {
+                var optionText = string.Join(", ", item.SelectedOptions
+                    .Where(o => !string.IsNullOrWhiteSpace(o.ValueName))
+                    .Select(o => !string.IsNullOrWhiteSpace(o.OptionName) ? $"{o.OptionName}: {o.ValueName}" : o.ValueName));
+                if (!string.IsNullOrWhiteSpace(optionText))
+                {
+                    sb.AppendLine($"          <div style=\"font-size: 12px; color: #666;\">{HtmlEncode(optionText)}</div>");
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(item.Sku))
+            {
+                sb.AppendLine($"          <div style=\"font-size: 11px; color: #888;\">SKU: {HtmlEncode(item.Sku)}</div>");
+            }
+
+            if (!string.IsNullOrEmpty(safeImageUrl))
+            {
+                sb.AppendLine("            </td></tr></table>");
+            }
+            sb.AppendLine("        </td>");
+            sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
+            sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(priceText)}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
+        sb.AppendLine("    </mj-table>");
+        sb.AppendLine("  </mj-column>");
+        sb.AppendLine("</mj-section>");
 
         return new HtmlString(sb.ToString());
     }

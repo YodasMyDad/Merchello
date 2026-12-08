@@ -6,6 +6,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
@@ -536,6 +537,7 @@ public class CustomerService(
 
         // Capture customer for after-notification (before deletion)
         var deletedCustomer = customer;
+        List<Guid> deletedDeliveryIds = [];
 
         bool deleted;
         try
@@ -554,6 +556,8 @@ public class CustomerService(
                     return false;
                 }
 
+                var normalizedEmail = toDelete.Email.Trim().ToLowerInvariant();
+
                 // Clean up all unenforced customer references so zero orphan rows remain
                 var segmentMembers = await db.CustomerSegmentMembers
                     .Where(m => m.CustomerId == customerId)
@@ -570,8 +574,10 @@ public class CustomerService(
 
                 var abandonedCheckouts = await db.AbandonedCheckouts
                     .Where(a => a.CustomerId == customerId ||
-                                (a.BasketId.HasValue && basketIds.Contains(a.BasketId.Value)))
+                                (a.BasketId.HasValue && basketIds.Contains(a.BasketId.Value)) ||
+                                (a.Email != null && a.Email.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
+                var abandonedIds = abandonedCheckouts.Select(a => a.Id).ToList();
                 if (abandonedCheckouts.Count > 0)
                 {
                     foreach (var abandoned in abandonedCheckouts)
@@ -585,6 +591,44 @@ public class CustomerService(
                 if (baskets.Count > 0)
                 {
                     db.Baskets.RemoveRange(baskets);
+                }
+
+                // Clean up outbound deliveries associated with this customer, their abandoned checkouts/baskets, or exact email
+                var deliveryIdsToRemove = (await db.OutboundDeliveries.AsNoTracking()
+                        .Where(d =>
+                            (d.EntityType == "Customer" && d.EntityId == customerId) ||
+                            (d.EntityType == "AbandonedCheckout" && d.EntityId.HasValue && abandonedIds.Contains(d.EntityId.Value)) ||
+                            (d.EntityType == "Basket" && d.EntityId.HasValue && basketIds.Contains(d.EntityId.Value)))
+                        .Select(d => d.Id)
+                        .ToListAsync(ct))
+                    .ToHashSet();
+
+                if (!string.IsNullOrWhiteSpace(normalizedEmail))
+                {
+                    var emailDeliveryCandidates = await db.OutboundDeliveries.AsNoTracking()
+                        .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))
+                        .Select(d => new { d.Id, d.EmailRecipients })
+                        .ToListAsync(ct);
+
+                    foreach (var candidate in emailDeliveryCandidates)
+                    {
+                        if (CustomerPrivacyService.ContainsExactEmailAddress(candidate.EmailRecipients, normalizedEmail))
+                        {
+                            deliveryIdsToRemove.Add(candidate.Id);
+                        }
+                    }
+                }
+
+                if (deliveryIdsToRemove.Count > 0)
+                {
+                    var deliveriesToRemove = await db.OutboundDeliveries
+                        .Where(d => deliveryIdsToRemove.Contains(d.Id))
+                        .ToListAsync(ct);
+                    if (deliveriesToRemove.Count > 0)
+                    {
+                        deletedDeliveryIds = deliveriesToRemove.Select(d => d.Id).ToList();
+                        db.OutboundDeliveries.RemoveRange(deliveriesToRemove);
+                    }
                 }
 
                 var downloadLinks = await db.DownloadLinks
@@ -671,6 +715,26 @@ public class CustomerService(
 
         if (deleted)
         {
+            // Clean up any temp disk attachments for deleted outbound email deliveries outside DB transaction
+            if (deletedDeliveryIds.Count > 0)
+            {
+                var attachmentStorage = serviceProvider?.GetService<IEmailAttachmentStorageService>();
+                if (attachmentStorage != null)
+                {
+                    foreach (var deliveryId in deletedDeliveryIds)
+                    {
+                        try
+                        {
+                            attachmentStorage.DeleteDeliveryAttachments(deliveryId);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Failed to delete email attachments for delivery {DeliveryId} during customer hard delete", deliveryId);
+                        }
+                    }
+                }
+            }
+
             // Publish "After" notification
             await notificationPublisher.PublishAsync(new CustomerDeletedNotification(deletedCustomer), ct);
 

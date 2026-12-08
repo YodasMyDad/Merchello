@@ -53,12 +53,14 @@ public class NotificationDiscoveryService(
     {
         hadResolutionFailure = false;
 
-        // Find all Merchello notification types
+        // Find all MerchelloNotification subclasses across Merchello, plugins, and host assemblies
+        var coreAssemblyName = typeof(MerchelloNotification).Assembly.GetName().Name;
         var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies();
         var notificationTypes = loadedAssemblies
-            .Where(a => a.FullName?.StartsWith("Merchello", StringComparison.OrdinalIgnoreCase) == true)
+            .Where(a => !a.IsDynamic && IsCandidateNotificationAssembly(a, coreAssemblyName))
             .SelectMany(SafeGetExportedTypes)
             .Where(t => t.IsClass && !t.IsAbstract && IsNotificationType(t))
+            .Distinct()
             .OrderBy(t => t.Name)
             .ToList();
 
@@ -113,6 +115,44 @@ public class NotificationDiscoveryService(
             TotalNotifications = notificationTypes.Count,
             TotalHandlers = totalHandlers
         };
+    }
+
+    private static bool IsCandidateNotificationAssembly(Assembly assembly, string? coreAssemblyName)
+    {
+        var name = assembly.GetName().Name;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        if (name.StartsWith("Merchello", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("System", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(coreAssemblyName))
+        {
+            return false;
+        }
+
+        try
+        {
+            return assembly.GetReferencedAssemblies()
+                .Any(r => string.Equals(r.Name, coreAssemblyName, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static IEnumerable<Type> SafeGetExportedTypes(Assembly assembly)

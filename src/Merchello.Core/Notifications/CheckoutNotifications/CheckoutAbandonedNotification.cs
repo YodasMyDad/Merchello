@@ -1,3 +1,4 @@
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Notifications.Base;
 
 namespace Merchello.Core.Notifications.CheckoutNotifications;
@@ -13,7 +14,11 @@ public class CheckoutAbandonedNotification(
     string? customerName,
     decimal basketTotal,
     string? currencyCode,
-    string? recoveryLink) : MerchelloNotification
+    string? recoveryLink,
+    string? formattedTotal = null,
+    List<AbandonedCheckoutLineItemSnapshot>? lineItems = null,
+    string? unsubscribeLink = null,
+    int itemCount = 0) : MerchelloNotification
 {
     /// <summary>
     /// The ID of the abandoned checkout record.
@@ -51,7 +56,24 @@ public class CheckoutAbandonedNotification(
     public string? RecoveryLink { get; } = recoveryLink;
 
     /// <summary>
+    /// Signed one-click unsubscribe URL for recovery emails.
+    /// </summary>
+    public string? UnsubscribeLink { get; } = unsubscribeLink;
+
+    /// <summary>
+    /// Number of items in the abandoned basket.
+    /// </summary>
+    public int ItemCount { get; } = itemCount;
+
+    /// <summary>
+    /// Snapshot of product/custom line items in the abandoned basket.
+    /// </summary>
+    public List<AbandonedCheckoutLineItemSnapshot> LineItems { get; } = lineItems ?? [];
+
+    /// <summary>
     /// Formatted total with currency (for email templates).
     /// </summary>
-    public string FormattedTotal => $"{CurrencyCode} {BasketTotal:N2}";
+    public string FormattedTotal { get; } = !string.IsNullOrWhiteSpace(formattedTotal)
+        ? formattedTotal
+        : $"{currencyCode} {basketTotal:N2}";
 }

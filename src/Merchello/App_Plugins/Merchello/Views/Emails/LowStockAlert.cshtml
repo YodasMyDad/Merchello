@@ -1,0 +1,57 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Inventory
+@using Merchello.Email.Extensions
+@model EmailModel<LowStockNotification>
+@{
+    var n = Model.Notification;
+    var productName = !string.IsNullOrWhiteSpace(n.ProductName) ? n.ProductName : n.ProductId.ToString();
+}
+
+@Html.Mjml().EmailStart(
+    $"Low Stock Alert: {productName}",
+    $"{productName} has {n.CurrentStock} remaining in stock")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Low Stock Alert")
+    <mj-text>
+      Stock for <strong>@productName</strong> has fallen to or below its configured reorder threshold.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#fff8e1" border="1px solid #f59e0b" border-radius="6px" padding="16px">
+    <mj-table>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Product</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@productName</td>
+      </tr>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Current Stock</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold; color: #b45309;">@n.CurrentStock</td>
+      </tr>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Low Stock Threshold</td>
+        <td style="padding: 6px 0; text-align: right;">@n.Threshold</td>
+      </tr>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Warehouse ID</td>
+        <td style="padding: 6px 0; text-align: right; font-family: monospace; font-size: 12px;">@n.WarehouseId</td>
+      </tr>
+    </mj-table>
+  </mj-column>
+</mj-section>
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="13px" color="#666666">
+      Review inventory levels in the Merchello backoffice to restock this product before it sells out.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

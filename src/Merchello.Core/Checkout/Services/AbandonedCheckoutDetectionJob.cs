@@ -75,11 +75,10 @@ public class AbandonedCheckoutDetectionJob(
 
                     try
                     {
-                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                            () => RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken),
-                            logger,
-                            "abandoned checkout detection cycle",
-                            stoppingToken);
+                        if (effectiveSettings.Enabled)
+                        {
+                            await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
+                        }
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -110,17 +109,39 @@ public class AbandonedCheckoutDetectionJob(
         TimeSpan expiryThreshold,
         CancellationToken ct)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
+        // Wrap each step independently so a transient SQLite lock in a later step never re-executes earlier steps.
+        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            async () =>
+            {
+                using var scope = serviceScopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
+                await service.DetectAbandonedCheckoutsAsync(abandonmentThreshold, ct);
+            },
+            logger,
+            "abandoned checkout detection step",
+            ct);
 
-        // Step 1: Detect new abandoned checkouts
-        await service.DetectAbandonedCheckoutsAsync(abandonmentThreshold, ct);
+        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            async () =>
+            {
+                using var scope = serviceScopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
+                await service.SendScheduledRecoveryEmailsAsync(ct);
+            },
+            logger,
+            "abandoned checkout recovery emails step",
+            ct);
 
-        // Step 2: Send scheduled recovery emails
-        await service.SendScheduledRecoveryEmailsAsync(ct);
-
-        // Step 3: Expire old recoveries
-        await service.ExpireOldRecoveriesAsync(expiryThreshold, ct);
+        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            async () =>
+            {
+                using var scope = serviceScopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
+                await service.ExpireOldRecoveriesAsync(expiryThreshold, ct);
+            },
+            logger,
+            "abandoned checkout expiry step",
+            ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

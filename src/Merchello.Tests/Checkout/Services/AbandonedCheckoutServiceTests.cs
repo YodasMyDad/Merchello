@@ -1,3 +1,4 @@
+using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout;
@@ -7,13 +8,16 @@ using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.CheckoutNotifications;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -93,16 +97,17 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
     }
 
     [Fact]
-    public async Task TrackCheckoutActivity_AbandonedRecord_ResetsToActive()
+    public async Task TrackCheckoutActivity_AbandonedRecord_TransitionsToRecoveredAndPreservesHistory()
     {
         var basket = CreateTestBasket();
         _fixture.DbContext.Baskets.Add(basket);
+        var originalAbandoned = DateTime.UtcNow.AddHours(-2);
         var abandoned = new AbandonedCheckout
         {
             BasketId = basket.Id,
             Email = "customer@test.com",
             Status = AbandonedCheckoutStatus.Abandoned,
-            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            DateAbandoned = originalAbandoned,
             BasketTotal = 100m,
             RecoveryEmailsSent = 2
         };
@@ -113,9 +118,29 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
 
         var record = await _service.GetByBasketIdAsync(basket.Id);
         record.ShouldNotBeNull();
-        record.Status.ShouldBe(AbandonedCheckoutStatus.Active);
-        record.RecoveryEmailsSent.ShouldBe(0);
-        record.DateAbandoned.ShouldBeNull();
+        record.Status.ShouldBe(AbandonedCheckoutStatus.Recovered);
+        record.DateRecovered.ShouldNotBeNull();
+        record.RecoveryEmailsSent.ShouldBe(2);
+        record.DateAbandoned.ShouldBe(originalAbandoned);
+    }
+
+    [Fact]
+    public async Task TrackCheckoutActivity_StoresLineItemsSnapshotInExtendedData()
+    {
+        var basket = CreateTestBasket();
+        _fixture.DbContext.Baskets.Add(basket);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await _service.TrackCheckoutActivityAsync(basket, "snapshot@test.com", acceptsMarketing: true);
+
+        var record = await _service.GetByBasketIdAsync(basket.Id);
+        record.ShouldNotBeNull();
+        record.AcceptsMarketing.ShouldBeTrue();
+        var snapshots = AbandonedCheckoutService.DeserializeLineItemSnapshots(record.ExtendedData);
+        snapshots.Count.ShouldBe(1);
+        snapshots[0].Sku.ShouldBe("TEST-001");
+        snapshots[0].Name.ShouldBe("Test Product");
+        snapshots[0].Quantity.ShouldBe(1);
     }
 
     [Fact]
@@ -252,6 +277,7 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
     [Fact]
     public async Task SendScheduledRecoveryEmails_FirstEmailDue_IncrementsCounter()
     {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFirst);
         var abandoned = new AbandonedCheckout
         {
             BasketId = SeedBasket(),
@@ -270,6 +296,29 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
         record.ShouldNotBeNull();
         record.RecoveryEmailsSent.ShouldBe(1);
         record.LastRecoveryEmailSentUtc.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task SendScheduledRecoveryEmails_WithoutEnabledConfigOrHandler_DoesNotIncrementCounter()
+    {
+        var abandoned = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "unconfigured@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            BasketTotal = 100m,
+            RecoveryEmailsSent = 0
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await _service.SendScheduledRecoveryEmailsAsync();
+
+        var record = await _service.GetByIdAsync(abandoned.Id);
+        record.ShouldNotBeNull();
+        record.RecoveryEmailsSent.ShouldBe(0);
+        record.LastRecoveryEmailSentUtc.ShouldBeNull();
     }
 
     [Fact]
@@ -309,6 +358,7 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
     [Fact]
     public async Task SendScheduledRecoveryEmails_ReminderDue_IncrementsCounter()
     {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedReminder);
         var abandoned = new AbandonedCheckout
         {
             BasketId = SeedBasket(),
@@ -356,6 +406,7 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
     [Fact]
     public async Task SendScheduledRecoveryEmails_FinalEmailDue_IncrementsCounter()
     {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFinal);
         var abandoned = new AbandonedCheckout
         {
             BasketId = SeedBasket(),
@@ -375,6 +426,241 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
         record.ShouldNotBeNull();
         record.RecoveryEmailsSent.ShouldBe(3);
         record.LastRecoveryEmailSentUtc.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task SendScheduledRecoveryEmails_RequireMarketingConsent_SkipsUnconsentedAndSendsConsented()
+    {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFirst);
+        var unconsented = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "noconsent@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            BasketTotal = 100m,
+            AcceptsMarketing = false
+        };
+        var consented = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "consented@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            BasketTotal = 100m,
+            AcceptsMarketing = true
+        };
+        _fixture.DbContext.AbandonedCheckouts.AddRange(unconsented, consented);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var publisherMock = new Mock<IMerchelloNotificationPublisher>();
+        publisherMock
+            .Setup(p => p.PublishAsync(It.IsAny<CheckoutAbandonedFirstNotification>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var service = new AbandonedCheckoutService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            publisherMock.Object,
+            Options.Create(new AbandonedCheckoutSettings { RequireMarketingConsent = true }),
+            _fixture.GetService<IOptions<Merchello.Core.Shared.Models.MerchelloSettings>>(),
+            _fixture.GetService<ILogger<AbandonedCheckoutService>>());
+
+        await service.SendScheduledRecoveryEmailsAsync();
+
+        (await service.GetByIdAsync(unconsented.Id))!.RecoveryEmailsSent.ShouldBe(0);
+        (await service.GetByIdAsync(consented.Id))!.RecoveryEmailsSent.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task SendScheduledRecoveryEmails_MaxRecoveryEmailsZero_SendsNothing()
+    {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFirst);
+        var abandoned = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "capped@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-3),
+            BasketTotal = 100m
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var publisherMock = new Mock<IMerchelloNotificationPublisher>();
+        var service = new AbandonedCheckoutService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            publisherMock.Object,
+            Options.Create(new AbandonedCheckoutSettings { MaxRecoveryEmails = 0 }),
+            _fixture.GetService<IOptions<Merchello.Core.Shared.Models.MerchelloSettings>>(),
+            _fixture.GetService<ILogger<AbandonedCheckoutService>>());
+
+        await service.SendScheduledRecoveryEmailsAsync();
+
+        publisherMock.Verify(
+            p => p.PublishAsync(It.IsAny<CheckoutAbandonedFirstNotification>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        (await service.GetByIdAsync(abandoned.Id))!.RecoveryEmailsSent.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task UnsubscribeAsync_BlocksRecoveryEmails_AndReOptInRestoresEligibility()
+    {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFirst);
+        var basket = CreateTestBasket();
+        _fixture.DbContext.Baskets.Add(basket);
+        var abandoned = new AbandonedCheckout
+        {
+            BasketId = basket.Id,
+            Email = "optout@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            BasketTotal = 100m,
+            RecoveryEmailsSent = 0
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        CheckoutAbandonedFirstNotification? captured = null;
+        var publisherMock = new Mock<IMerchelloNotificationPublisher>();
+        publisherMock
+            .Setup(p => p.PublishAsync(It.IsAny<CheckoutAbandonedFirstNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<CheckoutAbandonedFirstNotification, CancellationToken>((n, _) => captured = n)
+            .Returns(Task.CompletedTask);
+
+        var dataProtectionProvider = new EphemeralDataProtectionProvider();
+        var service = new AbandonedCheckoutService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            publisherMock.Object,
+            _fixture.GetService<IOptions<AbandonedCheckoutSettings>>(),
+            _fixture.GetService<IOptions<Merchello.Core.Shared.Models.MerchelloSettings>>(),
+            _fixture.GetService<ILogger<AbandonedCheckoutService>>(),
+            dataProtectionProvider: dataProtectionProvider);
+
+        await service.SendScheduledRecoveryEmailsAsync();
+
+        captured.ShouldNotBeNull();
+        captured!.UnsubscribeLink.ShouldNotBeNullOrWhiteSpace();
+        var uri = new Uri(captured.UnsubscribeLink!);
+        var token = Uri.UnescapeDataString(uri.Query.Split("token=")[1]);
+
+        var unsubResult = await service.UnsubscribeAsync(token);
+        unsubResult.Success.ShouldBeTrue();
+        unsubResult.UpdatedCount.ShouldBe(1);
+
+        var afterUnsub = await service.GetByIdAsync(abandoned.Id);
+        afterUnsub!.IsUnsubscribed.ShouldBeTrue();
+        afterUnsub.DateUnsubscribedUtc.ShouldNotBeNull();
+
+        // Resend must reject unsubscribed customer
+        var resendResult = await service.ResendRecoveryEmailAsync(abandoned.Id);
+        resendResult.Success.ShouldBeFalse();
+
+        // Explicit re-opt-in clears IsUnsubscribed
+        await service.TrackCheckoutActivityAsync(basket, "optout@test.com", acceptsMarketing: true);
+        var afterReOptIn = await service.GetByIdAsync(abandoned.Id);
+        afterReOptIn!.IsUnsubscribed.ShouldBeFalse();
+        afterReOptIn.AcceptsMarketing.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CompleteCheckoutForBasketAsync_SuppressesOtherOpenCheckoutsForSameEmail()
+    {
+        var basket1 = SeedBasket();
+        var basket2 = SeedBasket();
+        var invoiceId = Guid.NewGuid();
+        var primary = new AbandonedCheckout
+        {
+            BasketId = basket1,
+            Email = "multi@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-3),
+            BasketTotal = 100m
+        };
+        var sibling = new AbandonedCheckout
+        {
+            BasketId = basket2,
+            Email = "multi@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            RecoveryToken = "sibling-token",
+            BasketTotal = 80m
+        };
+        _fixture.DbContext.AbandonedCheckouts.AddRange(primary, sibling);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await _service.CompleteCheckoutForBasketAsync(basket1, invoiceId, null, "multi@test.com");
+
+        var primaryAfter = await _service.GetByIdAsync(primary.Id);
+        primaryAfter!.Status.ShouldBe(AbandonedCheckoutStatus.Converted);
+        primaryAfter.RecoveredInvoiceId.ShouldBe(invoiceId);
+
+        var siblingAfter = await _service.GetByIdAsync(sibling.Id);
+        siblingAfter!.Status.ShouldBe(AbandonedCheckoutStatus.Expired);
+        siblingAfter.RecoveryToken.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ExpireAsync_MarksCheckoutExpiredAndClearsToken()
+    {
+        var abandoned = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "expireme@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-4),
+            RecoveryToken = "token-to-revoke",
+            BasketTotal = 60m
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var result = await _service.ExpireAsync(abandoned.Id);
+        result.Success.ShouldBeTrue();
+
+        var after = await _service.GetByIdAsync(abandoned.Id);
+        after!.Status.ShouldBe(AbandonedCheckoutStatus.Expired);
+        after.DateExpired.ShouldNotBeNull();
+        after.RecoveryToken.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SendScheduledRecoveryEmails_RecentConfirmedOrderForSameEmail_SuppressesRecoveryAndConverts()
+    {
+        SeedEnabledRecoveryEmailConfig(Constants.EmailTopics.CheckoutAbandonedFirst);
+        var builder = _fixture.CreateDataBuilder();
+        var abandonedAt = DateTime.UtcNow.AddHours(-2);
+
+        var abandoned = new AbandonedCheckout
+        {
+            BasketId = SeedBasket(),
+            Email = "alreadybought@test.com",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = abandonedAt,
+            BasketTotal = 100m,
+            RecoveryEmailsSent = 0
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+
+        var invoice = builder.CreateInvoice(customerEmail: "alreadybought@test.com", total: 100m);
+        invoice.DateCreated = DateTime.UtcNow.AddMinutes(-30);
+        _fixture.DbContext.Payments.Add(new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 100m,
+            CurrencyCode = "USD",
+            PaymentType = PaymentType.Payment,
+            PaymentSuccess = true,
+            DateCreated = DateTime.UtcNow.AddMinutes(-30)
+        });
+        await builder.SaveChangesAsync();
+
+        await _service.SendScheduledRecoveryEmailsAsync();
+
+        var after = await _service.GetByIdAsync(abandoned.Id);
+        after!.Status.ShouldBe(AbandonedCheckoutStatus.Converted);
+        after.RecoveredInvoiceId.ShouldBe(invoice.Id);
+        after.RecoveryEmailsSent.ShouldBe(0);
     }
 
     #endregion
@@ -778,20 +1064,25 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
     [Fact]
     public async Task GetStats_CalculatesCorrectly()
     {
+        var abandonedAt = DateTime.UtcNow.AddHours(-2);
         _fixture.DbContext.AbandonedCheckouts.AddRange(
-            new AbandonedCheckout { BasketId = SeedBasket(), Email = "a@t.com", Status = AbandonedCheckoutStatus.Abandoned, BasketTotal = 100m },
-            new AbandonedCheckout { BasketId = SeedBasket(), Email = "b@t.com", Status = AbandonedCheckoutStatus.Recovered, BasketTotal = 200m },
-            new AbandonedCheckout { BasketId = SeedBasket(), Email = "c@t.com", Status = AbandonedCheckoutStatus.Converted, BasketTotal = 300m },
-            new AbandonedCheckout { BasketId = SeedBasket(), Email = "d@t.com", Status = AbandonedCheckoutStatus.Active, BasketTotal = 50m }
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "a@t.com", Status = AbandonedCheckoutStatus.Abandoned, DateAbandoned = abandonedAt, BasketTotal = 100m },
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "b@t.com", Status = AbandonedCheckoutStatus.Recovered, DateAbandoned = abandonedAt, DateRecovered = DateTime.UtcNow.AddHours(-1), BasketTotal = 200m },
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "c@t.com", Status = AbandonedCheckoutStatus.Converted, DateAbandoned = abandonedAt, DateConverted = DateTime.UtcNow, BasketTotal = 300m },
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "e@t.com", Status = AbandonedCheckoutStatus.Expired, DateAbandoned = abandonedAt.AddDays(-31), DateExpired = DateTime.UtcNow, BasketTotal = 400m },
+            // Active (not yet abandoned) and legacy never-abandoned Converted (DateAbandoned == null && DateRecovered == null) must be excluded
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "d@t.com", Status = AbandonedCheckoutStatus.Active, BasketTotal = 50m },
+            new AbandonedCheckout { BasketId = SeedBasket(), Email = "legacy@t.com", Status = AbandonedCheckoutStatus.Converted, BasketTotal = 999m }
         );
         await _fixture.DbContext.SaveChangesAsync();
 
         var stats = await _service.GetStatsAsync();
 
-        stats.TotalAbandoned.ShouldBe(3); // abandoned + recovered + converted
+        stats.TotalAbandoned.ShouldBe(4); // abandoned + recovered + converted + expired
         stats.TotalRecovered.ShouldBe(2); // recovered + converted
         stats.TotalConverted.ShouldBe(1);
-        stats.TotalValueRecovered.ShouldBe(300m); // only converted value
+        stats.TotalValueAbandoned.ShouldBe(1000m); // 100 + 200 + 300 + 400
+        stats.TotalValueRecovered.ShouldBe(300m); // only genuinely abandoned converted value
     }
 
     [Fact]
@@ -861,5 +1152,20 @@ public class AbandonedCheckoutServiceTests : IClassFixture<ServiceTestFixture>, 
         _fixture.DbContext.Baskets.Add(basket);
         _fixture.DbContext.SaveChanges();
         return basket.Id;
+    }
+
+    private void SeedEnabledRecoveryEmailConfig(string topic)
+    {
+        _fixture.DbContext.EmailConfigurations.Add(new EmailConfiguration
+        {
+            Id = Guid.NewGuid(),
+            Name = $"Recovery {topic}",
+            Topic = topic,
+            Enabled = true,
+            TemplatePath = "AbandonedCartFirst.cshtml",
+            ToExpression = "{{email}}",
+            SubjectExpression = "You left items behind"
+        });
+        _fixture.DbContext.SaveChanges();
     }
 }

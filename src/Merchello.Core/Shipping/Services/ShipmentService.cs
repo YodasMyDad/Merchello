@@ -471,6 +471,14 @@ public class ShipmentService(
         {
             await notificationPublisher.PublishAsync(new ShipmentCreatedNotification(createdShipment), cancellationToken);
 
+            // When created directly as Shipped (MarkAsShipped = true), publish status transition so shipment.shipped emails/webhooks fire
+            if (createdShipment.Status == ShipmentStatus.Shipped)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentStatusChangedNotification(createdShipment, ShipmentStatus.Preparing, ShipmentStatus.Shipped),
+                    cancellationToken);
+            }
+
             if (invoiceForNotification != null)
             {
                 await notificationPublisher.PublishAsync(

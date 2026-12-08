@@ -245,4 +245,14 @@ public class CheckoutViewModel
     /// Non-post-purchase upsell suggestions for the order confirmation page.
     /// </summary>
     public List<UpsellSuggestionDto> ConfirmationUpsells { get; init; } = [];
+
+    /// <summary>
+    /// Optional banner notice shown when the shopper arrived via an abandoned-cart recovery link.
+    /// </summary>
+    public string? RecoveryNotice { get; init; }
+
+    /// <summary>
+    /// Optional warnings (price updates / unavailable items) shown after restoring a recovered basket.
+    /// </summary>
+    public List<string> RecoveryWarnings { get; init; } = [];
 }

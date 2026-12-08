@@ -7,6 +7,7 @@ using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Shared.Models;
@@ -55,10 +56,11 @@ public class EmailServiceTests
         _emailSenderMock = new Mock<IEmailSender>();
         _sampleNotificationFactoryMock = new Mock<ISampleNotificationFactory>();
 
-        // Default token resolver behavior
+        // Default token resolver behavior (resolves {{customer.email}} to a valid address by default)
         _tokenResolverMock
             .Setup(x => x.ResolveTokens<TestOrderNotification>(It.IsAny<string>(), It.IsAny<EmailModel<TestOrderNotification>>()))
-            .Returns((string template, EmailModel<TestOrderNotification> _) => template);
+            .Returns((string template, EmailModel<TestOrderNotification> _) =>
+                template.Replace("{{customer.email}}", "customer@test.com"));
 
         // Default template renderer behavior
         _templateRendererMock
@@ -152,6 +154,160 @@ public class EmailServiceTests
         var delivery = await _service.QueueDeliveryAsync(config, notification);
 
         delivery.EmailFrom.ShouldBe("noreply@store.com");
+    }
+
+    [Fact]
+    public async Task QueueDelivery_UnresolvedTokenInRecipient_FailsAndIncrementsFailedCount()
+    {
+        var config = CreateEmailConfig();
+        config.ToExpression = "{{missing.email}}";
+        var notification = new TestOrderNotification { OrderNumber = "ORD-001" };
+
+        var delivery = await _service.QueueDeliveryAsync(config, notification);
+
+        delivery.Status.ShouldBe(OutboundDeliveryStatus.Failed);
+        delivery.ErrorMessage.ShouldNotBeNull();
+        delivery.ErrorMessage.ShouldContain("Invalid recipient email");
+        _configServiceMock.Verify(
+            x => x.IncrementFailedCountAsync(config.Id, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task QueueDelivery_ReplyToResolvedAndStoredInExtendedData()
+    {
+        var config = CreateEmailConfig();
+        config.ReplyToExpression = "support@store.com";
+        var notification = new TestOrderNotification { OrderNumber = "ORD-001" };
+
+        var delivery = await _service.QueueDeliveryAsync(config, notification);
+
+        delivery.Status.ShouldBe(OutboundDeliveryStatus.Pending);
+        delivery.ExtendedData.ShouldContainKey("replyTo");
+        delivery.ExtendedData["replyTo"]?.ToString().ShouldBe("support@store.com");
+    }
+
+    [Fact]
+    public async Task Deliver_SensitiveTopic_RedactsStoredEmailBodyAfterSend()
+    {
+        var delivery = CreatePendingDelivery();
+        delivery.Topic = Constants.EmailTopics.CustomerPasswordReset;
+        delivery.EmailBody = "<html>Reset link: https://store.com/reset?token=super-secret</html>";
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        _emailSenderMock
+            .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
+            .Returns(Task.CompletedTask);
+
+        var sent = await _service.DeliverAsync(delivery.Id);
+
+        sent.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var updated = await _fixture.DbContext.OutboundDeliveries.FirstAsync(d => d.Id == delivery.Id);
+        updated.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+        (updated.EmailBody ?? string.Empty).ShouldNotContain("super-secret");
+
+        // Retrying a redacted delivery must be blocked cleanly
+        var retryResult = await _service.RetryDeliveryAsync(delivery.Id);
+        retryResult.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task PreviewDraft_ResolvesTokensAndReplyTo()
+    {
+        var notification = CreateInvoiceSavedNotification("PO-DRAFT-7");
+        _sampleNotificationFactoryMock
+            .Setup(x => x.CreateSampleNotification(Constants.EmailTopics.InvoiceCreated))
+            .Returns(notification);
+        SetupInvoiceTokenResolver();
+
+        var preview = await _service.PreviewDraftAsync(new PreviewEmailDraftParameters
+        {
+            Topic = Constants.EmailTopics.InvoiceCreated,
+            TemplatePath = "OrderConfirmation.cshtml",
+            ToExpression = "{{invoice.billingAddress.email}}",
+            ReplyToExpression = "help@store.com",
+            SubjectExpression = "Draft {{invoice.purchaseOrder}}"
+        });
+
+        preview.Success.ShouldBeTrue();
+        preview.To.ShouldBe("customer@test.com");
+        preview.ReplyTo.ShouldBe("help@store.com");
+        preview.Subject.ShouldBe("Draft PO-DRAFT-7");
+    }
+
+    [Fact]
+    public async Task GetDeliveries_GetDetail_AndRetryDelivery_WorkEndToEnd()
+    {
+        var configId = Guid.NewGuid();
+        _fixture.DbContext.EmailConfigurations.Add(new EmailConfiguration
+        {
+            Id = configId,
+            Name = "Order Confirmation",
+            Topic = Constants.EmailTopics.OrderCreated,
+            TemplatePath = "OrderConfirmation.cshtml",
+            ToExpression = "customer@test.com",
+            SubjectExpression = "Confirmed",
+            Enabled = true
+        });
+        var failedDelivery = CreatePendingDelivery();
+        failedDelivery.ConfigurationId = configId;
+        failedDelivery.Status = OutboundDeliveryStatus.Failed;
+        failedDelivery.ErrorMessage = "SMTP 550";
+        failedDelivery.AttemptNumber = 3;
+        _fixture.DbContext.OutboundDeliveries.Add(failedDelivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var page = await _service.GetDeliveriesAsync(new EmailDeliveryQueryParameters
+        {
+            ConfigurationId = configId,
+            Page = 1,
+            PageSize = 20
+        });
+        page.TotalItems.ShouldBe(1);
+        var firstItem = page.Items.Single();
+        firstItem.ConfigurationName.ShouldBe("Order Confirmation");
+        firstItem.CanRetry.ShouldBeTrue();
+
+        var detail = await _service.GetDeliveryDetailAsync(failedDelivery.Id);
+        detail.ShouldNotBeNull();
+        detail!.EmailBody.ShouldBe("<html>Test body</html>");
+
+        _emailSenderMock
+            .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
+            .Returns(Task.CompletedTask);
+
+        var retry = await _service.RetryDeliveryAsync(failedDelivery.Id);
+        retry.Success.ShouldBeTrue();
+        retry.ResultObject!.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+    }
+
+    [Fact]
+    public async Task ProcessPendingRetries_RecoversStaleSendingDelivery()
+    {
+        var delivery = CreatePendingDelivery();
+        delivery.Status = OutboundDeliveryStatus.Sending;
+        delivery.DateSent = DateTime.UtcNow.AddMinutes(-20); // Stale (> 10 min)
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        _emailSenderMock
+            .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
+            .Returns(Task.CompletedTask);
+
+        await _service.ProcessPendingRetriesAsync();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var updated = await _fixture.DbContext.OutboundDeliveries.FirstAsync(d => d.Id == delivery.Id);
+        updated.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+    }
+
+    [Fact]
+    public void GetSmtpStatus_WhenUnconfigured_ReportsNotConfigured()
+    {
+        var status = _service.GetSmtpStatus();
+        status.IsConfigured.ShouldBeFalse();
     }
 
     #endregion

@@ -744,8 +744,16 @@ import type {
   TokenInfoDto,
   EmailTemplateDto,
   EmailPreviewDto,
+  PreviewEmailDraftDto,
   EmailSendTestResultDto,
   EmailAttachmentDto,
+  EmailDeliveryDto,
+  EmailDeliveryDetailDto,
+  EmailDeliveryPageDto,
+  EmailDeliveryQueryParams,
+  EmailSmtpStatusDto,
+  CreateStarterEmailsRequestDto,
+  CreateStarterEmailsResultDto,
 } from '@email/types/email.types.js';
 
 // Import webhook types
@@ -935,6 +943,8 @@ export interface StoreConfigurationCheckoutDto {
 }
 
 export interface StoreConfigurationAbandonedCheckoutDto {
+  enabled: boolean;
+  requireMarketingConsent: boolean;
   abandonmentThresholdHours: number;
   recoveryExpiryDays: number;
   checkIntervalMinutes: number;
@@ -956,6 +966,7 @@ export interface StoreConfigurationEmailThemeDto {
 export interface StoreConfigurationEmailDto {
   defaultFromAddress?: string | null;
   defaultFromName?: string | null;
+  defaultReplyToAddress?: string | null;
   theme: StoreConfigurationEmailThemeDto;
 }
 
@@ -2916,6 +2927,32 @@ export const MerchelloApi = {
   previewEmail: (id: string) =>
     apiGet<EmailPreviewDto>(`emails/${id}/preview`),
 
+  /** Preview an unsaved draft email configuration using sample notification data */
+  previewEmailDraft: (data: PreviewEmailDraftDto) =>
+    apiPost<EmailPreviewDto>('emails/preview-draft', data),
+
+  /** Get paginated outbound delivery logs for an email configuration */
+  getEmailDeliveries: (id: string, params?: EmailDeliveryQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<EmailDeliveryPageDto>(`emails/${id}/deliveries${queryString ? `?${queryString}` : ''}`);
+  },
+
+  /** Get detailed outbound delivery info for a single email delivery */
+  getEmailDeliveryDetail: (deliveryId: string) =>
+    apiGet<EmailDeliveryDetailDto>(`emails/deliveries/${deliveryId}`),
+
+  /** Manually retry a failed or abandoned email delivery */
+  retryEmailDelivery: (deliveryId: string) =>
+    apiPost<EmailDeliveryDto>(`emails/deliveries/${deliveryId}/retry`),
+
+  /** Get SMTP diagnostic status */
+  getEmailSmtpStatus: () =>
+    apiGet<EmailSmtpStatusDto>('emails/smtp-status'),
+
+  /** Idempotently create built-in starter email configurations */
+  createStarterEmails: (data?: CreateStarterEmailsRequestDto) =>
+    apiPost<CreateStarterEmailsResultDto>('emails/starter-configs', data ?? {}),
+
   /** Send a test email */
   sendTestEmail: (id: string, data: SendTestEmailDto) =>
     apiPost<EmailSendTestResultDto>(`emails/${id}/test`, data),
@@ -3060,9 +3097,21 @@ export const MerchelloApi = {
   resendRecoveryEmail: (id: string) =>
     apiPost<ResendRecoveryEmailResultDto>(`abandoned-checkouts/${id}/resend-email`),
 
-  /** Regenerate recovery link for an abandoned checkout */
+  /** Get existing recovery link without rotating token (read-only) */
+  getRecoveryLink: (id: string) =>
+    apiGet<RegenerateRecoveryLinkResultDto>(`abandoned-checkouts/${id}/recovery-link`),
+
+  /** Regenerate recovery link for an abandoned checkout (explicitly rotates token) */
   regenerateRecoveryLink: (id: string) =>
     apiPost<RegenerateRecoveryLinkResultDto>(`abandoned-checkouts/${id}/regenerate-link`),
+
+  /** Get recovery email delivery history for an abandoned checkout */
+  getAbandonedCheckoutDeliveries: (id: string, page = 1, pageSize = 20) =>
+    apiGet<EmailDeliveryPageDto>(`abandoned-checkouts/${id}/deliveries?page=${page}&pageSize=${pageSize}`),
+
+  /** Manually expire/dismiss an abandoned checkout */
+  expireAbandonedCheckout: (id: string) =>
+    apiPost<void>(`abandoned-checkouts/${id}/expire`),
 
   // ============================================
   // Fulfilment Providers API
