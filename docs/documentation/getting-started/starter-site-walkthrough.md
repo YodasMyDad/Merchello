@@ -22,7 +22,7 @@ Browse the complete shopper journey shipped out of the box with the Starter Site
 
 ![Starter Site Homepage](../assets/screenshots/storefront-home.png){ loading=lazy }
 
-<figcaption><strong>1. Homepage (<code>Home.cshtml</code>):</strong> Country/currency picker, header mini-cart badge, and Best Sellers grid from <code>IReportingService</code>.</figcaption>
+<figcaption><strong>1. Homepage (<code>Home.cshtml</code>):</strong> Editorial photographic hero, single-line category navigation, top utility country/currency switcher, Shop by Category cards with live counts, and deduplicated Best Sellers from <code>IReportingService</code>.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -34,7 +34,7 @@ Browse the complete shopper journey shipped out of the box with the Starter Site
 
 ![Starter Site Category Page](../assets/screenshots/storefront-category.png){ loading=lazy }
 
-<figcaption><strong>2. Category Page (<code>Category.cshtml</code>):</strong> Interactive price range slider, size &amp; color swatch facets, sort dropdown, and pagination.</figcaption>
+<figcaption><strong>2. Category Page (<code>Category.cshtml</code>):</strong> Interactive tax-aware price range slider, cross-group AND / within-group OR size &amp; color facets, search, active filter chips, sort dropdown, and bookmarkable pagination.</figcaption>
 </figure>
 </div>
 
@@ -48,7 +48,7 @@ Browse the complete shopper journey shipped out of the box with the Starter Site
 
 ![Starter Site Product Detail Page](../assets/screenshots/storefront-product-detail.png){ loading=lazy }
 
-<figcaption><strong>3. Virtual Product Page (<code>Products/Default.cshtml</code>):</strong> Multi-image gallery, SKU, tax-inclusive pricing, stock badge, and option selectors.</figcaption>
+<figcaption><strong>3. Virtual Product Page (<code>Products/Default.cshtml</code>):</strong> Category breadcrumb, color-switching variant photography, color swatches &amp; size pills, SKU, tax-inclusive pricing, stock badge, and upsells.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -94,7 +94,7 @@ flowchart LR
 2. **Verify section access:** `EnsureAdminSectionAccessHandler` grants the **Merchello** section (`Merchello.Section`) to the built-in **Administrators** group automatically on first run, only custom non-Administrator user groups need manual access granted under **Settings > User Groups**.
 3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location store with a guided Setup Wizard); switch to **Advanced Mode** anytime under **Merchello > Settings** if you want multi-warehouse, suppliers, and 3PL fulfilment (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 4. **Import starter content:** Open **Settings > uSync** and run an import to load the sample Umbraco document types, templates, and content tree.
-5. **Install sample commerce data (optional, dev only):** Check **Install sample store data** on Step 5 of the Setup Wizard, or open the **Merchello** root node (`Merchello > Settings`) and click **Install Sample Data** (see [Seed Data](./seed-data.md)). Seeded collections use deterministic IDs matching the Starter Site's uSync categories, so `/clothing`, `/accessories`, `/bags-totes`, and `/digital-products` populate automatically.
+5. **Install sample commerce data (optional, dev only):** Check **Install sample store data** on Step 5 of the Setup Wizard, or open the **Merchello** root node (`Merchello > Settings`) and click **Install Sample Data** (see [Seed Data](./seed-data.md)). Seeded collections use deterministic IDs matching all six Starter Site uSync categories, so `/clothing`, `/headwear`, `/bags-totes`, `/drinkware`, `/accessories`, and `/digital-products` populate automatically. On first boot after seeding, `StarterProductMediaSyncService` automatically imports the bundled starter photography from `wwwroot/images/starter/products/` into **Media > Starter Products** and attaches real Umbraco Media keys to product roots and color variants (including color swatches and size pills) once, leaving merchants in full control afterward.
 6. **Test the full shopping flow:** Browse `/`, open a category (e.g. `/clothing`), open a product (e.g. `/classic-cotton-t-shirt` in Simple Mode, or `/classic-cotton-tee` in Advanced Mode), add an item to `/basket`, and complete a test order at `/checkout` by selecting **Purchase Order** and entering any test PO number (e.g. `PO-2026-0042`).
 
 !!! info "Why does the starter site use Alpine.js?"
@@ -106,20 +106,27 @@ flowchart LR
 Merchello.Site/
   Home/
     Controllers/HomeController.cs
-    Models/Home.cs                      # Partial adding List<Product> BestSellers
+    Models/Home.cs                      # Partial adding BestSellers, FeaturedCategories & preloaded images
+    Models/HomeCategoryCard.cs
   Basket/
     Controllers/BasketController.cs
-    Models/Basket.cs                    # Partial (data passed via ViewBag.BasketData)
+    Models/Basket.cs                    # Partial (data passed via ViewBag.BasketData & ViewBag.BasketItemMeta)
   Category/
     Controllers/CategoryController.cs
     Models/Category.cs                  # Partial adding CategoryPageViewModel
     Models/CategoryPageViewModel.cs
+    Models/ActiveFilterItem.cs
   Shared/
+    Composers/StarterSiteComposer.cs
     Controllers/BaseController.cs
+    Services/StarterProductImageCatalog.cs
+    Services/StarterProductMediaSyncService.cs # One-time Umbraco Media import for seeded starter products
     Components/                         # 8 ViewComponents (ProductBox, ProductFilters,
                                         # PriceRangeSlider, SortDropdown, Pagination,
                                         # ProductOptionSelector, ProductAddonSelector,
                                         # StorefrontCurrency)
+  wwwroot/
+    images/starter/                     # Bundled hero, category, and color-variant studio photography
   Views/
     Website.cshtml                      # Shared layout (header, country picker, mini-cart)
     Home.cshtml, Basket.cshtml, Category.cshtml
@@ -148,21 +155,9 @@ public class BaseController(/* Umbraco dependencies */)
 
 ## HomeController
 
-[HomeController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Home/Controllers/HomeController.cs) populates `BestSellers` on the partial [Home.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Home/Models/Home.cs) model using `IReportingService`:
+[HomeController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Home/Controllers/HomeController.cs) populates `FeaturedCategories` (Umbraco category nodes enriched with live collection counts and bundled category photography), deduplicates `BestSellers` by `ProductRootId` (falling back to catalog products when no orders exist yet), and batch-loads product images and a shared `StorefrontDisplayContext` onto [Home.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Home/Models/Home.cs) to avoid N+1 database queries.
 
-```csharp
-public class HomeController(/* Umbraco dependencies */, IReportingService reportingService)
-    : BaseController(/* ... */)
-{
-    public async Task<IActionResult> Home(Home model)
-    {
-        model.BestSellers = await reportingService.GetBestSellersAsync(take: 8);
-        return CurrentTemplate(model);
-    }
-}
-```
-
-[Views/Home.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Home.cshtml) renders each item through the `ProductBox` ViewComponent.
+[Views/Home.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Home.cshtml) renders the full-bleed photographic hero, visual category cards, Best Sellers grid via `ProductBox`, editorial lookbook banner, and shopper value strip.
 
 ## BasketController
 
@@ -194,10 +189,10 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken cancella
 
 - `GetDisplayContextAsync()` returns `StorefrontDisplayContext` (currency code/symbol/decimals, store-to-presentment `ExchangeRate`, `StoreCurrencyCode`, `DisplayPricesIncTax`, tax country/region, and shipping tax flags/mode).
 - Basket totals stay in **store currency**: UI display multiplies by `displayContext.ExchangeRate` (store → presentment), while invoice creation divides by the locked `PricingExchangeRate` (presentment → store). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
-- [Views/Basket.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Basket.cshtml) serializes `ViewBag.BasketData` for quantity/removal controls, availability warnings, upsell suggestions, and a checkout button.
+- [Views/Basket.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Basket.cshtml) hydrates `ViewBag.BasketData` and `ViewBag.BasketItemMeta` (variant thumbnails and product links) from JSON `<script type="application/json">` blocks for quantity/removal controls, availability warnings, upsell suggestions, and a direct `/checkout` CTA.
 
 !!! note "`/checkout` vs `/checkout/information`"
-    `Views/Basket.cshtml` links to `/checkout/information`, while linking to `/checkout` works identically; `CheckoutContentFinder` resolves both `/checkout` and `/checkout/information` to the single-page checkout (`CheckoutStep.Information`). In your own site, `/checkout` is the cleanest URL to link to.
+    `Views/Basket.cshtml` links directly to `/checkout`. `CheckoutContentFinder` resolves both `/checkout` and `/checkout/information` to the single-page checkout (`CheckoutStep.Information`).
 
 ## CategoryController
 
@@ -208,11 +203,14 @@ var collections = model.Value<IEnumerable<ProductCollection>>("collection");
 var collection = collections?.FirstOrDefault();
 if (collection == null) { model.ViewModel = new CategoryPageViewModel(); return CurrentTemplate(model); }
 
-var priceRange = await productService.GetPriceRangeForCollection(collection.Id);
+var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id, cancellationToken);
+var filterKeyGroups = BuildFilterKeyGroups(filterKeys, filterGroups);
+var priceRange = await productService.GetPriceRangeForCollection(collection.Id, cancellationToken);
 var products = await productService.QueryProducts(new ProductQueryParameters
 {
     CollectionIds = [collection.Id],
-    FilterKeys = filterKeys,
+    FilterKeyGroups = filterKeyGroups,
+    Search = normalizedSearch,
     MinPrice = minPrice,
     MaxPrice = maxPrice,
     OrderBy = orderBy,
@@ -220,14 +218,14 @@ var products = await productService.QueryProducts(new ProductQueryParameters
     AmountPerPage = 12,
     NoTracking = true,
     AvailabilityFilter = ProductAvailabilityFilter.Available
-});
-var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id);
+}, cancellationToken);
 ```
 
-- `ProductOrderBy` supports `PriceAsc`, `PriceDesc`, `ProductRoot`, `Popularity`, `DateCreated`, `DateUpdated`, and `WarehousePriority`.
-- `ProductAvailabilityFilter.Available` restricts results to in-stock, purchasable products.
+- `FilterKeyGroups` applies **OR within each filter group** (e.g., `Black` OR `Navy`) and **AND across different groups** (e.g., `Size: XS` AND `Color: Black`).
+- `ProductOrderBy` supports `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity`, `DateCreated`, `DateUpdated`, and `WarehousePriority`.
+- `ProductAvailabilityFilter.Available` restricts results to purchasable products.
 - `GetFilterGroupsForCollection()` returns only filter groups used by products in that collection.
-- [Views/Category.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Category.cshtml) renders the grid, sidebar `PriceRangeSlider` and `ProductFilters`, `SortDropdown`, and `Pagination` components.
+- [Views/Category.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Category.cshtml) renders the grid, sticky desktop / offcanvas mobile `PriceRangeSlider` and `ProductFilters`, in-collection search, active filter chips, `SortDropdown`, and bookmarkable `<a href>` `Pagination` links.
 
 ## Product Pages & Integrated Checkout
 

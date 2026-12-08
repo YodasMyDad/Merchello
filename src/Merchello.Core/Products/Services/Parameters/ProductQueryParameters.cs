@@ -16,6 +16,13 @@ public class ProductQueryParameters
     public string? ProductTypeAlias { get; set; }
     public List<Guid>? CollectionIds { get; set; }
     public List<Guid>? FilterKeys { get; set; }
+
+    /// <summary>
+    /// Faceted filter groups where each inner list matches ANY filter within that group (OR),
+    /// and multiple groups must ALL match (AND across groups).
+    /// </summary>
+    public List<List<Guid>>? FilterKeyGroups { get; set; }
+
     public List<Guid>? SupplierIds { get; set; }
     public bool AllVariants { get;set;}
     public bool IncludeProductWarehouses { get; set; } = false;

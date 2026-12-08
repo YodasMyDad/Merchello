@@ -1,6 +1,7 @@
 using Merchello.Core.Shared.Services.Interfaces;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Extensions;
 
 namespace Merchello.Services;
 
@@ -21,10 +22,8 @@ public class MediaUrlResolver(
             return null;
         }
 
-        return mediaUrlGenerators.TryGetMediaPath(
-                media.ContentType.Alias,
-                media.GetValue<string>("umbracoFile"),
-                out var mediaPath)
+        return media.TryGetMediaPath("umbracoFile", mediaUrlGenerators, out var mediaPath) &&
+               !string.IsNullOrWhiteSpace(mediaPath)
             ? mediaPath
             : null;
     }

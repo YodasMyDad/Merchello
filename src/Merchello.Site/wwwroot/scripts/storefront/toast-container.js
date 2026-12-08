@@ -5,13 +5,28 @@ export function registerToastContainer(Alpine) {
 
         init() {
             window.addEventListener("show-toast", (event) => {
-                this.addToast(event.detail.message, event.detail.type, event.detail.duration);
+                const { message, type, duration, action } = event.detail || {};
+                if (!message) return;
+                this.addToast(message, type, duration, action);
+            });
+
+            window.addEventListener("keydown", (event) => {
+                if (event.key === "Escape" && this.toasts.length > 0) {
+                    const last = this.toasts[this.toasts.length - 1];
+                    this.removeToast(last.id);
+                }
             });
         },
 
-        addToast(message, type = "success", duration = 3000) {
+        addToast(message, type = "success", duration = 4000, action = null) {
             const id = this.nextId++;
-            this.toasts.push({ id, message, type });
+            const normalizedType = ["success", "danger", "warning", "info"].includes(type) ? type : "success";
+            this.toasts.push({
+                id,
+                message,
+                type: normalizedType,
+                action: action && action.label && action.href ? action : null
+            });
 
             if (duration > 0) {
                 setTimeout(() => this.removeToast(id), duration);

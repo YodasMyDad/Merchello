@@ -47,8 +47,32 @@ function isSafeProductUrl(url) {
     }
 }
 
+function parseOptionKeySet(variantOptionsKey) {
+    if (!variantOptionsKey || typeof variantOptionsKey !== "string") {
+        return new Set();
+    }
+    return new Set(
+        variantOptionsKey
+            .split(",")
+            .map((id) => id.trim().toLowerCase())
+            .filter((id) => id.length > 0)
+    );
+}
+
+function readJsonScript(id, fallback) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    try {
+        return JSON.parse(el.textContent || "");
+    } catch {
+        return fallback;
+    }
+}
+
 export function registerProductPage(Alpine) {
-    Alpine.data("productPage", (config) => ({
+    Alpine.data("productPage", (configArg) => {
+        const config = configArg && typeof configArg === "object" ? configArg : readJsonScript("product-page-config", {});
+        return {
         selectedVariantId: config.selectedVariantId,
         selectedOptions: config.selectedOptions || {},
         selectedAddons: [],
@@ -60,6 +84,8 @@ export function registerProductPage(Alpine) {
         upsellsLoading: false,
         trackedUpsellKeys: new Set(),
         upsellRequestId: 0,
+        activeSlideIndex: 0,
+        statusAnnouncement: "",
 
         mainSwiper: null,
         thumbsSwiper: null,
@@ -68,7 +94,7 @@ export function registerProductPage(Alpine) {
         variantOptions: config.variantOptions || [],
         addonOptions: config.addonOptions || [],
         productUrl: config.productUrl,
-        lowStockThreshold: config.lowStockThreshold || 10,
+        lowStockThreshold: config.lowStockThreshold ?? 5,
         includesTax: config.includesTax || false,
         taxRate: config.taxRate || 0,
         googleAutoDiscount: config.googleAutoDiscount || null,
@@ -186,11 +212,24 @@ export function registerProductPage(Alpine) {
 
         get maxQuantity() {
             if (!this.trackStock) return 99;
-            return Math.min(this.stockCount, 99);
+            return Math.max(1, Math.min(this.stockCount, 99));
         },
 
         init() {
             this.syncSelectedOptionsFromVariant(this.currentVariant);
+            this.clampQuantity();
+
+            window.addEventListener("popstate", () => {
+                const currentPath = window.location.pathname.toLowerCase();
+                const matched = this.variants.find((v) => (v.url || this.productUrl || "").toLowerCase() === currentPath);
+                if (matched && matched.id !== this.selectedVariantId) {
+                    this.selectedVariantId = matched.id;
+                    this.syncSelectedOptionsFromVariant(matched);
+                    this.clampQuantity();
+                    this.$nextTick(() => this.initGallerySwipers());
+                    void this.loadProductUpsells();
+                }
+            });
 
             this.$nextTick(() => {
                 this.initGallerySwipers();
@@ -240,36 +279,51 @@ export function registerProductPage(Alpine) {
 
         initGallerySwipers() {
             this.destroyGallerySwipers();
+            this.activeSlideIndex = 0;
 
             const thumbsEl = this.$refs.galleryThumbs;
             const mainEl = this.$refs.galleryMain;
 
-            if (mainEl) {
+            if (mainEl && typeof window.Swiper === "function") {
                 if (thumbsEl) {
-                    this.thumbsSwiper = new Swiper(thumbsEl, {
+                    this.thumbsSwiper = new window.Swiper(thumbsEl, {
                         spaceBetween: 10,
-                        slidesPerView: 4,
+                        slidesPerView: "auto",
                         freeMode: true,
                         watchSlidesProgress: true
                     });
                 }
 
-                this.mainSwiper = new Swiper(mainEl, {
+                this.mainSwiper = new window.Swiper(mainEl, {
                     spaceBetween: 10,
+                    a11y: { enabled: true },
                     navigation: {
                         nextEl: mainEl.querySelector(".swiper-button-next"),
                         prevEl: mainEl.querySelector(".swiper-button-prev")
                     },
-                    thumbs: this.thumbsSwiper ? { swiper: this.thumbsSwiper } : undefined
+                    thumbs: this.thumbsSwiper ? { swiper: this.thumbsSwiper } : undefined,
+                    on: {
+                        slideChange: (swiper) => {
+                            this.activeSlideIndex = swiper.activeIndex;
+                        }
+                    }
                 });
             }
         },
 
+        goToSlide(index) {
+            if (this.mainSwiper) {
+                this.mainSwiper.slideTo(index);
+            }
+            this.activeSlideIndex = index;
+        },
+
         initOptionSwipers() {
+            if (typeof window.Swiper !== "function") return;
             this.$el.querySelectorAll(".option-swiper").forEach((element) => {
                 if (element.swiper) return;
 
-                new Swiper(element, {
+                new window.Swiper(element, {
                     slidesPerView: "auto",
                     spaceBetween: 8,
                     freeMode: true,
@@ -349,16 +403,27 @@ export function registerProductPage(Alpine) {
         validateRequiredAddons() {
             const validationErrors = {};
             const requiredOptions = this.addonOptions.filter((option) => option.isRequired === true);
+            let firstInvalidOptionId = null;
 
             for (const option of requiredOptions) {
                 const hasSelection = this.getSelectedAddonsForOption(option.id).length > 0;
                 if (!hasSelection) {
                     const optionName = option.name || "required add-on";
                     validationErrors[option.id] = `Please select at least one value for ${optionName}.`;
+                    firstInvalidOptionId ??= option.id;
                 }
             }
 
             this.addonValidationErrors = validationErrors;
+
+            if (firstInvalidOptionId) {
+                this.$nextTick(() => {
+                    const container = document.getElementById(`addon-group-${firstInvalidOptionId}`);
+                    const focusable = container?.querySelector("input, select, button");
+                    focusable?.focus();
+                });
+            }
+
             return Object.keys(validationErrors).length === 0;
         },
 
@@ -374,6 +439,18 @@ export function registerProductPage(Alpine) {
             this.addonValidationErrors = nextErrors;
         },
 
+        findMatchingVariant(selectedValueIds) {
+            const normalizedSelected = new Set(selectedValueIds.map((id) => id.trim().toLowerCase()));
+            return this.variants.find((item) => {
+                const itemSet = parseOptionKeySet(item.variantOptionsKey);
+                if (itemSet.size !== normalizedSelected.size) return false;
+                for (const id of normalizedSelected) {
+                    if (!itemSet.has(id)) return false;
+                }
+                return true;
+            });
+        },
+
         updateVariant() {
             const selectedValueIds = this.variantOptions
                 .map((option) => this.selectedOptions[option.alias])
@@ -381,18 +458,25 @@ export function registerProductPage(Alpine) {
 
             if (selectedValueIds.length !== this.variantOptions.length) return;
 
-            const variantKey = selectedValueIds.map((id) => id.toLowerCase()).join(",");
-            const variant = this.variants.find((item) => item.variantOptionsKey === variantKey);
+            const variant = this.findMatchingVariant(selectedValueIds);
 
             if (variant) {
                 const variantChanged = this.selectedVariantId !== variant.id;
                 this.selectedVariantId = variant.id;
                 this.syncSelectedOptionsFromVariant(variant);
+                this.clampQuantity();
 
                 const newUrl = variant.url || this.productUrl;
-                if (window.location.pathname !== newUrl) {
+                if (newUrl && window.location.pathname !== newUrl) {
                     window.history.pushState({}, "", newUrl);
                 }
+
+                const stockLabel = !this.canShipToLocation
+                    ? "Not available in your location"
+                    : this.inStock
+                        ? "In stock"
+                        : "Out of stock";
+                this.statusAnnouncement = `${variant.name || "Variant"} selected, ${this.formattedDisplayTotalPrice}, ${stockLabel}`;
 
                 this.$nextTick(() => {
                     setTimeout(() => this.initGallerySwipers(), 50);
@@ -407,12 +491,7 @@ export function registerProductPage(Alpine) {
         syncSelectedOptionsFromVariant(variant) {
             if (!variant?.variantOptionsKey) return;
 
-            const variantValueIds = new Set(
-                variant.variantOptionsKey
-                    .split(",")
-                    .map((id) => id.trim().toLowerCase())
-                    .filter((id) => id.length > 0)
-            );
+            const variantValueIds = parseOptionKeySet(variant.variantOptionsKey);
 
             const nextSelectedOptions = { ...this.selectedOptions };
             this.variantOptions.forEach((option) => {
@@ -425,11 +504,24 @@ export function registerProductPage(Alpine) {
             this.selectedOptions = nextSelectedOptions;
         },
 
+        clampQuantity() {
+            const parsed = Number.parseInt(this.quantity, 10);
+            if (!Number.isFinite(parsed) || parsed < 1) {
+                this.quantity = 1;
+            } else if (parsed > this.maxQuantity) {
+                this.quantity = this.maxQuantity;
+            } else {
+                this.quantity = parsed;
+            }
+        },
+
         async addToCart() {
             if (!this.inStock || this.isLoading) return;
 
+            this.clampQuantity();
+
             if (!this.validateRequiredAddons()) {
-                Alpine.store("toast").show("Please select all required add-ons before adding to basket.", "danger");
+                Alpine.store("toast").show("Please select all required options before adding to basket.", "danger");
                 return;
             }
 
@@ -448,20 +540,20 @@ export function registerProductPage(Alpine) {
                     }))
                 };
 
-                // Google auto discount is applied server-side: the StorefrontApiController reads
-                // the active discount from HttpContext.Items (set by GoogleAutoDiscountMiddleware
-                // via the merchello_gad cookie) and calls ApplyGoogleAutoDiscountAsync after adding
-                // the product. No client-side payload needed.
-
                 const result = await api.basket.add(addPayload);
 
                 if (result.success && result.data.success) {
                     Alpine.store("basket").update(
                         result.data.itemCount,
-                        result.data.total,
-                        result.data.formattedTotal
+                        result.data.displayTotal ?? result.data.total,
+                        result.data.formattedDisplayTotal || result.data.formattedTotal
                     );
-                    Alpine.store("toast").show("Added to basket!", "success");
+                    Alpine.store("toast").show(
+                        "Added to basket",
+                        "success",
+                        4500,
+                        { label: "View Basket", href: "/basket" }
+                    );
                 } else {
                     Alpine.store("toast").show(
                         result.data?.message || result.error || "Failed to add to basket",
@@ -558,5 +650,6 @@ export function registerProductPage(Alpine) {
                 displayLocation: 4
             }]);
         }
-    }));
+    };
+    });
 }

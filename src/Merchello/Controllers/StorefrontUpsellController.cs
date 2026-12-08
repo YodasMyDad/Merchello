@@ -15,6 +15,7 @@ using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Extensions;
 
 namespace Merchello.Controllers;
 
@@ -398,7 +399,8 @@ public class StorefrontUpsellController(
             {
                 var media = mediaService.GetById(mediaKey);
                 if (media != null &&
-                    mediaUrlGenerators.TryGetMediaPath(media.ContentType.Alias, media.GetValue<string>("umbracoFile"), out var mediaPath))
+                    media.TryGetMediaPath("umbracoFile", mediaUrlGenerators, out var mediaPath) &&
+                    !string.IsNullOrWhiteSpace(mediaPath))
                 {
                     return mediaPath;
                 }

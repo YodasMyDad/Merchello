@@ -1,70 +1,111 @@
 @model Merchello.Site.Shared.Components.ProductFilters.ProductFiltersViewModel
+@using System.Text.Json
 @using Merchello.Core.Products.Models
 
 @{
-    // Check if all filters in a group have a HexColour - if so, it's a color group
     bool IsColorGroup(ProductFilterGroup group) =>
         group.Filters.Any() && group.Filters.All(f => !string.IsNullOrEmpty(f.HexColour));
+
+    bool IsCompactPillGroup(ProductFilterGroup group) =>
+        !IsColorGroup(group) &&
+        group.Filters.Any() &&
+        group.Filters.All(f => (f.Name?.Length ?? 0) <= 5);
 }
 
 @if (Model.FilterGroups.Any())
 {
     <div class="product-filters">
-        <h5 class="mb-3">Filters</h5>
-
         @foreach (var group in Model.FilterGroups.OrderBy(g => g.SortOrder))
         {
-            <div class="filter-group mb-4">
-                <h6 class="fw-bold mb-2">@group.Name</h6>
+            var groupFilterIdsJson = JsonSerializer.Serialize(group.Filters.Select(f => f.Id.ToString()));
+            <details class="filter-section filter-group" open>
+                <summary class="filter-group-summary">
+                    <span class="filter-group-name">@group.Name</span>
+                    <span class="filter-group-meta">
+                        <span class="filter-group-count"
+                              data-filter-ids="@groupFilterIdsJson"
+                              x-show="countSelectedInGroup($el.dataset.filterIds) > 0"
+                              x-text="countSelectedInGroup($el.dataset.filterIds)"
+                              x-cloak></span>
+                        <svg class="filter-group-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" />
+                        </svg>
+                    </span>
+                </summary>
 
-                @if (IsColorGroup(group))
-                {
-                    <!-- Color swatch grid -->
-                    <div class="color-swatch-grid">
-                        @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
-                        {
-                            <label class="color-swatch-item"
-                                   :class="{ selected: selectedFilters.includes('@filter.Id') }"
-                                   title="@filter.Name">
-                                <input type="checkbox"
-                                       class="visually-hidden"
-                                       id="filter-@filter.Id"
-                                       value="@filter.Id"
-                                       :checked="selectedFilters.includes('@filter.Id')"
-                                       @@change="toggleFilter('@filter.Id')">
-                                <span class="color-swatch" style="background-color: @filter.HexColour;"></span>
-                            </label>
-                        }
-                    </div>
-                }
-                else
-                {
-                    <!-- Standard checkbox list -->
-                    <div class="filter-options">
-                        @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
-                        {
-                            <div class="form-check mb-2">
-                                <input class="form-check-input filter-checkbox"
-                                       type="checkbox"
-                                       id="filter-@filter.Id"
-                                       value="@filter.Id"
-                                       :checked="selectedFilters.includes('@filter.Id')"
-                                       @@change="toggleFilter('@filter.Id')">
-                                <label class="form-check-label" for="filter-@filter.Id">
-                                    @filter.Name
+                <fieldset class="filter-group-body">
+                    <legend class="visually-hidden">Filter by @group.Name</legend>
+
+                    @if (IsColorGroup(group))
+                    {
+                        <div class="color-filter-list">
+                            @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
+                            {
+                                var filterId = filter.Id.ToString();
+                                var isChecked = Model.SelectedFilterKeys.Contains(filter.Id);
+                                <label class="color-filter-pill"
+                                       :class="{ 'is-selected': selectedFilters.includes('@filterId') }">
+                                    <input type="checkbox"
+                                           class="visually-hidden"
+                                           id="filter-@filterId"
+                                           value="@filterId"
+                                           checked="@isChecked"
+                                           :checked="selectedFilters.includes('@filterId')"
+                                           @@change="toggleFilter('@filterId')">
+                                    <span class="color-filter-dot" style="background-color: @filter.HexColour;" aria-hidden="true"></span>
+                                    <span class="color-filter-label">@filter.Name</span>
+                                    <svg class="color-filter-check" xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+                                    </svg>
                                 </label>
-                            </div>
-                        }
-                    </div>
-                }
-            </div>
+                            }
+                        </div>
+                    }
+                    else if (IsCompactPillGroup(group))
+                    {
+                        <div class="size-filter-grid">
+                            @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
+                            {
+                                var filterId = filter.Id.ToString();
+                                var isChecked = Model.SelectedFilterKeys.Contains(filter.Id);
+                                <label class="size-filter-pill"
+                                       :class="{ 'is-selected': selectedFilters.includes('@filterId') }">
+                                    <input type="checkbox"
+                                           class="visually-hidden"
+                                           id="filter-@filterId"
+                                           value="@filterId"
+                                           checked="@isChecked"
+                                           :checked="selectedFilters.includes('@filterId')"
+                                           @@change="toggleFilter('@filterId')">
+                                    <span>@filter.Name</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="filter-options">
+                            @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
+                            {
+                                var filterId = filter.Id.ToString();
+                                var isChecked = Model.SelectedFilterKeys.Contains(filter.Id);
+                                <div class="form-check filter-check-row">
+                                    <input class="form-check-input filter-checkbox"
+                                           type="checkbox"
+                                           id="filter-@filterId"
+                                           value="@filterId"
+                                           checked="@isChecked"
+                                           :checked="selectedFilters.includes('@filterId')"
+                                           @@change="toggleFilter('@filterId')">
+                                    <label class="form-check-label" for="filter-@filterId">
+                                        @filter.Name
+                                    </label>
+                                </div>
+                            }
+                        </div>
+                    }
+                </fieldset>
+            </details>
         }
-
-        <button type="button"
-                class="btn btn-outline-secondary btn-sm w-100"
-                @@click="clearFilters()"
-                x-show="selectedFilters.length > 0">
-            Clear All Filters
-        </button>
     </div>
 }

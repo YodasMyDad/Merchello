@@ -4,60 +4,100 @@
 @{
     var min = Model.RangeMin;
     var max = Model.RangeMax;
-    var selectedMin = Model.SelectedMin ?? min;
-    var selectedMax = Model.SelectedMax ?? max;
-    // Prevent division by zero - if range is 0, use 1 as step
     var range = max - min;
-    var step = range > 0 ? Math.Max(1, Math.Floor(range / 100)) : 1;
-    // For CSS calculation, prevent division by zero
-    var rangeForCalc = range > 0 ? range : 1;
-    // Price format for SSR fallback (uses display prices)
+    var rangeForCalc = range > 0 ? range : 1m;
     var priceFormat = $"N{Model.DecimalPlaces}";
     var displaySelectedMin = Model.DisplaySelectedMin ?? Model.DisplayRangeMin;
     var displaySelectedMax = Model.DisplaySelectedMax ?? Model.DisplayRangeMax;
     var displayMultiplierJs = Model.DisplayMultiplier.ToString(CultureInfo.InvariantCulture);
     var minJs = min.ToString(CultureInfo.InvariantCulture);
     var maxJs = max.ToString(CultureInfo.InvariantCulture);
-    var stepJs = step.ToString(CultureInfo.InvariantCulture);
+    var stepJs = Model.Step.ToString(CultureInfo.InvariantCulture);
     var rangeForCalcJs = rangeForCalc.ToString(CultureInfo.InvariantCulture);
 }
 
 @if (range > 0)
 {
-    <div class="price-range-slider mb-4"
-         x-data="{
-            displayMultiplier: @displayMultiplierJs,
-            decimals: @Model.DecimalPlaces,
-            toDisplayPrice(storePrice) {
-                const displayPrice = storePrice * this.displayMultiplier;
-                return Alpine.store('currency').formatDisplayPrice(displayPrice);
+    <fieldset class="filter-section price-range-slider"
+              x-data="{
+                 displayMultiplier: @displayMultiplierJs,
+                 decimals: @Model.DecimalPlaces,
+                 toDisplayNumber(storePrice) {
+                     const factor = Math.pow(10, this.decimals);
+                     return Math.round((Number(storePrice) || 0) * this.displayMultiplier * factor) / factor;
+                 },
+                 toDisplayPrice(storePrice) {
+                     return Alpine.store('currency').formatDisplayPrice(this.toDisplayNumber(storePrice));
+                 }
+              }">
+        <legend class="filter-section-title">
+            <span>Price</span>
+            @if (Model.IncludesTax)
+            {
+                <span class="filter-section-note">inc. @Model.TaxRate.ToString("0.##")% VAT</span>
             }
-         }">
-        <h6 class="fw-bold mb-3">Price Range</h6>
+            else if (Model.HasMixedTaxRates)
+            {
+                <span class="filter-section-note">ex. tax</span>
+            }
+        </legend>
 
-        <div class="d-flex justify-content-between mb-2">
-            <span class="price-label" x-text="toDisplayPrice(priceMin)">@Model.CurrencySymbol@displaySelectedMin.ToString(priceFormat)</span>
-            <span class="price-label" x-text="toDisplayPrice(priceMax)">@Model.CurrencySymbol@displaySelectedMax.ToString(priceFormat)</span>
+        <div class="price-range-readout" aria-live="polite">
+            <span class="price-readout-pill" x-text="toDisplayPrice(priceMin)">@Model.CurrencySymbol@displaySelectedMin.ToString(priceFormat)</span>
+            <span class="price-readout-sep" aria-hidden="true">&ndash;</span>
+            <span class="price-readout-pill" x-text="toDisplayPrice(priceMax)">@Model.CurrencySymbol@displaySelectedMax.ToString(priceFormat)</span>
         </div>
 
         <div class="range-slider-container">
-            <div class="range-track"></div>
+            <div class="range-track" aria-hidden="true"></div>
             <div class="range-selected"
-                 :style="`left: ${((priceMin - @minJs) / @rangeForCalcJs) * 100}%; right: ${100 - ((priceMax - @minJs) / @rangeForCalcJs) * 100}%`"></div>
+                 aria-hidden="true"
+                 :style="`left: ${Math.max(0, Math.min(100, ((priceMin - @minJs) / @rangeForCalcJs) * 100))}%; right: ${Math.max(0, Math.min(100, 100 - ((priceMax - @minJs) / @rangeForCalcJs) * 100))}%`"></div>
             <input type="range"
                    class="range-input range-min"
                    min="@minJs"
                    max="@maxJs"
                    step="@stepJs"
+                   aria-label="Minimum price"
+                   :aria-valuetext="toDisplayPrice(priceMin)"
                    x-model.number="priceMin"
-                   @@input="onPriceChange()">
+                   @@input="onMinPriceChange()">
             <input type="range"
                    class="range-input range-max"
                    min="@minJs"
                    max="@maxJs"
                    step="@stepJs"
+                   aria-label="Maximum price"
+                   :aria-valuetext="toDisplayPrice(priceMax)"
                    x-model.number="priceMax"
-                   @@input="onPriceChange()">
+                   @@input="onMaxPriceChange()">
         </div>
-    </div>
+
+        <div class="price-inputs-row">
+            <div class="price-input-field">
+                <label class="price-input-label" for="filter-price-min">Min (@Model.CurrencySymbol)</label>
+                <input id="filter-price-min"
+                       type="number"
+                       inputmode="decimal"
+                       class="form-control form-control-sm"
+                       :value="toDisplayNumber(priceMin)"
+                       min="@Model.DisplayRangeMin.ToString(CultureInfo.InvariantCulture)"
+                       max="@Model.DisplayRangeMax.ToString(CultureInfo.InvariantCulture)"
+                       step="1"
+                       @@change="setMinDisplayPrice($event.target.value, displayMultiplier)" />
+            </div>
+            <div class="price-input-field">
+                <label class="price-input-label" for="filter-price-max">Max (@Model.CurrencySymbol)</label>
+                <input id="filter-price-max"
+                       type="number"
+                       inputmode="decimal"
+                       class="form-control form-control-sm"
+                       :value="toDisplayNumber(priceMax)"
+                       min="@Model.DisplayRangeMin.ToString(CultureInfo.InvariantCulture)"
+                       max="@Model.DisplayRangeMax.ToString(CultureInfo.InvariantCulture)"
+                       step="1"
+                       @@change="setMaxDisplayPrice($event.target.value, displayMultiplier)" />
+            </div>
+        </div>
+    </fieldset>
 }

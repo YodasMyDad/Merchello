@@ -1172,6 +1172,15 @@ public class ProductService(
             baseQuery = baseQuery.Where(x => x.Filters.Any(pc => parameters.FilterKeys.Contains(pc.Id)));
         }
 
+        if (parameters.FilterKeyGroups?.Any() == true)
+        {
+            foreach (var groupFilterIds in parameters.FilterKeyGroups.Where(g => g.Count > 0))
+            {
+                var ids = groupFilterIds;
+                baseQuery = baseQuery.Where(x => x.Filters.Any(pc => ids.Contains(pc.Id)));
+            }
+        }
+
         if (parameters.SupplierIds?.Any() == true)
         {
             baseQuery = baseQuery.Where(x =>
@@ -1268,6 +1277,10 @@ public class ProductService(
         return baseQuery;
     }
 
+    private static bool HasFilterSelection(ProductQueryParameters parameters) =>
+        parameters.FilterKeys?.Any() == true ||
+        parameters.FilterKeyGroups?.Any(g => g.Count > 0) == true;
+
     public async Task<PaginatedList<Product>> QueryProducts(ProductQueryParameters parameters, CancellationToken cancellationToken = default)
     {
         var effectiveLowStockThreshold = parameters.HasExplicitLowStockThreshold
@@ -1281,9 +1294,10 @@ public class ProductService(
             var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
 
             // Build the result query (collapsed to one variant per root when filters are applied)
+            var hasFilterSelection = HasFilterSelection(parameters);
             IQueryable<Product> resultQuery;
 
-            if (parameters.FilterKeys?.Any() == true)
+            if (hasFilterSelection)
             {
                 // Collapse to one matching variant per root using a correlated subquery
                 var rootIdsQuery = baseQuery.Select(p => p.ProductRootId).Distinct();
@@ -1420,7 +1434,7 @@ public class ProductService(
                 .Include(x => x.ProductRoot)
                 .ThenInclude(x => x.ProductType);
 
-            if (parameters.IncludeProductFilters || parameters.FilterKeys?.Any() == true)
+            if (parameters.IncludeProductFilters || hasFilterSelection)
             {
                 itemsQuery = itemsQuery.Include(x => x.Filters);
             }
@@ -1461,7 +1475,7 @@ public class ProductService(
 
             var hasMultipleCollectionIncludes =
                 parameters.IncludeProductFilters ||
-                parameters.FilterKeys?.Any() == true ||
+                hasFilterSelection ||
                 parameters.IncludeProductWarehouses ||
                 parameters.IncludeSiblingVariants ||
                 parameters.IncludeProductRootWarehouses;
@@ -1514,7 +1528,7 @@ public class ProductService(
             // Only default variants for the list view; when variant-level filters are applied,
             // match product roots where ANY variant satisfies the filter and project the root's default variant
             IQueryable<Product> resultQuery;
-            if (parameters.FilterKeys?.Any() == true)
+            if (HasFilterSelection(parameters))
             {
                 var matchingRootIds = baseQuery.Select(p => p.ProductRootId).Distinct();
                 resultQuery = db.Products.Where(p => p.Default && matchingRootIds.Contains(p.ProductRootId));
@@ -3960,8 +3974,10 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync<ProductRoot?>(async db =>
         {
-            // Load ProductRoot with Products, warehouse associations, and shipping restrictions
+            // Load ProductRoot with Products, Collections, ProductType, warehouse associations, and shipping restrictions
             var query = db.RootProducts
+                .Include(pr => pr.Collections)
+                .Include(pr => pr.ProductType)
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
                         .ThenInclude(pw => pw.Warehouse)
