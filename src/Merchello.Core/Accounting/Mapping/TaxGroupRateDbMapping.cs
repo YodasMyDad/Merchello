@@ -28,8 +28,16 @@ public class TaxGroupRateDbMapping : IEntityTypeConfiguration<TaxGroupRate>
             .HasForeignKey(x => x.TaxGroupId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        // Unique constraint: one rate per country+region per tax group
+        // Filtered unique constraints so both SQLite and SQL Server enforce uniqueness for both
+        // state/region-level rows (RegionCode IS NOT NULL) and country-level rows (RegionCode IS NULL).
         builder.HasIndex(x => new { x.TaxGroupId, x.CountryCode, x.RegionCode })
-            .IsUnique();
+            .IsUnique()
+            .HasFilter("[StateOrProvinceCode] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloTaxGroupRates_TaxGroupId_CountryCode_StateOrProvinceCode");
+
+        builder.HasIndex(x => new { x.TaxGroupId, x.CountryCode })
+            .IsUnique()
+            .HasFilter("[StateOrProvinceCode] IS NULL")
+            .HasDatabaseName("IX_merchelloTaxGroupRates_TaxGroupId_CountryCode_CountryOnly");
     }
 }

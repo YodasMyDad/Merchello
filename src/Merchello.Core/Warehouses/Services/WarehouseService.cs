@@ -555,6 +555,21 @@ public class WarehouseService(
                     return false;
                 }
 
+                // Preserve historical shipment records: never delete a warehouse referenced by shipments
+                var shipmentCount = await db.Shipments
+                    .AsNoTracking()
+                    .CountAsync(s => s.WarehouseId == warehouseId, cancellationToken);
+
+                if (shipmentCount > 0)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: it is referenced by {shipmentCount} historical shipment(s).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
                 // Check for dependencies
                 var hasProductRootReferences = warehouse.ProductRootWarehouses.Any();
                 var hasStockRecords = warehouse.ProductWarehouses.Any();

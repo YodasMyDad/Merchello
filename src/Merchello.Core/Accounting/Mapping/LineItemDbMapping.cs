@@ -13,6 +13,7 @@ public class LineItemDbMapping : IEntityTypeConfiguration<LineItem>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
         builder.Property(x => x.Sku).HasMaxLength(100);
+        builder.Property(x => x.DependantLineItemSku).HasMaxLength(150);
         builder.Property(x => x.Name).HasMaxLength(500);
         builder.Property(x => x.Amount).HasPrecision(18, 4);
         builder.Property(x => x.AmountInStoreCurrency).HasPrecision(18, 4);

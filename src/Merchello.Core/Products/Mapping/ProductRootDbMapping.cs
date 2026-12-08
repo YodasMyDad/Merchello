@@ -28,7 +28,8 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         builder.Property(x => x.GoogleShoppingFeedCategory).HasMaxLength(1000);
         builder.Property(x => x.ShoppingFeedBrand).HasMaxLength(150);
         builder.Property(x => x.ShoppingFeedCondition).HasMaxLength(20).HasDefaultValue("new");
-        builder.Property(x => x.RootUrl).HasMaxLength(1000);
+        // Max 850 nvarchar chars (1,700 bytes) to stay within SQL Server's nonclustered index key limit
+        builder.Property(x => x.RootUrl).HasMaxLength(850);
         builder.Property(x => x.DefaultPackageConfigurations).ToJsonConversion(4000);
 
         // SEO fields

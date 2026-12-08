@@ -25,8 +25,16 @@ public class ShippingTaxOverrideDbMapping : IEntityTypeConfiguration<ShippingTax
             .HasForeignKey(x => x.ShippingTaxGroupId)
             .OnDelete(DeleteBehavior.SetNull);
 
-        // Unique constraint: one override per country+region combination
+        // Filtered unique constraints so both SQLite and SQL Server enforce uniqueness for both
+        // state/region-level rows (RegionCode IS NOT NULL) and country-level rows (RegionCode IS NULL).
         builder.HasIndex(x => new { x.CountryCode, x.RegionCode })
-            .IsUnique();
+            .IsUnique()
+            .HasFilter("[StateOrProvinceCode] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_StateOrProvinceCode");
+
+        builder.HasIndex(x => x.CountryCode)
+            .IsUnique()
+            .HasFilter("[StateOrProvinceCode] IS NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_CountryOnly");
     }
 }

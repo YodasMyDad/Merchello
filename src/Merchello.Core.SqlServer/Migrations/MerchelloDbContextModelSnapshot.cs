@@ -157,6 +157,9 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BasketId")
+                        .HasFilter("[BasketId] IS NOT NULL");
+
                     b.HasIndex("Channel");
 
                     b.HasIndex("CurrencyCode");
@@ -209,7 +212,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("DependantLineItemSku")
-                        .HasColumnType("nvarchar(450)");
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
 
                     b.Property<string>("ExtendedData")
                         .IsRequired()
@@ -572,10 +576,16 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CountryCode")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_CountryOnly")
+                        .HasFilter("[StateOrProvinceCode] IS NULL");
+
                     b.HasIndex("ShippingTaxGroupId");
 
                     b.HasIndex("CountryCode", "RegionCode")
                         .IsUnique()
+                        .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_StateOrProvinceCode")
                         .HasFilter("[StateOrProvinceCode] IS NOT NULL");
 
                     b.ToTable("merchelloShippingTaxOverrides", (string)null);
@@ -637,8 +647,14 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TaxGroupId", "CountryCode")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloTaxGroupRates_TaxGroupId_CountryCode_CountryOnly")
+                        .HasFilter("[StateOrProvinceCode] IS NULL");
+
                     b.HasIndex("TaxGroupId", "CountryCode", "RegionCode")
                         .IsUnique()
+                        .HasDatabaseName("IX_merchelloTaxGroupRates_TaxGroupId_CountryCode_StateOrProvinceCode")
                         .HasFilter("[StateOrProvinceCode] IS NOT NULL");
 
                     b.ToTable("merchelloTaxGroupRates", (string)null);
@@ -919,6 +935,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasIndex("CustomerId")
                         .HasFilter("[CustomerId] IS NOT NULL");
+
+                    b.HasIndex("DateUpdated");
 
                     b.ToTable("merchelloBaskets", (string)null);
                 });
@@ -3074,8 +3092,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(150)");
 
                     b.Property<string>("Url")
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                        .HasMaxLength(850)
+                        .HasColumnType("nvarchar(850)");
 
                     b.Property<string>("VariantOptionsKey")
                         .HasMaxLength(1500)
@@ -3238,8 +3256,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("RootUrl")
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                        .HasMaxLength(850)
+                        .HasColumnType("nvarchar(850)");
 
                     b.Property<string>("ShoppingFeedBrand")
                         .HasMaxLength(150)
@@ -3336,7 +3354,8 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .HasColumnType("varbinary(max)");
+                        .HasMaxLength(16)
+                        .HasColumnType("varbinary(16)");
 
                     b.Property<int>("Stock")
                         .HasColumnType("int");
@@ -4328,8 +4347,7 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("Address")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Code")
                         .HasMaxLength(100)
@@ -4525,8 +4543,7 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("Address")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("AutomationMethod")
                         .HasMaxLength(1000)
@@ -5489,7 +5506,7 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasOne("Merchello.Core.Warehouses.Models.Warehouse", "Warehouse")
                         .WithMany()
                         .HasForeignKey("WarehouseId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Order");

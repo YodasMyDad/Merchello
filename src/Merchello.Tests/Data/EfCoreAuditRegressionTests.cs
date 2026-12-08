@@ -24,6 +24,7 @@ using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services;
 using Merchello.Core.Protocols.Services.Interfaces;
@@ -33,9 +34,13 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Factories;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Warehouses.Factories;
 using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -542,6 +547,107 @@ public class EfCoreAuditRegressionTests
         finally
         {
             AppDomain.CurrentDomain.SetData("DataDirectory", previousDataDir);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteMigrations_ApplyEndToEndFromScratch_AndEnforceFilteredUniquenessAndShipmentRestrict()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection, b => b.MigrationsAssembly("Merchello.Core.Sqlite"))
+            .Options;
+
+        await using (var migrateDb = new MerchelloDbContext(options))
+        {
+            // Applies the entire SQLite migration chain including HardenSchemaConstraintsAndIndexes
+            await migrateDb.Database.MigrateAsync();
+        }
+
+        // 1. Filtered unique index prevents duplicate country-level (RegionCode == null) TaxGroupRate on SQLite
+        var taxGroupId = GuidExtensions.NewSequentialGuid;
+        await using (var db = new MerchelloDbContext(options))
+        {
+            db.TaxGroups.Add(new TaxGroup { Id = taxGroupId, Name = "VAT", TaxPercentage = 20m });
+            db.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroupId, CountryCode = "GB", RegionCode = null, TaxPercentage = 20m });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = new MerchelloDbContext(options))
+        {
+            db.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroupId, CountryCode = "GB", RegionCode = null, TaxPercentage = 15m });
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        // 2. Filtered unique index prevents duplicate country-level (RegionCode == null) ShippingTaxOverride on SQLite
+        await using (var db = new MerchelloDbContext(options))
+        {
+            db.ShippingTaxOverrides.Add(new ShippingTaxOverride { CountryCode = "US", RegionCode = null, ShippingTaxGroupId = taxGroupId });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = new MerchelloDbContext(options))
+        {
+            db.ShippingTaxOverrides.Add(new ShippingTaxOverride { CountryCode = "US", RegionCode = null, ShippingTaxGroupId = null });
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        // 3. Warehouse with historical Shipment cannot be deleted (guarded by WarehouseService AND DeleteBehavior.Restrict)
+        var warehouseId = GuidExtensions.NewSequentialGuid;
+        await using (var db = new MerchelloDbContext(options))
+        {
+            var customer = new Customer { Email = "ship-restrict@example.com", FirstName = "Test", LastName = "User" };
+            var warehouse = new Warehouse { Id = warehouseId, Name = "Historical WH", Code = "HIST-WH" };
+            var invoice = new Invoice
+            {
+                CustomerId = customer.Id,
+                InvoiceNumber = "INV-HIST-001",
+                CurrencyCode = "USD",
+                StoreCurrencyCode = "USD",
+                Total = 20m,
+                TotalInStoreCurrency = 20m
+            };
+            var order = new Order
+            {
+                InvoiceId = invoice.Id,
+                WarehouseId = warehouseId,
+                ShippingOptionId = GuidExtensions.NewSequentialGuid
+            };
+            var shipment = new Shipment
+            {
+                OrderId = order.Id,
+                WarehouseId = warehouseId
+            };
+
+            db.Customers.Add(customer);
+            db.Warehouses.Add(warehouse);
+            db.Invoices.Add(invoice);
+            db.Orders.Add(order);
+            db.Shipments.Add(shipment);
+            await db.SaveChangesAsync();
+        }
+
+        var scopeProvider = CreateScopeProvider(() => new MerchelloDbContext(options));
+        var warehouseService = new WarehouseService(
+            scopeProvider,
+            new WarehouseFactory(),
+            new ShippingOptionFactory(),
+            Mock.Of<IProductService>(),
+            Mock.Of<IMerchelloNotificationPublisher>(),
+            Mock.Of<ILogger<WarehouseService>>());
+
+        var deleteResult = await warehouseService.DeleteWarehouse(warehouseId, force: true, CancellationToken.None);
+        deleteResult.Success.ShouldBeFalse();
+        deleteResult.Messages.ShouldContain(m =>
+            m.Message != null && m.Message.Contains("shipment", StringComparison.OrdinalIgnoreCase));
+
+        // Direct DB delete is also blocked by FK DeleteBehavior.Restrict
+        await using (var db = new MerchelloDbContext(options))
+        {
+            var wh = await db.Warehouses.FirstAsync(w => w.Id == warehouseId);
+            db.Warehouses.Remove(wh);
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
         }
     }
 
