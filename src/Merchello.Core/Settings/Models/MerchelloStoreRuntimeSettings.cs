@@ -39,4 +39,6 @@ public class MerchelloStoreRuntimeSettings
     public MerchelloStorePoliciesSettings Policies { get; init; } = new();
 
     public MerchelloStoreUcpSettings Ucp { get; init; } = new();
+
+    public MerchelloStoreMcpSettings Mcp { get; init; } = new();
 }

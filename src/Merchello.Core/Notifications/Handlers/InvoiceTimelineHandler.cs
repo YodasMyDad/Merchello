@@ -77,14 +77,17 @@ public class InvoiceTimelineHandler(
             }
 
             // Get the invoice ID from the order
-            using var scope = efCoreScopeProvider.CreateScope();
-            var invoiceId = await scope.ExecuteWithContextAsync(async db =>
-                await db.Orders
-                    .AsNoTracking()
-                    .Where(o => o.Id == shipment.OrderId)
-                    .Select(o => o.InvoiceId)
-                    .FirstOrDefaultAsync(cancellationToken));
-            scope.Complete();
+            Guid invoiceId;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                invoiceId = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Orders
+                        .AsNoTracking()
+                        .Where(o => o.Id == shipment.OrderId)
+                        .Select(o => o.InvoiceId)
+                        .FirstOrDefaultAsync(cancellationToken));
+                scope.Complete();
+            }
 
             if (invoiceId != Guid.Empty)
             {

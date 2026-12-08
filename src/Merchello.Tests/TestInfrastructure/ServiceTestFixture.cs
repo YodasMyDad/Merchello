@@ -69,6 +69,9 @@ using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
+using Merchello.Core.Mcp.Factories;
+using Merchello.Core.Mcp.Models;
+using Merchello.Core.Mcp.Security;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Interfaces;
@@ -481,6 +484,16 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<DiscountFactory>();
         services.AddSingleton<DownloadLinkFactory>();
         services.AddSingleton<AuditTrailEntryFactory>();
+        services.AddSingleton<McpOAuthClientFactory>();
+        services.AddSingleton<McpOAuthAuthorizeRequestFactory>();
+        services.AddSingleton<McpOAuthAuthorizationCodeFactory>();
+        services.AddSingleton<McpOAuthGrantFactory>();
+        services.AddSingleton<McpApiKeyFactory>();
+        services.AddSingleton<McpActionProposalFactory>();
+        services.AddSingleton(Options.Create(new McpOptions()));
+        services.AddSingleton<IOptionsMonitor<McpOptions>>(
+            _ => Mock.Of<IOptionsMonitor<McpOptions>>(m => m.CurrentValue == new McpOptions()));
+        services.AddScoped<IMcpAuditService, McpAuditService>();
 
         // Authorization & refund cap evaluation
         services.AddSingleton(Options.Create(new MerchelloAuthorizationOptions()));

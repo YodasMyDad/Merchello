@@ -130,9 +130,15 @@ public class ProtocolSessionStore(
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Project only Id + ExpiresAtUtc without tracking (skips large StateJson payloads),
-            // filter DateTimeOffset in memory for SQLite provider compatibility,
-            // and delete in 500-ID chunks via ExecuteDeleteAsync.
+            if (!db.Database.IsSqlite())
+            {
+                return await db.ProtocolSessions
+                    .Where(x => x.ExpiresAtUtc < cutoff)
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            // SQLite does not translate DateTimeOffset '<' natively: project only Id + ExpiresAtUtc
+            // without tracking (skips large StateJson payloads) and delete in 500-ID chunks.
             var candidates = await db.ProtocolSessions
                 .AsNoTracking()
                 .Select(x => new { x.Id, x.ExpiresAtUtc })

@@ -192,20 +192,22 @@ public class ShippingService(
             string? destinationStateCode,
             CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
+        Products.Models.Product? product;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            product = await scope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
+                            .ThenInclude(prw => prw.Warehouse)
+                    .Include(p => p.ProductWarehouses)
+                        .ThenInclude(pw => pw.Warehouse)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken));
 
-        var product = await scope.ExecuteWithContextAsync(async db =>
-            await db.Products
-                .AsNoTracking()
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
-                        .ThenInclude(prw => prw.Warehouse)
-                .Include(p => p.ProductWarehouses)
-                    .ThenInclude(pw => pw.Warehouse)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken));
-
-        scope.Complete();
+            scope.Complete();
+        }
 
         if (product == null)
         {
@@ -286,60 +288,64 @@ public class ShippingService(
             StringComparison.OrdinalIgnoreCase);
 
         // Load products with necessary relationships for warehouse selection
-        using var scope = efCoreScopeProvider.CreateScope();
-        var (products, warehouses) = await scope.ExecuteWithContextAsync(async db =>
+        Dictionary<Guid, Products.Models.Product> products;
+        Dictionary<Guid, Warehouse> warehouses;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var loadedProducts = await db.Products
-                .AsNoTracking()
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
-                        .ThenInclude(prw => prw.Warehouse)
-
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses)
-                        .ThenInclude(prw => prw.Warehouse)
-                            .ThenInclude(w => w!.ShippingOptions)
-
-                .Include(p => p.ProductWarehouses)
-                    .ThenInclude(pw => pw.Warehouse)
-                .Include(p => p.ShippingOptions)
-                .Include(p => p.AllowedShippingOptions)
-                .Include(p => p.ExcludedShippingOptions)
-                .Where(p => productIds.Contains(p.Id))
-                .AsSplitQuery()
-                .ToDictionaryAsync(p => p.Id, cancellationToken);
-
-            Dictionary<Guid, Warehouse> loadedWarehouses;
-            if (useAllWarehouses)
+            (products, warehouses) = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Custom strategies may rely on full warehouse context.
-                loadedWarehouses = await db.Warehouses
+                var loadedProducts = await db.Products
                     .AsNoTracking()
-                    .Include(w => w.ShippingOptions)
-                    .ToDictionaryAsync(w => w.Id, cancellationToken);
-            }
-            else
-            {
-                // Default strategy only needs warehouses referenced by products in the basket.
-                var warehouseIds = loadedProducts.Values
-                    .SelectMany(p => p.ProductRoot?.ProductRootWarehouses ?? [])
-                    .Select(prw => prw.WarehouseId)
-                    .Concat(loadedProducts.Values.SelectMany(p => p.ProductWarehouses ?? []).Select(pw => pw.WarehouseId))
-                    .Distinct()
-                    .ToList();
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
+                            .ThenInclude(prw => prw.Warehouse)
 
-                loadedWarehouses = warehouseIds.Count == 0
-                    ? []
-                    : await db.Warehouses
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses)
+                            .ThenInclude(prw => prw.Warehouse)
+                                .ThenInclude(w => w!.ShippingOptions)
+
+                    .Include(p => p.ProductWarehouses)
+                        .ThenInclude(pw => pw.Warehouse)
+                    .Include(p => p.ShippingOptions)
+                    .Include(p => p.AllowedShippingOptions)
+                    .Include(p => p.ExcludedShippingOptions)
+                    .Where(p => productIds.Contains(p.Id))
+                    .AsSplitQuery()
+                    .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                Dictionary<Guid, Warehouse> loadedWarehouses;
+                if (useAllWarehouses)
+                {
+                    // Custom strategies may rely on full warehouse context.
+                    loadedWarehouses = await db.Warehouses
                         .AsNoTracking()
                         .Include(w => w.ShippingOptions)
-                        .Where(w => warehouseIds.Contains(w.Id))
                         .ToDictionaryAsync(w => w.Id, cancellationToken);
-            }
+                }
+                else
+                {
+                    // Default strategy only needs warehouses referenced by products in the basket.
+                    var warehouseIds = loadedProducts.Values
+                        .SelectMany(p => p.ProductRoot?.ProductRootWarehouses ?? [])
+                        .Select(prw => prw.WarehouseId)
+                        .Concat(loadedProducts.Values.SelectMany(p => p.ProductWarehouses ?? []).Select(pw => pw.WarehouseId))
+                        .Distinct()
+                        .ToList();
 
-            return (loadedProducts, loadedWarehouses);
-        });
-        scope.Complete();
+                    loadedWarehouses = warehouseIds.Count == 0
+                        ? []
+                        : await db.Warehouses
+                            .AsNoTracking()
+                            .Include(w => w.ShippingOptions)
+                            .Where(w => warehouseIds.Contains(w.Id))
+                            .ToDictionaryAsync(w => w.Id, cancellationToken);
+                }
+
+                return (loadedProducts, loadedWarehouses);
+            });
+            scope.Complete();
+        }
 
         // Build the grouping context
         var context = new OrderGroupingContext
@@ -729,6 +735,7 @@ public class ShippingService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.ShippingOptions
+                .AsNoTracking()
                 .Include(so => so.Warehouse)
                 .FirstOrDefaultAsync(so => so.Id == shippingOptionId, cancellationToken));
         scope.Complete();

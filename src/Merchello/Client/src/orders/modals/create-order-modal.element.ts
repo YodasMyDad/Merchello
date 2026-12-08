@@ -305,8 +305,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       delete errors[`billing.${field}`];
       this._validationErrors = errors;
     }
-    // If customer was selected and billing info changed, clear customer selection and any stale credit warning
-    if (this._selectedCustomer) {
+    // Only clear selected customer if email identity changes; address/phone tweaks keep customer link & credit context
+    if (this._selectedCustomer && field === "email" && (value ?? "").trim().toLowerCase() !== (this._selectedCustomer.email ?? "").trim().toLowerCase()) {
       this.#customerCreditRequestId++;
       this._selectedCustomer = null;
       this._creditWarning = null;
@@ -1031,7 +1031,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             <uui-icon name="icon-info"></uui-icon>
             <div>
               <strong>Quick start</strong>
-              <p>Enter customer details and click Create. You'll then be able to add products, discounts, and configure shipping in the full order editor.</p>
+              <p>Enter customer details and click Create &amp; Edit. You'll then be able to add products, discounts, and configure shipping in the full order editor.</p>
             </div>
           </div>
 
@@ -1269,11 +1269,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      border-left: 3px solid var(--uui-color-current);
+      border-left: 3px solid var(--uui-color-interactive);
     }
 
     .info-banner uui-icon {
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
       flex-shrink: 0;
       font-size: 1.25rem;
     }

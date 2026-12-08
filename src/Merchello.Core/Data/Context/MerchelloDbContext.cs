@@ -23,6 +23,7 @@ using Merchello.Core.Data.Interfaces;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Models;
@@ -155,6 +156,14 @@ public class MerchelloDbContext : DbContext
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
 
+    // MCP Server & Guarded Action Proposal DbSets
+    public DbSet<McpOAuthClient> McpOAuthClients => Set<McpOAuthClient>();
+    public DbSet<McpOAuthAuthorizeRequest> McpOAuthAuthorizeRequests => Set<McpOAuthAuthorizeRequest>();
+    public DbSet<McpOAuthAuthorizationCode> McpOAuthAuthorizationCodes => Set<McpOAuthAuthorizationCode>();
+    public DbSet<McpOAuthGrant> McpOAuthGrants => Set<McpOAuthGrant>();
+    public DbSet<McpApiKey> McpApiKeys => Set<McpApiKey>();
+    public DbSet<McpActionProposal> McpActionProposals => Set<McpActionProposal>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -163,17 +172,17 @@ public class MerchelloDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        UpdateProductWarehouseRowVersions();
+        UpdateConcurrencyTokens();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        UpdateProductWarehouseRowVersions();
+        UpdateConcurrencyTokens();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private void UpdateProductWarehouseRowVersions()
+    private void UpdateConcurrencyTokens()
     {
         foreach (var entry in ChangeTracker.Entries<ProductWarehouse>())
         {
@@ -184,6 +193,38 @@ public class MerchelloDbContext : DbContext
             else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
             {
                 entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Basket>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString();
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString();
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<ProtocolSession>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
             }
         }
     }
@@ -229,7 +270,7 @@ public class MerchelloDbContext : DbContext
         return optionsBuilder.Options;
     }
 
-    private static string ResolveDataDirectory(string connectionString)
+    public static string ResolveDataDirectory(string connectionString)
     {
         var dataDirectory = AppDomain.CurrentDomain.GetData(Umbraco.Cms.Core.Constants.System.DataDirectoryName)?.ToString();
         if (string.IsNullOrWhiteSpace(dataDirectory))
@@ -237,7 +278,10 @@ public class MerchelloDbContext : DbContext
             return connectionString;
         }
 
-        return connectionString.Replace(Umbraco.Cms.Core.Constants.System.DataDirectoryPlaceholder, dataDirectory);
+        return connectionString.Replace(
+            Umbraco.Cms.Core.Constants.System.DataDirectoryPlaceholder,
+            dataDirectory,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ProviderNameMatches(string configuredProviderName, string activeProviderName)

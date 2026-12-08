@@ -19,6 +19,8 @@ public static class MerchelloAIConstants
         public const string CustomersRead = "merchello-customers-read";
         public const string AnalyticsRead = "merchello-analytics-read";
         public const string DiscountsRead = "merchello-discounts-read";
+        public const string SetupRead = "merchello-setup-read";
+        public const string SetupStage = "merchello-setup-stage";
     }
 
     /// <summary>
@@ -37,5 +39,12 @@ public static class MerchelloAIConstants
         public const string GetCustomer = "merchello_get_customer";
         public const string GetDiscounts = "merchello_get_discounts";
         public const string GetAbandonedCheckouts = "merchello_get_abandoned_checkouts";
+        public const string GetSetupStatus = "merchello_get_setup_status";
+        public const string GetHealthChecks = "merchello_get_health_checks";
+        public const string GetProvidersOverview = "merchello_get_providers_overview";
+        public const string GetDataSyncOverview = "merchello_get_datasync_overview";
+        public const string StageStoreSetup = "merchello_stage_store_setup";
+        public const string StageProductImport = "merchello_stage_product_import";
+        public const string StageProviderHandoff = "merchello_stage_provider_handoff";
     }
 }

@@ -36,6 +36,9 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
   @state()
   private _showSuggestions = false;
 
+  @state()
+  private _activeIndex = -1;
+
   #isConnected = false;
   #searchDebounceTimer?: ReturnType<typeof setTimeout>;
   #blurTimer?: ReturnType<typeof setTimeout>;
@@ -129,6 +132,7 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
     this._isLoading = false;
     this._countryCode = data?.countryCode ?? this._countryCode;
     this._suggestions = data?.categories ?? [];
+    this._activeIndex = -1;
     this._showSuggestions = this._suggestions.length > 0;
   }
 
@@ -149,7 +153,42 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
     super.value = category;
     this.dispatchEvent(new UmbChangeEvent());
     this._showSuggestions = false;
+    this._activeIndex = -1;
     this._suggestions = [];
+  }
+
+  #onKeydown(e: KeyboardEvent): void {
+    if (!this._showSuggestions || this._suggestions.length === 0) {
+      if (e.key === "ArrowDown" && this._suggestions.length > 0) {
+        e.preventDefault();
+        this._showSuggestions = true;
+        this._activeIndex = 0;
+      }
+      return;
+    }
+
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        this._activeIndex = (this._activeIndex + 1) % this._suggestions.length;
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        this._activeIndex =
+          this._activeIndex <= 0 ? this._suggestions.length - 1 : this._activeIndex - 1;
+        break;
+      case "Enter":
+        if (this._activeIndex >= 0 && this._activeIndex < this._suggestions.length) {
+          e.preventDefault();
+          this.#selectSuggestion(this._suggestions[this._activeIndex]);
+        }
+        break;
+      case "Escape":
+        e.preventDefault();
+        this._showSuggestions = false;
+        this._activeIndex = -1;
+        break;
+    }
   }
 
   override render() {
@@ -159,9 +198,14 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
         <uui-input
           label="Shopping Category"
           placeholder="Start typing to search shopping taxonomy..."
+          role="combobox"
+          aria-expanded=${this._showSuggestions ? "true" : "false"}
+          aria-autocomplete="list"
+          aria-activedescendant=${this._activeIndex >= 0 ? `gsc-option-${this._activeIndex}` : nothing}
           .value=${value}
           ?disabled=${this.readonly}
           @input=${this.#onInput}
+          @keydown=${this.#onKeydown}
           @focus=${this.#onFocus}
           @blur=${this.#onBlur}>
         </uui-input>
@@ -172,12 +216,15 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
                 ${repeat(
                   this._suggestions,
                   (category) => category,
-                  (category) => html`
+                  (category, index) => html`
                     <button
+                      id=${`gsc-option-${index}`}
                       type="button"
                       role="option"
-                      class="suggestion-item"
+                      aria-selected=${index === this._activeIndex ? "true" : "false"}
+                      class="suggestion-item ${index === this._activeIndex ? "active" : ""}"
                       @mousedown=${(e: Event) => e.preventDefault()}
+                      @mouseenter=${() => { this._activeIndex = index; }}
                       @click=${() => this.#selectSuggestion(category)}>
                       ${category}
                     </button>
@@ -238,8 +285,9 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
     }
 
     .suggestion-item:hover,
-    .suggestion-item:focus-visible {
-      background: var(--uui-color-surface-alt);
+    .suggestion-item:focus-visible,
+    .suggestion-item.active {
+      background: var(--uui-color-surface-emphasis);
       outline: none;
     }
 

@@ -11,6 +11,7 @@ export interface FulfillmentModalData {
 
 export interface FulfillmentModalValue {
   shipmentsCreated: number;
+  hasChanges?: boolean;
 }
 
 export const MERCHELLO_FULFILLMENT_MODAL = new UmbModalToken<

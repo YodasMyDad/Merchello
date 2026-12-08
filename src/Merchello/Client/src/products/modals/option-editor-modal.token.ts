@@ -4,6 +4,7 @@ import type { ProductOptionDto, ProductOptionSettingsDto } from "@products/types
 export interface OptionEditorModalData {
   option?: ProductOptionDto; // undefined for new
   settings: ProductOptionSettingsDto;
+  isDigitalProduct?: boolean;
 }
 
 export interface OptionEditorModalValue {

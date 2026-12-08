@@ -843,33 +843,29 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         ${this._detail.costs.length === 0
           ? html`<p class="no-items">No destination rates configured. Fixed Cost will be used as fallback for all destinations.</p>`
           : html`
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Destination</th>
-                    <th>Rate</th>
-                    <th class="actions-col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this._detail.costs.map(
-                    (cost) => html`
-                      <tr>
-                        <td>${this._formatRegionDisplay(cost.countryCode, cost.regionDisplay)}</td>
-                        <td class="cost-cell">${formatCurrency(cost.cost)}</td>
-                        <td class="actions-col">
-                          <uui-button compact look="secondary" label="Edit" @click=${() => this._openCostModal(cost)}>
-                            <uui-icon name="icon-edit"></uui-icon>
-                          </uui-button>
-                          <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteCost(cost)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </td>
-                      </tr>
-                    `
-                  )}
-                </tbody>
-              </table>
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Destination</uui-table-head-cell>
+                  <uui-table-head-cell>Rate</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${this._detail.costs.map(
+                  (cost) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${this._formatRegionDisplay(cost.countryCode, cost.regionDisplay)}</uui-table-cell>
+                      <uui-table-cell class="cost-cell">${formatCurrency(cost.cost)}</uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openCostModal(cost)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteCost(cost)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
             `}
       </uui-box>
     `;
@@ -898,35 +894,31 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         ${this._detail.weightTiers.length === 0
           ? html`<p class="no-items">No weight surcharges configured.</p>`
           : html`
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Destination</th>
-                    <th>Weight Range</th>
-                    <th>Surcharge</th>
-                    <th class="actions-col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this._detail.weightTiers.map(
-                    (tier) => html`
-                      <tr>
-                        <td>${this._formatRegionDisplay(tier.countryCode, tier.regionDisplay)}</td>
-                        <td>${tier.weightRangeDisplay ?? `${tier.minWeightKg}+ kg`}</td>
-                        <td class="cost-cell">+${formatCurrency(tier.surcharge)}</td>
-                        <td class="actions-col">
-                          <uui-button compact look="secondary" label="Edit" @click=${() => this._openWeightTierModal(tier)}>
-                            <uui-icon name="icon-edit"></uui-icon>
-                          </uui-button>
-                          <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteWeightTier(tier)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </td>
-                      </tr>
-                    `
-                  )}
-                </tbody>
-              </table>
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Destination</uui-table-head-cell>
+                  <uui-table-head-cell>Weight Range</uui-table-head-cell>
+                  <uui-table-head-cell>Surcharge</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${this._detail.weightTiers.map(
+                  (tier) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${this._formatRegionDisplay(tier.countryCode, tier.regionDisplay)}</uui-table-cell>
+                      <uui-table-cell>${tier.weightRangeDisplay ?? `${tier.minWeightKg}+ kg`}</uui-table-cell>
+                      <uui-table-cell class="cost-cell">+${formatCurrency(tier.surcharge)}</uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openWeightTierModal(tier)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteWeightTier(tier)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
             `}
       </uui-box>
     `;
@@ -946,36 +938,32 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         ${this._excludedRegions.length === 0
           ? html`<p class="no-items">No destinations excluded.</p>`
           : html`
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Destination</th>
-                    <th class="actions-col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this._excludedRegions
-                    .slice()
-                    .sort((a, b) => {
-                      const aValue = `${a.countryCode}:${a.regionCode ?? ""}`;
-                      const bValue = `${b.countryCode}:${b.regionCode ?? ""}`;
-                      return aValue.localeCompare(bValue);
-                    })
-                    .map((exclusion) => html`
-                      <tr>
-                        <td>${exclusion.regionDisplay ?? this._buildExclusionRegionDisplay(exclusion.countryCode, exclusion.regionCode)}</td>
-                        <td class="actions-col">
-                          <uui-button compact look="secondary" label="Edit" @click=${() => this._openExclusionModal(exclusion)}>
-                            <uui-icon name="icon-edit"></uui-icon>
-                          </uui-button>
-                          <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteExclusion(exclusion)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </td>
-                      </tr>
-                    `)}
-                </tbody>
-              </table>
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Destination</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${this._excludedRegions
+                  .slice()
+                  .sort((a, b) => {
+                    const aValue = `${a.countryCode}:${a.regionCode ?? ""}`;
+                    const bValue = `${b.countryCode}:${b.regionCode ?? ""}`;
+                    return aValue.localeCompare(bValue);
+                  })
+                  .map((exclusion) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${exclusion.regionDisplay ?? this._buildExclusionRegionDisplay(exclusion.countryCode, exclusion.regionCode)}</uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openExclusionModal(exclusion)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteExclusion(exclusion)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `)}
+              </uui-table>
             `}
       </uui-box>
     `;
@@ -999,41 +987,37 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         ${(this._detail.postcodeRules?.length ?? 0) === 0
           ? html`<p class="no-items">No postcode rules configured.</p>`
           : html`
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Country</th>
-                    <th>Pattern</th>
-                    <th>Match Type</th>
-                    <th>Action</th>
-                    <th class="actions-col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this._detail.postcodeRules?.map(
-                    (rule) => html`
-                      <tr>
-                        <td>${rule.countryDisplay ?? rule.countryCode}</td>
-                        <td><code class="postcode-pattern">${rule.pattern}</code></td>
-                        <td>${rule.matchTypeDisplay ?? rule.matchType}</td>
-                        <td>
-                          ${rule.action === "Block"
-                            ? html`<span class="rule-action rule-action-block">Block</span>`
-                            : html`<span class="rule-action rule-action-surcharge">+${formatCurrency(rule.surcharge ?? 0)}</span>`}
-                        </td>
-                        <td class="actions-col">
-                          <uui-button compact look="secondary" label="Edit" @click=${() => this._openPostcodeRuleModal(rule)}>
-                            <uui-icon name="icon-edit"></uui-icon>
-                          </uui-button>
-                          <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deletePostcodeRule(rule)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </td>
-                      </tr>
-                    `
-                  )}
-                </tbody>
-              </table>
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Country</uui-table-head-cell>
+                  <uui-table-head-cell>Pattern</uui-table-head-cell>
+                  <uui-table-head-cell>Match Type</uui-table-head-cell>
+                  <uui-table-head-cell>Action</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${this._detail.postcodeRules?.map(
+                  (rule) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${rule.countryDisplay ?? rule.countryCode}</uui-table-cell>
+                      <uui-table-cell><code class="postcode-pattern">${rule.pattern}</code></uui-table-cell>
+                      <uui-table-cell>${rule.matchTypeDisplay ?? rule.matchType}</uui-table-cell>
+                      <uui-table-cell>
+                        ${rule.action === "Block"
+                          ? html`<span class="rule-action rule-action-block">Block</span>`
+                          : html`<span class="rule-action rule-action-surcharge">+${formatCurrency(rule.surcharge ?? 0)}</span>`}
+                      </uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openPostcodeRuleModal(rule)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deletePostcodeRule(rule)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
             `}
       </uui-box>
     `;

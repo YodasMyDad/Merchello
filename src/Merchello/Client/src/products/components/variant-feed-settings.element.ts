@@ -13,6 +13,7 @@ import type { ProductVariantDto } from "@products/types/product.types.js";
 @customElement("merchello-variant-feed-settings")
 export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElement) {
   @property({ type: Object }) formData: Partial<ProductVariantDto> = {};
+  @property({ type: Boolean }) hideDefaultsOverrides = false;
 
   private _dispatchVariantChange(updated: Partial<ProductVariantDto>): void {
     this.dispatchEvent(new CustomEvent("variant-change", { detail: updated, bubbles: true, composed: true }));
@@ -131,29 +132,33 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>
 
-                <umb-property
-                  alias="shoppingFeedBrand"
-                  label="Brand Override"
-                  description="Optional variant brand override. Leave blank to use product default."
-                  property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
-                  .config=${[{ alias: "maxChars", value: 150 }]}>
-                </umb-property>
+                ${!this.hideDefaultsOverrides
+                  ? html`
+                      <umb-property
+                        alias="shoppingFeedBrand"
+                        label="Brand Override"
+                        description="Optional variant brand override. Leave blank to use product default."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+                        .config=${[{ alias: "maxChars", value: 150 }]}>
+                      </umb-property>
 
-                <umb-property
-                  alias="shoppingFeedCondition"
-                  label="Condition Override"
-                  description="Optional variant condition override. Leave blank to use product default."
-                  property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
-                  .config=${[{
-                    alias: "items",
-                    value: [
-                      { name: "Use product default", value: "" },
-                      { name: "New", value: "new" },
-                      { name: "Used", value: "used" },
-                      { name: "Refurbished", value: "refurbished" },
-                    ],
-                  }]}>
-                </umb-property>
+                      <umb-property
+                        alias="shoppingFeedCondition"
+                        label="Condition Override"
+                        description="Optional variant condition override. Leave blank to use product default."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                        .config=${[{
+                          alias: "items",
+                          value: [
+                            { name: "Use product default", value: "" },
+                            { name: "New", value: "new" },
+                            { name: "Used", value: "used" },
+                            { name: "Refurbished", value: "refurbished" },
+                          ],
+                        }]}>
+                      </umb-property>
+                    `
+                  : nothing}
 
                 <umb-property
                   alias="shoppingFeedWidth"

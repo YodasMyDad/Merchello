@@ -18,6 +18,8 @@ import {
 } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/pagination.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type FeedFilterTab = "all" | "google-shopping" | "openai" | "enabled" | "disabled";
@@ -42,6 +44,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -444,17 +447,21 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               title="Edit feed"
               label=${`Edit ${feed.name}`}
               @click=${(event: Event) => event.stopPropagation()}>
-              <uui-icon name="icon-edit"></uui-icon>
+              <uui-icon name=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite) ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
-            <uui-button
-              compact
-              look="secondary"
-              ?disabled=${isRebuilding}
-              @click=${(event: Event) => this._rebuildFeed(feed, event)}
-              title="Rebuild feed"
-              label=${`Rebuild ${feed.name}`}>
-              <uui-icon name=${isRebuilding ? "icon-hourglass" : "icon-sync"}></uui-icon>
-            </uui-button>
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+              ? html`
+                  <uui-button
+                    compact
+                    look="secondary"
+                    ?disabled=${isRebuilding}
+                    @click=${(event: Event) => this._rebuildFeed(feed, event)}
+                    title="Rebuild feed"
+                    label=${`Rebuild ${feed.name}`}>
+                    <uui-icon name=${isRebuilding ? "icon-hourglass" : "icon-sync"}></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
             <uui-button
               compact
               look="secondary"
@@ -463,16 +470,20 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               label=${`Validate ${feed.name}`}>
               <uui-icon name="icon-search"></uui-icon>
             </uui-button>
-            <uui-button
-              compact
-              look="secondary"
-              color="danger"
-              ?disabled=${isDeleting}
-              @click=${(event: Event) => this._deleteFeed(feed, event)}
-              title="Delete feed"
-              label=${`Delete ${feed.name}`}>
-              <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
-            </uui-button>
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
+              ? html`
+                  <uui-button
+                    compact
+                    look="secondary"
+                    color="danger"
+                    ?disabled=${isDeleting}
+                    @click=${(event: Event) => this._deleteFeed(feed, event)}
+                    title="Delete feed"
+                    label=${`Delete ${feed.name}`}>
+                    <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </uui-table-cell>
       </uui-table-row>
@@ -537,11 +548,15 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                     : nothing}
                 </uui-input>
               </div>
-              <div class="header-actions">
-                <uui-button look="primary" color="positive" label="Create Feed" href=${getProductFeedCreateHref()}>
-                  Create Feed
-                </uui-button>
-              </div>
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                ? html`
+                    <div class="header-actions">
+                      <uui-button look="primary" color="positive" label="Create Feed" href=${getProductFeedCreateHref()}>
+                        Create Feed
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
             </div>
 
             <uui-tab-group class="tabs">

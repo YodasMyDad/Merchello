@@ -98,20 +98,27 @@ public class SupplierService(
         // Re-protect in case notification handlers modified supplier extended data
         ProtectSensitiveExtendedData(supplier.ExtendedData);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            db.Suppliers.Add(supplier);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return result.Success;
-        });
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.Suppliers.Add(supplier);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                return result.Success;
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         result.ResultObject = supplier;
 
         // Publish "After" notification
@@ -197,46 +204,52 @@ public class SupplierService(
         // Re-protect in case notification handlers modified supplier extended data
         ProtectSensitiveExtendedData(supplier.ExtendedData);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var toUpdate = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken);
-            if (toUpdate == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new ResultMessage
+                var toUpdate = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken);
+                if (toUpdate == null)
                 {
-                    Message = "Supplier not found",
-                    ResultMessageType = ResultMessageType.Error
-                });
-                return false;
-            }
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Supplier not found",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
+                }
 
-            toUpdate.Name = supplier.Name;
-            toUpdate.Code = supplier.Code;
-            toUpdate.Address = supplier.Address;
-            toUpdate.ContactName = supplier.ContactName;
-            toUpdate.ContactEmail = supplier.ContactEmail;
-            toUpdate.ContactPhone = supplier.ContactPhone;
-            toUpdate.ExtendedData = supplier.ExtendedData;
-            toUpdate.DefaultFulfilmentProviderConfigurationId = supplier.DefaultFulfilmentProviderConfigurationId;
-            toUpdate.DateUpdated = supplier.DateUpdated;
+                toUpdate.Name = supplier.Name;
+                toUpdate.Code = supplier.Code;
+                toUpdate.Address = supplier.Address;
+                toUpdate.ContactName = supplier.ContactName;
+                toUpdate.ContactEmail = supplier.ContactEmail;
+                toUpdate.ContactPhone = supplier.ContactPhone;
+                toUpdate.ExtendedData = supplier.ExtendedData;
+                toUpdate.DefaultFulfilmentProviderConfigurationId = supplier.DefaultFulfilmentProviderConfigurationId;
+                toUpdate.DateUpdated = supplier.DateUpdated;
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = toUpdate;
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                return false;
+                scope.Complete();
             }
-
-            result.ResultObject = toUpdate;
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish "After" notification
         if (result.ResultObject != null)
@@ -264,6 +277,7 @@ public class SupplierService(
         {
             supplierToDelete = await readScope.ExecuteWithContextAsync(async db =>
                 await db.Suppliers
+                    .AsNoTracking()
                     .Include(s => s.Warehouses)
                     .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken));
             readScope.Complete();
@@ -304,56 +318,62 @@ public class SupplierService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var supplier = await db.Suppliers
-                .Include(s => s.Warehouses)
-                .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken);
-
-            if (supplier == null)
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = "Supplier not found",
-                    ResultMessageType = ResultMessageType.Error
-                });
-                return false;
-            }
+                var supplier = await db.Suppliers
+                    .Include(s => s.Warehouses)
+                    .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken);
 
-            // Force delete - unlink warehouses (set SupplierId to null)
-            if (supplier.Warehouses.Any())
-            {
-                foreach (var warehouse in supplier.Warehouses)
+                if (supplier == null)
                 {
-                    warehouse.SupplierId = null;
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Supplier not found",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
                 }
 
-                logger.LogWarning(
-                    "Force deleting supplier {SupplierId} - unlinked {Count} warehouse(s)",
-                    supplierId,
-                    supplier.Warehouses.Count);
-            }
+                // Force delete - unlink warehouses (set SupplierId to null)
+                if (supplier.Warehouses.Any())
+                {
+                    foreach (var warehouse in supplier.Warehouses)
+                    {
+                        warehouse.SupplierId = null;
+                    }
 
-            db.Suppliers.Remove(supplier);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
+                    logger.LogWarning(
+                        "Force deleting supplier {SupplierId} - unlinked {Count} warehouse(s)",
+                        supplierId,
+                        supplier.Warehouses.Count);
+                }
+
+                db.Suppliers.Remove(supplier);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = true;
+
+                logger.LogInformation("Deleted supplier {SupplierId} ({SupplierName})", supplierId, supplier.Name);
+                return true;
+            });
+
+            if (saved && result.Success)
             {
-                return false;
+                scope.Complete();
             }
-
-            result.ResultObject = true;
-
-            logger.LogInformation("Deleted supplier {SupplierId} ({SupplierName})", supplierId, supplier.Name);
-            return true;
-        });
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish "After" notification
         if (result.ResultObject)

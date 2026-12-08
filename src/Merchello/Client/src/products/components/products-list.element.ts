@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
@@ -22,9 +22,14 @@ import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@products/components/product-table.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import type {
   ProductClickEventDetail,
   ProductSelectionChangeEventDetail,
+  ProductSortBy,
+  ProductSortDir,
+  ProductSortChangeEventDetail,
 } from "@products/components/product-table.element.js";
 
 @customElement("merchello-products-list")
@@ -39,14 +44,19 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   @state() private _totalPages: number = 0;
   @state() private _selectedProducts: Set<string> = new Set();
   @state() private _searchTerm: string = "";
+  @state() private _pendingSearchTerm: string = "";
   @state() private _productTypeId: string = "";
   @state() private _collectionId: string = "";
   @state() private _availability: string = "all";
   @state() private _stockStatus: string = "all";
+  @state() private _sortBy: ProductSortBy = "name";
+  @state() private _sortDir: ProductSortDir = "asc";
+  #permissions = new MerchelloPermissionsController(this);
   @state() private _productTypes: ProductTypeDto[] = [];
   @state() private _collections: ProductCollectionDto[] = [];
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #loadRequestId = 0;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -64,7 +74,56 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._readStateFromUrl();
     this._initializeAndLoad();
+  }
+
+  private _readStateFromUrl(): void {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const search = params.get("search") ?? "";
+    const type = params.get("type") ?? "";
+    const collection = params.get("collection") ?? "";
+    const availability = params.get("availability") ?? "all";
+    const stock = params.get("stock") ?? "all";
+    const sortBy = params.get("sortBy");
+    const sortDir = params.get("sortDir");
+    const page = Number.parseInt(params.get("page") ?? "1", 10);
+
+    this._searchTerm = search;
+    this._pendingSearchTerm = search;
+    this._productTypeId = type;
+    this._collectionId = collection;
+    this._availability = ["all", "available", "unavailable"].includes(availability) ? availability : "all";
+    this._stockStatus = ["all", "in-stock", "low-stock", "out-of-stock"].includes(stock) ? stock : "all";
+    this._sortBy = sortBy === "price" ? "price" : "name";
+    this._sortDir = sortDir === "desc" ? "desc" : "asc";
+    this._page = Number.isFinite(page) && page >= 1 ? page : 1;
+  }
+
+  private _syncStateToUrl(): void {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const setOrDelete = (key: string, value: string, defaultValue = ""): void => {
+      if (value && value !== defaultValue) {
+        params.set(key, value);
+      } else {
+        params.delete(key);
+      }
+    };
+
+    setOrDelete("search", this._searchTerm.trim());
+    setOrDelete("type", this._productTypeId);
+    setOrDelete("collection", this._collectionId);
+    setOrDelete("availability", this._availability, "all");
+    setOrDelete("stock", this._stockStatus, "all");
+    setOrDelete("sortBy", this._sortBy, "name");
+    setOrDelete("sortDir", this._sortDir, "asc");
+    setOrDelete("page", String(this._page), "1");
+
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
   }
 
   private async _initializeAndLoad(): Promise<void> {
@@ -95,14 +154,16 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadProducts(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
+    this._syncStateToUrl();
 
     const params: ProductListParams = {
       page: this._page,
       pageSize: this._pageSize,
-      sortBy: "name",
-      sortDir: "asc",
+      sortBy: this._sortBy,
+      sortDir: this._sortDir,
     };
 
     if (this._searchTerm.trim()) params.search = this._searchTerm.trim();
@@ -113,7 +174,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getProducts(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -136,16 +197,29 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   private _handleSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
+    this._pendingSearchTerm = input.value;
     if (this._searchDebounceTimer) clearTimeout(this._searchDebounceTimer);
     this._searchDebounceTimer = setTimeout(() => {
-      this._searchTerm = input.value;
+      this._searchTerm = this._pendingSearchTerm;
       this._page = 1;
       this._loadProducts();
     }, 300);
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._pendingSearchTerm = "";
     this._searchTerm = "";
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleSortChange(e: CustomEvent<ProductSortChangeEventDetail>): void {
+    this._sortBy = e.detail.sortBy;
+    this._sortDir = e.detail.sortDir;
     this._page = 1;
     this._loadProducts();
   }
@@ -201,6 +275,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   private _hasActiveFilters(): boolean {
     return !!(
+      this._pendingSearchTerm.trim() ||
       this._searchTerm.trim() ||
       this._productTypeId ||
       this._collectionId ||
@@ -210,6 +285,11 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleResetFilters(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._pendingSearchTerm = "";
     this._searchTerm = "";
     this._productTypeId = "";
     this._collectionId = "";
@@ -302,7 +382,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _tableColumns: ProductColumnKey[] = ["select", "warnings", "rootName", "sku", "price", "purchaseable", "variants"];
+  private _tableColumns: ProductColumnKey[] = ["select", "rootName", "productType", "sku", "price", "purchaseable", "variants"];
 
   private _getProductTypeOptions(): SelectOption[] {
     return [
@@ -373,13 +453,22 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderProductsTable(): unknown {
+    const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    const columns = canDeleteCatalog
+      ? this._tableColumns
+      : this._tableColumns.filter((column) => column !== "select");
+
     return html`
       <merchello-product-table
         .products=${this._products}
-        .columns=${this._tableColumns}
-        .selectable=${true}
-        .selectedIds=${Array.from(this._selectedProducts)}
+        .columns=${columns}
+        .selectable=${canDeleteCatalog}
+        .selectedIds=${canDeleteCatalog ? Array.from(this._selectedProducts) : []}
+        .sortable=${true}
+        .sortBy=${this._sortBy}
+        .sortDir=${this._sortDir}
         @selection-change=${this._handleSelectionChange}
+        @sort-change=${this._handleSortChange}
         @product-click=${this._handleProductClick}
       ></merchello-product-table>
       <merchello-pagination
@@ -404,10 +493,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
           <div class="filters">
             <div class="filters-top">
               <div class="search-box">
-                <uui-input type="search" placeholder="Search by name or SKU..." .value=${this._searchTerm}
+                <uui-input type="search" placeholder="Search by name or SKU..." .value=${this._pendingSearchTerm}
                   @input=${this._handleSearchInput} label="Search products">
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
-                  ${this._searchTerm
+                  ${this._pendingSearchTerm
                     ? html`<uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
                         <uui-icon name="icon-wrong"></uui-icon>
                       </uui-button>`
@@ -428,7 +517,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   : ""}
               </div>
               <div class="header-actions">
-                ${this._selectedProducts.size > 0
+                ${this._selectedProducts.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
                   ? html`
                       <uui-button
                         look="primary"
@@ -441,8 +530,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                           : `Delete (${this._selectedProducts.size})`}
                       </uui-button>
                     `
-                  : ""}
-                <uui-button look="primary" color="positive" label="Add Product" @click=${this._handleAddProduct}>Add Product</uui-button>
+                  : nothing}
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`<uui-button look="primary" color="positive" label="Add Product" @click=${this._handleAddProduct}>Add Product</uui-button>`
+                  : nothing}
               </div>
             </div>
           </div>

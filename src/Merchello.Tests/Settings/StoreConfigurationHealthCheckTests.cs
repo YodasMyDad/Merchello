@@ -168,6 +168,13 @@ public class StoreConfigurationHealthCheckTests : IDisposable
             {
                 var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
                 scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))
+                    .Returns(new InvocationFunc(invocation =>
+                    {
+                        var del = (Delegate)invocation.Arguments[0]!;
+                        return del.DynamicInvoke(db)!;
+                    }));
+                scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<bool>>>()))
                     .Returns((Func<MerchelloDbContext, Task<bool>> func) => func(db));
                 scopeMock

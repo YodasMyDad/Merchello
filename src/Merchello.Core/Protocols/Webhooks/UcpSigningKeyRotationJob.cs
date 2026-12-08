@@ -46,15 +46,17 @@ public class UcpSigningKeyRotationJob(
         if (_rotationDays <= 0)
         {
             logger.LogInformation(
-                "UCP signing key rotation job disabled because SigningKeyRotationDays is {RotationDays}",
-                _rotationDays);
-            return;
+                "UCP signing key rotation is disabled (SigningKeyRotationDays={RotationDays}); housekeeping sweep will still prune expired UCP sessions and idempotency records. CheckIntervalHours={CheckIntervalHours}",
+                _rotationDays,
+                _checkInterval.TotalHours);
         }
-
-        logger.LogInformation(
-            "UCP signing key rotation job started. RotationDays={RotationDays}, CheckIntervalHours={CheckIntervalHours}",
-            _rotationDays,
-            _checkInterval.TotalHours);
+        else
+        {
+            logger.LogInformation(
+                "UCP signing key rotation job started. RotationDays={RotationDays}, CheckIntervalHours={CheckIntervalHours}",
+                _rotationDays,
+                _checkInterval.TotalHours);
+        }
 
         try
         {
@@ -81,6 +83,10 @@ public class UcpSigningKeyRotationJob(
                         stoppingToken);
                 }
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
                 logger.LogDebug("Database not ready yet, skipping UCP signing key rotation check");
@@ -103,17 +109,20 @@ public class UcpSigningKeyRotationJob(
         logger.LogInformation("UCP signing key rotation job stopped");
     }
 
-    private async Task RotateIfDueAsync(CancellationToken ct)
+    internal async Task RotateIfDueAsync(CancellationToken ct)
     {
         using var scope = serviceScopeFactory.CreateScope();
-        var signingKeyStore = scope.ServiceProvider.GetRequiredService<ISigningKeyStore>();
-        var rotated = await signingKeyStore.RotateKeysIfDueAsync(_rotationDays, ct);
-
-        if (rotated)
+        if (_rotationDays > 0)
         {
-            logger.LogInformation(
-                "UCP signing key rotation executed successfully using policy threshold of {RotationDays} days",
-                _rotationDays);
+            var signingKeyStore = scope.ServiceProvider.GetRequiredService<ISigningKeyStore>();
+            var rotated = await signingKeyStore.RotateKeysIfDueAsync(_rotationDays, ct);
+
+            if (rotated)
+            {
+                logger.LogInformation(
+                    "UCP signing key rotation executed successfully using policy threshold of {RotationDays} days",
+                    _rotationDays);
+            }
         }
 
         // Prune expired idempotency records and protocol sessions in the same periodic housekeeping sweep

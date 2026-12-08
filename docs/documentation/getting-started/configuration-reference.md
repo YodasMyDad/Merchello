@@ -8,8 +8,8 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
 
 | Layer | Where You Configure It | What Belongs Here |
 | --- | --- | --- |
-| **Store & Merchant Settings** | **Umbraco Backoffice (`Merchello > Settings` & Setup Wizard)** (persisted in `MerchelloStore`) | Store identity (name, email, phone, logo, website URL, address), base currency, default shipping country, `DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple` / `Advanced`), policies & legal URLs, checkout branding/terms, email sender & theme, abandoned checkout & invoice reminder schedules, and UCP store toggles. |
-| **Infrastructure & Deployment Settings** | **`appsettings.json` / Environment Variables / Key Vault** (bound under `"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding & extensibility strategies, view locations, checkout session/expiration timeouts, cache/retry/worker tuning, and protocol TLS/version settings. |
+| **Store & Merchant Settings** | **Umbraco Backoffice (`Merchello > Settings` & Setup Wizard)** (persisted in `MerchelloStore`) | Store identity (name, email, phone, logo, website URL, address), base currency, default shipping country, `DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple` / `Advanced`), policies & legal URLs, checkout branding/terms, email sender & theme, abandoned checkout & invoice reminder schedules, UCP store toggles, and Built-In MCP server toggles/quotas. |
+| **Infrastructure & Deployment Settings** | **`appsettings.json` / Environment Variables / Key Vault** (bound under `"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding & extensibility strategies, view locations, checkout session/expiration timeouts, cache/retry/worker tuning, protocol TLS/version settings, and MCP host kill-switch/TTL/velocity caps. |
 
 !!! tip "Zero `appsettings.json` required to start"
     Fresh installs work out of the box with no `"Merchello"` section in `appsettings.json` at all. Complete the guided Setup Wizard on first entry to **Merchello** (or configure **Merchello > Settings** directly), and add `appsettings.json` keys only when customizing infrastructure behavior or providing secrets.
@@ -226,10 +226,28 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 | `Ucp:Version` | `"2026-08-25"` | UCP protocol version (`ProtocolVersions.CurrentUcpVersion`). |
 | `Ucp:SigningKeyRotationDays` | `90` | ES256 signing key rotation cadence. |
 
+## Built-In MCP Server Infrastructure (`Merchello:Mcp`)
+
+Bound from `"Merchello:Mcp"` to [McpOptions.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Mcp/Models/McpOptions.cs). Merchant-facing MCP toggles (`Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes`) are managed in **Merchello > Settings > AI & MCP** (see [Built-In MCP Server](../ai/mcp-server.md)):
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `AllowEnable` | `bool` | `true` | Deployment-level kill-switch. Set to `false` to keep `/merchello/mcp`, `/merchello/oauth/*`, and proposal execution disabled regardless of Backoffice toggles. |
+| `ProposalTtlMinutes` | `int` | `15` | Lifetime in minutes for pending AI action proposals before expiry. |
+| `AuthorizeRequestTtlMinutes` | `int` | `5` | Lifetime in minutes for pending OAuth 2.1 consent requests (`?mcpAuthorize=...`). |
+| `AuthCodeTtlSeconds` | `int` | `60` | Lifetime in seconds for single-use OAuth 2.1 authorization codes. |
+| `AccessTokenTtlMinutes` | `int` | `60` | OAuth 2.1 access token (`mch_mcp_*`) lifetime in minutes. |
+| `RefreshTokenTtlDays` | `int` | `30` | OAuth 2.1 refresh token (`mch_rt_*`) lifetime in days (rotated on each use). |
+| `MaxPayloadBytes` | `int` | `524288` | Maximum MCP JSON-RPC request payload size in bytes (512 KB). |
+| `MaxImportCsvBytes` | `int` | `5242880` | Maximum CSV payload size staged via `stage_product_import` (5 MB). |
+| `MaxExecutionsPerHour` | `int` | `20` | Maximum guarded AI proposals executed per store per hour. |
+| `MaxAffectedRecordsPerDay` | `int` | `500` | Maximum aggregate affected records across executed AI proposals per store per day. |
+
 ## Next Steps
 
 - [Headless & SPA Guide](./headless-spa-guide.md): running Merchello headless with Next.js, Nuxt, React, Vue, or Vite
 - [Store Settings & Modes](../store-configuration/store-settings.md): all backoffice-managed merchant settings, defaults, and Simple vs Advanced Mode
+- [Built-In MCP Server](../ai/mcp-server.md): OAuth 2.1 MCP setup, scopes, 10 write guardrails, and zero-secret provider handoff
 - [Go-Live Checklist](./go-live-checklist.md): production security, payment, shipping, tax, and health check verification
 - [Seed Data](./seed-data.md): local development sample data
-- [Background Jobs](../background-jobs/background-jobs.md): schedule, clustered node guards, and tuning for all 17 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedule, clustered node guards, and tuning for all 20 hosted workers

@@ -60,13 +60,16 @@ public class AddressLookupProviderManager(
                     .Cast<IAddressLookupProvider>()
                     .ToList();
 
-                using var scope = efCoreScopeProvider.CreateScope();
-                var settings = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<AddressLookupProviderSetting>()
-                        .AsNoTracking()
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
+                List<AddressLookupProviderSetting> settings;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    settings = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<AddressLookupProviderSetting>()
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
+                }
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
@@ -219,29 +222,32 @@ public class AddressLookupProviderManager(
     public async Task<bool> DeactivateAllProvidersAsync(
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var settings = await db.ProviderConfigurations
-                .OfType<AddressLookupProviderSetting>()
-                .Where(s => s.IsEnabled)
-                .ToListAsync(cancellationToken);
-
-            if (settings.Count == 0)
+            success = await scope.ExecuteWithContextAsync(async db =>
             {
+                var settings = await db.ProviderConfigurations
+                    .OfType<AddressLookupProviderSetting>()
+                    .Where(s => s.IsEnabled)
+                    .ToListAsync(cancellationToken);
+
+                if (settings.Count == 0)
+                {
+                    return true;
+                }
+
+                foreach (var setting in settings)
+                {
+                    setting.IsEnabled = false;
+                    setting.UpdateDate = DateTime.UtcNow;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
                 return true;
-            }
-
-            foreach (var setting in settings)
-            {
-                setting.IsEnabled = false;
-                setting.UpdateDate = DateTime.UtcNow;
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            });
+            scope.Complete();
+        }
 
         if (success)
         {

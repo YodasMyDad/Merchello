@@ -4,7 +4,7 @@ import type { ProductVariantDto } from "@products/types/product.types.js";
 export type SupportedVariantBatchBulkField = Exclude<VariantBatchEditableField, "trackStock">;
 
 export interface ParseVariantBatchBulkValueResult {
-  value?: string | number | boolean;
+  value?: string | number | boolean | null;
   error?: string;
 }
 
@@ -25,6 +25,13 @@ export function parseVariantBatchBulkValue(
       return parseNonNegativeNumber(rawValue, "Previous Price");
     case "costOfGoods":
       return parseNonNegativeNumber(rawValue, "Cost of goods");
+    case "stock":
+      return parseNonNegativeInteger(rawValue, "Stock");
+    case "reorderPoint": {
+      const text = typeof rawValue === "string" ? rawValue.trim() : String(rawValue);
+      if (text === "") return { value: null };
+      return parseNonNegativeInteger(rawValue, "Reorder Point");
+    }
     case "onSale":
       return parseBoolean(rawValue, "On Sale");
     case "availableForPurchase":
@@ -46,7 +53,7 @@ export function parseVariantBatchBulkValue(
 export function applyVariantBatchBulkValue(
   variants: ProductVariantDto[],
   field: SupportedVariantBatchBulkField,
-  value: string | number | boolean,
+  value: string | number | boolean | null,
 ): ProductVariantDto[] {
   switch (field) {
     case "sku":
@@ -63,6 +70,27 @@ export function applyVariantBatchBulkValue(
       return variants.map((variant) => ({ ...variant, previousPrice: Number(value) }));
     case "costOfGoods":
       return variants.map((variant) => ({ ...variant, costOfGoods: Number(value) }));
+    case "stock": {
+      const nextStock = Math.max(0, Math.floor(Number(value)));
+      return variants.map((variant) => ({
+        ...variant,
+        warehouseStock: (variant.warehouseStock ?? []).map((ws) => ({
+          ...ws,
+          stock: nextStock,
+          availableStock: Math.max(0, nextStock - ws.reservedStock),
+        })),
+      }));
+    }
+    case "reorderPoint": {
+      const nextReorderPoint = value === null ? null : Math.max(0, Math.floor(Number(value)));
+      return variants.map((variant) => ({
+        ...variant,
+        warehouseStock: (variant.warehouseStock ?? []).map((ws) => ({
+          ...ws,
+          reorderPoint: nextReorderPoint,
+        })),
+      }));
+    }
     case "onSale":
       return variants.map((variant) => ({ ...variant, onSale: Boolean(value) }));
     case "availableForPurchase":
@@ -72,6 +100,18 @@ export function applyVariantBatchBulkValue(
     default:
       return variants;
   }
+}
+
+function parseNonNegativeInteger(rawValue: string | boolean, fieldLabel: string): ParseVariantBatchBulkValueResult {
+  const valueText = typeof rawValue === "string" ? rawValue.trim() : String(rawValue);
+  if (!/^-?\d+$/.test(valueText)) {
+    return { error: `${fieldLabel} must be a whole number.` };
+  }
+  const parsed = Number.parseInt(valueText, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { error: `${fieldLabel} must be 0 or greater.` };
+  }
+  return { value: parsed };
 }
 
 function parseNonNegativeNumber(rawValue: string | boolean, fieldLabel: string): ParseVariantBatchBulkValueResult {

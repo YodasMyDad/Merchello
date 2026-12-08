@@ -69,13 +69,16 @@ public class ShippingProviderManager(
                     .Cast<IShippingProvider>()
                     .ToList();
 
-                using var scope = efCoreScopeProvider.CreateScope();
-                var configurations = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<ShippingProviderConfiguration>()
-                        .AsNoTracking()
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
+                List<ShippingProviderConfiguration> configurations;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    configurations = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<ShippingProviderConfiguration>()
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
+                }
 
                 HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
 
@@ -251,26 +254,29 @@ public class ShippingProviderManager(
 
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var config = await db.ProviderConfigurations
-                .OfType<ShippingProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
-
-            if (config == null)
+            success = await scope.ExecuteWithContextAsync(async db =>
             {
-                return false;
-            }
+                var config = await db.ProviderConfigurations
+                    .OfType<ShippingProviderConfiguration>()
+                    .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
 
-            config.IsEnabled = enabled;
-            config.UpdateDate = DateTime.UtcNow;
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+                if (config == null)
+                {
+                    return false;
+                }
 
-        scope.Complete();
+                config.IsEnabled = enabled;
+                config.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+
+            scope.Complete();
+        }
+
         ClearCache();
         if (success)
         {
@@ -293,41 +299,46 @@ public class ShippingProviderManager(
 
         try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            var success = await scope.ExecuteWithContextAsync<bool>(async db =>
+            bool success;
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var configurations = await db.ProviderConfigurations
-                    .OfType<ShippingProviderConfiguration>()
-                    .Where(c => idList.Contains(c.Id))
-                    .ToListAsync(cancellationToken);
-
-                if (configurations.Count == 0)
+                success = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    result.AddErrorMessage("No matching shipping provider configurations were found for reordering.");
-                    return false;
-                }
+                    var configurations = await db.ProviderConfigurations
+                        .OfType<ShippingProviderConfiguration>()
+                        .Where(c => idList.Contains(c.Id))
+                        .ToListAsync(cancellationToken);
 
-                for (var i = 0; i < idList.Count; i++)
-                {
-                    var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
-                    if (config != null)
+                    if (configurations.Count == 0)
                     {
-                        config.SortOrder = i;
-                        config.UpdateDate = DateTime.UtcNow;
+                        result.AddErrorMessage("No matching shipping provider configurations were found for reordering.");
+                        return false;
                     }
-                }
 
-                await db.SaveChangesAsync(cancellationToken);
-                result.ResultObject = true;
-                return true;
-            });
+                    for (var i = 0; i < idList.Count; i++)
+                    {
+                        var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
+                        if (config != null)
+                        {
+                            config.SortOrder = i;
+                            config.UpdateDate = DateTime.UtcNow;
+                        }
+                    }
+
+                    await db.SaveChangesAsync(cancellationToken);
+                    result.ResultObject = true;
+                    return true;
+                });
+
+                // Complete scope even on read-only early exit so ambient parent scopes are never poisoned
+                scope.Complete();
+            }
 
             if (!success)
             {
                 return result;
             }
 
-            scope.Complete();
             ClearCache();
             return result;
         }
@@ -347,25 +358,28 @@ public class ShippingProviderManager(
 
     public async Task<bool> DeleteConfigurationAsync(Guid configurationId, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var config = await db.ProviderConfigurations
-                .OfType<ShippingProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
-
-            if (config == null)
+            success = await scope.ExecuteWithContextAsync(async db =>
             {
-                return false;
-            }
+                var config = await db.ProviderConfigurations
+                    .OfType<ShippingProviderConfiguration>()
+                    .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
 
-            db.ProviderConfigurations.Remove(config);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+                if (config == null)
+                {
+                    return false;
+                }
 
-        scope.Complete();
+                db.ProviderConfigurations.Remove(config);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+
+            scope.Complete();
+        }
+
         ClearCache();
         if (success)
         {

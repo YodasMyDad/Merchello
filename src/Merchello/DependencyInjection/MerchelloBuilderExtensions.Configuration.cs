@@ -7,6 +7,7 @@ using Merchello.Core.Data;
 using Merchello.Core.DataSync;
 using Merchello.Core.Email;
 using Merchello.Core.ExchangeRates.Models;
+using Merchello.Core.Mcp.Models;
 using Merchello.Core.ProductFeeds;
 using Merchello.Core.Products.Models;
 using Merchello.Core.ProductSync;
@@ -100,6 +101,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<UpsellSettings>(builder.Config.GetSection("Merchello:Upsells"));
         // Granular RBAC authorization mode & administrator bypass
         builder.Services.Configure<MerchelloAuthorizationOptions>(builder.Config.GetSection("Merchello:Authorization"));
+        // Built-in MCP server infrastructure options & kill-switch
+        builder.Services.Configure<McpOptions>(builder.Config.GetSection("Merchello:Mcp"));
 
         return builder;
     }

@@ -358,7 +358,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
             "Unique Customers",
             formatNumber(this._performance.uniqueCustomersCount),
             "icon-user",
-            "var(--uui-color-current)"
+            "var(--uui-color-interactive)"
           )}
           ${this._renderMetricCard(
             "Total Discount Given",

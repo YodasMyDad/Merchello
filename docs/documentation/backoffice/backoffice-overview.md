@@ -34,32 +34,25 @@ Merchello registers a dedicated **Merchello** section inside the Umbraco 17 LTS 
 
 ## Store Modes & Initial Setup Wizard
 
-When an admin opens the Merchello section on a fresh store, Merchello presents the **Setup Wizard** (backed by `SetupApiController`) to configure store identity, store mode, currency, tax defaults, shipping origin/rates, and optional sample seed data. Skipping the wizard keeps a dismissible **Getting Started** checklist on the Overview dashboard.
+When an admin opens the Merchello section on a fresh store, Merchello presents the **Setup Wizard** (backed by `SetupApiController`) to configure store identity, store mode, currency, tax defaults, shipping origin/rates, and optional sample seed data — alongside a **"Set up with AI"** banner that jumps straight to **Store Settings → AI & MCP** for guided setup via Claude, ChatGPT, or IDE assistants. Skipping the wizard keeps a dismissible **Getting Started** checklist on the Overview dashboard, which also surfaces a **Pending AI Proposals** banner whenever an AI assistant stages changes awaiting human review.
+
+When upgrading an existing **Merchello v1.x** store to **v2.x**, `RunMerchMigration` automatically detects the prior v1 schema, preserves **Advanced Mode**, pauses `UnpaidInvoiceExpirationJob` for pre-upgrade unpaid invoices, and launches the 4-step **Upgrade Assistant** (backed by `UpgradeApiController`) so administrators can fix user group permissions, import `appsettings.json` store settings, encrypt legacy secrets, verify WorldPay/SFTP/webhook hardening, and inspect custom Razor checkout/email overrides. See the [Upgrading Guide](../getting-started/upgrading.md).
 
 Merchello adapts its backoffice navigation to two store modes (see [Store Settings & Modes](../store-configuration/store-settings.md)):
 
-- **Simple Mode:** Streamlined for single-origin stores; replaces Suppliers and Warehouses with a single **Shipping** tree node for managing shipping destinations and rates directly, and hides 3PL fulfilment complexity.
-- **Advanced Mode:** Unlocks multi-warehouse inventory priority, **Suppliers**, **Warehouses**, and 3PL **Fulfilment** providers (ShipBob, Supplier Direct, and custom providers).
+- **Simple Mode:** Streamlined for single-origin stores; displays a single **Shipping** item under **Logistics** for managing shipping destinations, rates, and dispatch address directly, and hides multi-warehouse and 3PL fulfilment complexity.
+- **Advanced Mode:** Unlocks multi-warehouse inventory priority, **Warehouses**, **Suppliers**, and 3PL **Fulfilment** providers (ShipBob, Supplier Direct, and custom providers).
 
 ## Navigation Structure
 
-Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs: **Store** (store mode, currency, default shipping country, display/stock thresholds, invoice reminders, identity), **Policies** (`TermsUrl`, `PrivacyUrl`, rich-text terms/privacy content), **Checkout** (branding, Order Terms, Abandoned Checkout schedules), **Email** (sender and MJML theme), and **UCP** (capabilities, extensions, allowed agents, flow tester), plus the **Seed Data** installer when enabled and not yet installed. The **Health Checks** dashboard is registered at the section level.
+The **Merchello** section sidebar organizes daily store operations into four native Umbraco menu groups. Each group is permission-gated on the exact union of its items so restricted roles never see empty group headings. **Overview** and **Health Checks** are registered as section dashboards.
 
-| Tree Item | Children / Views | Purpose |
+| Sidebar Group | Items | Purpose |
 | --- | --- | --- |
-| **Orders** | `Outstanding`, `Abandoned Checkouts` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, export data, track unpaid balances and abandoned cart recovery |
-| **Products** | `Upsells`, `Import & Export` | Manage product roots, variants, add-on options, pricing, stock, digital files, Element Type properties, upsell rules & analytics, and Shopify-format [CSV import/export](../products/product-import-export.md) |
-| **Customers** | `Customers`, `Segments` | Customer directory (manual creation, editing, B2B tax exemptions & terms), order history, statements, tags, atomic customer merging, GDPR DSAR export & Right-to-Erasure anonymization, and manual or criteria-based segments |
-| **Collections** / **Filters** / **Product Types** | - | Catalog merchandising, faceted search filter groups/values, and product classifications |
-| **Product Feed** | - | Google Shopping (XML + Promotions) and OpenAI Commerce (`jsonl`/`json`/`csv`/`tsv`) product feeds and custom value resolvers |
-| **Analytics** | - | Revenue summaries, order trends, AOV, and product/country breakdowns |
-| **Discounts** | - | Promotional and automatic discounts, BOGO, free shipping, eligibility rules, and usage tracking |
-| **Shipping** *(Simple Mode)* | - | Single-warehouse shipping destinations, flat-rate options, weight tiers, postcode rules, and live carrier settings |
-| **Suppliers** / **Warehouses** *(Advanced Mode)* | - | Supplier records, multi-warehouse locations, direct stock controls & immutable inventory movement ledger, service regions, shipping options, 3PL fulfilment assignment, and stock priority |
-| **Emails** | - | Topic-to-MJML email configurations, token browser, live previews, and test sends |
-| **Providers** | `Payments`, `Shipping`, `Tax`, `Fulfilment`, `Exchange Rates`, `Address Lookup` | Configure built-in and custom providers in one workspace |
-| **Webhooks** | - | Outbound webhook subscriptions, HMAC signing, URL ping/test, and delivery logs |
-| **Notifications** | - | Live explorer of discovered Merchello notifications and registered handler priorities |
+| **Sales** | `Orders`, `Outstanding`, `Abandoned Checkouts`, `Customers`, `Analytics` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, track unpaid balances and abandoned cart recovery, manage customers/segments/GDPR privacy, and analyze store KPIs |
+| **Catalog & Marketing** | `Products`, `Collections`, `Product Types`, `Filters`, `Discounts`, `Upsells`, `Product Feeds`, `Import & Export` | Manage products, variants, variant media, digital files, add-on options, batch updates, Element Type properties, collections, faceted filters, promotions, upsells, Google/OpenAI feeds, and [CSV import/export](../products/product-import-export.md) |
+| **Logistics** | `Shipping` *(Simple Mode)* / `Warehouses`, `Suppliers` *(Advanced Mode)* | Single-location rates and dispatch address in Simple Mode; multi-warehouse stock controls, immutable inventory movement ledger, service regions, shipping options, and supplier management in Advanced Mode |
+| **Configuration & Developer** | `Store Settings`, `Providers`, `Emails`, `Webhooks`, `Notification Handlers` | Store configuration across 6 tabs (**Store**, **Policies**, **Checkout**, **Email**, **UCP**, **AI & MCP**) plus **Seed Data**, all 6 provider families, topic-to-MJML email templates & previews, outbound webhooks with HMAC signing & delivery logs, and live notification handler discovery |
 
 ### Built-In Providers Available in **Providers**
 
@@ -75,7 +68,8 @@ Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs
 - **Granular RBAC & Refund Caps:** All Merchello backoffice API controllers (`MerchelloApiControllerBase`) and the real-time editing hub (`MerchelloPresenceHub`) enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus 18 native Umbraco User Group permission verbs (`Merchello.*`) and store-currency Refund Caps (`MerchelloRefundCap`). Navigation tree items, workspace actions, and modals automatically adapt to the current user's effective permissions via `GET /umbraco/api/v1/permissions/current` and the `Merchello.Condition.Permission` Umbraco extension condition. See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
 - **Umbraco Property Editors:** Six picker editors (`Product Picker`, `Collection Picker`, `Product Type Picker`, `Filter Group Picker`, `Filter Value Picker`, `Google Shopping Category Picker`) let editors reference Merchello entities directly on Umbraco document types. The five catalog pickers implement `IDeliveryApiPropertyValueConverter` so Umbraco's Content Delivery API returns clean, public-safe DTOs for headless SPAs (see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 - **Real-time Editing Presence:** SignalR presence tracking (`MerchelloPresenceHub`) displays who is actively viewing or editing an entity in the backoffice.
-- **Native Umbraco.AI Entity Adapters:** Core Merchello ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/` for **Products**, **Orders**, **Customers**, **Discounts**, **Emails**, and **Upsells** with zero runtime dependency on `@umbraco-ai/*`. Install the optional `Umbraco.Community.Merchello.AI` package to enable Copilot tools, Prompt authoring, and `MerchelloKnowledgeSet`; see [Umbraco.AI Integration](../ai/umbraco-ai.md).
+- **Built-In MCP Server & Guarded AI Proposals:** Built-in OAuth 2.1 + PKCE Streamable HTTP MCP server (`/merchello/mcp`) managed in **Store Settings → AI & MCP** with connection self-test, connected app revocation, scoped API keys, OAuth consent modal (`?mcpAuthorize=...`), field-level diff review modal (`?mcpProposal=...`), and zero-secret provider credential handoff modal (`?mcpHandoff=...`). See [Built-In MCP Server](../ai/mcp-server.md).
+- **Native Umbraco.AI Entity Adapters:** Core Merchello ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/` for **Products**, **Orders**, **Customers**, **Discounts**, **Emails**, and **Upsells** with zero runtime dependency on `@umbraco-ai/*`. Install the optional `Umbraco.Community.Merchello.AI` package to enable 18 permission-gated Copilot tools across 7 scopes, Prompt authoring, and `MerchelloKnowledgeSet`; see [Umbraco.AI Integration](../ai/umbraco-ai.md).
 
 ## Extending the Backoffice
 
@@ -88,6 +82,8 @@ Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [Store Settings & Modes](../store-configuration/store-settings.md)
+- [Built-In MCP Server](../ai/mcp-server.md)
+- [Developer Setup with AI](../ai/developer-setup-with-ai.md)
 - [Umbraco.AI Integration](../ai/umbraco-ai.md)
 - [Product Import / Export (CSV)](../products/product-import-export.md)
 - [Health Checks](../health-checks/health-checks.md)

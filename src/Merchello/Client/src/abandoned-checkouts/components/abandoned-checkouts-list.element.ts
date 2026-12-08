@@ -18,6 +18,8 @@ import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagin
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/merchello-status-badge.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type FilterTab = "all" | "abandoned" | "recovered" | "converted";
@@ -43,6 +45,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
   @state() private _activeTab: FilterTab = "all";
+  #permissions = new MerchelloPermissionsController(this);
   @state() private _searchTerm = "";
   @state() private _searchInputValue = "";
   @state() private _busyActions = new Set<string>();
@@ -282,15 +285,23 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       data: { checkoutId: checkout.id },
     });
 
-    const result = await modal?.onSubmit().catch(() => undefined);
+    const result = await modal?.onSubmit().catch(() => modal?.getValue());
     if (!this.#isConnected) return;
     if (result?.resent) {
       await Promise.all([this._loadCheckouts(), this._loadStats()]);
     }
   }
 
+  private _isInteractiveElement(event: Event): boolean {
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "SELECT", "UUI-SELECT"]);
+    return event
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
   private _handleRowKeydown(event: KeyboardEvent, checkout: AbandonedCheckoutListItemDto): void {
     if (event.key !== "Enter" && event.key !== " ") return;
+    if (this._isInteractiveElement(event)) return;
     event.preventDefault();
     void this._handleRowClick(checkout);
   }
@@ -545,7 +556,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     `;
   }
 
-  private _renderRow(checkout: AbandonedCheckoutListItemDto): unknown {
+  private _renderRow(checkout: AbandonedCheckoutListItemDto, canWriteOrders: boolean): unknown {
     const canResend = this._canResend(checkout);
     const isCopyBusy = this._isActionBusy("copy", checkout.id);
     const isResendBusy = this._isActionBusy("resend", checkout.id);
@@ -586,33 +597,40 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
               : nothing}
           </div>
         </uui-table-cell>
-        <uui-table-cell class="actions-cell">
-          <uui-button
-            compact
-            look="secondary"
-            label="Copy recovery link"
-            ?disabled=${isCopyBusy}
-            @click=${(e: Event) => { e.stopPropagation(); this._handleCopyLink(checkout); }}
-          >
-            <uui-icon name="icon-link"></uui-icon>
-            ${isCopyBusy ? "Copying..." : "Copy link"}
-          </uui-button>
-          ${checkout.customerEmail
-            ? html`
+        ${canWriteOrders
+          ? html`
+              <uui-table-cell class="actions-cell">
                 <uui-button
                   compact
                   look="secondary"
-                  label="Resend recovery email"
-                  title=${this._getResendTitle(checkout)}
-                  ?disabled=${!canResend || isResendBusy}
-                  @click=${(e: Event) => { e.stopPropagation(); this._handleResendEmail(checkout); }}
+                  label="Copy recovery link"
+                  title=${checkout.status === "Abandoned"
+                    ? "Copy recovery link"
+                    : `Recovery links are only available for abandoned checkouts (${checkout.statusDisplay})`}
+                  ?disabled=${checkout.status !== "Abandoned" || isCopyBusy}
+                  @click=${(e: Event) => { e.stopPropagation(); this._handleCopyLink(checkout); }}
                 >
-                  <uui-icon name="icon-message"></uui-icon>
-                  ${isResendBusy ? "Sending..." : "Resend"}
+                  <uui-icon name="icon-link"></uui-icon>
+                  ${isCopyBusy ? "Copying..." : "Copy link"}
                 </uui-button>
-              `
-            : nothing}
-        </uui-table-cell>
+                ${checkout.customerEmail
+                  ? html`
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label="Resend recovery email"
+                        title=${this._getResendTitle(checkout)}
+                        ?disabled=${!canResend || isResendBusy}
+                        @click=${(e: Event) => { e.stopPropagation(); this._handleResendEmail(checkout); }}
+                      >
+                        <uui-icon name="icon-message"></uui-icon>
+                        ${isResendBusy ? "Sending..." : "Resend"}
+                      </uui-button>
+                    `
+                  : nothing}
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
@@ -621,6 +639,8 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     if (this._checkouts.length === 0) {
       return this._renderEmptyState();
     }
+
+    const canWriteOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
 
     return html`
       <div class="table-container">
@@ -632,9 +652,11 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             <uui-table-head-cell>Date Abandoned</uui-table-head-cell>
             <uui-table-head-cell>Last Activity</uui-table-head-cell>
             <uui-table-head-cell>Emails Sent</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            ${canWriteOrders
+              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+              : nothing}
           </uui-table-head>
-          ${this._checkouts.map((checkout) => this._renderRow(checkout))}
+          ${this._checkouts.map((checkout) => this._renderRow(checkout, canWriteOrders))}
         </uui-table>
       </div>
     `;
@@ -738,10 +760,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       cursor: pointer;
     }
 
-    uui-table-row.clickable:hover,
+    uui-table-row.clickable:hover {
+      background: var(--uui-color-surface-emphasis);
+    }
+
     uui-table-row.clickable:focus-visible {
       background: var(--uui-color-surface-emphasis);
-      outline: none;
+      outline: 2px solid var(--uui-color-interactive);
+      outline-offset: -2px;
     }
 
     .customer-cell,

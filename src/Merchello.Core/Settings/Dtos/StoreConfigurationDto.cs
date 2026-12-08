@@ -17,4 +17,6 @@ public class StoreConfigurationDto
     public StoreConfigurationEmailDto Email { get; set; } = new();
 
     public StoreConfigurationUcpDto Ucp { get; set; } = new();
+
+    public StoreConfigurationMcpDto Mcp { get; set; } = new();
 }

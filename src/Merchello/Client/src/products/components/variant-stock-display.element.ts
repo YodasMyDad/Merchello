@@ -70,6 +70,28 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
     this._emitChange({ warehouseId, trackStock });
   }
 
+  private _getLiveTotals(): { available: number; reserved: number; hasTracked: boolean } {
+    if (this.warehouseStock.length === 0) {
+      return {
+        available: this.totalAvailableStock,
+        reserved: this.totalReservedStock,
+        hasTracked: false,
+      };
+    }
+
+    let available = 0;
+    let reserved = 0;
+    let hasTracked = false;
+    for (const ws of this.warehouseStock) {
+      if (ws.trackStock) {
+        hasTracked = true;
+        available += Math.max(0, ws.stock - ws.reservedStock);
+        reserved += ws.reservedStock;
+      }
+    }
+    return { available, reserved, hasTracked };
+  }
+
   private _renderSimpleInventory() {
     const primary = this.warehouseStock[0];
 
@@ -84,6 +106,9 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         </uui-box>
       `;
     }
+
+    const liveAvailable = Math.max(0, primary.stock - primary.reservedStock);
+    const liveReserved = primary.reservedStock;
 
     return html`
       <uui-box headline="Inventory">
@@ -104,8 +129,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
           ? html`
               <umb-property-layout
                 label="Quantity"
-                description=${this.totalReservedStock > 0
-                  ? `${this.totalAvailableStock} available for purchase (${this.totalReservedStock} currently reserved in open orders).`
+                description=${liveReserved > 0
+                  ? `${liveAvailable} available for purchase (${liveReserved} currently reserved in open orders).`
                   : "Total stock on hand available to sell."}>
                 <div slot="editor" class="simple-stock-row">
                   <uui-input
@@ -116,8 +141,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                     .value=${String(primary.stock)}
                     @change=${(e: Event) => this._handleStockChange(primary.warehouseId, (e.target as HTMLInputElement).value)}>
                   </uui-input>
-                  ${this.totalReservedStock > 0
-                    ? html`<uui-tag look="secondary">${this.totalReservedStock} reserved</uui-tag>`
+                  ${liveReserved > 0
+                    ? html`<uui-tag look="secondary">${liveReserved} reserved</uui-tag>`
                     : nothing}
                 </div>
               </umb-property-layout>
@@ -152,6 +177,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       return this._renderSimpleInventory();
     }
 
+    const totals = this._getLiveTotals();
+
     return html`
       <uui-box class="info-banner">
         <div class="info-content">
@@ -167,19 +194,25 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         ${this.warehouseStock.length > 0
           ? html`
               <div class="stock-summary">
-                <strong>Available Stock:</strong> ${this.totalAvailableStock} ${this.totalAvailableStock === 1 ? "unit" : "units"}
-                ${this.totalReservedStock > 0 ? html`<span class="reserved-info">(${this.totalReservedStock} reserved)</span>` : ""}
+                <strong>Available Stock:</strong>
+                ${totals.hasTracked
+                  ? html`${totals.available} ${totals.available === 1 ? "unit" : "units"}`
+                  : html`<span>Unlimited (not tracked)</span>`}
+                ${totals.reserved > 0 ? html`<span class="reserved-info">(${totals.reserved} reserved)</span>` : ""}
               </div>
               <div class="table-container">
                 <uui-table>
                   <uui-table-head>
                     <uui-table-head-cell>Warehouse</uui-table-head-cell>
-                    <uui-table-head-cell>Stock</uui-table-head-cell>
+                    <uui-table-head-cell>On Hand</uui-table-head-cell>
+                    <uui-table-head-cell>Reserved</uui-table-head-cell>
+                    <uui-table-head-cell>Available</uui-table-head-cell>
                     <uui-table-head-cell>Reorder Point</uui-table-head-cell>
                     <uui-table-head-cell>Track Stock</uui-table-head-cell>
                   </uui-table-head>
-                  ${this.warehouseStock.map(
-                    (ws) => html`
+                  ${this.warehouseStock.map((ws) => {
+                    const available = Math.max(0, ws.stock - ws.reservedStock);
+                    return html`
                       <uui-table-row>
                         <uui-table-cell><strong>${ws.warehouseName}</strong></uui-table-cell>
                         <uui-table-cell>
@@ -192,6 +225,12 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                             ?disabled=${!ws.trackStock}
                             @change=${(e: Event) => this._handleStockChange(ws.warehouseId, (e.target as HTMLInputElement).value)}>
                           </uui-input>
+                        </uui-table-cell>
+                        <uui-table-cell class="numeric-cell">
+                          ${ws.trackStock ? ws.reservedStock : "-"}
+                        </uui-table-cell>
+                        <uui-table-cell class="numeric-cell">
+                          ${ws.trackStock ? html`<strong>${available}</strong>` : html`<span class="untracked-cell">Unlimited</span>`}
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-input
@@ -214,8 +253,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                           </uui-toggle>
                         </uui-table-cell>
                       </uui-table-row>
-                    `
-                  )}
+                    `;
+                  })}
                 </uui-table>
               </div>
             `
@@ -223,7 +262,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
               <div class="empty-state">
                 <uui-icon name="icon-box"></uui-icon>
                 <p>No warehouses assigned to this product</p>
-                <p class="hint">Assign warehouses in the Details tab</p>
+                <p class="hint">Assign warehouses in the Details tab of the parent product</p>
               </div>
             `}
       </uui-box>
@@ -246,7 +285,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       .info-banner {
         background: var(--uui-color-surface-alt);
-        border-left: 4px solid var(--uui-color-current);
+        border-left: 4px solid var(--uui-color-interactive);
       }
 
       .info-content {
@@ -257,7 +296,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       .info-content uui-icon {
         font-size: 24px;
-        color: var(--uui-color-current);
+        color: var(--uui-color-interactive);
         flex-shrink: 0;
       }
 
@@ -297,6 +336,15 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       .stock-input {
         width: 120px;
+      }
+
+      .numeric-cell {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .untracked-cell {
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
       }
 
       uui-table-cell uui-toggle {

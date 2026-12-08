@@ -25,6 +25,7 @@ interface FormData {
   taxGroupId: string;
   warehouseIds: string[];
   elementTypeAlias: string | null;
+  isDigitalProduct: boolean;
   trackStock: boolean;
   initialStock: number;
 }
@@ -60,6 +61,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     taxGroupId: "",
     warehouseIds: [],
     elementTypeAlias: null,
+    isDigitalProduct: false,
     trackStock: false,
     initialStock: 0,
   };
@@ -162,7 +164,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       errors.taxGroupId = "Tax group is required";
     }
 
-    if (!this._isSimpleMode && this._formData.warehouseIds.length === 0) {
+    if (!this._isSimpleMode && !this._formData.isDigitalProduct && this._formData.warehouseIds.length === 0) {
       errors.warehouseIds = "At least one warehouse is required";
     }
 
@@ -181,14 +183,15 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       rootName: this._formData.rootName,
       productTypeId: this._formData.productTypeId,
       taxGroupId: this._formData.taxGroupId,
-      warehouseIds: this._formData.warehouseIds,
-      isDigitalProduct: false,
+      warehouseIds: this._formData.isDigitalProduct ? [] : this._formData.warehouseIds,
+      isDigitalProduct: this._formData.isDigitalProduct,
+      digitalDeliveryMethod: this._formData.isDigitalProduct ? "InstantDownload" : undefined,
       elementTypeAlias: this._formData.elementTypeAlias,
       defaultVariant: {
         sku: this._formData.sku,
         price: this._formData.price,
         costOfGoods: 0,
-        ...(this._isSimpleMode
+        ...(this._isSimpleMode && !this._formData.isDigitalProduct
           ? {
               trackStock: this._formData.trackStock,
               initialStock: this._formData.trackStock ? Math.max(0, this._formData.initialStock) : 0,
@@ -328,6 +331,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       { alias: "productTypeId", value: this._formData.productTypeId ? [this._formData.productTypeId] : [] },
       { alias: "taxGroupId", value: this._formData.taxGroupId ? [this._formData.taxGroupId] : [] },
       { alias: "elementTypeAlias", value: elementTypeKey },
+      { alias: "isDigitalProduct", value: this._formData.isDigitalProduct },
     ];
   }
 
@@ -345,6 +349,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       price: Number.isFinite(priceValue) ? priceValue : 0,
       productTypeId: this._getFirstDropdownValue(values.productTypeId),
       taxGroupId: this._getFirstDropdownValue(values.taxGroupId),
+      isDigitalProduct: Boolean(values.isDigitalProduct),
     };
 
     if (Object.keys(this._errors).length > 0) {
@@ -495,9 +500,18 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
             .config=${this._elementTypePickerConfig}>
           </umb-property>
 
+          <umb-property
+            alias="isDigitalProduct"
+            label="Digital Product"
+            description="Delivered electronically with no shipping or warehouse stock required"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+
         </umb-property-dataset>
 
-        ${this._isSimpleMode
+        ${this._formData.isDigitalProduct
+          ? nothing
+          : this._isSimpleMode
           ? html`
               <umb-property-layout
                 label="Track Inventory"

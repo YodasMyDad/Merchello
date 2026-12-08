@@ -289,35 +289,36 @@ public class EmailConfigurationService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWithContextAsync(async db =>
-            await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == parameters.Id, ct));
+        {
+            var existing = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == parameters.Id, ct);
+            if (existing == null)
+            {
+                return null;
+            }
+
+            existing.Name = parameters.Name;
+            existing.Topic = parameters.Topic;
+            existing.TemplatePath = parameters.TemplatePath;
+            existing.ToExpression = parameters.ToExpression;
+            existing.SubjectExpression = parameters.SubjectExpression;
+            existing.Enabled = parameters.Enabled;
+            existing.CcExpression = parameters.CcExpression;
+            existing.BccExpression = parameters.BccExpression;
+            existing.FromExpression = parameters.FromExpression;
+            existing.Description = parameters.Description;
+            existing.AttachmentAliases = attachmentAliases;
+            existing.DateModified = DateTime.UtcNow;
+
+            await db.SaveChangesAsync(ct);
+            return existing;
+        });
+        scope.Complete();
 
         if (configuration == null)
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Email configuration not found." });
-            scope.Complete();
             return result;
         }
-
-        configuration.Name = parameters.Name;
-        configuration.Topic = parameters.Topic;
-        configuration.TemplatePath = parameters.TemplatePath;
-        configuration.ToExpression = parameters.ToExpression;
-        configuration.SubjectExpression = parameters.SubjectExpression;
-        configuration.Enabled = parameters.Enabled;
-        configuration.CcExpression = parameters.CcExpression;
-        configuration.BccExpression = parameters.BccExpression;
-        configuration.FromExpression = parameters.FromExpression;
-        configuration.Description = parameters.Description;
-        configuration.AttachmentAliases = attachmentAliases;
-        configuration.DateModified = DateTime.UtcNow;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            db.EmailConfigurations.Update(configuration);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
 
         logger.LogInformation("Updated email configuration {ConfigurationId}", configuration.Id);
 
@@ -353,25 +354,25 @@ public class EmailConfigurationService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWithContextAsync(async db =>
-            await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct));
+        {
+            var existing = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (existing == null)
+            {
+                return null;
+            }
+
+            existing.Enabled = !existing.Enabled;
+            existing.DateModified = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return existing;
+        });
+        scope.Complete();
 
         if (configuration == null)
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Email configuration not found." });
-            scope.Complete();
             return result;
         }
-
-        configuration.Enabled = !configuration.Enabled;
-        configuration.DateModified = DateTime.UtcNow;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            db.EmailConfigurations.Update(configuration);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
 
         logger.LogInformation("Toggled email configuration {ConfigurationId} enabled to {Enabled}", id, configuration.Enabled);
 

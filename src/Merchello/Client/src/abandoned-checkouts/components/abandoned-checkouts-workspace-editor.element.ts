@@ -4,7 +4,7 @@ import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
 @customElement("merchello-abandoned-checkouts-workspace-editor")
 export class MerchelloAbandonedCheckoutsWorkspaceEditorElement extends UmbLitElement {
   override render() {
-    return html`<umb-workspace-editor headline="Abandoned Checkouts"></umb-workspace-editor>`;
+    return html`<umb-workspace-editor headline="Abandoned Checkouts" .enforceNoFooter=${true}></umb-workspace-editor>`;
   }
 
   static override readonly styles = [

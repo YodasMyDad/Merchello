@@ -502,18 +502,23 @@ export interface UpdateProductCollectionDto {
 export type ProductColumnKey =
   | "select"
   | "rootName"
+  | "productType"
   | "sku"
   | "price"
   | "purchaseable"
   | "variants"
   | "warnings";
 
+export type ProductSortBy = "name" | "price";
+export type ProductSortDir = "asc" | "desc";
+
 export const PRODUCT_COLUMN_LABELS: Record<ProductColumnKey, string> = {
   select: "",
   rootName: "Product",
+  productType: "Type",
   sku: "SKU",
   price: "Price",
-  purchaseable: "Available",
+  purchaseable: "Status",
   variants: "Variants",
   warnings: "",
 };
@@ -539,4 +544,10 @@ export interface ProductClickEventDetail {
 /** Event detail for selection change */
 export interface ProductSelectionChangeEventDetail {
   selectedIds: string[];
+}
+
+/** Event detail for sort change */
+export interface ProductSortChangeEventDetail {
+  sortBy: ProductSortBy;
+  sortDir: ProductSortDir;
 }

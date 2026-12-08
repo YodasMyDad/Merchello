@@ -68,6 +68,19 @@ internal static partial class MerchelloBuilderExtensions
                     QueueLimit = 10
                 });
             });
+
+            options.AddPolicy("mcp-oauth", httpContext =>
+            {
+                var partitionKey = $"mcp-oauth-ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 60,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit = 5
+                });
+            });
         });
 
         // Keep Merchello middleware registration internal once the host has opted in.

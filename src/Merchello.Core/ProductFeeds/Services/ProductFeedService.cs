@@ -179,43 +179,46 @@ public class ProductFeedService(
 
         var mappedOptions = MapOptions(request.Options, channel);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var created = await scope.ExecuteWithContextAsync(async db =>
+        ProductFeed? created;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var slug = await BuildCreateSlugAsync(db, baseSlug, cancellationToken);
-            if (string.IsNullOrWhiteSpace(slug))
+            created = await scope.ExecuteWithContextAsync(async db =>
             {
-                result.AddErrorMessage("Feed slug could not be generated.");
-                return (ProductFeed?)null;
-            }
+                var slug = await BuildCreateSlugAsync(db, baseSlug, cancellationToken);
+                if (string.IsNullOrWhiteSpace(slug))
+                {
+                    result.AddErrorMessage("Feed slug could not be generated.");
+                    return (ProductFeed?)null;
+                }
 
-            var entity = productFeedFactory.Create(
-                request.Name.Trim(),
-                slug,
-                request.CountryCode.Trim().ToUpperInvariant(),
-                request.CurrencyCode.Trim().ToUpperInvariant(),
-                request.LanguageCode.Trim().ToLowerInvariant(),
-                request.IncludeTaxInPrice ?? GetDefaultIncludeTaxInPrice(request.CountryCode),
-                channel,
-                format);
+                var entity = productFeedFactory.Create(
+                    request.Name.Trim(),
+                    slug,
+                    request.CountryCode.Trim().ToUpperInvariant(),
+                    request.CurrencyCode.Trim().ToUpperInvariant(),
+                    request.LanguageCode.Trim().ToLowerInvariant(),
+                    request.IncludeTaxInPrice ?? GetDefaultIncludeTaxInPrice(request.CountryCode),
+                    channel,
+                    format);
 
-            entity.IsEnabled = request.IsEnabled;
-            entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
-            entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
-            entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
-            entity.ManualPromotionsJson = JsonSerializer.Serialize(
-                channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
-                JsonOptions);
-            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
-                channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
-                JsonOptions);
-            entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
+                entity.IsEnabled = request.IsEnabled;
+                entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
+                entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
+                entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
+                entity.ManualPromotionsJson = JsonSerializer.Serialize(
+                    channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
+                    JsonOptions);
+                entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
+                    channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
+                    JsonOptions);
+                entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
 
-            db.Set<ProductFeed>().Add(entity);
-            await db.SaveChangesAsync(cancellationToken);
-            return entity;
-        });
-        scope.Complete();
+                db.Set<ProductFeed>().Add(entity);
+                await db.SaveChangesAsync(cancellationToken);
+                return entity;
+            });
+            scope.Complete();
+        }
 
         if (created == null)
         {
@@ -232,14 +235,18 @@ public class ProductFeedService(
     {
         var result = new CrudResult<ProductFeedDetailDto>();
 
-        using var readScope = efCoreScopeProvider.CreateScope();
-        var existingChannelFormat = await readScope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>()
-                .AsNoTracking()
-                .Where(x => x.Id == id)
-                .Select(x => new { x.Channel, x.Format })
-                .FirstOrDefaultAsync(cancellationToken));
-        readScope.Complete();
+        (string Channel, string Format)? existingChannelFormat;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            var existing = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .Where(x => x.Id == id)
+                    .Select(x => new { x.Channel, x.Format })
+                    .FirstOrDefaultAsync(cancellationToken));
+            readScope.Complete();
+            existingChannelFormat = existing == null ? null : (existing.Channel, existing.Format);
+        }
 
         if (existingChannelFormat == null)
         {
@@ -248,12 +255,12 @@ public class ProductFeedService(
         }
 
         var channel = ProductFeedChannelCatalog.NormalizeChannel(
-            string.IsNullOrWhiteSpace(request.Channel) ? existingChannelFormat.Channel : request.Channel);
+            string.IsNullOrWhiteSpace(request.Channel) ? existingChannelFormat.Value.Channel : request.Channel);
         var format = ProductFeedChannelCatalog.NormalizeFormat(
             channel,
             string.IsNullOrWhiteSpace(request.Format)
-                ? (string.Equals(channel, existingChannelFormat.Channel, StringComparison.OrdinalIgnoreCase)
-                    ? existingChannelFormat.Format
+                ? (string.Equals(channel, existingChannelFormat.Value.Channel, StringComparison.OrdinalIgnoreCase)
+                    ? existingChannelFormat.Value.Format
                     : null)
                 : request.Format);
 
@@ -271,74 +278,77 @@ public class ProductFeedService(
 
         var mappedOptions = MapOptions(request.Options, channel);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        ProductFeed? updated;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var entity = await db.Set<ProductFeed>()
-                .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (entity == null)
+            updated = await scope.ExecuteWithContextAsync(async db =>
             {
-                result.AddErrorMessage("Feed not found.");
-                return (ProductFeed?)null;
-            }
+                var entity = await db.Set<ProductFeed>()
+                    .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+                if (entity == null)
+                {
+                    result.AddErrorMessage("Feed not found.");
+                    return (ProductFeed?)null;
+                }
 
-            var slug = string.IsNullOrWhiteSpace(request.Slug)
-                ? entity.Slug
-                : BuildSlug(request.Slug, request.Name);
+                var slug = string.IsNullOrWhiteSpace(request.Slug)
+                    ? entity.Slug
+                    : BuildSlug(request.Slug, request.Name);
 
-            if (string.IsNullOrWhiteSpace(slug))
-            {
-                result.AddErrorMessage("Feed slug could not be generated.");
-                return (ProductFeed?)null;
-            }
+                if (string.IsNullOrWhiteSpace(slug))
+                {
+                    result.AddErrorMessage("Feed slug could not be generated.");
+                    return (ProductFeed?)null;
+                }
 
-            var slugInUse = await db.Set<ProductFeed>()
-                .AnyAsync(x => x.Slug == slug && x.Id != id, cancellationToken);
-            if (slugInUse)
-            {
-                result.AddErrorMessage($"A feed with slug '{slug}' already exists.");
-                return (ProductFeed?)null;
-            }
+                var slugInUse = await db.Set<ProductFeed>()
+                    .AnyAsync(x => x.Slug == slug && x.Id != id, cancellationToken);
+                if (slugInUse)
+                {
+                    result.AddErrorMessage($"A feed with slug '{slug}' already exists.");
+                    return (ProductFeed?)null;
+                }
 
-            var formatOrChannelChanged =
-                !string.Equals(entity.Channel, channel, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(entity.Format, format, StringComparison.OrdinalIgnoreCase);
+                var formatOrChannelChanged =
+                    !string.Equals(entity.Channel, channel, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(entity.Format, format, StringComparison.OrdinalIgnoreCase);
 
-            entity.Name = request.Name.Trim();
-            entity.Slug = slug;
-            entity.IsEnabled = request.IsEnabled;
-            entity.Channel = channel;
-            entity.Format = format;
-            entity.CountryCode = request.CountryCode.Trim().ToUpperInvariant();
-            entity.CurrencyCode = request.CurrencyCode.Trim().ToUpperInvariant();
-            entity.LanguageCode = request.LanguageCode.Trim().ToLowerInvariant();
-            entity.IncludeTaxInPrice = request.IncludeTaxInPrice
-                ?? entity.IncludeTaxInPrice
-                ?? GetDefaultIncludeTaxInPrice(entity.CountryCode);
-            entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
-            entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
-            entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
-            entity.ManualPromotionsJson = JsonSerializer.Serialize(
-                channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
-                JsonOptions);
-            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
-                channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
-                JsonOptions);
-            entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
+                entity.Name = request.Name.Trim();
+                entity.Slug = slug;
+                entity.IsEnabled = request.IsEnabled;
+                entity.Channel = channel;
+                entity.Format = format;
+                entity.CountryCode = request.CountryCode.Trim().ToUpperInvariant();
+                entity.CurrencyCode = request.CurrencyCode.Trim().ToUpperInvariant();
+                entity.LanguageCode = request.LanguageCode.Trim().ToLowerInvariant();
+                entity.IncludeTaxInPrice = request.IncludeTaxInPrice
+                    ?? entity.IncludeTaxInPrice
+                    ?? GetDefaultIncludeTaxInPrice(entity.CountryCode);
+                entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
+                entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
+                entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
+                entity.ManualPromotionsJson = JsonSerializer.Serialize(
+                    channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
+                    JsonOptions);
+                entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
+                    channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
+                    JsonOptions);
+                entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
 
-            if (formatOrChannelChanged)
-            {
-                // Invalidate stale snapshots of the old channel/format so fallback never serves mismatched syntax.
-                entity.LastSuccessfulProductFeedXml = null;
-                entity.LastSuccessfulPromotionsFeedXml = null;
-            }
+                if (formatOrChannelChanged)
+                {
+                    // Invalidate stale snapshots of the old channel/format so fallback never serves mismatched syntax.
+                    entity.LastSuccessfulProductFeedXml = null;
+                    entity.LastSuccessfulPromotionsFeedXml = null;
+                }
 
-            entity.DateUpdated = DateTime.UtcNow;
+                entity.DateUpdated = DateTime.UtcNow;
 
-            await db.SaveChangesAsync(cancellationToken);
-            return entity;
-        });
-        scope.Complete();
+                await db.SaveChangesAsync(cancellationToken);
+                return entity;
+            });
+            scope.Complete();
+        }
 
         if (updated == null)
         {
@@ -356,21 +366,24 @@ public class ProductFeedService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        bool deleted;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var entity = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (entity == null)
+            deleted = await scope.ExecuteWithContextAsync(async db =>
             {
-                result.AddErrorMessage("Feed not found.");
-                return false;
-            }
+                var entity = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+                if (entity == null)
+                {
+                    result.AddErrorMessage("Feed not found.");
+                    return false;
+                }
 
-            db.Set<ProductFeed>().Remove(entity);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                db.Set<ProductFeed>().Remove(entity);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+        }
 
         if (!deleted)
         {
@@ -489,12 +502,15 @@ public class ProductFeedService(
 
     public async Task<ProductFeedPreviewDto?> PreviewAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feed = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>()
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
-        scope.Complete();
+        ProductFeed? feed;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            feed = await scope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
+            scope.Complete();
+        }
 
         if (feed == null)
         {
@@ -545,12 +561,15 @@ public class ProductFeedService(
     {
         request ??= new ValidateProductFeedDto();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feed = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>()
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
-        scope.Complete();
+        ProductFeed? feed;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            feed = await scope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
+            scope.Complete();
+        }
 
         if (feed == null)
         {

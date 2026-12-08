@@ -67,13 +67,16 @@ public class FulfilmentProviderManager(
                     .Cast<IFulfilmentProvider>()
                     .ToList();
 
-                using var scope = efCoreScopeProvider.CreateScope();
-                var configurations = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<FulfilmentProviderConfiguration>()
-                        .AsNoTracking()
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
+                List<FulfilmentProviderConfiguration> configurations;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    configurations = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<FulfilmentProviderConfiguration>()
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
+                }
 
                 HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
 
@@ -264,26 +267,29 @@ public class FulfilmentProviderManager(
 
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var config = await db.ProviderConfigurations
-                .OfType<FulfilmentProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
-
-            if (config == null)
+            success = await scope.ExecuteWithContextAsync(async db =>
             {
-                return false;
-            }
+                var config = await db.ProviderConfigurations
+                    .OfType<FulfilmentProviderConfiguration>()
+                    .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
 
-            config.IsEnabled = enabled;
-            config.UpdateDate = DateTime.UtcNow;
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+                if (config == null)
+                {
+                    return false;
+                }
 
-        scope.Complete();
+                config.IsEnabled = enabled;
+                config.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+
+            scope.Complete();
+        }
+
         ClearCache();
         return success;
     }
@@ -292,54 +298,59 @@ public class FulfilmentProviderManager(
     {
         var idList = orderedIds.ToList();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var configurations = await db.ProviderConfigurations
-                .OfType<FulfilmentProviderConfiguration>()
-                .Where(c => idList.Contains(c.Id))
-                .ToListAsync(cancellationToken);
-
-            for (var i = 0; i < idList.Count; i++)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
-                if (config != null)
+                var configurations = await db.ProviderConfigurations
+                    .OfType<FulfilmentProviderConfiguration>()
+                    .Where(c => idList.Contains(c.Id))
+                    .ToListAsync(cancellationToken);
+
+                for (var i = 0; i < idList.Count; i++)
                 {
-                    config.SortOrder = i;
-                    config.UpdateDate = DateTime.UtcNow;
+                    var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
+                    if (config != null)
+                    {
+                        config.SortOrder = i;
+                        config.UpdateDate = DateTime.UtcNow;
+                    }
                 }
-            }
 
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
 
-        scope.Complete();
+            scope.Complete();
+        }
+
         ClearCache();
     }
 
     public async Task<bool> DeleteConfigurationAsync(Guid configurationId, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var config = await db.ProviderConfigurations
-                .OfType<FulfilmentProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
-
-            if (config == null)
+            success = await scope.ExecuteWithContextAsync(async db =>
             {
-                return false;
-            }
+                var config = await db.ProviderConfigurations
+                    .OfType<FulfilmentProviderConfiguration>()
+                    .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
 
-            db.ProviderConfigurations.Remove(config);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+                if (config == null)
+                {
+                    return false;
+                }
 
-        scope.Complete();
+                db.ProviderConfigurations.Remove(config);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+
+            scope.Complete();
+        }
+
         ClearCache();
         return success;
     }

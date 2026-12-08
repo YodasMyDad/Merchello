@@ -87,178 +87,236 @@ public class CustomerDataSyncProcessor(
             ct.ThrowIfCancellationRequested();
             var batch = mappedRows.Skip(batchStart).Take(BatchSize).ToList();
 
-            using var scope = efCoreScopeProvider.CreateScope();
-            var batchAddresses = await scope.ExecuteWithContextAsync(async db =>
+            var batchExistingIds = new HashSet<Guid>();
+            if (opts.UpdateMode != DataSyncUpdateMode.CreateOnly)
             {
-                var localAddressesCreated = 0;
-                // Track entities created/loaded within this scope so duplicate rows in the same batch update cleanly
-                var scopeCustomersById = new Dictionary<Guid, Customer>();
-                var scopeAddressHashes = new Dictionary<Guid, HashSet<string>>();
-
                 foreach (var row in batch)
                 {
-                    var externalId = CleanLeadingApostrophe(row.Get("ExternalId"));
-                    var firstName = DataSyncHelpers.Truncate(row.Get("FirstName"), 200);
-                    var lastName = DataSyncHelpers.Truncate(row.Get("LastName"), 200);
-                    var rawEmail = row.Get("Email");
-                    var phone = CleanLeadingApostrophe(row.Get("Phone"));
-                    if (truncateEnabled)
+                    var extId = CleanLeadingApostrophe(row.Get("ExternalId"));
+                    if (!string.IsNullOrWhiteSpace(extId) && externalIdToCustomerId.TryGetValue(extId, out var byExt))
                     {
-                        phone = DataSyncHelpers.Truncate(phone, 50);
-                    }
-
-                    var synthesizedEmail = false;
-                    if (string.IsNullOrWhiteSpace(rawEmail))
-                    {
-                        if (opts.MissingEmailPolicy == DataSyncMissingEmailPolicy.SynthesizePlaceholder)
-                        {
-                            rawEmail = DataSyncHelpers.SynthesizeMissingEmail(externalId, phone, firstName, lastName, row.RowNumber);
-                            synthesizedEmail = true;
-                        }
-                        else
-                        {
-                            result.ItemsSkipped++;
-                            var severity = opts.MissingEmailPolicy == DataSyncMissingEmailPolicy.FlagForReview
-                                ? DataSyncIssueSeverity.Error
-                                : DataSyncIssueSeverity.Warning;
-                            result.Issues.Add(issueFactory.Create(
-                                context.Run.Id,
-                                severity,
-                                DataSyncStage.Validation,
-                                "missing_customer_email_skipped",
-                                $"Row {row.RowNumber} skipped because customer email is blank.",
-                                row.RowNumber,
-                                externalId ?? $"Row {row.RowNumber}",
-                                field: "Email"));
-                            continue;
-                        }
-                    }
-
-                    var normalizedEmail = rawEmail.Trim().ToLowerInvariant();
-                    if (truncateEnabled)
-                    {
-                        normalizedEmail = DataSyncHelpers.Truncate(normalizedEmail, 254)!;
-                    }
-
-                    if (!synthesizedEmail && !DataSyncHelpers.IsValidEmail(normalizedEmail))
-                    {
-                        result.ItemsSkipped++;
-                        result.Issues.Add(issueFactory.Create(
-                            context.Run.Id,
-                            DataSyncIssueSeverity.Error,
-                            DataSyncStage.Validation,
-                            "invalid_customer_email",
-                            $"Row {row.RowNumber} skipped: invalid email '{normalizedEmail}'.",
-                            row.RowNumber,
-                            externalId ?? normalizedEmail,
-                            field: "Email",
-                            rawValue: normalizedEmail));
+                        batchExistingIds.Add(byExt);
                         continue;
                     }
 
-                    // Match existing customer by ExternalId first, then normalized Email
-                    Guid? existingId = null;
-                    if (!string.IsNullOrWhiteSpace(externalId) && externalIdToCustomerId.TryGetValue(externalId, out var byExt))
+                    var rawEm = row.Get("Email");
+                    if (!string.IsNullOrWhiteSpace(rawEm))
                     {
-                        existingId = byExt;
+                        var normEm = rawEm.Trim().ToLowerInvariant();
+                        if (truncateEnabled)
+                        {
+                            normEm = DataSyncHelpers.Truncate(normEm, 254)!;
+                        }
+
+                        if (emailToCustomerId.TryGetValue(normEm, out var byEm))
+                        {
+                            batchExistingIds.Add(byEm);
+                        }
                     }
-                    else if (emailToCustomerId.TryGetValue(normalizedEmail, out var byEm))
+                }
+            }
+
+            int batchAddresses;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batchAddresses = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var localAddressesCreated = 0;
+                    // Track entities created/loaded within this scope so duplicate rows in the same batch update cleanly
+                    var scopeCustomersById = new Dictionary<Guid, Customer>();
+                    var scopeAddressHashes = new Dictionary<Guid, HashSet<string>>();
+
+                    if (batchExistingIds.Count > 0)
                     {
-                        existingId = byEm;
+                        var existingIdList = batchExistingIds.ToList();
+                        var preloadedCustomers = await db.Customers
+                            .Where(c => existingIdList.Contains(c.Id))
+                            .ToListAsync(ct);
+                        foreach (var c in preloadedCustomers)
+                        {
+                            scopeCustomersById[c.Id] = c;
+                        }
+
+                        var preloadedAddresses = await db.CustomerAddresses.AsNoTracking()
+                            .Where(a => existingIdList.Contains(a.CustomerId))
+                            .Select(a => new { a.CustomerId, a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode })
+                            .ToListAsync(ct);
+                        foreach (var id in existingIdList)
+                        {
+                            scopeAddressHashes[id] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        }
+
+                        foreach (var a in preloadedAddresses)
+                        {
+                            scopeAddressHashes[a.CustomerId].Add(BuildAddressHash(a.AddressOne, a.TownCity, a.PostalCode, a.CountryCode));
+                        }
                     }
 
-                    var tags = ParseTags(row.Get("Tags"));
-                    var notes = truncateEnabled ? DataSyncHelpers.Truncate(row.Get("Notes"), 2000) : row.Get("Notes");
-                    var acceptsEmail = row.GetBool("AcceptsEmailMarketing") ?? false;
-                    var acceptsSms = row.GetBool("AcceptsSmsMarketing");
-                    var acceptsWhatsApp = row.GetBool("AcceptsWhatsAppMarketing");
-                    var taxExempt = row.GetBool("TaxExempt") ?? false;
-                    var taxExemptionNumber = truncateEnabled
-                        ? DataSyncHelpers.Truncate(row.Get("TaxExemptionNumber"), 100)
-                        : row.Get("TaxExemptionNumber");
-
-                    Customer targetCustomer;
-                    if (existingId.HasValue)
+                    foreach (var row in batch)
                     {
-                        if (opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                        var externalId = CleanLeadingApostrophe(row.Get("ExternalId"));
+                        var firstName = DataSyncHelpers.Truncate(row.Get("FirstName"), 200);
+                        var lastName = DataSyncHelpers.Truncate(row.Get("LastName"), 200);
+                        var rawEmail = row.Get("Email");
+                        var phone = CleanLeadingApostrophe(row.Get("Phone"));
+                        if (truncateEnabled)
+                        {
+                            phone = DataSyncHelpers.Truncate(phone, 50);
+                        }
+
+                        var synthesizedEmail = false;
+                        if (string.IsNullOrWhiteSpace(rawEmail))
+                        {
+                            if (opts.MissingEmailPolicy == DataSyncMissingEmailPolicy.SynthesizePlaceholder)
+                            {
+                                rawEmail = DataSyncHelpers.SynthesizeMissingEmail(externalId, phone, firstName, lastName, row.RowNumber);
+                                synthesizedEmail = true;
+                            }
+                            else
+                            {
+                                result.ItemsSkipped++;
+                                var severity = opts.MissingEmailPolicy == DataSyncMissingEmailPolicy.FlagForReview
+                                    ? DataSyncIssueSeverity.Error
+                                    : DataSyncIssueSeverity.Warning;
+                                result.Issues.Add(issueFactory.Create(
+                                    context.Run.Id,
+                                    severity,
+                                    DataSyncStage.Validation,
+                                    "missing_customer_email_skipped",
+                                    $"Row {row.RowNumber} skipped because customer email is blank.",
+                                    row.RowNumber,
+                                    externalId ?? $"Row {row.RowNumber}",
+                                    field: "Email"));
+                                continue;
+                            }
+                        }
+
+                        var normalizedEmail = rawEmail.Trim().ToLowerInvariant();
+                        if (truncateEnabled)
+                        {
+                            normalizedEmail = DataSyncHelpers.Truncate(normalizedEmail, 254)!;
+                        }
+
+                        if (!synthesizedEmail && !DataSyncHelpers.IsValidEmail(normalizedEmail))
                         {
                             result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Error,
+                                DataSyncStage.Validation,
+                                "invalid_customer_email",
+                                $"Row {row.RowNumber} skipped: invalid email '{normalizedEmail}'.",
+                                row.RowNumber,
+                                externalId ?? normalizedEmail,
+                                field: "Email",
+                                rawValue: normalizedEmail));
                             continue;
                         }
 
-                        if (!scopeCustomersById.TryGetValue(existingId.Value, out var existingCustomer))
+                        // Match existing customer by ExternalId first, then normalized Email
+                        Guid? existingId = null;
+                        if (!string.IsNullOrWhiteSpace(externalId) && externalIdToCustomerId.TryGetValue(externalId, out var byExt))
                         {
-                            existingCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == existingId.Value, ct);
-                            if (existingCustomer == null)
+                            existingId = byExt;
+                        }
+                        else if (emailToCustomerId.TryGetValue(normalizedEmail, out var byEm))
+                        {
+                            existingId = byEm;
+                        }
+
+                        var tags = ParseTags(row.Get("Tags"));
+                        var notes = truncateEnabled ? DataSyncHelpers.Truncate(row.Get("Notes"), 2000) : row.Get("Notes");
+                        var acceptsEmail = row.GetBool("AcceptsEmailMarketing") ?? false;
+                        var acceptsSms = row.GetBool("AcceptsSmsMarketing");
+                        var acceptsWhatsApp = row.GetBool("AcceptsWhatsAppMarketing");
+                        var taxExempt = row.GetBool("TaxExempt") ?? false;
+                        var taxExemptionNumber = truncateEnabled
+                            ? DataSyncHelpers.Truncate(row.Get("TaxExemptionNumber"), 100)
+                            : row.Get("TaxExemptionNumber");
+
+                        Customer targetCustomer;
+                        if (existingId.HasValue)
+                        {
+                            if (opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
                             {
                                 result.ItemsSkipped++;
                                 continue;
                             }
 
-                            scopeCustomersById[existingCustomer.Id] = existingCustomer;
-                        }
+                            if (!scopeCustomersById.TryGetValue(existingId.Value, out var existingCustomer))
+                            {
+                                existingCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == existingId.Value, ct);
+                                if (existingCustomer == null)
+                                {
+                                    result.ItemsSkipped++;
+                                    continue;
+                                }
 
-                        targetCustomer = existingCustomer;
-                        if (!string.IsNullOrWhiteSpace(firstName)) targetCustomer.FirstName = firstName;
-                        if (!string.IsNullOrWhiteSpace(lastName)) targetCustomer.LastName = lastName;
-                        if (!string.IsNullOrWhiteSpace(phone)) targetCustomer.Phone = DataSyncHelpers.Truncate(phone, 50);
-                        if (!string.IsNullOrWhiteSpace(notes)) targetCustomer.Notes = DataSyncHelpers.Truncate(notes, 2000);
-                        targetCustomer.TaxExempt = taxExempt;
-                        if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
-                        targetCustomer.AcceptsMarketing = acceptsEmail;
-                        if (tags.Count > 0)
+                                scopeCustomersById[existingCustomer.Id] = existingCustomer;
+                            }
+
+                            targetCustomer = existingCustomer;
+                            if (!string.IsNullOrWhiteSpace(firstName)) targetCustomer.FirstName = firstName;
+                            if (!string.IsNullOrWhiteSpace(lastName)) targetCustomer.LastName = lastName;
+                            if (!string.IsNullOrWhiteSpace(phone)) targetCustomer.Phone = DataSyncHelpers.Truncate(phone, 50);
+                            if (!string.IsNullOrWhiteSpace(notes)) targetCustomer.Notes = DataSyncHelpers.Truncate(notes, 2000);
+                            targetCustomer.TaxExempt = taxExempt;
+                            if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
+                            targetCustomer.AcceptsMarketing = acceptsEmail;
+                            if (tags.Count > 0)
+                            {
+                                var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                                targetCustomer.SetTags(mergedTags);
+                            }
+
+                            ApplyCustomerExtendedData(targetCustomer.ExtendedData, externalId, acceptsSms, acceptsWhatsApp, synthesizedEmail);
+                            targetCustomer.DateUpdated = DateTime.UtcNow;
+                            db.Entry(targetCustomer).Property(c => c.ExtendedData).IsModified = true;
+
+                            result.ItemsUpdated++;
+                            result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, normalizedEmail));
+                        }
+                        else
                         {
-                            var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                            targetCustomer.SetTags(mergedTags);
+                            var extended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                            ApplyCustomerExtendedData(extended, externalId, acceptsSms, acceptsWhatsApp, synthesizedEmail);
+
+                            targetCustomer = customerFactory.CreateForImport(new ImportCustomerCreationParameters
+                            {
+                                Email = normalizedEmail,
+                                FirstName = firstName,
+                                LastName = lastName,
+                                Phone = DataSyncHelpers.Truncate(phone, 50),
+                                Notes = DataSyncHelpers.Truncate(notes, 2000),
+                                TaxExempt = taxExempt,
+                                TaxExemptionNumber = taxExemptionNumber,
+                                AcceptsMarketing = acceptsEmail,
+                                Tags = tags,
+                                ExtendedData = extended
+                            });
+
+                            db.Customers.Add(targetCustomer);
+                            scopeCustomersById[targetCustomer.Id] = targetCustomer;
+                            emailToCustomerId[normalizedEmail] = targetCustomer.Id;
+                            if (!string.IsNullOrWhiteSpace(externalId))
+                            {
+                                externalIdToCustomerId[externalId] = targetCustomer.Id;
+                            }
+
+                            result.ItemsCreated++;
+                            result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Created, normalizedEmail));
                         }
 
-                        ApplyCustomerExtendedData(targetCustomer.ExtendedData, externalId, acceptsSms, acceptsWhatsApp, synthesizedEmail);
-                        targetCustomer.DateUpdated = DateTime.UtcNow;
-                        db.Entry(targetCustomer).Property(c => c.ExtendedData).IsModified = true;
-
-                        result.ItemsUpdated++;
-                        result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, normalizedEmail));
+                        // Persist default address + any API additional addresses cleanly with deduplication
+                        var existingHashes = await GetOrLoadAddressHashesAsync(db, targetCustomer.Id, existingId.HasValue, scopeAddressHashes, ct);
+                        localAddressesCreated += AddCustomerAddresses(db, targetCustomer, row, firstName, lastName, existingHashes);
                     }
-                    else
-                    {
-                        var extended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                        ApplyCustomerExtendedData(extended, externalId, acceptsSms, acceptsWhatsApp, synthesizedEmail);
 
-                        targetCustomer = customerFactory.CreateForImport(new ImportCustomerCreationParameters
-                        {
-                            Email = normalizedEmail,
-                            FirstName = firstName,
-                            LastName = lastName,
-                            Phone = DataSyncHelpers.Truncate(phone, 50),
-                            Notes = DataSyncHelpers.Truncate(notes, 2000),
-                            TaxExempt = taxExempt,
-                            TaxExemptionNumber = taxExemptionNumber,
-                            AcceptsMarketing = acceptsEmail,
-                            Tags = tags,
-                            ExtendedData = extended
-                        });
-
-                        db.Customers.Add(targetCustomer);
-                        scopeCustomersById[targetCustomer.Id] = targetCustomer;
-                        emailToCustomerId[normalizedEmail] = targetCustomer.Id;
-                        if (!string.IsNullOrWhiteSpace(externalId))
-                        {
-                            externalIdToCustomerId[externalId] = targetCustomer.Id;
-                        }
-
-                        result.ItemsCreated++;
-                        result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Created, normalizedEmail));
-                    }
-
-                    // Persist default address + any API additional addresses cleanly with deduplication
-                    var existingHashes = await GetOrLoadAddressHashesAsync(db, targetCustomer.Id, existingId.HasValue, scopeAddressHashes, ct);
-                    localAddressesCreated += AddCustomerAddresses(db, targetCustomer, row, firstName, lastName, existingHashes);
-                }
-
-                await db.SaveChangesAsync(ct);
-                return localAddressesCreated;
-            });
-            scope.Complete();
+                    await db.SaveChangesAsync(ct);
+                    return localAddressesCreated;
+                });
+                scope.Complete();
+            }
 
             addressesCreated += batchAddresses;
             result.ItemsProcessed = Math.Min(batchStart + batch.Count, mappedRows.Count);

@@ -130,10 +130,11 @@ public class CustomerService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
+        Customer? customer;
         try
         {
-            var customer = await scope.ExecuteWithContextAsync(async db =>
+            using var scope = efCoreScopeProvider.CreateScope();
+            customer = await scope.ExecuteWithContextAsync(async db =>
             {
                 // Check uniqueness inside the scope for better concurrency handling
                 // The unique index on Email will catch any race conditions
@@ -153,24 +154,8 @@ public class CustomerService(
                 return newCustomer;
             });
 
-            if (customer == null)
-            {
-                // Uniqueness check failed inside scope; no writes were made, so complete cleanly
-                scope.Complete();
-                return result;
-            }
-
+            // Always complete scope on non-mutating early exit or successful write so it commits & disposes cleanly
             scope.Complete();
-
-            // Publish "After" notification
-            await notificationPublisher.PublishAsync(
-                new CustomerCreatedNotification(customer), ct);
-
-            result.ResultObject = customer;
-            result.AddSuccessMessage("Customer created successfully");
-
-            logger.LogInformation("Created customer {CustomerId} with email {Email}", customer.Id, customer.Email);
-            return result;
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
@@ -179,6 +164,21 @@ public class CustomerService(
             result.AddErrorMessage($"Customer with email '{parameters.Email}' already exists");
             return result;
         }
+
+        if (customer == null)
+        {
+            return result;
+        }
+
+        // Publish "After" notification strictly after DB scope has committed and disposed
+        await notificationPublisher.PublishAsync(
+            new CustomerCreatedNotification(customer), ct);
+
+        result.ResultObject = customer;
+        result.AddSuccessMessage("Customer created successfully");
+
+        logger.LogInformation("Created customer {CustomerId} with email {Email}", customer.Id, customer.Email);
+        return result;
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)
@@ -728,10 +728,89 @@ public class CustomerService(
             // Apply search filter
             query = ApplySearchFilter(query, parameters.Search);
 
-            // Exclude specific IDs (applied before pagination for consistent page sizes)
+            // Exclude specific IDs (applied before pagination for consistent page sizes).
+            // Chunk SQL NOT IN clauses to stay safely below SQLite's 999 / SQL Server's 2,100 parameter limits.
             if (parameters.ExcludeIds is { Count: > 0 })
             {
-                query = query.Where(c => !parameters.ExcludeIds.Contains(c.Id));
+                if (parameters.ExcludeIds.Count <= SqlInClauseChunkSize)
+                {
+                    var excludeIds = parameters.ExcludeIds;
+                    query = query.Where(c => !excludeIds.Contains(c.Id));
+                }
+                else
+                {
+                    var distinctExcludeIds = parameters.ExcludeIds.Distinct().ToList();
+                    var excludeSet = distinctExcludeIds.ToHashSet();
+
+                    var totalMatching = await query.CountAsync(ct);
+                    var excludedMatchingCount = 0;
+                    foreach (var chunk in distinctExcludeIds.Chunk(SqlInClauseChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        excludedMatchingCount += await query
+                            .Where(c => chunkIds.Contains(c.Id))
+                            .CountAsync(ct);
+                    }
+
+                    var totalFiltered = Math.Max(0, totalMatching - excludedMatchingCount);
+                    var totalFilteredPages = (int)Math.Ceiling(totalFiltered / (double)pageSize);
+
+                    var toSkip = (page - 1) * pageSize;
+                    var skipped = 0;
+                    var pageIds = new List<Guid>(pageSize);
+
+                    await foreach (var id in query
+                        .OrderByDescending(c => c.DateCreated)
+                        .Select(c => c.Id)
+                        .AsAsyncEnumerable()
+                        .WithCancellation(ct))
+                    {
+                        if (excludeSet.Contains(id))
+                        {
+                            continue;
+                        }
+
+                        if (skipped < toSkip)
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        pageIds.Add(id);
+                        if (pageIds.Count >= pageSize)
+                        {
+                            break;
+                        }
+                    }
+
+                    var pageCustomers = pageIds.Count > 0
+                        ? await db.Customers
+                            .AsNoTracking()
+                            .Where(c => pageIds.Contains(c.Id))
+                            .OrderByDescending(c => c.DateCreated)
+                            .ToListAsync(ct)
+                        : [];
+
+                    var pageOrderCounts = pageIds.Count > 0
+                        ? await db.Invoices
+                            .AsNoTracking()
+                            .Where(i => pageIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                            .GroupBy(i => i.CustomerId)
+                            .Select(g => new { g.Key, Count = g.Count() })
+                            .ToDictionaryAsync(x => x.Key, x => x.Count, ct)
+                        : [];
+
+                    return new CustomerPageDto
+                    {
+                        Items = pageCustomers
+                            .Select(c => MapToCustomerListItemDto(c, pageOrderCounts.GetValueOrDefault(c.Id, 0)))
+                            .ToList(),
+                        Page = page,
+                        PageSize = pageSize,
+                        TotalItems = totalFiltered,
+                        TotalPages = totalFilteredPages
+                    };
+                }
             }
 
             // Get total count for pagination
@@ -1213,10 +1292,17 @@ public class CustomerService(
             blockers.Add("returns");
         }
 
-        if (await db.GiftCards.AnyAsync(
-            gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
-                  gc.CurrentBalance > 0m,
-            ct))
+        var hasActiveGiftCardBalance = db.Database.IsSqlite()
+            ? await db.GiftCards.AnyAsync(
+                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                      (double)gc.CurrentBalance > 0d,
+                ct)
+            : await db.GiftCards.AnyAsync(
+                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                      gc.CurrentBalance > 0m,
+                ct);
+
+        if (hasActiveGiftCardBalance)
         {
             blockers.Add("active gift cards with remaining balance");
         }

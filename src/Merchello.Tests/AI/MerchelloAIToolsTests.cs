@@ -17,10 +17,20 @@ using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.DataSync.Dtos;
+using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.HealthChecks;
+using Merchello.Core.HealthChecks.Services.Interfaces;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Mcp.Dtos;
+using Merchello.Core.Mcp.Models;
+using Merchello.Core.Mcp.Proposals;
+using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -89,6 +99,11 @@ public class MerchelloAIToolsTests
         services.AddScoped(_ => new Mock<IInvoiceService>().Object);
         services.AddScoped(_ => new Mock<IPaymentService>().Object);
         services.AddScoped(_ => new Mock<IAbandonedCheckoutService>().Object);
+        services.AddScoped(_ => new Mock<IStoreSetupService>().Object);
+        services.AddScoped(_ => new Mock<IHealthCheckService>().Object);
+        services.AddScoped(_ => new Mock<IMcpProviderInspectorService>().Object);
+        services.AddScoped(_ => new Mock<IDataSyncService>().Object);
+        services.AddScoped(_ => new Mock<IMcpProposalService>().Object);
         services.AddSingleton(Options.Create(new MerchelloSettings()));
 
         // Discover every IAITool and IAIEntityAdapter in Merchello.AI and register as Singleton
@@ -101,7 +116,7 @@ public class MerchelloAIToolsTests
             .Where(t => !t.IsAbstract && typeof(IAIEntityAdapter).IsAssignableFrom(t))
             .ToList();
 
-        toolTypes.Count.ShouldBe(11);
+        toolTypes.Count.ShouldBe(18);
         adapterTypes.Count.ShouldBe(6);
 
         foreach (var type in toolTypes.Concat(adapterTypes))
@@ -130,7 +145,9 @@ public class MerchelloAIToolsTests
             new MerchelloOrdersReadScope(),
             new MerchelloCustomersReadScope(),
             new MerchelloAnalyticsReadScope(),
-            new MerchelloDiscountsReadScope()
+            new MerchelloDiscountsReadScope(),
+            new MerchelloSetupReadScope(),
+            new MerchelloSetupStageScope()
         ];
 
         scopes.Select(s => s.Id).ShouldBe(
@@ -139,7 +156,9 @@ public class MerchelloAIToolsTests
             MerchelloAIConstants.ToolScopes.OrdersRead,
             MerchelloAIConstants.ToolScopes.CustomersRead,
             MerchelloAIConstants.ToolScopes.AnalyticsRead,
-            MerchelloAIConstants.ToolScopes.DiscountsRead
+            MerchelloAIConstants.ToolScopes.DiscountsRead,
+            MerchelloAIConstants.ToolScopes.SetupRead,
+            MerchelloAIConstants.ToolScopes.SetupStage
         ]);
 
         foreach (var scope in scopes)
@@ -162,6 +181,11 @@ public class MerchelloAIToolsTests
         var invoices = new Mock<IInvoiceService>(MockBehavior.Strict);
         var payments = new Mock<IPaymentService>(MockBehavior.Strict);
         var abandoned = new Mock<IAbandonedCheckoutService>(MockBehavior.Strict);
+        var storeSetup = new Mock<IStoreSetupService>(MockBehavior.Strict);
+        var healthChecks = new Mock<IHealthCheckService>(MockBehavior.Strict);
+        var providerInspector = new Mock<IMcpProviderInspectorService>(MockBehavior.Strict);
+        var dataSync = new Mock<IDataSyncService>(MockBehavior.Strict);
+        var proposalService = new Mock<IMcpProposalService>(MockBehavior.Strict);
 
         var (provider, scopeFactory) = CreateScopeFactory(false, services =>
         {
@@ -174,6 +198,11 @@ public class MerchelloAIToolsTests
             services.AddScoped(_ => invoices.Object);
             services.AddScoped(_ => payments.Object);
             services.AddScoped(_ => abandoned.Object);
+            services.AddScoped(_ => storeSetup.Object);
+            services.AddScoped(_ => healthChecks.Object);
+            services.AddScoped(_ => providerInspector.Object);
+            services.AddScoped(_ => dataSync.Object);
+            services.AddScoped(_ => proposalService.Object);
         });
         await using var _ = provider;
 
@@ -189,7 +218,14 @@ public class MerchelloAIToolsTests
             (new SearchCustomersTool(scopeFactory), new SearchCustomersArgs()),
             (new GetCustomerTool(scopeFactory), new GetCustomerArgs(Email: "a@b.com")),
             (new GetDiscountsTool(scopeFactory), new GetDiscountsArgs()),
-            (new GetAbandonedCheckoutsTool(scopeFactory), new GetAbandonedCheckoutsArgs())
+            (new GetAbandonedCheckoutsTool(scopeFactory), new GetAbandonedCheckoutsArgs()),
+            (new GetSetupStatusTool(scopeFactory), null),
+            (new GetHealthChecksTool(scopeFactory), new GetHealthChecksArgs()),
+            (new GetProvidersOverviewTool(scopeFactory), new GetProvidersOverviewArgs()),
+            (new GetDataSyncOverviewTool(scopeFactory), null),
+            (new StageStoreSetupTool(scopeFactory), new StageStoreSetupArgs("Demo", "USD", "US")),
+            (new StageProductImportTool(scopeFactory), new StageProductImportArgs(CsvText: "Handle,Title\na,b")),
+            (new StageProviderHandoffTool(scopeFactory), new StageProviderHandoffArgs("payment", "stripe"))
         ];
 
         foreach (var (tool, args) in invocations)
@@ -502,5 +538,121 @@ public class MerchelloAIToolsTests
         custJson.TryGetProperty("recentOrders", out var recentOrders).ShouldBeTrue();
         recentOrders.GetArrayLength().ShouldBe(0);
         invoices.Verify(i => i.QueryInvoices(It.IsAny<InvoiceQueryParameters>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Phase7SetupDiagnosticsAndCopilotStagingTools_DelegateToSharedCoreServices()
+    {
+        var storeSetup = new Mock<IStoreSetupService>();
+        storeSetup.Setup(s => s.GetSetupStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoreSetupStatusDto { StoreName = "Copilot Store", StoreMode = "simple", SetupCompleted = false });
+
+        var healthChecks = new Mock<IHealthCheckService>();
+        healthChecks.Setup(h => h.GetAvailableChecksAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new HealthCheckMetadata { Alias = "store-config", Name = "Store Config", Description = "Checks store config", Icon = "icon-settings" }]);
+        healthChecks.Setup(h => h.RunCheckAsync("store-config", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthCheckResult { Status = HealthCheckStatus.Success, Summary = "OK" });
+
+        var inspector = new Mock<IMcpProviderInspectorService>();
+        inspector.Setup(i => i.ListAvailableProvidersAsync("payment", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new { payment = new[] { new { alias = "stripe" } } });
+        inspector.Setup(i => i.ListConfiguredProvidersAsync("payment", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new { configured = new { payment = Array.Empty<object>() } });
+
+        var dataSync = new Mock<IDataSyncService>();
+        dataSync.Setup(d => d.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataSyncMigrationOverviewDto());
+        dataSync.Setup(d => d.GetAdapters()).Returns([]);
+        var stagedSessionId = Guid.NewGuid();
+        dataSync.Setup(d => d.CreateSessionFromUploadAsync(It.IsAny<CreateDataSyncUploadSessionParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<DataSyncSessionDto>
+            {
+                ResultObject = new DataSyncSessionDto
+                {
+                    Id = stagedSessionId,
+                    EntityType = DataSyncEntityType.Products,
+                    Status = DataSyncSessionStatus.Validated,
+                    TotalRows = 1,
+                    Validation = new DataSyncValidationResultDto { IsValid = true, TotalRows = 1, ValidRowCount = 1, ErrorCount = 0 }
+                }
+            });
+
+        McpProposalStageContext? capturedSetupCtx = null;
+        McpProposalStageContext? capturedHandoffCtx = null;
+        var proposalId = Guid.NewGuid();
+        var proposalService = new Mock<IMcpProposalService>();
+        proposalService.Setup(p => p.StageAsync(McpActionKind.StoreSetup, It.IsAny<McpProposalStageContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .Callback<McpActionKind, McpProposalStageContext, JsonElement, CancellationToken>((_, c, _, _) => capturedSetupCtx = c)
+            .ReturnsAsync(new CrudResult<McpProposalDetailDto>
+            {
+                ResultObject = new McpProposalDetailDto
+                {
+                    Id = proposalId,
+                    ActionKind = nameof(McpActionKind.StoreSetup),
+                    Mode = nameof(McpProposalMode.DirectExecute),
+                    Status = nameof(McpProposalStatus.Pending),
+                    Title = "Apply Store Setup",
+                    Summary = "Configure store",
+                    RequiresTypedConfirm = true,
+                    ConfirmationPhrase = "APPLY SETUP",
+                    ReviewPath = $"/umbraco/section/merchello/workspace/merchello-settings?mcpProposal={proposalId:D}"
+                }
+            });
+        proposalService.Setup(p => p.StageAsync(McpActionKind.ProviderHandoff, It.IsAny<McpProposalStageContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .Callback<McpActionKind, McpProposalStageContext, JsonElement, CancellationToken>((_, c, _, _) => capturedHandoffCtx = c)
+            .ReturnsAsync(new CrudResult<McpProposalDetailDto>
+            {
+                ResultObject = new McpProposalDetailDto
+                {
+                    Id = proposalId,
+                    ActionKind = nameof(McpActionKind.ProviderHandoff),
+                    Mode = nameof(McpProposalMode.ProviderSecretHandoff),
+                    Status = nameof(McpProposalStatus.Pending),
+                    Title = "Secure Provider Handoff: Stripe",
+                    Summary = "Enter secrets in Backoffice",
+                    RequiresTypedConfirm = true,
+                    ConfirmationPhrase = "SAVE PROVIDER",
+                    ReviewPath = $"/umbraco/section/merchello/workspace/merchello-providers?mcpHandoff={proposalId:D}"
+                }
+            });
+
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => storeSetup.Object);
+            services.AddScoped(_ => healthChecks.Object);
+            services.AddScoped(_ => inspector.Object);
+            services.AddScoped(_ => dataSync.Object);
+            services.AddScoped(_ => proposalService.Object);
+        });
+        await using var _ = provider;
+
+        var setupJson = SerializeResult(await ((IAITool)new GetSetupStatusTool(scopeFactory)).ExecuteAsync(null, CancellationToken.None));
+        setupJson.GetProperty("storeName").GetString().ShouldBe("Copilot Store");
+
+        var healthJson = SerializeResult(await ((IAITool)new GetHealthChecksTool(scopeFactory)).ExecuteAsync(new GetHealthChecksArgs(), CancellationToken.None));
+        healthJson.GetProperty("totalChecks").GetInt32().ShouldBe(1);
+
+        var provJson = SerializeResult(await ((IAITool)new GetProvidersOverviewTool(scopeFactory)).ExecuteAsync(new GetProvidersOverviewArgs("payment"), CancellationToken.None));
+        provJson.GetProperty("category").GetString().ShouldBe("payment");
+
+        var dsJson = SerializeResult(await ((IAITool)new GetDataSyncOverviewTool(scopeFactory)).ExecuteAsync(null, CancellationToken.None));
+        dsJson.TryGetProperty("overview", out var overviewEl).ShouldBeTrue();
+        overviewEl.ValueKind.ShouldBe(JsonValueKind.Object);
+
+        var stagedSetupJson = SerializeResult(await ((IAITool)new StageStoreSetupTool(scopeFactory)).ExecuteAsync(new StageStoreSetupArgs("Copilot Store", "GBP", "GB"), CancellationToken.None));
+        stagedSetupJson.GetProperty("confirmationPhrase").GetString().ShouldBe("APPLY SETUP");
+        capturedSetupCtx.ShouldNotBeNull();
+        capturedSetupCtx!.CredentialKind.ShouldBe("copilot");
+
+        var stagedHandoffJson = SerializeResult(await ((IAITool)new StageProviderHandoffTool(scopeFactory)).ExecuteAsync(new StageProviderHandoffArgs("payment", "stripe"), CancellationToken.None));
+        stagedHandoffJson.GetProperty("mode").GetString().ShouldBe(nameof(McpProposalMode.ProviderSecretHandoff));
+        capturedHandoffCtx.ShouldNotBeNull();
+        capturedHandoffCtx!.CredentialKind.ShouldBe("copilot");
+
+        var stagedImportJson = SerializeResult(await ((IAITool)new StageProductImportTool(scopeFactory)).ExecuteAsync(
+            new StageProductImportArgs(CsvText: "Handle,Title,Variant SKU,Variant Price\nmug,Coffee Mug,MUG-1,12.99"),
+            CancellationToken.None));
+        stagedImportJson.GetProperty("sessionId").GetGuid().ShouldBe(stagedSessionId);
+        (stagedImportJson.GetProperty("reviewPath").GetString() ?? string.Empty).ShouldContain(stagedSessionId.ToString("D"));
     }
 }

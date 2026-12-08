@@ -46,7 +46,7 @@ public class UcpIdempotencyStore(
 
                 if (isExpired || isStaleInProgress)
                 {
-                    await DeleteByHashAsync(compositeKeyHash, ct);
+                    await DeleteByIdAsync(existing.Id, ct);
                 }
                 else
                 {
@@ -186,17 +186,10 @@ public class UcpIdempotencyStore(
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var record = await db.ProtocolIdempotencyRecords
-                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash && x.State == StateInProgress, ct);
-            if (record != null)
-            {
-                db.ProtocolIdempotencyRecords.Remove(record);
-                await db.SaveChangesAsync(ct);
-            }
-            return true;
-        });
+        await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolIdempotencyRecords
+                .Where(x => x.CompositeKeyHash == compositeKeyHash && x.State == StateInProgress)
+                .ExecuteDeleteAsync(ct));
         scope.Complete();
     }
 
@@ -208,9 +201,15 @@ public class UcpIdempotencyStore(
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Project only Id + ExpiresAtUtc without tracking (skips ResponseBodyJson payloads),
-            // filter DateTimeOffset in memory for SQLite provider compatibility,
-            // and delete in 500-ID chunks via ExecuteDeleteAsync.
+            if (!db.Database.IsSqlite())
+            {
+                return await db.ProtocolIdempotencyRecords
+                    .Where(x => x.ExpiresAtUtc <= now)
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            // SQLite does not translate DateTimeOffset '<=' natively: project only Id + ExpiresAtUtc
+            // without tracking (skips ResponseBodyJson payloads) and delete in 500-ID chunks.
             var candidates = await db.ProtocolIdempotencyRecords
                 .AsNoTracking()
                 .Select(x => new { x.Id, x.ExpiresAtUtc })
@@ -252,20 +251,13 @@ public class UcpIdempotencyStore(
         return record;
     }
 
-    private async Task DeleteByHashAsync(string compositeKeyHash, CancellationToken ct)
+    private async Task DeleteByIdAsync(Guid id, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var record = await db.ProtocolIdempotencyRecords
-                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash, ct);
-            if (record != null)
-            {
-                db.ProtocolIdempotencyRecords.Remove(record);
-                await db.SaveChangesAsync(ct);
-            }
-            return true;
-        });
+        await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolIdempotencyRecords
+                .Where(x => x.Id == id)
+                .ExecuteDeleteAsync(ct));
         scope.Complete();
     }
 

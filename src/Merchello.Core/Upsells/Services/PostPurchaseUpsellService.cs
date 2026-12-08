@@ -927,8 +927,7 @@ public class PostPurchaseUpsellService(
                     .Include(i => i.Orders)
                     .Where(i => !i.IsDeleted &&
                                 !i.IsCancelled &&
-                                i.Orders != null &&
-                                i.Orders.Any(o => o.Status == OrderStatus.OnHold))
+                                i.Orders!.Any(o => o.Status == OrderStatus.OnHold))
                     .ToListAsync(ct));
             scope.Complete();
         }
@@ -1641,49 +1640,51 @@ public class PostPurchaseUpsellService(
             .Distinct()
             .ToList();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var (products, warehouses) = await scope.ExecuteWithContextAsync(async db =>
+        Dictionary<Guid, Product> products;
+        Dictionary<Guid, Warehouses.Models.Warehouse> warehouses;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var loadedProducts = productIds.Any()
-                ? await db.Products
+            (products, warehouses) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var loadedProducts = productIds.Any()
+                    ? await db.Products
+                        .AsNoTracking()
+                        .Include(p => p.ProductRoot!)
+                            .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
+                                .ThenInclude(prw => prw.Warehouse)
+
+                        .Include(p => p.ProductRoot!)
+                            .ThenInclude(pr => pr!.ProductRootWarehouses)
+                                .ThenInclude(prw => prw.Warehouse)
+                                    .ThenInclude(w => w!.ShippingOptions)
+
+                        .Include(p => p.ProductWarehouses)
+                            .ThenInclude(pw => pw.Warehouse)
+                        .Include(p => p.ShippingOptions)
+                        .Include(p => p.AllowedShippingOptions)
+                        .Include(p => p.ExcludedShippingOptions)
+                        .Where(p => productIds.Contains(p.Id))
+                        .AsSplitQuery()
+                        .ToDictionaryAsync(p => p.Id, ct)
+                    : new Dictionary<Guid, Product>();
+
+                var warehouseIds = loadedProducts.Values
+                    .SelectMany(p => p.ProductRoot?.ProductRootWarehouses?.Select(prw => prw.WarehouseId) ?? [])
+                    .Concat(loadedProducts.Values.SelectMany(p => p.ProductWarehouses?.Select(pw => pw.WarehouseId) ?? []))
+                    .Concat(orders.Select(o => o.WarehouseId))
+                    .Distinct()
+                    .ToList();
+
+                var loadedWarehouses = await db.Warehouses
                     .AsNoTracking()
-                    .Include(p => p.ProductRoot!)
-                        .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
-                            .ThenInclude(prw => prw.Warehouse)
-                                
-                    .Include(p => p.ProductRoot!)
-                        .ThenInclude(pr => pr!.ProductRootWarehouses)
-                            .ThenInclude(prw => prw.Warehouse)
-                                .ThenInclude(w => w!.ShippingOptions)
-                                    
-                    .Include(p => p.ProductWarehouses)
-                        .ThenInclude(pw => pw.Warehouse)
-                    .Include(p => p.ShippingOptions)
-                    .Include(p => p.AllowedShippingOptions)
-                    .Include(p => p.ExcludedShippingOptions)
-                    .Where(p => productIds.Contains(p.Id))
-                    .AsSplitQuery()
-                    .ToDictionaryAsync(p => p.Id, ct)
-                : new Dictionary<Guid, Product>();
+                    .Include(w => w.ShippingOptions)
+                    .Where(w => warehouseIds.Contains(w.Id))
+                    .ToDictionaryAsync(w => w.Id, ct);
 
-            var warehouseIds = loadedProducts.Values
-                .SelectMany(p => p.ProductRoot?.ProductRootWarehouses?.Select(prw => prw.WarehouseId) ?? [])
-                .Concat(loadedProducts.Values.SelectMany(p => p.ProductWarehouses?.Select(pw => pw.WarehouseId) ?? []))
-                .Concat(orders.Select(o => o.WarehouseId))
-                .Distinct()
-                .ToList();
-
-            var loadedWarehouses = await db.Warehouses
-                .AsNoTracking()
-                .Include(w => w.ShippingOptions)
-                    
-                
-                .Where(w => warehouseIds.Contains(w.Id))
-                .ToDictionaryAsync(w => w.Id, ct);
-
-            return (loadedProducts, loadedWarehouses);
-        });
-        scope.Complete();
+                return (loadedProducts, loadedWarehouses);
+            });
+            scope.Complete();
+        }
 
         if (!products.TryGetValue(productToAdd.ProductId, out var newProduct))
         {

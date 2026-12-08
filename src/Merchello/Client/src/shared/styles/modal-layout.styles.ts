@@ -7,6 +7,7 @@ import { css } from "@umbraco-cms/backoffice/external/lit";
 export const modalLayoutStyles = css`
   :host {
     display: block;
+    height: 100%;
     box-sizing: border-box;
     min-width: min(var(--merchello-modal-min-width, 46rem), 100%);
     max-width: 100%;

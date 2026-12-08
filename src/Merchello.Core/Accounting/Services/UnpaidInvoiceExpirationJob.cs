@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Upgrade.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -22,9 +23,11 @@ public class UnpaidInvoiceExpirationJob(
     IOptions<CheckoutSettings> options,
     IRuntimeState runtimeState,
     ILogger<UnpaidInvoiceExpirationJob> logger,
-    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
+    IServerRoleAccessor? serverRoleAccessor = null,
+    IUpgradeStateStore? upgradeStateStore = null) : BackgroundService
 {
     private readonly CheckoutSettings _settings = options.Value;
+    private bool _loggedUpgradePause;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -60,18 +63,52 @@ public class UnpaidInvoiceExpirationJob(
                     continue;
                 }
 
-                var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
-
-                if (effectiveSettings.UnpaidInvoiceExpirationHours > 0 &&
-                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
+                if (upgradeStateStore?.IsLegacyUnpaidInvoiceExpirationPaused() == true)
                 {
-                    var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RunExpirationCycleAsync(maxAge, stoppingToken),
-                        logger,
-                        "unpaid checkout invoice expiration cycle",
-                        stoppingToken);
+                    if (!_loggedUpgradePause)
+                    {
+                        logger.LogWarning(
+                            "UnpaidInvoiceExpirationJob is paused because a Merchello v1 -> v2 upgrade was detected. Confirm legacy unpaid checkout invoice handling in the Backoffice Upgrade Assistant to resume.");
+                        _loggedUpgradePause = true;
+                    }
+
+                    await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+                    continue;
+                }
+
+                _loggedUpgradePause = false;
+
+                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, _settings.UnpaidInvoiceExpirationIntervalMinutes));
+
+                if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
+                {
+                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                    checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
+
+                    if (effectiveSettings.UnpaidInvoiceExpirationHours > 0)
+                    {
+                        var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
+                        try
+                        {
+                            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                                () => RunExpirationCycleAsync(maxAge, stoppingToken),
+                                logger,
+                                "unpaid checkout invoice expiration cycle",
+                                stoppingToken);
+                        }
+                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                        {
+                            break;
+                        }
+                        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                        {
+                            logger.LogDebug("Database not ready yet, skipping unpaid checkout invoice expiration cycle.");
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
+                        }
+                    }
                 }
 
                 await Task.Delay(checkInterval, stoppingToken);
@@ -85,20 +122,17 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task RunExpirationCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
-            await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
-        }
-        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
+        await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private async Task<CheckoutSettings> GetEffectiveSettingsAsync(CancellationToken ct)

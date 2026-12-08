@@ -69,6 +69,10 @@ public class ExchangeRateRefreshJob(
                 {
                     break;
                 }
+                catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogDebug("Database not ready yet, skipping exchange rate refresh cycle.");
+                }
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Unhandled exception during exchange rate refresh cycle. Job will continue on next tick.");
@@ -79,6 +83,14 @@ public class ExchangeRateRefreshJob(
         {
             // Expected during shutdown.
         }
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private async Task RefreshOnceAsync(CancellationToken cancellationToken)

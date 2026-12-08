@@ -18,7 +18,7 @@ Merchello uses separate migration assemblies per provider sharing one `Merchello
 3. `RunMerchMigration` (`INotificationAsyncHandler<UmbracoApplicationStartedNotification>`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName` to an `IMerchelloMigrationProvider`, and executes `MigrateAsync(ct)` with the provider's `MigrationsAssembly`.
 
 ### Adding Migrations
-Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 11 migrations (latest: `AddTaxExemptionPaymentCaptureAndInventoryLedger` and `AddCustomerPrivacyAndIndexes`).
+Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 12 migrations (latest: `AddMcpServerAndActionProposals`).
 
 ## 2. Data Access & Transaction Rules (`EFCoreScope`)
 
@@ -37,6 +37,7 @@ scope.Complete();
 
 **Critical pitfalls:**
 - **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()`; `EFCoreScope` already owns a transaction (`InvalidOperationException: The connection is already in a transaction`). Use unique constraints + `DbUpdateException` handling for concurrency.
+- **One `ExecuteWithContextAsync` per `EFCoreScope` across async I/O or nested scopes (SQLite CRITICAL):** Never hold a single `EFCoreScope` open across disk I/O, HTTP calls, or nested service calls (which open their own `EFCoreScope`) and then call `scope.ExecuteWithContextAsync` a second time to write. On real file-backed SQLite (`shareUmbracoConnection: true`), that pattern causes a 30-second self-lock (`SQLite Error 5: 'database is locked'`). Instead, complete a short read-only scope (`AsNoTracking()`, `readScope.Complete()`), run async I/O/validation outside any scope, and open a short dedicated write scope (reference: `DataSyncService.CommitSessionAsync()` and `ShippingOptionService`).
 - **No SQLite projection `Min()`/`Max()`:** SQLite fails EF translation (`no such function: ef_min`). Select placeholders, load minimal columns, group/aggregate in memory, and patch DTOs (reference: `ProductService.QueryProductsSummary()`).
 - **`JsonElement` unwrapping:** Always call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*` or `.ToString()`.
 

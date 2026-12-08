@@ -58,13 +58,16 @@ public class TaxProviderManager(
                     .Cast<ITaxProvider>()
                     .ToList();
 
-                using var scope = efCoreScopeProvider.CreateScope();
-                var settings = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<TaxProviderSetting>()
-                        .AsNoTracking()
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
+                List<TaxProviderSetting> settings;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    settings = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<TaxProviderSetting>()
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
+                }
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 

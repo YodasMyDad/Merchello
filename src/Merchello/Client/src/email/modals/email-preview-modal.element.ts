@@ -18,6 +18,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
   @state() private _testRecipient = "";
   @state() private _isSendingTest = false;
+  @state() private _viewport: "desktop" | "mobile" = "desktop";
 
   #notificationContext?: UmbNotificationContext;
 
@@ -174,9 +175,28 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     }
 
     return html`
-      <div class="email-body-container">
+      <div class="preview-toolbar">
+        <span class="preview-toolbar-label">Preview Viewport</span>
+        <div class="viewport-toggle" role="group" aria-label="Preview viewport size">
+          <uui-button
+            compact
+            look=${this._viewport === "desktop" ? "primary" : "secondary"}
+            label="Desktop preview"
+            @click=${() => { this._viewport = "desktop"; }}>
+            Desktop
+          </uui-button>
+          <uui-button
+            compact
+            look=${this._viewport === "mobile" ? "primary" : "secondary"}
+            label="Mobile preview"
+            @click=${() => { this._viewport = "mobile"; }}>
+            Mobile (375px)
+          </uui-button>
+        </div>
+      </div>
+      <div class="email-body-container ${this._viewport}">
         <iframe
-          sandbox="allow-same-origin"
+          sandbox=""
           .srcdoc=${this._preview.body}
           title="Email Preview">
         </iframe>
@@ -318,12 +338,35 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
         font-weight: 500;
       }
 
+      .preview-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+      }
+
+      .preview-toolbar-label {
+        font-size: var(--uui-type-small-size);
+        font-weight: 600;
+        color: var(--uui-color-text-alt);
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+      }
+
+      .viewport-toggle {
+        display: flex;
+        gap: var(--uui-size-space-1);
+      }
+
       .email-body-container {
         flex: 1;
         min-height: 300px;
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
         overflow: hidden;
+        background: var(--uui-color-surface-alt);
+        display: flex;
+        justify-content: center;
       }
 
       .email-body-container iframe {
@@ -332,6 +375,14 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
         min-height: 300px;
         border: none;
         background: white;
+        transition: width 0.2s ease;
+      }
+
+      .email-body-container.mobile iframe {
+        width: 375px;
+        max-width: 100%;
+        border-left: 1px solid var(--uui-color-border);
+        border-right: 1px solid var(--uui-color-border);
       }
 
       .no-body {

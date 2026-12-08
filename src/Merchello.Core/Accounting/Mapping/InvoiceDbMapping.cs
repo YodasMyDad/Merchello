@@ -97,6 +97,7 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         // Payment due date for account customers
         builder.Property(x => x.DueDate).IsRequired(false);
         builder.HasIndex(x => x.DueDate).HasFilter("[DueDate] IS NOT NULL");
+        builder.HasIndex(x => x.BasketId).HasFilter("[BasketId] IS NOT NULL");
 
         // Indexes for efficient filtering
         builder.HasIndex(x => x.IsDeleted);

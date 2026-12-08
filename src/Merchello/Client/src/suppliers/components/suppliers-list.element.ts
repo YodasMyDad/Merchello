@@ -9,6 +9,8 @@ import type { SupplierListItemDto } from "@suppliers/types/suppliers.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_SUPPLIER_MODAL } from "@suppliers/modals/supplier-modal.token.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-suppliers-list")
@@ -21,6 +23,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -204,15 +207,15 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
     `;
   }
 
-  private _renderSupplierRow(supplier: SupplierListItemDto): unknown {
+  private _renderSupplierRow(supplier: SupplierListItemDto, canWriteSettings: boolean): unknown {
     const isDeleting = this._isDeleting === supplier.id;
 
     return html`
       <uui-table-row
-        class="clickable"
-        tabindex="0"
-        @click=${() => this._handleEditSupplier(supplier)}
-        @keydown=${(event: KeyboardEvent) => this._handleRowKeydown(event, supplier)}>
+        class=${canWriteSettings ? "clickable" : ""}
+        tabindex=${canWriteSettings ? "0" : "-1"}
+        @click=${canWriteSettings ? () => this._handleEditSupplier(supplier) : nothing}
+        @keydown=${canWriteSettings ? (event: KeyboardEvent) => this._handleRowKeydown(event, supplier) : nothing}>
         <uui-table-cell>
           <div class="supplier-info">
             <span class="supplier-name">${supplier.name}</span>
@@ -220,43 +223,51 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
           </div>
         </uui-table-cell>
         <uui-table-cell>${supplier.warehouseCount}</uui-table-cell>
-        <uui-table-cell>
-          <div class="actions-cell">
-            <uui-button
-              look="secondary"
-              compact
-              label=${`Edit ${supplier.name}`}
-              @click=${(e: Event) => {
-                e.stopPropagation();
-                this._handleEditSupplier(supplier);
-              }}>
-              <uui-icon name="icon-edit"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              color="danger"
-              compact
-              label=${`Delete ${supplier.name}`}
-              ?disabled=${isDeleting}
-              @click=${(e: Event) => this._handleDelete(e, supplier)}>
-              <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
-            </uui-button>
-          </div>
-        </uui-table-cell>
+        ${canWriteSettings
+          ? html`
+              <uui-table-cell>
+                <div class="actions-cell">
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${`Edit ${supplier.name}`}
+                    @click=${(e: Event) => {
+                      e.stopPropagation();
+                      this._handleEditSupplier(supplier);
+                    }}>
+                    <uui-icon name="icon-edit"></uui-icon>
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    compact
+                    label=${`Delete ${supplier.name}`}
+                    ?disabled=${isDeleting}
+                    @click=${(e: Event) => this._handleDelete(e, supplier)}>
+                    <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
+                  </uui-button>
+                </div>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
 
   private _renderSuppliersTable(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     return html`
       <div class="table-container">
         <uui-table class="supplier-table">
           <uui-table-head>
             <uui-table-head-cell>Supplier</uui-table-head-cell>
             <uui-table-head-cell>Warehouses</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            ${canWriteSettings
+              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+              : nothing}
           </uui-table-head>
-          ${this._filteredSuppliers.map((supplier) => this._renderSupplierRow(supplier))}
+          ${this._filteredSuppliers.map((supplier) => this._renderSupplierRow(supplier, canWriteSettings))}
         </uui-table>
       </div>
     `;
@@ -314,11 +325,15 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
                   ? "Loading suppliers..."
                   : `${filteredCount} of ${supplierCount} supplier${supplierCount === 1 ? "" : "s"}`}
               </span>
-              <div class="header-actions">
-                <uui-button look="primary" color="positive" label="Add Supplier" @click=${this._handleAddSupplier}>
-                  Add Supplier
-                </uui-button>
-              </div>
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+                ? html`
+                    <div class="header-actions">
+                      <uui-button look="primary" color="positive" label="Add Supplier" @click=${this._handleAddSupplier}>
+                        Add Supplier
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
             </div>
           </div>
 
@@ -390,10 +405,14 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover,
+      uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
       uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
-        outline: none;
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
       }
 
       .supplier-info {

@@ -6,7 +6,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 export class MerchelloOutstandingWorkspaceEditorElement extends UmbElementMixin(LitElement) {
   override render() {
     return html`
-      <umb-workspace-editor headline="Outstanding"></umb-workspace-editor>
+      <umb-workspace-editor headline="Outstanding" .enforceNoFooter=${true}></umb-workspace-editor>
     `;
   }
 

@@ -1,4 +1,5 @@
 import { html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeIconHtml, sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -231,11 +232,11 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     if (this._iconMediaKey && method?.iconMediaUrl) {
       iconHtml = html`<img src="${method.iconMediaUrl}" alt="${this._getPreviewDisplayName()}" />`;
     } else if (method?.iconHtml) {
-      iconHtml = unsafeHTML(method.iconHtml);
+      iconHtml = unsafeHTML(sanitizeIconHtml(method.iconHtml));
     } else {
       const brandSvg = getBrandIconSvg(method?.methodAlias ?? "");
       if (brandSvg) {
-        iconHtml = unsafeHTML(brandSvg);
+        iconHtml = unsafeHTML(sanitizeSvg(brandSvg));
       } else {
         iconHtml = html`<uui-icon name="${method?.icon ?? 'icon-credit-card'}"></uui-icon>`;
       }

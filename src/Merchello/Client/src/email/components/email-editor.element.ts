@@ -21,6 +21,9 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { navigateToEmailDetail, getEmailsListHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_EMAIL_PREVIEW_MODAL } from "@email/modals/email-preview-modal.token.js";
 import "@email/components/token-autocomplete.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 function stubComponent(): HTMLElement {
   return document.createElement("div");
@@ -50,6 +53,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloEmailsWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #topicDataRequestId = 0;
 
@@ -62,6 +66,12 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        !this._isSaving &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+    });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloEmailsWorkspaceContext;
       if (!this.#workspaceContext) return;
@@ -658,22 +668,26 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         ? html`
             <uui-box headline="Test Email">
               <div class="test-email-row">
-                <uui-input
-                  type="email"
-                  .value=${this._testEmailRecipient}
-                  @input=${(e: Event) => {
-                    this._testEmailRecipient = (e.target as HTMLInputElement).value;
-                  }}
-                  placeholder="Enter recipient email..."
-                  label="Test recipient">
-                </uui-input>
-                <uui-button
-                  look="secondary"
-                  label="Send Test"
-                  ?disabled=${!this._testEmailRecipient.trim() || this._isSendingTest}
-                  @click=${this._handleSendTest}>
-                  ${this._isSendingTest ? "Sending..." : "Send Test"}
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+                  ? html`
+                      <uui-input
+                        type="email"
+                        .value=${this._testEmailRecipient}
+                        @input=${(e: Event) => {
+                          this._testEmailRecipient = (e.target as HTMLInputElement).value;
+                        }}
+                        placeholder="Enter recipient email..."
+                        label="Test recipient">
+                      </uui-input>
+                      <uui-button
+                        look="secondary"
+                        label="Send Test"
+                        ?disabled=${!this._testEmailRecipient.trim() || this._isSendingTest}
+                        @click=${this._handleSendTest}>
+                        ${this._isSendingTest ? "Sending..." : "Send Test"}
+                      </uui-button>
+                    `
+                  : nothing}
                 <uui-button look="secondary" label="Preview" @click=${this._handlePreview}>
                   <uui-icon name="icon-eye"></uui-icon>
                   Preview
@@ -872,17 +886,21 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         </umb-body-layout>
 
         <!-- Footer -->
-        <umb-footer-layout slot="footer">
-          <uui-button
-            slot="actions"
-            label=${this._isNew ? "Create email" : "Save changes"}
-            look="primary"
-            color="positive"
-            @click=${this._handleSave}
-            ?disabled=${this._isSaving}>
-            ${this._isSaving ? "Saving..." : this._isNew ? "Create Email" : "Save Changes"}
-          </uui-button>
-        </umb-footer-layout>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+          ? html`
+              <umb-footer-layout slot="footer">
+                <uui-button
+                  slot="actions"
+                  label=${this._isNew ? "Create email" : "Save changes"}
+                  look="primary"
+                  color="positive"
+                  @click=${this._handleSave}
+                  ?disabled=${this._isSaving}>
+                  ${this._isSaving ? "Saving..." : this._isNew ? "Create Email" : "Save Changes"}
+                </uui-button>
+              </umb-footer-layout>
+            `
+          : nothing}
       </umb-body-layout>
     `;
   }

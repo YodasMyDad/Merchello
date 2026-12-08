@@ -1599,19 +1599,22 @@ public class InvoiceService(
             return releasable;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var staleInvoices = await scope.ExecuteWithContextAsync<List<Invoice>>(async db =>
-            await db.Invoices
-                .AsNoTracking()
-                .Include(i => i.Payments)
-                .Include(i => i.Orders!)
-                    .ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders!)
-                    .ThenInclude(o => o.Shipments)
-                .AsSplitQuery()
-                .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
-                .ToListAsync(cancellationToken));
-        scope.Complete();
+        List<Invoice> staleInvoices;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            staleInvoices = await scope.ExecuteWithContextAsync<List<Invoice>>(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.Shipments)
+                    .AsSplitQuery()
+                    .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
 
         foreach (var staleInvoice in staleInvoices)
         {
@@ -2449,8 +2452,7 @@ public class InvoiceService(
                 {
                     query = query.Where(i =>
                         !i.IsCancelled &&
-                        i.Orders != null &&
-                        i.Orders.Any(o =>
+                        i.Orders!.Any(o =>
                             o.Status != OrderStatus.Completed &&
                             o.Status != OrderStatus.Shipped &&
                             o.Status != OrderStatus.Cancelled));
@@ -2459,9 +2461,8 @@ public class InvoiceService(
                 {
                     query = query.Where(i =>
                         !i.IsCancelled &&
-                        i.Orders != null &&
-                        i.Orders.Any() &&
-                        i.Orders.All(o =>
+                        i.Orders!.Any() &&
+                        i.Orders!.All(o =>
                             o.Status == OrderStatus.Completed || o.Status == OrderStatus.Shipped));
                 }
             }
@@ -4278,26 +4279,36 @@ public class InvoiceService(
                 return false;
             }
 
-            // Enforce per-customer usage limits (both customer ID and billing email)
+            // Enforce per-customer usage limits directly on the active DbContext (both customer ID and billing email)
             if (discount.PerCustomerUsageLimit.HasValue)
             {
-                var customerUsageCount = await discountService.GetCustomerUsageCountAsync(
-                    discount.Id,
-                    invoice.CustomerId,
-                    cancellationToken);
+                var customerUsageCount = await db.DiscountUsages
+                    .AsNoTracking()
+                    .CountAsync(u => u.DiscountId == discount.Id &&
+                                     u.CustomerId == invoice.CustomerId &&
+                                     !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)),
+                        cancellationToken);
                 if (customerUsageCount >= discount.PerCustomerUsageLimit.Value)
                 {
                     result.AddErrorMessage($"Customer has already reached the usage limit for discount '{discount.Name}'");
                     return false;
                 }
 
-                var billingEmail = invoice.BillingAddress?.Email;
+                var billingEmail = invoice.BillingAddress?.Email?.Trim();
                 if (!string.IsNullOrWhiteSpace(billingEmail))
                 {
-                    var emailUsageCount = await discountService.GetCustomerUsageCountByEmailAsync(
-                        discount.Id,
-                        billingEmail,
-                        cancellationToken);
+                    var normalizedEmail = billingEmail.ToLowerInvariant();
+                    var emailUsageCount = await (
+                        from u in db.DiscountUsages.AsNoTracking()
+                        join inv in db.Invoices.AsNoTracking() on u.InvoiceId equals inv.Id
+                        where u.DiscountId == discount.Id
+                              && !inv.IsDeleted
+                              && !inv.IsCancelled
+                              && inv.BillingAddress.Email != null
+                              && inv.BillingAddress.Email.ToLower() == normalizedEmail
+                        select u.Id
+                    ).CountAsync(cancellationToken);
+
                     if (emailUsageCount >= discount.PerCustomerUsageLimit.Value)
                     {
                         result.AddErrorMessage($"Customer has already reached the usage limit for discount '{discount.Name}'");
@@ -4316,7 +4327,10 @@ public class InvoiceService(
 
             if (appliedDiscountIds.Count > 0)
             {
-                var existingPromos = await discountService.GetByIdsAsync(appliedDiscountIds, cancellationToken);
+                var existingPromos = await db.Discounts
+                    .AsNoTracking()
+                    .Where(d => appliedDiscountIds.Contains(d.Id))
+                    .ToListAsync(cancellationToken);
                 foreach (var existingPromo in existingPromos)
                 {
                     if (!discountEngine.CanCombine(discount, existingPromo))
@@ -4518,15 +4532,19 @@ public class InvoiceService(
             }
             ApplyPricingRateToStoreAmounts(invoice, orders);
 
-            // Atomically enforce usage limits & record usage in merchelloDiscountUsages
+            // Atomically enforce usage limits & stage usage in merchelloDiscountUsages within this DbContext transaction
             var storeUsageAmount = ToStoreCurrency(totalInvoiceDiscount);
-            var usageRecorded = await discountService.TryRecordUsageAsync(
+            var usageRecorded = await DiscountService.TryStageUsageInDbContextAsync(
+                db,
                 discount.Id,
                 invoice.Id,
                 invoice.CustomerId,
+                invoice.BillingAddress?.Email,
                 storeUsageAmount,
                 discount.TotalUsageLimit,
                 discount.PerCustomerUsageLimit,
+                excludedInvoiceIds: null,
+                logger,
                 cancellationToken);
 
             if (!usageRecorded)

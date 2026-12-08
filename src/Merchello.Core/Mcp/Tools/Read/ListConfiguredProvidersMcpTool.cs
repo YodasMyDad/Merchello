@@ -1,0 +1,29 @@
+using System.Text.Json;
+using Merchello.Core.Authorization;
+using Merchello.Core.Mcp.Protocol;
+using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services.Interfaces;
+
+namespace Merchello.Core.Mcp.Tools.Read;
+
+public class ListConfiguredProvidersMcpTool(IMcpProviderInspectorService inspectorService) : IMcpTool
+{
+    public string Name => "list_configured_providers";
+    public string Description => "Lists configured providers across payment, shipping, tax, fulfilment, exchange-rate, and address-lookup families. All sensitive API keys and secrets are strictly masked.";
+    public string RequiredScope => McpScopes.ProvidersRead;
+    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Read, MerchelloPermissions.Providers.Manage];
+    public bool MatchAnyPermission => true;
+    public bool IsStageTool => false;
+    public string InputSchemaJson => """{"type":"object","properties":{"category":{"type":"string","enum":["all","payment","shipping","tax","fulfilment","exchange-rate","address-lookup"],"default":"all"}}}""";
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["displayName"], StringComparer.OrdinalIgnoreCase);
+
+    public async Task<McpToolResult> ExecuteAsync(
+        McpToolExecutionContext context,
+        JsonElement arguments,
+        CancellationToken ct = default)
+    {
+        var category = McpToolJsonHelper.GetOptionalString(arguments, "category") ?? "all";
+        var result = await inspectorService.ListConfiguredProvidersAsync(category, ct);
+        return McpToolResult.Ok(result);
+    }
+}

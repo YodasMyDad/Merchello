@@ -479,7 +479,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       align-items: flex-start;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: color-mix(in srgb, var(--uui-color-current) 10%, transparent);
+      background: color-mix(in srgb, var(--uui-color-interactive) 10%, transparent);
       border-radius: var(--uui-border-radius);
       font-size: 0.8125rem;
       color: var(--uui-color-text-alt);
@@ -487,7 +487,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
     .info-note uui-icon {
       flex-shrink: 0;
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .error-banner {

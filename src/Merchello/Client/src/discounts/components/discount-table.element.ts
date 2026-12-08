@@ -1,6 +1,8 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import type { DiscountListItemDto } from "@discounts/types/discount.types.js";
 import { DiscountMethod } from "@discounts/types/discount.types.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
@@ -49,6 +51,47 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
    */
   @property({ type: Boolean })
   clickable = true;
+
+  @state()
+  private _copiedCodeId: string | null = null;
+
+  #notificationContext?: UmbNotificationContext;
+  #copyTimer?: ReturnType<typeof setTimeout>;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
+      this.#notificationContext = ctx;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this.#copyTimer) {
+      clearTimeout(this.#copyTimer);
+      this.#copyTimer = undefined;
+    }
+  }
+
+  private async _handleCopyCode(e: Event, discount: DiscountListItemDto): Promise<void> {
+    e.stopPropagation();
+    if (!discount.code || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(discount.code);
+      this._copiedCodeId = discount.id;
+      if (this.#copyTimer) clearTimeout(this.#copyTimer);
+      this.#copyTimer = setTimeout(() => {
+        this._copiedCodeId = null;
+      }, 2000);
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Code copied", message: `Discount code "${discount.code}" copied to clipboard.` },
+      });
+    } catch {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Copy failed", message: "Unable to copy discount code." },
+      });
+    }
+  }
 
   private _getSelectedDiscountCount(): number {
     if (this.discounts.length === 0 || this.selectedIds.length === 0) return 0;
@@ -118,8 +161,16 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
     );
   }
 
+  private _isInteractiveElement(e: Event): boolean {
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "SELECT", "UUI-SELECT"]);
+    return e
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
   private _handleRowKeydown(e: KeyboardEvent, discount: DiscountListItemDto): void {
     if (!this.clickable || (e.key !== "Enter" && e.key !== " ")) return;
+    if (this._isInteractiveElement(e)) return;
     e.preventDefault();
     const detail: DiscountClickEventDetail = { discountId: discount.id, discount };
     this.dispatchEvent(
@@ -197,7 +248,20 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                   ${discount.name}
                 </a>
                 ${discount.code
-                  ? html`<span class="code">${discount.code}</span>`
+                  ? html`
+                      <span class="code-group">
+                        <span class="code">${discount.code}</span>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label=${`Copy discount code ${discount.code}`}
+                          title="Copy discount code"
+                          @click=${(e: Event) => void this._handleCopyCode(e, discount)}
+                        >
+                          <uui-icon name=${this._copiedCodeId === discount.id ? "icon-check" : "icon-documents"}></uui-icon>
+                        </uui-button>
+                      </span>
+                    `
                   : nothing}
               </uui-table-cell>
 
@@ -249,10 +313,14 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover,
+      uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
       uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
-        outline: none;
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
       }
 
       .checkbox-col {
@@ -273,9 +341,16 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
         color: var(--uui-color-interactive-emphasis);
       }
 
+      .code-group {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--uui-size-space-1);
+        margin-left: var(--uui-size-space-2);
+        vertical-align: middle;
+      }
+
       .code {
         display: inline-block;
-        margin-left: var(--uui-size-space-2);
         padding: 2px 6px;
         background: var(--uui-color-surface-alt);
         border-radius: var(--uui-border-radius);

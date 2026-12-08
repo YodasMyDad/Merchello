@@ -46,6 +46,8 @@ public class StatementService(
             : now;
         var periodStart = parameters.PeriodStart ?? DateTime.MinValue;
 
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -69,7 +71,6 @@ public class StatementService(
                 .OrderBy(i => i.DateCreated)
                 .ToListAsync(ct);
 
-            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(ct);
             var distinctCurrencies = invoices
                 .Select(i => i.CurrencyCode)
                 .Where(c => !string.IsNullOrWhiteSpace(c))
@@ -1024,10 +1025,18 @@ public class StatementService(
             {
                 "total" => isDescending
                     ? (isSqlite
-                        ? outstandingQuery.OrderByDescending(i => (double)(i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
+                        ? outstandingQuery.OrderByDescending(i => i.TotalInStoreCurrency.HasValue
+                            ? (double)i.TotalInStoreCurrency.Value
+                            : (i.PricingExchangeRate.HasValue && (double)i.PricingExchangeRate.Value > 0d
+                                ? (double)i.Total * (double)i.PricingExchangeRate.Value
+                                : (double)i.Total))
                         : outstandingQuery.OrderByDescending(i => i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
                     : (isSqlite
-                        ? outstandingQuery.OrderBy(i => (double)(i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
+                        ? outstandingQuery.OrderBy(i => i.TotalInStoreCurrency.HasValue
+                            ? (double)i.TotalInStoreCurrency.Value
+                            : (i.PricingExchangeRate.HasValue && (double)i.PricingExchangeRate.Value > 0d
+                                ? (double)i.Total * (double)i.PricingExchangeRate.Value
+                                : (double)i.Total))
                         : outstandingQuery.OrderBy(i => i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total))),
                 "customer" => isDescending
                     ? outstandingQuery.OrderByDescending(i => i.BillingAddress.Name ?? i.BillingAddress.Email)

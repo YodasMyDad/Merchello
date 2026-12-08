@@ -152,14 +152,16 @@ public class UpsellService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            db.UpsellRules.Add(rule);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.UpsellRules.Add(rule);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }
 
         await InvalidateCacheAsync(ct);
 
@@ -177,14 +179,17 @@ public class UpsellService(
     {
         var result = new CrudResult<UpsellRule>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rule = await scope.ExecuteWithContextAsync(async db =>
-            await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+        UpsellRule? rule;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            rule = await readScope.ExecuteWithContextAsync(async db =>
+                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+            readScope.Complete();
+        }
 
         if (rule == null)
         {
             result.AddErrorMessage("Upsell rule not found.");
-            scope.Complete();
             return result;
         }
 
@@ -192,21 +197,18 @@ public class UpsellService(
         if (parameters.Name != null && string.IsNullOrWhiteSpace(parameters.Name))
         {
             result.AddErrorMessage("Upsell rule name is required.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.Heading != null && string.IsNullOrWhiteSpace(parameters.Heading))
         {
             result.AddErrorMessage("Upsell heading is required.");
-            scope.Complete();
             return result;
         }
 
         if (parameters.MaxProducts.HasValue && parameters.MaxProducts.Value <= 0)
         {
             result.AddErrorMessage("Max products must be greater than 0.");
-            scope.Complete();
             return result;
         }
 
@@ -217,7 +219,6 @@ public class UpsellService(
         if (effectiveEndsAt.HasValue && effectiveEndsAt.Value <= effectiveStartsAt)
         {
             result.AddErrorMessage("End date must be after start date.");
-            scope.Complete();
             return result;
         }
 
@@ -227,7 +228,6 @@ public class UpsellService(
             !effectiveDisplayLocation.HasFlag(UpsellDisplayLocation.Confirmation))
         {
             result.AddErrorMessage("Post-purchase upsells must include the Confirmation display location.");
-            scope.Complete();
             return result;
         }
 
@@ -235,7 +235,6 @@ public class UpsellService(
         if (ruleValidationError != null)
         {
             result.AddErrorMessage(ruleValidationError);
-            scope.Complete();
             return result;
         }
 
@@ -303,18 +302,21 @@ public class UpsellService(
         if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
         {
             result.AddErrorMessage(savingNotification.CancelReason ?? "Upsell rule update cancelled.");
-            scope.Complete();
             return result;
         }
 
         rule.DateUpdated = DateTime.UtcNow;
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.UpsellRules.Update(rule);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         await InvalidateCacheAsync(ct);
 
@@ -337,14 +339,17 @@ public class UpsellService(
     {
         var result = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rule = await scope.ExecuteWithContextAsync(async db =>
-            await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+        UpsellRule? rule;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            rule = await readScope.ExecuteWithContextAsync(async db =>
+                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+            readScope.Complete();
+        }
 
         if (rule == null)
         {
             result.AddErrorMessage("Upsell rule not found.");
-            scope.Complete();
             return result;
         }
 
@@ -352,17 +357,32 @@ public class UpsellService(
         if (await notificationPublisher.PublishCancelableAsync(deletingNotification, ct))
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Upsell rule deletion cancelled.");
-            scope.Complete();
             return result;
         }
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.UpsellRules.Remove(rule);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct);
+                if (tracked == null)
+                {
+                    return false;
+                }
+
+                db.UpsellRules.Remove(tracked);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        if (!deleted)
+        {
+            result.AddErrorMessage("Upsell rule not found.");
+            return result;
+        }
 
         await InvalidateCacheAsync(ct);
 
@@ -536,14 +556,17 @@ public class UpsellService(
     {
         var result = new CrudResult<UpsellRule>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rule = await scope.ExecuteWithContextAsync(async db =>
-            await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+        UpsellRule? rule;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            rule = await readScope.ExecuteWithContextAsync(async db =>
+                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+            readScope.Complete();
+        }
 
         if (rule == null)
         {
             result.AddErrorMessage("Upsell rule not found.");
-            scope.Complete();
             return result;
         }
 
@@ -554,20 +577,36 @@ public class UpsellService(
         if (await notificationPublisher.PublishCancelableAsync(statusChangingNotification, ct))
         {
             result.AddErrorMessage(statusChangingNotification.CancelReason ?? "Status change cancelled.");
-            scope.Complete();
             return result;
         }
 
         var previousStatus = rule.Status;
-        rule.Status = newStatus;
-        rule.DateUpdated = now;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        UpsellRule? updatedRule;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            updatedRule = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct);
+                if (tracked == null)
+                {
+                    return null;
+                }
+
+                tracked.Status = newStatus;
+                tracked.DateUpdated = now;
+                await db.SaveChangesAsync(ct);
+                return tracked;
+            });
+            writeScope.Complete();
+        }
+
+        if (updatedRule == null)
+        {
+            result.AddErrorMessage("Upsell rule not found.");
+            return result;
+        }
+
+        rule = updatedRule;
 
         await InvalidateCacheAsync(ct);
 

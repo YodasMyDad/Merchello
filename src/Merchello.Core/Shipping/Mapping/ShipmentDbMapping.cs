@@ -28,6 +28,6 @@ public class ShipmentDbMapping : IEntityTypeConfiguration<Shipment>
         builder.HasOne(x => x.Warehouse)
             .WithMany()
             .HasForeignKey(d => d.WarehouseId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

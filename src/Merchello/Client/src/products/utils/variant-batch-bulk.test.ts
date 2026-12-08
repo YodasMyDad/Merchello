@@ -113,4 +113,42 @@ describe("variant batch bulk utilities", () => {
       expect(source[0]).not.toBe(updated[0]);
     }
   });
+
+  it("parses and applies stock and reorderPoint across assigned warehouses", () => {
+    const stockResult = parseVariantBatchBulkValue("stock", "25");
+    const invalidStock = parseVariantBatchBulkValue("stock", "12.5");
+    const clearReorder = parseVariantBatchBulkValue("reorderPoint", "");
+    const setReorder = parseVariantBatchBulkValue("reorderPoint", "5");
+
+    expect(stockResult.value).toBe(25);
+    expect(invalidStock.error).toBe("Stock must be a whole number.");
+    expect(clearReorder.value).toBeNull();
+    expect(setReorder.value).toBe(5);
+
+    const variant = createVariant({
+      warehouseStock: [
+        {
+          warehouseId: "wh-1",
+          warehouseName: "Main",
+          stock: 10,
+          reservedStock: 2,
+          availableStock: 8,
+          reorderPoint: 3,
+          reorderQuantity: null,
+          trackStock: true,
+          stockStatus: "InStock",
+          stockStatusLabel: "In Stock",
+          stockStatusCssClass: "badge-positive",
+        },
+      ],
+    });
+
+    const updatedStock = applyVariantBatchBulkValue([variant], "stock", 25);
+    expect(updatedStock[0].warehouseStock[0].stock).toBe(25);
+    expect(updatedStock[0].warehouseStock[0].availableStock).toBe(23);
+    expect(variant.warehouseStock[0].stock).toBe(10);
+
+    const updatedReorder = applyVariantBatchBulkValue(updatedStock, "reorderPoint", null);
+    expect(updatedReorder[0].warehouseStock[0].reorderPoint).toBeNull();
+  });
 });

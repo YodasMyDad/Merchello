@@ -10,6 +10,14 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const REFUND_FORM_ID = "MerchelloRefundForm";
 
+const REFUND_REASON_PRESETS = [
+  "Customer requested",
+  "Damaged or defective",
+  "Item out of stock",
+  "Duplicate payment",
+  "Order adjustment",
+] as const;
+
 @customElement("merchello-refund-modal")
 export class MerchelloRefundModalElement extends UmbModalBaseElement<
   RefundModalData,
@@ -458,6 +466,25 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                       this._errorMessage = null;
                     }}
                   ></uui-textarea>
+                  <div class="reason-presets" aria-label="Quick refund reasons">
+                    ${REFUND_REASON_PRESETS.map(
+                      (preset) => html`
+                        <uui-button
+                          type="button"
+                          look="secondary"
+                          compact
+                          label=${preset}
+                          ?disabled=${this._isSaving}
+                          @click=${() => {
+                            this._reason = preset;
+                            this._errorMessage = null;
+                          }}
+                        >
+                          ${preset}
+                        </uui-button>
+                      `,
+                    )}
+                  </div>
                 </uui-form-layout-item>
 
                 ${this._hasProviderAlias
@@ -630,6 +657,14 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       display: flex;
       gap: var(--uui-size-space-2);
       margin-top: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .reason-presets {
+      display: flex;
+      gap: var(--uui-size-space-1);
+      margin-top: var(--uui-size-space-2);
+      flex-wrap: wrap;
     }
 
     .checkbox-field .field-description {

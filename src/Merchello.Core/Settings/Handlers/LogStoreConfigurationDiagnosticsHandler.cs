@@ -51,10 +51,12 @@ public sealed class LogStoreConfigurationDiagnosticsHandler(
             bool hasDigitalProducts;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                hasPersistedStore = await scope.ExecuteWithContextAsync(async db =>
-                    await db.MerchelloStores.AsNoTracking().AnyAsync(cancellationToken));
-                hasDigitalProducts = await scope.ExecuteWithContextAsync(async db =>
-                    await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, cancellationToken));
+                (hasPersistedStore, hasDigitalProducts) = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var persisted = await db.MerchelloStores.AsNoTracking().AnyAsync(cancellationToken);
+                    var digital = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, cancellationToken);
+                    return (persisted, digital);
+                });
                 scope.Complete();
             }
 

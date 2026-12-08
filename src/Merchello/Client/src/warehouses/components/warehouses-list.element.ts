@@ -14,6 +14,8 @@ import {
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 @customElement("merchello-warehouses-list")
 export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) {
@@ -24,6 +26,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
 
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -188,15 +191,19 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
               label=${`Edit ${warehouseLabel}`}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
-            <uui-button
-              look="secondary"
-              color="danger"
-              compact
-              label=${`Delete ${warehouseLabel}`}
-              ?disabled=${isDeleting}
-              @click=${(e: Event) => this._handleDelete(e, warehouse)}>
-              <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
-            </uui-button>
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    compact
+                    label=${`Delete ${warehouseLabel}`}
+                    ?disabled=${isDeleting}
+                    @click=${(e: Event) => this._handleDelete(e, warehouse)}>
+                    <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </uui-table-cell>
       </uui-table-row>
@@ -238,19 +245,23 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="warehouses-container layout-container">
-          <div class="filters">
-            <div class="filters-top">
-              <div class="header-actions">
-                <uui-button
-                  href=${getWarehouseCreateHref()}
-                  look="primary"
-                  color="positive"
-                  label="Add Warehouse">
-                  Add Warehouse
-                </uui-button>
-              </div>
-            </div>
-          </div>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <div class="filters">
+                  <div class="filters-top">
+                    <div class="header-actions">
+                      <uui-button
+                        href=${getWarehouseCreateHref()}
+                        look="primary"
+                        color="positive"
+                        label="Add Warehouse">
+                        Add Warehouse
+                      </uui-button>
+                    </div>
+                  </div>
+                </div>
+              `
+            : nothing}
 
           <!-- Info Banner -->
           <div class="info-banner">

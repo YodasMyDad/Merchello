@@ -227,13 +227,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncSessionDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -257,7 +260,6 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
@@ -278,13 +280,16 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -297,13 +302,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncSessionDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -336,19 +344,21 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -366,13 +376,16 @@ public class DataSyncService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -402,19 +415,21 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session file artifact is no longer available.");
             return result;
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         result.ResultObject = MapSessionDto(session);
         return result;
@@ -424,10 +439,13 @@ public class DataSyncService(
         DataSyncGridQueryParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == parameters.SessionId, cancellationToken));
-        scope.Complete();
+        DataSyncSession? session;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            session = await scope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == parameters.SessionId, cancellationToken));
+            scope.Complete();
+        }
 
         if (session == null)
         {
@@ -565,13 +583,16 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncRunDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var session = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+        DataSyncSession? session;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            session = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (session == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Session not found.");
             return result;
         }
@@ -583,7 +604,6 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
         if (document == null)
         {
-            scope.Complete();
             result.AddErrorMessage("Staged file is missing or expired. Please upload the file again.");
             return result;
         }
@@ -591,7 +611,6 @@ public class DataSyncService(
         var validation = await validator.ValidateAsync(session.EntityType, document, mappings, options, cancellationToken);
         if (!validation.IsValid)
         {
-            scope.Complete();
             result.AddErrorMessage($"Cannot start import while {validation.ErrorCount} blocking validation error(s) remain. Fix errors inline or apply an auto-fix first.");
             return result;
         }
@@ -600,14 +619,17 @@ public class DataSyncService(
         session.Status = DataSyncSessionStatus.Committed;
         session.DateUpdatedUtc = DateTime.UtcNow;
 
-        await scope.ExecuteWithContextAsync(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.DataSyncRuns.Add(run);
-            db.DataSyncSessions.Update(session);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                db.DataSyncRuns.Add(run);
+                db.DataSyncSessions.Update(session);
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         // Wake the background worker immediately (<50ms latency)
         queueSignal.Signal(run.Id);
@@ -699,10 +721,13 @@ public class DataSyncService(
 
     public async Task<DataSyncRunDto?> GetRunAsync(Guid runId, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken));
-        scope.Complete();
+        DataSyncRun? run;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            run = await scope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken));
+            scope.Complete();
+        }
 
         return run != null ? MapRunDto(run) : null;
     }
@@ -749,44 +774,56 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncRunDto>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, cancellationToken));
+        DataSyncRun? run;
+        string? errorMessage = null;
+        var shouldRequestCancel = false;
 
-        if (run == null)
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
+            run = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, cancellationToken);
+                if (tracked == null)
+                {
+                    errorMessage = "Run not found.";
+                    return null;
+                }
+
+                if (tracked.Status == DataSyncRunStatus.Queued)
+                {
+                    tracked.Status = DataSyncRunStatus.Cancelled;
+                    tracked.CancelRequested = true;
+                    tracked.CompletedAtUtc = DateTime.UtcNow;
+                    tracked.StageMessage = "Cancelled before starting";
+                }
+                else if (tracked.Status == DataSyncRunStatus.Running)
+                {
+                    tracked.CancelRequested = true;
+                    tracked.StageMessage = "Cancellation requested...";
+                    shouldRequestCancel = true;
+                }
+                else
+                {
+                    errorMessage = $"Run is already in terminal state '{tracked.Status}'.";
+                    return null;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                return tracked;
+            });
             scope.Complete();
-            result.AddErrorMessage("Run not found.");
+        }
+
+        if (errorMessage != null || run == null)
+        {
+            result.AddErrorMessage(errorMessage ?? "Run not found.");
             return result;
         }
 
-        if (run.Status == DataSyncRunStatus.Queued)
+        if (shouldRequestCancel)
         {
-            run.Status = DataSyncRunStatus.Cancelled;
-            run.CancelRequested = true;
-            run.CompletedAtUtc = DateTime.UtcNow;
-            run.StageMessage = "Cancelled before starting";
-        }
-        else if (run.Status == DataSyncRunStatus.Running)
-        {
-            run.CancelRequested = true;
-            run.StageMessage = "Cancellation requested...";
             queueSignal.RequestCancel(runId);
         }
-        else
-        {
-            scope.Complete();
-            result.AddErrorMessage($"Run is already in terminal state '{run.Status}'.");
-            return result;
-        }
-
-        await scope.ExecuteWithContextAsync(async db =>
-        {
-            db.DataSyncRuns.Update(run);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
 
         result.ResultObject = MapRunDto(run);
         return result;
@@ -991,10 +1028,13 @@ public class DataSyncService(
         string artifactKind,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
-            await db.DataSyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken));
-        scope.Complete();
+        DataSyncRun? run;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            run = await scope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken));
+            scope.Complete();
+        }
 
         if (run == null)
         {
@@ -1368,35 +1408,38 @@ public class DataSyncService(
         var runCutoff = DateTime.UtcNow.AddDays(-Math.Max(7, _settings.RunRetentionDays));
         var artifactPaths = new List<string?>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var removed = await scope.ExecuteWithContextAsync(async db =>
+        int removed;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var expiredSessions = await db.DataSyncSessions
-                .Where(s => s.DateUpdatedUtc < sessionCutoff && s.Status != DataSyncSessionStatus.Committed)
-                .ToListAsync(cancellationToken);
-
-            artifactPaths.AddRange(expiredSessions.Select(s => s.ArtifactFilePath));
-            db.DataSyncSessions.RemoveRange(expiredSessions);
-
-            var expiredRuns = await db.DataSyncRuns
-                .Where(r => r.DateCreatedUtc < runCutoff &&
-                            r.Status != DataSyncRunStatus.Queued &&
-                            r.Status != DataSyncRunStatus.Running)
-                .ToListAsync(cancellationToken);
-
-            foreach (var r in expiredRuns)
+            removed = await scope.ExecuteWithContextAsync(async db =>
             {
-                artifactPaths.Add(r.InputFilePath);
-                artifactPaths.Add(r.OutputFilePath);
-                artifactPaths.Add(r.ErrorReportFilePath);
-                artifactPaths.Add(r.RedirectMapFilePath);
-            }
+                var expiredSessions = await db.DataSyncSessions
+                    .Where(s => s.DateUpdatedUtc < sessionCutoff && s.Status != DataSyncSessionStatus.Committed)
+                    .ToListAsync(cancellationToken);
 
-            db.DataSyncRuns.RemoveRange(expiredRuns);
-            await db.SaveChangesAsync(cancellationToken);
-            return expiredSessions.Count + expiredRuns.Count;
-        });
-        scope.Complete();
+                artifactPaths.AddRange(expiredSessions.Select(s => s.ArtifactFilePath));
+                db.DataSyncSessions.RemoveRange(expiredSessions);
+
+                var expiredRuns = await db.DataSyncRuns
+                    .Where(r => r.DateCreatedUtc < runCutoff &&
+                                r.Status != DataSyncRunStatus.Queued &&
+                                r.Status != DataSyncRunStatus.Running)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var r in expiredRuns)
+                {
+                    artifactPaths.Add(r.InputFilePath);
+                    artifactPaths.Add(r.OutputFilePath);
+                    artifactPaths.Add(r.ErrorReportFilePath);
+                    artifactPaths.Add(r.RedirectMapFilePath);
+                }
+
+                db.DataSyncRuns.RemoveRange(expiredRuns);
+                await db.SaveChangesAsync(cancellationToken);
+                return expiredSessions.Count + expiredRuns.Count;
+            });
+            scope.Complete();
+        }
 
         foreach (var path in artifactPaths.Where(p => !string.IsNullOrWhiteSpace(p)))
         {
@@ -1796,28 +1839,31 @@ public class DataSyncService(
         string? summaryJson,
         CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var run = await scope.ExecuteWithContextAsync(async db =>
+        DataSyncRun? run;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
-            if (tracked == null)
+            run = await scope.ExecuteWithContextAsync(async db =>
             {
-                return null;
-            }
+                var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
+                if (tracked == null)
+                {
+                    return null;
+                }
 
-            tracked.Status = status;
-            tracked.CompletedAtUtc = DateTime.UtcNow;
-            tracked.ErrorMessage = status == DataSyncRunStatus.Failed ? message : tracked.ErrorMessage;
-            tracked.StageMessage = DataSyncHelpers.Truncate(message, 300);
-            if (summaryJson != null)
-            {
-                tracked.SummaryJson = summaryJson;
-            }
+                tracked.Status = status;
+                tracked.CompletedAtUtc = DateTime.UtcNow;
+                tracked.ErrorMessage = status == DataSyncRunStatus.Failed ? message : tracked.ErrorMessage;
+                tracked.StageMessage = DataSyncHelpers.Truncate(message, 300);
+                if (summaryJson != null)
+                {
+                    tracked.SummaryJson = summaryJson;
+                }
 
-            await db.SaveChangesAsync(ct);
-            return tracked;
-        });
-        scope.Complete();
+                await db.SaveChangesAsync(ct);
+                return tracked;
+            });
+            scope.Complete();
+        }
 
         if (run != null)
         {

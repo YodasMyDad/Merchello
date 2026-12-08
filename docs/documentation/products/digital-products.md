@@ -35,6 +35,12 @@ Sources: [ProductRootDigitalExtensions.cs](https://github.com/YodasMyDad/Merchel
 
 ## Configuring a Digital Product
 
+### In the Backoffice
+
+Enable the **Digital Product** toggle when creating a product (warehouse and stock requirements are skipped automatically) or in the product's **Details** tab. When enabled, Merchello displays a **Digital Delivery** section where you can choose the delivery method (`Instant Download` or `Email Delivered`), pick downloadable files from the Umbraco Media Library, and set per-product link expiry days (`0` = never expires) and max downloads per link (`0` = unlimited). Digital products automatically hide the **Stock** tab and limit options in the **Options** tab to add-ons.
+
+### In Code
+
 Set `ProductRoot.IsDigitalProduct = true` (no warehouses or shipping options are needed), then read and write settings through `ProductRootDigitalExtensions`:
 
 ```csharp

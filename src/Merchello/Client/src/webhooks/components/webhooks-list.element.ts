@@ -18,8 +18,11 @@ import { formatRelativeDate, formatNumber } from "@shared/utils/formatting.js";
 import { navigateToWebhookDetail } from "@shared/utils/navigation.js";
 import { MERCHELLO_WEBHOOK_SUBSCRIPTION_MODAL } from "@webhooks/modals/webhook-subscription-modal.token.js";
 import { MERCHELLO_WEBHOOK_TEST_MODAL } from "@webhooks/modals/webhook-test-modal.token.js";
+import { MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL } from "@webhooks/modals/webhook-integration-guide-modal.token.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type FilterTab = "all" | "active" | "inactive";
@@ -41,6 +44,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -170,6 +174,12 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       totalItems: this._totalItems,
       totalPages: this._totalPages,
     };
+  }
+
+  private _handleOpenIntegrationGuide(): void {
+    this.#modalManager?.open(this, MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL, {
+      data: { authType: "HMAC-SHA256" },
+    });
   }
 
   private async _handleCreateSubscription(): Promise<void> {
@@ -415,12 +425,23 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
           </div>
           <div class="header-actions">
             <uui-button
-              look="primary"
-              color="positive"
-              label="Add Webhook"
-              @click=${this._handleCreateSubscription}>
-              Add Webhook
+              look="secondary"
+              label="Integration Guide"
+              @click=${this._handleOpenIntegrationGuide}>
+              <uui-icon name="icon-book-alt"></uui-icon>
+              Integration Guide
             </uui-button>
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Add Webhook"
+                    @click=${this._handleCreateSubscription}>
+                    Add Webhook
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 
@@ -448,7 +469,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     `;
   }
 
-  private _renderSubscriptionRow(subscription: WebhookSubscriptionDto): unknown {
+  private _renderSubscriptionRow(subscription: WebhookSubscriptionDto, canWriteSettings: boolean): unknown {
     return html`
       <uui-table-row
         class="clickable"
@@ -467,7 +488,14 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         <uui-table-cell class="center">
           <uui-toggle
             .checked=${subscription.isActive}
-            @click=${(e: Event) => this._handleToggleActive(e, subscription)}
+            ?disabled=${!canWriteSettings}
+            @click=${(e: Event) => {
+              if (!canWriteSettings) {
+                e.stopPropagation();
+                return;
+              }
+              this._handleToggleActive(e, subscription);
+            }}
             label=${`Toggle ${subscription.name} (${subscription.isActive ? "Active" : "Inactive"})`}>
             <uui-visually-hidden>${subscription.isActive ? "Active" : "Inactive"}</uui-visually-hidden>
           </uui-toggle>
@@ -482,40 +510,46 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <span class="stat-failure">${subscription.failureCount}</span>
           </div>
         </uui-table-cell>
-        <uui-table-cell>
-          <div class="actions-cell">
-            <uui-button
-              look="secondary"
-              compact
-              label=${`Send test webhook to ${subscription.name}`}
-              title="Send test webhook"
-              @click=${(e: Event) => this._handleTestSubscription(e, subscription)}>
-              <uui-icon name="icon-flash"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              compact
-              label=${`Edit ${subscription.name}`}
-              title="Edit"
-              @click=${(e: Event) => this._handleEditSubscription(e, subscription)}>
-              <uui-icon name="icon-edit"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              compact
-              color="danger"
-              label=${`Delete ${subscription.name}`}
-              title="Delete"
-              @click=${(e: Event) => this._handleDeleteSubscription(e, subscription)}>
-              <uui-icon name="icon-trash"></uui-icon>
-            </uui-button>
-          </div>
-        </uui-table-cell>
+        ${canWriteSettings
+          ? html`
+              <uui-table-cell>
+                <div class="actions-cell">
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${`Send test webhook to ${subscription.name}`}
+                    title="Send test webhook"
+                    @click=${(e: Event) => this._handleTestSubscription(e, subscription)}>
+                    <uui-icon name="icon-flash"></uui-icon>
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${`Edit ${subscription.name}`}
+                    title="Edit"
+                    @click=${(e: Event) => this._handleEditSubscription(e, subscription)}>
+                    <uui-icon name="icon-edit"></uui-icon>
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    compact
+                    color="danger"
+                    label=${`Delete ${subscription.name}`}
+                    title="Delete"
+                    @click=${(e: Event) => this._handleDeleteSubscription(e, subscription)}>
+                    <uui-icon name="icon-trash"></uui-icon>
+                  </uui-button>
+                </div>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
 
   private _renderSubscriptionsTable(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     return html`
       <div class="table-container">
         <uui-table class="webhooks-table">
@@ -525,9 +559,11 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <uui-table-head-cell class="center">Status</uui-table-head-cell>
             <uui-table-head-cell>Last Triggered</uui-table-head-cell>
             <uui-table-head-cell class="center">Success / Fail</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            ${canWriteSettings
+              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+              : nothing}
           </uui-table-head>
-          ${this._subscriptions.map((subscription) => this._renderSubscriptionRow(subscription))}
+          ${this._subscriptions.map((subscription) => this._renderSubscriptionRow(subscription, canWriteSettings))}
         </uui-table>
       </div>
     `;

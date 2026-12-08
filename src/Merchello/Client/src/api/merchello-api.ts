@@ -311,9 +311,85 @@ async function apiDelete<T = void>(endpoint: string, body?: unknown): Promise<{ 
   }
 }
 
+async function apiPostProposal(
+  endpoint: string,
+  body?: unknown
+): Promise<McpProposalMutationResult> {
+  try {
+    const headers = await getHeaders();
+    const baseUrl = apiConfig.baseUrl || '';
+    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+      method: 'POST',
+      credentials: apiConfig.credentials,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+
+    if (!response.ok) {
+      if (isJson) {
+        try {
+          const parsed = (await response.json()) as {
+            errorCode?: string;
+            error?: string;
+            message?: string;
+            proposal?: McpProposalDetailDto;
+          };
+          const message =
+            parsed?.message?.trim() ||
+            parsed?.error?.trim() ||
+            `HTTP ${response.status}: ${response.statusText}`;
+          return {
+            error: new Error(message),
+            errorCode: parsed?.errorCode || parsed?.error,
+            statusCode: response.status,
+            proposal: parsed?.proposal,
+          };
+        } catch {
+          // Fall through to generic error
+        }
+      }
+      return {
+        error: new Error(`HTTP ${response.status}: ${response.statusText}`),
+        statusCode: response.status,
+      };
+    }
+
+    if (isJson) {
+      const data = (await response.json()) as McpProposalDetailDto;
+      return { data, statusCode: response.status };
+    }
+    return { statusCode: response.status };
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 // Types (only what we actually use)
 // Import action types
 import type { ActionDto, ExecuteActionDto, ExecuteActionResultDto } from "@shared/types/action.types.js";
+import type {
+  ApproveMcpOAuthConsentDto,
+  CompleteProviderHandoffDto,
+  CreateMcpApiKeyDto,
+  CreateMcpApiKeyResultDto,
+  ExecuteMcpProposalDto,
+  McpApiKeyListDto,
+  McpOAuthConsentDecisionResultDto,
+  McpOAuthConsentRequestDto,
+  McpOAuthGrantListDto,
+  McpOverviewDto,
+  McpProposalDetailDto,
+  McpProposalMutationResult,
+  McpProposalPageDto,
+  McpProposalQueryParams,
+  McpSelfTestResultDto,
+  StoreConfigurationMcpDto,
+} from "@mcp/types/mcp.types.js";
+
+export type { StoreConfigurationMcpDto };
 
 // Import order types
 import type {
@@ -710,6 +786,25 @@ import type {
   StoreSetupStatusDto,
 } from '@setup/types/setup.types.js';
 
+// Import upgrade assistant types
+import type {
+  EncryptLegacySecretsResultDto,
+  FixSupplierSftpHostKeyDto,
+  FixWorldPayWebhookSecretDto,
+  GenerateDownloadSecretResultDto,
+  GrantUserGroupsAccessDto,
+  GrantUserGroupsAccessResultDto,
+  HandleLegacyUnpaidInvoicesDto,
+  HandleLegacyUnpaidInvoicesResultDto,
+  ImportAppSettingsDto,
+  ImportAppSettingsResultDto,
+  ProbeSftpFingerprintDto,
+  ProbeSftpFingerprintResultDto,
+  UpgradeAuditReportDto,
+  UpgradeStatusDto,
+  UpgradeUserGroupsResponseDto,
+} from '@upgrade/types/upgrade.types.js';
+
 // Import notifications discovery types (developer tools)
 import type { NotificationDiscoveryResultDto } from '@notifications/types/notifications.types.js';
 
@@ -891,6 +986,7 @@ export interface StoreConfigurationDto {
   abandonedCheckout: StoreConfigurationAbandonedCheckoutDto;
   email: StoreConfigurationEmailDto;
   ucp: StoreConfigurationUcpDto;
+  mcp?: StoreConfigurationMcpDto;
 }
 
 export interface UcpFlowDiagnosticsDto {
@@ -1121,6 +1217,29 @@ export const MerchelloApi = {
   skipSetup: () => apiPost<StoreSettingsDto>('setup/skip'),
   setGettingStartedDismissed: (dismissed: boolean) =>
     apiPost<boolean>('setup/getting-started', { dismissed }),
+  // Upgrade Assistant (v1 -> v2)
+  getUpgradeStatus: () => apiGet<UpgradeStatusDto>('upgrade/status'),
+  runUpgradeAudit: () => apiGet<UpgradeAuditReportDto>('upgrade/audit'),
+  getUpgradeUserGroups: () => apiGet<UpgradeUserGroupsResponseDto>('upgrade/user-groups'),
+  grantUpgradeUserGroupsAccess: (request: GrantUserGroupsAccessDto) =>
+    apiPost<GrantUserGroupsAccessResultDto>('upgrade/user-groups/grant', request),
+  importUpgradeAppSettings: (request: ImportAppSettingsDto) =>
+    apiPost<ImportAppSettingsResultDto>('upgrade/settings/import', request),
+  encryptUpgradeLegacySecrets: () =>
+    apiPost<EncryptLegacySecretsResultDto>('upgrade/secrets/encrypt'),
+  handleUpgradeLegacyUnpaidInvoices: (request: HandleLegacyUnpaidInvoicesDto) =>
+    apiPost<HandleLegacyUnpaidInvoicesResultDto>('upgrade/unpaid-invoices/handle', request),
+  fixUpgradeWorldPayWebhookSecret: (request: FixWorldPayWebhookSecretDto) =>
+    apiPost<boolean>('upgrade/providers/worldpay-webhook-secret', request),
+  probeUpgradeSupplierSftpFingerprint: (request: ProbeSftpFingerprintDto) =>
+    apiPost<ProbeSftpFingerprintResultDto>('upgrade/providers/sftp-fingerprint/probe', request),
+  fixUpgradeSupplierSftpHostFingerprint: (request: FixSupplierSftpHostKeyDto) =>
+    apiPost<boolean>('upgrade/providers/sftp-fingerprint/save', request),
+  generateUpgradeDownloadSecret: () =>
+    apiPost<GenerateDownloadSecretResultDto>('upgrade/download-secret/generate'),
+  completeUpgrade: () => apiPost<UpgradeStatusDto>('upgrade/complete'),
+  setUpgradeDismissed: (dismissed: boolean) =>
+    apiPost<UpgradeStatusDto>('upgrade/dismiss', { dismissed }),
   getUcpFlowDiagnostics: () => apiGet<UcpFlowDiagnosticsDto>('ucp-test/diagnostics'),
   ucpTestManifest: (request: UcpTestManifestRequestDto) =>
     apiPost<UcpFlowStepResultDto>('ucp-test/manifest', request),
@@ -3100,4 +3219,70 @@ export const MerchelloApi = {
       return { error: error instanceof Error ? error : new Error(String(error)) };
     }
   },
+
+  // ============================================
+  // MCP Server, OAuth, API Keys & Proposals API
+  // ============================================
+
+  /** Get MCP server overview, capabilities, counts, and quick-connect snippets */
+  getMcpOverview: () =>
+    apiGet<McpOverviewDto>('mcp/overview'),
+
+  /** Run live JSON-RPC self-test probe against the built-in MCP server */
+  runMcpSelfTest: () =>
+    apiPost<McpSelfTestResultDto>('mcp/self-test'),
+
+  /** List connected OAuth 2.1 AI apps */
+  getMcpGrants: () =>
+    apiGet<McpOAuthGrantListDto>('mcp/grants'),
+
+  /** Disconnect (revoke) a connected OAuth 2.1 AI app grant */
+  revokeMcpGrant: (id: string) =>
+    apiDelete(`mcp/grants/${encodeURIComponent(id)}`),
+
+  /** List scoped MCP API keys */
+  getMcpApiKeys: () =>
+    apiGet<McpApiKeyListDto>('mcp/api-keys'),
+
+  /** Mint a new scoped MCP API key (plaintext returned once) */
+  createMcpApiKey: (request: CreateMcpApiKeyDto) =>
+    apiPost<CreateMcpApiKeyResultDto>('mcp/api-keys', request),
+
+  /** Revoke a scoped MCP API key */
+  revokeMcpApiKey: (id: string) =>
+    apiDelete(`mcp/api-keys/${encodeURIComponent(id)}`),
+
+  /** Load a pending OAuth 2.1 consent request for Backoffice approval */
+  getMcpOAuthAuthorizeRequest: (id: string) =>
+    apiGet<McpOAuthConsentRequestDto>(`mcp/oauth/authorize-requests/${encodeURIComponent(id)}`),
+
+  /** Approve an OAuth 2.1 consent request with selected scopes */
+  approveMcpOAuthAuthorizeRequest: (id: string, request: ApproveMcpOAuthConsentDto) =>
+    apiPost<McpOAuthConsentDecisionResultDto>(`mcp/oauth/authorize-requests/${encodeURIComponent(id)}/approve`, request),
+
+  /** Deny an OAuth 2.1 consent request */
+  denyMcpOAuthAuthorizeRequest: (id: string) =>
+    apiPost<McpOAuthConsentDecisionResultDto>(`mcp/oauth/authorize-requests/${encodeURIComponent(id)}/deny`),
+
+  /** Query AI-staged write proposals */
+  getMcpProposals: (params?: McpProposalQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<McpProposalPageDto>(`mcp/proposals${queryString ? `?${queryString}` : ''}`);
+  },
+
+  /** Get full preview details for a single AI-staged proposal */
+  getMcpProposal: (id: string) =>
+    apiGet<McpProposalDetailDto>(`mcp/proposals/${encodeURIComponent(id)}`),
+
+  /** Execute an AI-staged write proposal inside Umbraco Backoffice */
+  executeMcpProposal: (id: string, request: ExecuteMcpProposalDto) =>
+    apiPostProposal(`mcp/proposals/${encodeURIComponent(id)}/execute`, request),
+
+  /** Cancel an AI-staged write proposal */
+  cancelMcpProposal: (id: string) =>
+    apiPostProposal(`mcp/proposals/${encodeURIComponent(id)}/cancel`),
+
+  /** Complete a zero-secret provider handoff proposal with credentials entered directly in Backoffice */
+  completeMcpProviderHandoff: (id: string, request: CompleteProviderHandoffDto) =>
+    apiPostProposal(`mcp/proposals/${encodeURIComponent(id)}/complete-handoff`, request),
 };

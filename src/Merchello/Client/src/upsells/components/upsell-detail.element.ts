@@ -38,6 +38,9 @@ import "@upsells/components/trigger-rule-builder.element.js";
 import "@upsells/components/recommendation-rule-builder.element.js";
 import "@upsells/components/eligibility-rule-builder.element.js";
 import { MERCHELLO_UPSELL_STYLE_MODAL } from "@upsells/modals/upsell-style-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 const UTC_OFFSET_REGEX = /(?:[zZ]|[+-]\d{2}:\d{2})$/;
 const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -91,17 +94,22 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloUpsellsWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #unsubscribeStoreSettings?: () => void;
   #perfRequestId = 0;
 
-  private readonly _onBeforeUnload = (e: BeforeUnloadEvent): void => {
-    if (!this._isDirty) return;
-    e.preventDefault();
-    e.returnValue = "";
-  };
-
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => { void this._handleSave(); },
+      canSave: () =>
+        !this._isLoading &&
+        !this._isSaving &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite),
+      isDirty: () => this._isDirty,
+      sameWorkspacePrefix: () =>
+        this._upsell?.id ? `edit/upsells/${this._upsell.id}` : "edit/upsells/create",
+    });
     this._initRoutes();
 
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
@@ -166,7 +174,6 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener("beforeunload", this._onBeforeUnload);
     this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
       this._currencyCode = settings.currencyCode;
       this._currencySymbol = settings.currencySymbol;
@@ -180,7 +187,6 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener("beforeunload", this._onBeforeUnload);
     this.#unsubscribeStoreSettings?.();
     this.#unsubscribeStoreSettings = undefined;
     this.#workspaceContext?.unregisterEditorBridge();
@@ -1325,7 +1331,7 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
             : nothing}
         </div>
 
-        ${!this._isNew
+        ${!this._isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
           ? html`
               <div slot="header" class="header-actions">
                 ${canDeactivate
@@ -1375,20 +1381,24 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
           </div>
         </umb-body-layout>
 
-        <umb-footer-layout slot="footer">
-          <uui-button
-            slot="actions"
-            look="primary"
-            color="positive"
-            label=${this._isNew ? "Create" : "Save"}
-            ?disabled=${this._isSaving}
-            @click=${() => void this._handleSave()}
-          >
-            ${this._isSaving
-              ? this._isNew ? "Creating..." : "Saving..."
-              : this._isNew ? "Create" : "Save"}
-          </uui-button>
-        </umb-footer-layout>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
+          ? html`
+              <umb-footer-layout slot="footer">
+                <uui-button
+                  slot="actions"
+                  look="primary"
+                  color="positive"
+                  label=${this._isNew ? "Create" : "Save"}
+                  ?disabled=${this._isSaving}
+                  @click=${() => void this._handleSave()}
+                >
+                  ${this._isSaving
+                    ? this._isNew ? "Creating..." : "Saving..."
+                    : this._isNew ? "Create" : "Save"}
+                </uui-button>
+              </umb-footer-layout>
+            `
+          : nothing}
       </umb-body-layout>
     `;
   }

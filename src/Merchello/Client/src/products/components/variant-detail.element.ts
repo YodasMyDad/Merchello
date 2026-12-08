@@ -11,7 +11,12 @@ import type { ProductRootDetailDto, ProductVariantDto, ProductPackageDto, Update
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { getProductVariantsTabHref } from "@shared/utils/navigation.js";
+import { getProductVariantsTabHref, navigateToVariantDetail } from "@shared/utils/navigation.js";
+import type { SelectOption } from "@shared/types/index.js";
+import { validateVariant } from "@products/utils/validation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 // Shared components
 import "@products/components/variant-basic-info.element.js";
@@ -54,6 +59,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  #permissions = new MerchelloPermissionsController(this);
 
   // ============================================
   // State: Tab Routing
@@ -97,6 +103,14 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        !this._isLoading &&
+        !this._isSaving &&
+        Boolean(this._variant) &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+    });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloProductsWorkspaceContext;
       if (this.#workspaceContext) {
@@ -206,6 +220,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     this._routes = [
       { path: "tab/basic", component: stubComponent },
+      { path: "tab/media", component: stubComponent },
       { path: "tab/packages", component: stubComponent },
       { path: "tab/seo", component: stubComponent },
       { path: "tab/feed", component: stubComponent },
@@ -219,7 +234,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   /**
    * Gets the currently active tab based on the route path
    */
-  private _getActiveTab(): "basic" | "packages" | "seo" | "feed" | "stock" | "filters" {
+  private _getActiveTab(): "basic" | "media" | "packages" | "seo" | "feed" | "stock" | "filters" {
+    if (this._activePath.includes("tab/media")) return "media";
     if (this._activePath.includes("tab/packages")) return "packages";
     if (this._activePath.includes("tab/seo")) return "seo";
     if (this._activePath.includes("tab/feed")) return "feed";
@@ -262,6 +278,69 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _getMediaKeysFromPropertyValue(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((entry) => {
+        if (!entry || typeof entry !== "object") return "";
+        const mediaEntry = entry as { mediaKey?: unknown; key?: unknown };
+        if (typeof mediaEntry.mediaKey === "string" && mediaEntry.mediaKey) return mediaEntry.mediaKey;
+        if (typeof mediaEntry.key === "string" && mediaEntry.key) return mediaEntry.key;
+        return "";
+      })
+      .filter(Boolean);
+  }
+
+  private _createMediaPickerValue(keys: string[]): Array<{ key: string; mediaKey: string }> {
+    return keys.map((key) => ({ key, mediaKey: key }));
+  }
+
+  private _getMediaDatasetValue(): UmbPropertyValueData[] {
+    return [
+      { alias: "images", value: this._createMediaPickerValue(this._formData.images ?? []) },
+      { alias: "excludeRootProductImages", value: this._formData.excludeRootProductImages ?? false },
+    ];
+  }
+
+  private _handleMediaDatasetChange(e: Event): void {
+    const dataset = e.target as UmbPropertyDatasetElement;
+    const values = this._toPropertyValueMap(dataset.value ?? []);
+    this._formData = {
+      ...this._formData,
+      images: this._getMediaKeysFromPropertyValue(values.images),
+      excludeRootProductImages: this._getBooleanFromPropertyValue(values.excludeRootProductImages, false),
+    };
+  }
+
+  private _getSiblingVariantOptions(): SelectOption[] {
+    const variants = this._product?.variants ?? [];
+    return variants.map((v, idx) => {
+      const label = v.name || v.sku || `Variant ${idx + 1}`;
+      const suffix = v.name && v.sku && v.sku.length <= 14 ? ` (${v.sku})` : "";
+      return {
+        name: `${label}${suffix}`,
+        value: v.id,
+        selected: v.id === this._variant?.id,
+      };
+    });
+  }
+
+  private _navigateToSiblingVariant(variantId: string): void {
+    if (!this._product?.id || !variantId || variantId === this._variant?.id) return;
+    navigateToVariantDetail(this._product.id, variantId);
+  }
+
+  private _navigateAdjacentVariant(delta: -1 | 1): void {
+    const variants = this._product?.variants ?? [];
+    if (variants.length <= 1 || !this._variant) return;
+    const currentIndex = variants.findIndex((v) => v.id === this._variant?.id);
+    if (currentIndex === -1) return;
+    const target = variants[currentIndex + delta];
+    if (target) {
+      this._navigateToSiblingVariant(target.id);
+    }
+  }
+
   private _getSeoDatasetValue(): UmbPropertyValueData[] {
     return [{ alias: "url", value: this._formData.url ?? "" }];
   }
@@ -274,6 +353,16 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   private async _handleSave(): Promise<void> {
     if (!this._product || !this._variant) return;
+
+    const validation = validateVariant(this._formData);
+    if (!validation.isValid) {
+      const firstError = Object.values(validation.errors)[0] || "Please fix the validation errors before saving.";
+      this._errorMessage = firstError;
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Validation failed", message: firstError },
+      });
+      return;
+    }
 
     this._isSaving = true;
     this._errorMessage = null;
@@ -350,6 +439,9 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         <uui-tab label="Basic Info" href="${this._routerPath}/tab/basic" ?active=${activeTab === "basic"}>
           Basic Info
         </uui-tab>
+        <uui-tab label="Media" href="${this._routerPath}/tab/media" ?active=${activeTab === "media"}>
+          Media
+        </uui-tab>
         <uui-tab label="Shipping" href="${this._routerPath}/tab/packages" ?active=${activeTab === "packages"}>
           Shipping
         </uui-tab>
@@ -377,6 +469,50 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           .showVariantName=${true}
           @variant-change=${(e: CustomEvent) => (this._formData = e.detail)}>
         </merchello-variant-basic-info>
+      </div>
+    `;
+  }
+
+  private _renderMediaTab(): unknown {
+    const rootImageCount = this._product?.rootImages?.length ?? 0;
+
+    return html`
+      <div class="tab-content">
+        <uui-box class="info-banner">
+          <div class="info-content">
+            <uui-icon name="icon-info"></uui-icon>
+            <div>
+              <strong>Variant Media</strong>
+              <p>
+                Add variant-specific images (such as colour or material shots).
+                ${rootImageCount > 0
+                  ? `By default, this variant also displays ${rootImageCount} shared image${rootImageCount === 1 ? "" : "s"} from the parent product.`
+                  : "No shared parent product images are currently configured."}
+              </p>
+            </div>
+          </div>
+        </uui-box>
+
+        <uui-box headline="Variant Images">
+          <umb-property-dataset
+            .value=${this._getMediaDatasetValue()}
+            @change=${this._handleMediaDatasetChange}>
+            <umb-property
+              alias="images"
+              label="Images"
+              description="Select media items specific to this variant."
+              property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
+              .config=${[{ alias: "multiple", value: true }]}>
+            </umb-property>
+
+            <umb-property
+              alias="excludeRootProductImages"
+              label="Exclude Parent Product Images"
+              description="When enabled, only this variant's images are shown instead of combining with the parent product's images."
+              property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            </umb-property>
+          </umb-property-dataset>
+        </uui-box>
       </div>
     `;
   }
@@ -629,15 +765,19 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         </uui-breadcrumbs>
 
         <!-- Save button in actions slot -->
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          @click=${this._handleSave}
-          ?disabled=${this._isSaving}
-          label=${this._isSaving ? "Saving..." : "Save Changes"}>
-          ${this._isSaving ? "Saving..." : "Save Changes"}
-        </uui-button>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+          ? html`
+              <uui-button
+                slot="actions"
+                look="primary"
+                color="positive"
+                @click=${this._handleSave}
+                ?disabled=${this._isSaving}
+                label=${this._isSaving ? "Saving..." : "Save Changes"}>
+                ${this._isSaving ? "Saving..." : "Save Changes"}
+              </uui-button>
+            `
+          : nothing}
       </umb-footer-layout>
     `;
   }
@@ -654,6 +794,41 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
    */
   private _onRouterChange(event: UmbRouterSlotChangeEvent): void {
     this._activePath = event.target.localActiveViewPath || "";
+  }
+
+  private _renderSiblingVariantSwitcher(): unknown {
+    const variants = this._product?.variants ?? [];
+    if (variants.length <= 1 || !this._variant) return nothing;
+    const currentIndex = variants.findIndex((v) => v.id === this._variant?.id);
+    const hasPrev = currentIndex > 0;
+    const hasNext = currentIndex >= 0 && currentIndex < variants.length - 1;
+
+    return html`
+      <div class="variant-switcher" aria-label="Switch variant">
+        <uui-button
+          compact
+          look="secondary"
+          label="Previous variant"
+          ?disabled=${!hasPrev}
+          @click=${() => this._navigateAdjacentVariant(-1)}>
+          <uui-icon name="icon-arrow-left"></uui-icon>
+        </uui-button>
+        <uui-select
+          class="variant-switcher-select"
+          label="Switch variant"
+          .options=${this._getSiblingVariantOptions()}
+          @change=${(e: Event) => this._navigateToSiblingVariant((e.target as HTMLSelectElement).value)}>
+        </uui-select>
+        <uui-button
+          compact
+          look="secondary"
+          label="Next variant"
+          ?disabled=${!hasNext}
+          @click=${() => this._navigateAdjacentVariant(1)}>
+          <uui-icon name="icon-arrow-right"></uui-icon>
+        </uui-button>
+      </div>
+    `;
   }
 
   override render() {
@@ -703,6 +878,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
             placeholder="Variant name"
             aria-label="Variant name">
           </uui-input>
+          ${this._renderSiblingVariantSwitcher()}
           <merchello-actions-dropdown
             category="product"
             .productRootId=${this._product?.id}
@@ -732,6 +908,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
             : nothing}
 
           ${activeTab === "basic" ? this._renderBasicTab() : nothing}
+          ${activeTab === "media" ? this._renderMediaTab() : nothing}
           ${activeTab === "packages" ? this._renderPackagesTab() : nothing}
           ${activeTab === "seo" ? this._renderSeoTab() : nothing}
           ${activeTab === "feed" ? this._renderFeedTab() : nothing}
@@ -785,6 +962,17 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
       .back-button {
         margin-right: var(--uui-size-space-2);
+      }
+
+      .variant-switcher {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-1);
+        flex-shrink: 0;
+      }
+
+      .variant-switcher-select {
+        width: 210px;
       }
 
       /* Loading state */

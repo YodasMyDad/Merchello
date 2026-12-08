@@ -49,7 +49,8 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
         //builder.Property(x => x.VariantOptions).ToJsonConversion(2000);
         builder.Property(x => x.VariantOptionsKey).HasMaxLength(1500);
 
-        builder.Property(x => x.Url).HasMaxLength(1000);
+        // Max 850 nvarchar chars (1,700 bytes) to stay within SQL Server's nonclustered index key limit
+        builder.Property(x => x.Url).HasMaxLength(850);
 
         // HS Code for customs/tariff classification (variant-level)
         builder.Property(x => x.HsCode).HasMaxLength(10);

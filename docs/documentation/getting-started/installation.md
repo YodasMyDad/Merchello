@@ -43,11 +43,11 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 
 | Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
 | --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.3.0` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.3.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.4.0` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.4.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
-    Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages. It covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
+    Merchello automatically detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes for user groups, settings import, secret encryption, and providers. Run the pre-flight CLI scanner (`.\scripts\upgrade-v1-to-v2.ps1`) before building and see the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md).
 
 ## Option 1: Starter Site Template (New Projects)
 
@@ -56,14 +56,14 @@ Scaffolds a complete working store mirroring [src/Merchello.Site](https://github
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
     dotnet new merchello-starter -n MyStore
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@3.3.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@3.4.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -77,26 +77,26 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 11 read-only Copilot tools, and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
+Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 18 permission-gated Copilot tools across 7 scopes (15 read-only + 3 guarded Backoffice staging tools), and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
 
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 2.3.0
+    dotnet add package Umbraco.Community.Merchello --version 2.4.0
 
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
-    dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
+    dotnet add package Umbraco.AI --version 17.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 3.3.0
+    dotnet add package Umbraco.Community.Merchello --version 3.4.0
 
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
-    dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
+    dotnet add package Umbraco.AI --version 18.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
     ```
 
 ### Register in `Program.cs`
@@ -133,8 +133,8 @@ await app.RunAsync();
 ??? info "What `AddMerchello()` registers under the hood"
     `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent (duplicate calls are ignored) and wires up:
 
-    - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 14 `Merchello:*` configuration sections.
-    - **Services & factories:** All application services, 27 singleton domain factories, `ExtensionManager` (12 plugin interfaces), and outbound SSRF-safe `HttpClient`s.
+    - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 18 `Merchello:*` configuration sections (including `Merchello:Mcp` and `Merchello:DataSync`).
+    - **Services & factories:** All application services, singleton domain factories, `ExtensionManager` (12 plugin interfaces), built-in MCP server services (OAuth 2.1 + PKCE, scoped API keys, 63 MCP tools, 7 resources, 8 prompts, guarded proposal engine), and outbound SSRF-safe `HttpClient`s.
     - **Startup & security handlers:**
         1. `RunMerchMigration`: applies SQLite or SQL Server EF Core migrations.
         2. `EnsureBuiltInPaymentProvidersHandler`: ensures the Manual Payment provider is enabled so Purchase Order works immediately.
@@ -144,7 +144,7 @@ await app.RunAsync();
         6. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
         7. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
     - **Virtual routing:** Registers `ProductContentFinder` (when `EnableProductRendering` is `true`) for root-level product URLs and `CheckoutContentFinder` (when `EnableCheckout` is `true`) for `/checkout/*`.
-    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus 30 granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence hub (`MerchelloPresenceHub`), and 17 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
+    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence & DataSync progress hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and 20 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 
@@ -235,6 +235,9 @@ await app.RunAsync();
 
 !!! warning "Never install seed data in production"
     Keep `InstallSeedData` set to `false` in staging and production environments.
+
+!!! tip "Setting up or coding with Claude, ChatGPT, or Cursor?"
+    Merchello publishes machine-readable docs at `/llms.txt` and `/llms-full.txt`, ships an installable Agent Skill (`skills/merchello-umbraco-setup/`), and includes a **Built-In MCP Server** (`/merchello/mcp`) that can walk you through store setup, stage DataSync catalog imports, and guide zero-secret payment setup. See [Developer Setup with AI](../ai/developer-setup-with-ai.md) and [Built-In MCP Server](../ai/mcp-server.md).
 
 ## Next Steps
 

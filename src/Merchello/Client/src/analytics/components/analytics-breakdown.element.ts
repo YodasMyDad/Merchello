@@ -56,17 +56,18 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     return `${prefix}${formatted}`;
   }
 
-  private _renderChangeIndicator(change: number): unknown {
+  private _renderChangeIndicator(change: number, invertPolarity = false): unknown {
     if (change === 0) {
       return html`<span class="change neutral">—</span>`;
     }
 
-    const isPositive = change > 0;
+    const isUp = change > 0;
+    const isFavorable = invertPolarity ? !isUp : isUp;
     const absChange = Math.abs(change);
     const formattedChange = formatNumber(absChange, Number.isInteger(absChange) ? 0 : 1);
     return html`
-      <span class="change ${isPositive ? "positive" : "negative"}">
-        ${isPositive ? "↑" : "↓"} ${formattedChange}%
+      <span class="change ${isFavorable ? "positive" : "negative"}">
+        ${isUp ? "↑" : "↓"} ${formattedChange}%
       </span>
     `;
   }
@@ -83,7 +84,7 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
         ${this.showChange
           ? html`
               <uui-table-cell class="change-cell">
-                ${this._renderChangeIndicator(row.change)}
+                ${this._renderChangeIndicator(row.change, row.isNegative)}
               </uui-table-cell>
             `
           : ""}
@@ -104,6 +105,13 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
             ? html`<div class="empty">No data available</div>`
             : html`
                 <uui-table class="breakdown-table">
+                  <uui-table-head>
+                    <uui-table-head-cell>Metric</uui-table-head-cell>
+                    <uui-table-head-cell class="value-cell">Amount</uui-table-head-cell>
+                    ${this.showChange
+                      ? html`<uui-table-head-cell class="change-cell">Change</uui-table-head-cell>`
+                      : ""}
+                  </uui-table-head>
                   ${this._getRows().map((row) => this._renderRow(row))}
                 </uui-table>
               `}
@@ -169,13 +177,13 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     }
 
     .change.positive {
-      color: #16a34a;
-      background: rgba(22, 163, 74, 0.1);
+      color: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, transparent);
     }
 
     .change.negative {
-      color: #dc2626;
-      background: rgba(220, 38, 38, 0.1);
+      color: var(--uui-color-danger-standalone);
+      background: color-mix(in srgb, var(--uui-color-danger) 12%, transparent);
     }
 
     .change.neutral {

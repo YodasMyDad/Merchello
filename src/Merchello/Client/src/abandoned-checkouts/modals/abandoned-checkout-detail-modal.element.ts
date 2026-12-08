@@ -14,6 +14,8 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-status-badge.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 const MAX_RECOVERY_EMAILS = 3;
 
@@ -30,6 +32,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   @state() private _resent = false;
 
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
 
   constructor() {
     super();
@@ -105,6 +108,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     }
 
     this._resent = true;
+    this.modalContext?.setValue({ resent: true });
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Email sent",
@@ -405,11 +409,11 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                 label="Copy Recovery Link"
                 ?disabled=${this._isCopyBusy}
                 @click=${this._handleCopyLink}>
-                <uui-icon name="icon-clipboard"></uui-icon> Copy Link
+                <uui-icon name="icon-documents"></uui-icon> Copy Link
               </uui-button>
             `
           : nothing}
-        ${this._canResend()
+        ${this._canResend() && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
           ? html`
               <uui-button
                 slot="actions"
@@ -420,7 +424,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                 ?disabled=${this._isResendBusy}
                 @click=${this._handleResendEmail}>
                 ${this._isResendBusy
-                  ? html`<uui-loader-bar></uui-loader-bar> Sending...`
+                  ? html`<uui-loader-circle></uui-loader-circle> Sending...`
                   : html`<uui-icon name="icon-message"></uui-icon> Resend Email`}
               </uui-button>
             `

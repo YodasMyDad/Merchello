@@ -61,6 +61,18 @@ public sealed class MerchelloKnowledgeSet : AIKnowledgeSetBase
                     - **Discounts**: Support `Code` (voucher code) and `Automatic` methods across categories (`AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping`), with lifecycle statuses (`Draft`, `Active`, `Scheduled`, `Expired`, `Disabled`), usage limits, minimum purchase/quantity requirements, and combination rules.
                     - **Upsells**: Rule-based product recommendations surfaced on product pages, basket, checkout, or post-purchase surfaces with customizable headings, messages, and display locations.
                     - **Email Configurations**: Event-driven transactional emails (order confirmation, shipping updates, abandoned checkout recovery) with customizable subject lines, descriptions, and Razor/MJML templates.
+                    """),
+            AIKnowledgeSetItem.FromContent(
+                key: "setup-datasync-and-mcp-handoff",
+                name: "Merchello Guided Setup, DataSync Import Staging & Zero-Secret Provider Handoff",
+                description: "Safe human-in-the-loop setup workflow, DataSync product import staging, and zero-secret payment/shipping/tax provider handoffs.",
+                content: """
+                    # Guided Setup, DataSync Staging & Zero-Secret Security
+
+                    - **Never Ask For Secrets in Chat**: Payment API keys, webhook signing secrets, carrier tokens, and SMTP/SFTP passwords (`IsSensitive = true`) MUST NEVER be entered in AI chat. Always use `merchello_stage_provider_handoff` to stage non-sensitive settings and hand the merchant a secure Backoffice handoff link where secrets are entered directly and encrypted via `IProviderSettingsProtector`.
+                    - **Human-in-the-Loop Proposals**: Setup mutations (`merchello_stage_store_setup`, `merchello_stage_provider_handoff`) create short-lived `Pending` proposals with deterministic before/after diff previews, typed confirmations, and optimistic concurrency (`SnapshotHash`). Live changes apply only when an authorized merchant reviews and confirms inside Umbraco Backoffice.
+                    - **DataSync Product Imports**: Use `merchello_stage_product_import` to turn structured product lists or CSVs into validated, uncommitted `DataSyncSession`s. The merchant reviews the validation grid inside **Merchello > Import & Export** and clicks **Commit** (with built-in **Revert**).
+                    - **Store Settings Single-Owner Model**: Merchant-facing settings (store identity, currency, tax display, low-stock threshold, policies, checkout branding, MCP toggles) live in Backoffice (`Merchello > Settings`), while infrastructure settings live in `appsettings.json`.
                     """)
         ];
 

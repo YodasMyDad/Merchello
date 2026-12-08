@@ -29,6 +29,7 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.Property(x => x.ConcurrencyStamp).HasMaxLength(36).IsConcurrencyToken();
         builder.HasIndex(x => x.CustomerId)
             .HasFilter("[CustomerId] IS NOT NULL");
+        builder.HasIndex(x => x.DateUpdated);
 
         builder.Ignore(x => x.Errors);
         builder.Ignore(x => x.AvailableShippingQuotes);

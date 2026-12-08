@@ -18,7 +18,6 @@ const PARENT_MAP: Record<string, { entityType: string; unique: string }> = {
   outstanding: { entityType: MERCHELLO_ORDERS_ENTITY_TYPE, unique: "orders" },
   "abandoned-checkouts": { entityType: MERCHELLO_ORDERS_ENTITY_TYPE, unique: "orders" },
   upsells: { entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE, unique: "products" },
-  "import-export": { entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE, unique: "products" },
 };
 
 /**

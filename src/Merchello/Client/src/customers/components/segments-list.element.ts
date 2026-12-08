@@ -11,6 +11,8 @@ import { formatShortDate } from "@shared/utils/formatting.js";
 import { getSegmentDetailHref, getSegmentCreateHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/merchello-status-badge.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-segments-list")
@@ -22,6 +24,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
 
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -182,7 +185,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
               href=${getSegmentDetailHref(segment.id)}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
-            ${!segment.isSystemSegment
+            ${!segment.isSystemSegment && this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite)
               ? html`
                   <uui-button
                     look="secondary"
@@ -241,13 +244,17 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
           <div class="filters">
             <div class="filters-top">
               <div class="header-actions">
-                <uui-button
-                  look="primary"
-                  color="positive"
-                  href=${getSegmentCreateHref()}
-                  label="Create Segment">
-                  Create Segment
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite)
+                  ? html`
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        href=${getSegmentCreateHref()}
+                        label="Create Segment">
+                        Create Segment
+                      </uui-button>
+                    `
+                  : nothing}
               </div>
             </div>
           </div>

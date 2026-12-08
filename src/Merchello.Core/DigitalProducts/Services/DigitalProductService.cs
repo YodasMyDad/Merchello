@@ -201,10 +201,13 @@ public class DigitalProductService(
         }
 
         // Load the download link
-        using var scope = efCoreScopeProvider.CreateScope();
-        var link = await scope.ExecuteWithContextAsync(async db =>
-            await db.DownloadLinks.FindAsync([linkId], ct));
-        scope.Complete();
+        DownloadLink? link;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            link = await scope.ExecuteWithContextAsync(async db =>
+                await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct));
+            scope.Complete();
+        }
 
         if (link == null)
         {
@@ -295,31 +298,40 @@ public class DigitalProductService(
         var result = new CrudResult<bool>();
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rowsAffected = await scope.ExecuteWithContextAsync(async db =>
-            await db.DownloadLinks
-                .Where(l => l.Id == downloadLinkId &&
-                            (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
-                            (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(l => l.DownloadCount, l => l.DownloadCount + 1)
-                    .SetProperty(l => l.LastDownloadUtc, now), ct));
-
-        if (rowsAffected == 0)
+        string? errorMessage;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var existing = await scope.ExecuteWithContextAsync(async db =>
-                await db.DownloadLinks
+            errorMessage = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var rowsAffected = await db.DownloadLinks
+                    .Where(l => l.Id == downloadLinkId &&
+                                (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
+                                (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads))
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(l => l.DownloadCount, l => l.DownloadCount + 1)
+                        .SetProperty(l => l.LastDownloadUtc, now), ct);
+
+                if (rowsAffected > 0)
+                {
+                    return (string?)null;
+                }
+
+                var existing = await db.DownloadLinks
                     .AsNoTracking()
                     .Select(l => new { l.Id, l.ExpiresUtc, l.MaxDownloads, l.DownloadCount })
-                    .FirstOrDefaultAsync(l => l.Id == downloadLinkId, ct));
+                    .FirstOrDefaultAsync(l => l.Id == downloadLinkId, ct);
+
+                return existing == null
+                    ? "Download link not found"
+                    : existing.ExpiresUtc.HasValue && existing.ExpiresUtc <= now
+                        ? "Download link has expired"
+                        : "Download limit reached";
+            });
             scope.Complete();
+        }
 
-            var errorMessage = existing == null
-                ? "Download link not found"
-                : existing.ExpiresUtc.HasValue && existing.ExpiresUtc <= now
-                    ? "Download link has expired"
-                    : "Download limit reached";
-
+        if (errorMessage != null)
+        {
             result.Messages.Add(new ResultMessage
             {
                 ResultMessageType = ResultMessageType.Error,
@@ -327,8 +339,6 @@ public class DigitalProductService(
             });
             return result;
         }
-
-        scope.Complete();
 
         result.ResultObject = true;
         result.Messages.Add(new ResultMessage
@@ -582,32 +592,35 @@ public class DigitalProductService(
         Func<IQueryable<DownloadLink>, IOrderedQueryable<DownloadLink>> orderBy,
         CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var links = await scope.ExecuteWithContextAsync(async db =>
+        List<DownloadLink> links;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var query = db.DownloadLinks.AsNoTracking().AsQueryable();
-
-            if (customerId.HasValue)
+            links = await scope.ExecuteWithContextAsync(async db =>
             {
-                query = query.Where(l => l.CustomerId == customerId.Value);
-            }
+                var query = db.DownloadLinks.AsNoTracking().AsQueryable();
 
-            if (invoiceId.HasValue)
-            {
-                query = query.Where(l => l.InvoiceId == invoiceId.Value);
-            }
+                if (customerId.HasValue)
+                {
+                    query = query.Where(l => l.CustomerId == customerId.Value);
+                }
 
-            if (!includeExpired)
-            {
-                var now = DateTime.UtcNow;
-                query = query.Where(l =>
-                    (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
-                    (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads));
-            }
+                if (invoiceId.HasValue)
+                {
+                    query = query.Where(l => l.InvoiceId == invoiceId.Value);
+                }
 
-            return await orderBy(query).ToListAsync(ct);
-        });
-        scope.Complete();
+                if (!includeExpired)
+                {
+                    var now = DateTime.UtcNow;
+                    query = query.Where(l =>
+                        (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
+                        (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads));
+                }
+
+                return await orderBy(query).ToListAsync(ct);
+            });
+            scope.Complete();
+        }
 
         await PopulateDownloadUrlsAsync(links, ct);
         return links;

@@ -47,8 +47,10 @@ public class ShipmentService(
     {
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var shipments = await scope.ExecuteWithContextAsync(async db =>
+        List<Shipment> shipments;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            shipments = await scope.ExecuteWithContextAsync(async db =>
         {
             // Load the order with its line items and shipments
             var order = await db.Orders
@@ -203,9 +205,10 @@ public class ShipmentService(
                 newShipments.Count, order.Id, order.Status);
 
             return newShipments;
-        });
+            });
 
-        scope.Complete();
+            scope.Complete();
+        }
 
         // Allocate stock outside the shipment write scope so retries and inventory notifications are isolated
         foreach (var (productId, warehouseId, quantity, lineItemId) in allocations)
@@ -257,8 +260,10 @@ public class ShipmentService(
         Invoice? invoiceForNotification = null;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var created = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool created;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            created = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var order = await db.Orders
                 .Include(o => o.LineItems)
@@ -432,14 +437,15 @@ public class ShipmentService(
             createdShipment = shipment;
             invoiceForNotification = order.Invoice;
             return true;
-        });
+            });
+
+            scope.Complete();
+        }
 
         if (!created)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Allocate inventory outside the shipment write scope so retries and inventory notifications are isolated
         foreach (var (productId, warehouseId, quantity, lineItemId) in allocations)
@@ -497,8 +503,10 @@ public class ShipmentService(
         ShipmentStatus? previousStatus = null;
         Invoice? invoiceForNotification = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool updated;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Load shipment with order and all sibling shipments for delivery status check
             shipment = await db.Shipments
@@ -616,14 +624,15 @@ public class ShipmentService(
             result.ResultObject = shipment;
             invoiceForNotification = order?.Invoice;
             return true;
-        });
+            });
+
+            scope.Complete();
+        }
 
         if (!updated)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish "After" notifications
         if (result.ResultObject != null)
@@ -667,8 +676,9 @@ public class ShipmentService(
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore = [];
         var restoreToCancelledOrder = false;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Load shipment with order and all sibling shipments for status calculations
             var shipment = await db.Shipments
@@ -793,8 +803,9 @@ public class ShipmentService(
             newStatusForNotification = newStatus;
             invoiceForNotification = order?.Invoice;
             return true;
-        });
-        scope.Complete();
+            });
+            scope.Complete();
+        }
 
         // Restore inventory outside the shipment write scope so retries and inventory notifications are isolated
         await RestoreShipmentAllocationsAsync(
@@ -948,8 +959,10 @@ public class ShipmentService(
         Shipment? deletedShipment = null;
         Invoice? invoiceForNotification = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        bool success;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            success = await scope.ExecuteWithContextAsync(async db =>
         {
             var shipment = await db.Shipments
                 .Include(s => s.Order)
@@ -992,12 +1005,12 @@ public class ShipmentService(
             deletedShipment = shipment;
             invoiceForNotification = order?.Invoice;
             return true;
-        });
+            });
+            scope.Complete();
+        }
 
         if (success)
         {
-            scope.Complete();
-
             await RestoreShipmentAllocationsAsync(
                 allocationsToRestore,
                 restoreToCancelledOrder,
@@ -1081,60 +1094,74 @@ public class ShipmentService(
         Guid invoiceId,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
+        Invoice? invoice;
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts;
+        Dictionary<Guid, string> shippingOptionNames;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            return await db.Invoices
-                .AsNoTracking()
-                .Include(i => i.Orders)!
-                    .ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders)!
-                    .ThenInclude(o => o.Shipments)
-                .Include(i => i.Orders)!
-                    .ThenInclude(o => o.FulfilmentProviderConfiguration)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
-        });
+            (invoice, warehouseContexts, shippingOptionNames) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var foundInvoice = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.Shipments)
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.FulfilmentProviderConfiguration)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
+
+                if (foundInvoice == null)
+                {
+                    return (
+                        (Invoice?)null,
+                        new Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)>(),
+                        new Dictionary<Guid, string>());
+                }
+
+                // Load warehouse names and default fulfilment provider context
+                var warehouseIds = foundInvoice.Orders?.Select(o => o.WarehouseId).Distinct().ToList() ?? [];
+                var warehouses = warehouseIds.Count > 0
+                    ? await db.Warehouses
+                        .AsNoTracking()
+                        .Include(w => w.FulfilmentProviderConfiguration)
+                        .Include(w => w.Supplier)
+                            .ThenInclude(s => s!.DefaultFulfilmentProviderConfiguration)
+                        .Where(w => warehouseIds.Contains(w.Id))
+                        .ToListAsync(cancellationToken)
+                    : [];
+
+                var loadedWarehouseContexts = warehouses.ToDictionary(
+                    w => w.Id,
+                    w => (
+                        Name: w.Name ?? "Unknown Warehouse",
+                        ProviderKey: w.FulfilmentProviderConfiguration?.ProviderKey
+                                     ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.ProviderKey,
+                        ProviderName: w.FulfilmentProviderConfiguration?.DisplayName
+                                      ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.DisplayName));
+
+                // Load shipping option names
+                var shippingOptionIds = foundInvoice.Orders?.Select(o => o.ShippingOptionId).Distinct().ToList() ?? [];
+                var loadedShippingOptionNames = shippingOptionIds.Count > 0
+                    ? await db.ShippingOptions
+                        .AsNoTracking()
+                        .Where(so => shippingOptionIds.Contains(so.Id))
+                        .ToDictionaryAsync(so => so.Id, so => so.Name ?? "Unknown", cancellationToken)
+                    : new Dictionary<Guid, string>();
+
+                return (foundInvoice, loadedWarehouseContexts, loadedShippingOptionNames);
+            });
+            scope.Complete();
+        }
 
         if (invoice == null)
         {
-            scope.Complete();
             return null;
         }
 
-        // Load warehouse names and default fulfilment provider context
-        var warehouseContexts = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var warehouseIds = invoice.Orders?.Select(o => o.WarehouseId).Distinct().ToList() ?? [];
-            var warehouses = await db.Warehouses
-                .AsNoTracking()
-                .Include(w => w.FulfilmentProviderConfiguration)
-                .Include(w => w.Supplier)
-                    .ThenInclude(s => s!.DefaultFulfilmentProviderConfiguration)
-                .Where(w => warehouseIds.Contains(w.Id))
-                .ToListAsync(cancellationToken);
-
-            return warehouses.ToDictionary(
-                w => w.Id,
-                w => (
-                    Name: w.Name ?? "Unknown Warehouse",
-                    ProviderKey: w.FulfilmentProviderConfiguration?.ProviderKey
-                                 ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.ProviderKey,
-                    ProviderName: w.FulfilmentProviderConfiguration?.DisplayName
-                                  ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.DisplayName));
-        });
-
-        // Load shipping option names
-        var shippingOptionNames = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var shippingOptionIds = invoice.Orders?.Select(o => o.ShippingOptionId).Distinct().ToList() ?? [];
-            return await db.ShippingOptions
-                .AsNoTracking()
-                .Where(so => shippingOptionIds.Contains(so.Id))
-                .ToDictionaryAsync(so => so.Id, so => so.Name ?? "Unknown", cancellationToken);
-        });
-
-        // Load product images
+        // Load product images outside DB scope
         var productIds = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.ProductId.HasValue)
@@ -1142,7 +1169,6 @@ public class ShipmentService(
             .Distinct() ?? [];
         var productImages = await productService.GetProductImagesAsync(productIds, cancellationToken);
 
-        scope.Complete();
         return MapToFulfillmentSummary(invoice, warehouseContexts, shippingOptionNames, productImages);
     }
 

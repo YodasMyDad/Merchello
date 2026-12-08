@@ -1394,7 +1394,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       gap: var(--uui-size-space-2);
       border: 1px solid var(--uui-color-positive);
       border-radius: var(--uui-border-radius);
-      background: rgba(var(--uui-color-positive-rgb), 0.08);
+      background: color-mix(in srgb, var(--uui-color-positive) 8%, transparent);
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
       font-size: 0.813rem;
     }
@@ -1463,7 +1463,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       border: 2px dashed var(--uui-color-divider-emphasis);
       border-radius: var(--uui-border-radius);
       visibility: visible;
-      background: rgba(var(--uui-color-current-rgb), 0.08);
+      background: color-mix(in srgb, var(--uui-color-interactive) 8%, transparent);
     }
 
     .addon-fields-top {

@@ -19,7 +19,9 @@ public static class ValueConversionExtensions
         var converter = new ValueConverter<T, string>
         (
             v => JsonSerializer.Serialize(v, s_jsonOptions),
-            v => JsonSerializer.Deserialize<T>(v, s_jsonOptions) ?? new T()
+            v => string.IsNullOrWhiteSpace(v)
+                ? new T()
+                : JsonSerializer.Deserialize<T>(v, s_jsonOptions) ?? new T()
         );
 
         var comparer = new ValueComparer<T>

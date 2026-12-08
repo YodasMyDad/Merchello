@@ -5,6 +5,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductVariantDto, UpdateVariantDto } from "@products/types/product.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import type {
   VariantBatchEditableField,
@@ -40,6 +41,8 @@ const BATCH_FIELD_OPTIONS: BatchFieldOption[] = [
   { key: "availableForPurchase", label: "Visible On Website", description: "Show product on storefront." },
   { key: "canPurchase", label: "Allow Purchase", description: "Allow checkout for this variant." },
   { key: "trackStock", label: "Track Stock", description: "Toggle stock tracking per warehouse." },
+  { key: "stock", label: "Stock Quantity", description: "Set on-hand stock level per warehouse." },
+  { key: "reorderPoint", label: "Reorder Point", description: "Low-stock alert threshold per warehouse." },
 ];
 
 const MAX_UPDATE_RETRY_ATTEMPTS = 3;
@@ -57,6 +60,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   @state() private _warehouseOptions: WarehouseOption[] = [];
   @state() private _bulkFieldValues: Partial<Record<VariantBatchEditableField, string>> = {};
   @state() private _isSaving = false;
+  @state() private _savedCount = 0;
   @state() private _errorMessage: string | null = null;
   @state() private _rowErrors: Record<string, string> = {};
 
@@ -180,7 +184,11 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }
   }
 
-  private _updateTrackStock(variantId: string, warehouseId: string, trackStock: boolean): void {
+  private _updateWarehouseStockField(
+    variantId: string,
+    warehouseId: string,
+    patch: Partial<{ trackStock: boolean; stock: number; reorderPoint: number | null }>,
+  ): void {
     this._variants = this._variants.map((variant) => {
       if (variant.id !== variantId) return variant;
 
@@ -188,7 +196,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         ...variant,
         warehouseStock: variant.warehouseStock.map((warehouseStock) =>
           warehouseStock.warehouseId === warehouseId
-            ? { ...warehouseStock, trackStock }
+            ? {
+                ...warehouseStock,
+                ...patch,
+                ...(patch.stock !== undefined
+                  ? { availableStock: Math.max(0, patch.stock - warehouseStock.reservedStock) }
+                  : {}),
+              }
             : warehouseStock,
         ),
       };
@@ -199,6 +213,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       delete nextErrors[variantId];
       this._rowErrors = nextErrors;
     }
+  }
+
+  private _updateTrackStock(variantId: string, warehouseId: string, trackStock: boolean): void {
+    this._updateWarehouseStockField(variantId, warehouseId, { trackStock });
   }
 
   private _parseNumber(value: string, fallback: number): number {
@@ -233,6 +251,12 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return String(firstVariant.availableForPurchase);
       case "canPurchase":
         return String(firstVariant.canPurchase);
+      case "stock":
+        return firstVariant.warehouseStock[0] ? String(firstVariant.warehouseStock[0].stock) : "0";
+      case "reorderPoint":
+        return firstVariant.warehouseStock[0]?.reorderPoint != null
+          ? String(firstVariant.warehouseStock[0].reorderPoint)
+          : "";
       case "trackStock":
         return "";
       default:
@@ -303,6 +327,17 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         variantErrors.push("Previous price must be 0 or greater.");
       }
 
+      if (this._selectedFields.includes("stock") && variant.warehouseStock.some((ws) => ws.stock < 0)) {
+        variantErrors.push("Stock must be 0 or greater.");
+      }
+
+      if (
+        this._selectedFields.includes("reorderPoint") &&
+        variant.warehouseStock.some((ws) => ws.reorderPoint != null && ws.reorderPoint < 0)
+      ) {
+        variantErrors.push("Reorder point must be 0 or greater.");
+      }
+
       if (variantErrors.length > 0) {
         rowErrors[variant.id] = variantErrors.join(" ");
       }
@@ -338,7 +373,11 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       request.availableForPurchase = variant.availableForPurchase;
     }
     if (this._selectedFields.includes("canPurchase")) request.canPurchase = variant.canPurchase;
-    if (this._selectedFields.includes("trackStock")) {
+    if (
+      this._selectedFields.includes("trackStock") ||
+      this._selectedFields.includes("stock") ||
+      this._selectedFields.includes("reorderPoint")
+    ) {
       request.warehouseStock = variant.warehouseStock.map((warehouseStock) => ({
         warehouseId: warehouseStock.warehouseId,
         stock: warehouseStock.stock,
@@ -406,6 +445,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         const request = this._buildUpdateRequest(variant);
         const updateResult = await this._updateVariantWithRetry(productRootId, variant.id, request);
         results[index] = { variant, error: updateResult.error };
+        this._savedCount += 1;
       }
     };
 
@@ -425,6 +465,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }
 
     this._isSaving = true;
+    this._savedCount = 0;
     this._errorMessage = null;
     this._rowErrors = {};
 
@@ -514,8 +555,63 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     return html`
       <div class="variant-name-cell">
         <strong>${variant.name || "Unnamed variant"}</strong>
-        <span class="variant-subtext">ID: ${variant.id}</span>
+        <span class="variant-subtext">${variant.sku || "No SKU"} · ${formatCurrency(variant.price)}</span>
         ${rowError ? html`<span class="row-error">${rowError}</span>` : nothing}
+      </div>
+    `;
+  }
+
+  private _renderWarehouseNumberCell(
+    variant: ProductVariantDto,
+    field: "stock" | "reorderPoint",
+  ): unknown {
+    if (this._warehouseOptions.length === 0) {
+      return html`<span class="no-warehouses">No warehouses assigned</span>`;
+    }
+
+    const isStock = field === "stock";
+    const fieldLabel = isStock ? "Stock" : "Reorder point";
+
+    return html`
+      <div class="track-stock-list">
+        ${this._warehouseOptions.map((warehouse) => {
+          const warehouseStock = variant.warehouseStock.find(
+            (existingStock) => existingStock.warehouseId === warehouse.id,
+          );
+          const value = isStock
+            ? String(warehouseStock?.stock ?? 0)
+            : warehouseStock?.reorderPoint != null
+              ? String(warehouseStock.reorderPoint)
+              : "";
+          return html`
+            <div class="track-stock-item">
+              <uui-input
+                class="cell-input warehouse-num-input"
+                type="number"
+                min="0"
+                step="1"
+                label=${`${fieldLabel} for ${variant.name || variant.sku || "variant"} (${warehouse.name})`}
+                placeholder=${isStock ? "0" : "Default"}
+                .value=${value}
+                @input=${(event: Event) => {
+                  const raw = (event.target as HTMLInputElement).value.trim();
+                  if (isStock) {
+                    const parsed = Number.parseInt(raw, 10);
+                    this._updateWarehouseStockField(variant.id, warehouse.id, {
+                      stock: Number.isFinite(parsed) ? parsed : 0,
+                    });
+                  } else {
+                    const parsed = raw === "" ? null : Number.parseInt(raw, 10);
+                    this._updateWarehouseStockField(variant.id, warehouse.id, {
+                      reorderPoint: parsed === null || Number.isFinite(parsed) ? parsed : null,
+                    });
+                  }
+                }}>
+              </uui-input>
+              ${this._warehouseOptions.length > 1 ? html`<span>${warehouse.name}</span>` : nothing}
+            </div>
+          `;
+        })}
       </div>
     `;
   }
@@ -552,11 +648,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   }
 
   private _renderEditorCell(variant: ProductVariantDto, field: VariantBatchEditableField): unknown {
+    const variantLabel = variant.name || variant.sku || "variant";
     switch (field) {
       case "sku":
         return html`
           <uui-input
             class="cell-input"
+            label=${`SKU for ${variantLabel}`}
             .value=${variant.sku ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "sku", (event.target as HTMLInputElement).value)}>
@@ -566,6 +664,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`GTIN for ${variantLabel}`}
             .value=${variant.gtin ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "gtin", (event.target as HTMLInputElement).value)}>
@@ -575,6 +674,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`Supplier SKU for ${variantLabel}`}
             .value=${variant.supplierSku ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "supplierSku", (event.target as HTMLInputElement).value)}>
@@ -584,6 +684,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`HS Code for ${variantLabel}`}
             .value=${variant.hsCode ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "hsCode", (event.target as HTMLInputElement).value)}>
@@ -593,6 +694,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`Price for ${variantLabel}`}
             type="number"
             step="0.01"
             .value=${String(variant.price)}
@@ -608,6 +710,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`Previous price for ${variantLabel}`}
             type="number"
             step="0.01"
             .value=${variant.previousPrice != null ? String(variant.previousPrice) : ""}
@@ -625,6 +728,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
+            label=${`Cost of goods for ${variantLabel}`}
             type="number"
             step="0.01"
             .value=${String(variant.costOfGoods)}
@@ -636,6 +740,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
               )}>
           </uui-input>
         `;
+      case "stock":
+        return this._renderWarehouseNumberCell(variant, "stock");
+      case "reorderPoint":
+        return this._renderWarehouseNumberCell(variant, "reorderPoint");
       case "onSale":
         return html`
           <uui-toggle
@@ -710,13 +818,16 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       `;
     }
 
-    if (field === "price" || field === "previousPrice" || field === "costOfGoods") {
+    if (field === "price" || field === "previousPrice" || field === "costOfGoods" || field === "stock" || field === "reorderPoint") {
+      const isInteger = field === "stock" || field === "reorderPoint";
       return html`
         <div class="bulk-control">
           <uui-input
             class="bulk-input"
             type="number"
-            step="0.01"
+            min="0"
+            step=${isInteger ? "1" : "0.01"}
+            placeholder=${field === "reorderPoint" ? "Default" : ""}
             label="Set all values"
             .value=${this._getBulkFieldValue(field)}
             @input=${(event: Event) =>
@@ -849,7 +960,9 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                   @click=${this._handleSave}
                   ?disabled=${this._isSaving}
                   .state=${this._isSaving ? "waiting" : undefined}>
-                  ${this._isSaving ? "Saving..." : "Save Batch Updates"}
+                  ${this._isSaving
+                    ? `Saving ${this._savedCount} of ${this._variants.length}...`
+                    : "Save Batch Updates"}
                 </uui-button>
               `}
         </div>

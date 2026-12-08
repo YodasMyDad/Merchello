@@ -349,7 +349,7 @@ public class ProductsApiController(
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
             LowStockThreshold = lowStockThreshold,
-            OrderBy = ProductOrderBy.ProductRoot
+            OrderBy = MapOrderBy(query.SortBy, query.SortDir)
         };
 
         if (query.ProductTypeIds is { Count: > 0 })
@@ -397,6 +397,20 @@ public class ProductsApiController(
         }
 
         return _settings.LowStockThreshold;
+    }
+
+    private static ProductOrderBy MapOrderBy(string? sortBy, string? sortDir)
+    {
+        var isDesc = string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase);
+        return sortBy?.ToLowerInvariant() switch
+        {
+            "price" => isDesc ? ProductOrderBy.PriceDesc : ProductOrderBy.PriceAsc,
+            "datecreated" => ProductOrderBy.DateCreated,
+            "dateupdated" => ProductOrderBy.DateUpdated,
+            "popularity" => ProductOrderBy.Popularity,
+            "name" or "rootname" => isDesc ? ProductOrderBy.ProductRootDesc : ProductOrderBy.ProductRoot,
+            _ => isDesc ? ProductOrderBy.ProductRootDesc : ProductOrderBy.ProductRoot
+        };
     }
 
     /// <summary>

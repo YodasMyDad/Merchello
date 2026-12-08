@@ -4,7 +4,7 @@ description: Configure Merchello store identity, currency lock, display settings
 
 # Store Settings & Modes
 
-All merchant-facing store settings live in **one place**; **Merchello > Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
+All merchant-facing store settings live in **one place**: **Merchello > Configuration & Developer > Store Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -51,12 +51,13 @@ Every merchant setting shares a **single canonical default** across the database
 | `LowStockThreshold` | `5` | Stock `<= threshold` (and `> 0`) is flagged as Low Stock across product listings, stock alerts, and low-stock notifications when no per-warehouse `ReorderPoint` is set. |
 | **Invoice Reminders** | `7d` before due, `7d` interval, `3` max, `24h` check | Automated payment reminder schedule for unpaid invoices with due dates. |
 
-### Policies, Checkout, Email & UCP Tabs
+### Policies, Checkout, Email, UCP & AI / MCP Tabs
 
 - **Policies:** Public **Terms & Conditions URL** and **Privacy Policy URL** (linked in the checkout footer and UCP sessions) plus rich-text **Terms Content** and **Privacy Content** rendered in checkout side-pane modals.
 - **Checkout:** Header banner/color, logo alignment/width, brand colors, heading/body fonts, `BillingPhoneRequired` (`true`), confirmation redirect URL, custom script URL, **Order Terms** checkbox (`ShowCheckbox: false`, `CheckboxRequired: false` by default), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails).
 - **Email:** `DefaultFromAddress`, `DefaultFromName` (formatted as `"Display Name" <address>` when set; blank sender falls back to Store Email then `null` for Umbraco SMTP `From`), and MJML email theme colors/font.
 - **UCP:** `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and the interactive UCP Flow Tester.
+- **AI & MCP:** Controls Merchello's built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false` by default), `AllowWriteProposals` (`false` by default), optional `PublicBaseUrl` override for reverse proxies or dev tunnels, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), live **Test MCP Connection** diagnostics, **Connected AI Apps** revocation, **Scoped API Keys**, and the **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md).
 
 !!! note "Configuration hygiene diagnostics"
     Once you save Backoffice Store Settings, Merchello's startup diagnostics (`LogStoreConfigurationDiagnosticsHandler`) and the built-in **Store Configuration & Go-Live Readiness** health check (`store-configuration-readiness` under **Merchello > Health Checks**) warn if redundant merchant keys still linger in `appsettings.json`.
@@ -71,13 +72,13 @@ Merchello adapts its backoffice UI to the complexity of your fulfilment model vi
 | Aspect | Simple Mode (Default for New Stores) | Advanced Mode |
 | --- | --- | --- |
 | **Best for** | Single-location stores fulfilling orders from one shop, studio, or warehouse | Multi-warehouse retailers, drop-ship stores, B2B/multi-vendor catalogs, or 3PL fulfilment |
-| **Backoffice tree** | Streamlined **Shipping** workspace (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment Providers** | Full tree with **Warehouses**, **Suppliers**, and **Fulfilment Providers** (ShipBob, Supplier Direct) |
+| **Backoffice sidebar** | **Logistics** shows the streamlined **Shipping** workspace (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment Providers** | **Logistics** shows **Warehouses** and **Suppliers**, plus **Fulfilment Providers** (ShipBob, Supplier Direct) under **Providers** |
 | **Warehouse handling** | One managed default warehouse (`DefaultWarehouseId`) maintained automatically behind the scenes | Unlimited warehouses with priority order, per-warehouse stock, service regions, and carrier markups |
 | **Checkout shipping labels** | Clean `"Shipping"` group label | Per-warehouse order groups and multi-origin split shipping |
 
 ### First-Run Setup Wizard
 
-- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided 5-step Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes. When `Merchello:InstallSeedData` is `true` (as in the Starter Site), Step 5 also offers an optional **Install sample store data** toggle to seed demo products, collections, customers, and sample orders automatically.
+- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided 5-step Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes — or click **Set up with AI** to jump directly to **Store Settings → AI & MCP** and run the guided onboarding interview with Claude, ChatGPT, or an IDE assistant. When `Merchello:InstallSeedData` is `true` (as in the Starter Site), Step 5 also offers an optional **Install sample store data** toggle to seed demo products, collections, customers, and sample orders automatically.
 - **Upgraded v1.x stores** that already have products, multiple warehouses, or suppliers are automatically detected by `MerchelloStoreSettingsService` and kept in **Advanced Mode** (`SetupCompleted = true`) so existing **Warehouses**, **Suppliers**, and **Fulfilment Providers** remain visible without interruption.
 
 <figure class="merch-shot" markdown="1">
@@ -153,6 +154,7 @@ public class DownloadHelper(IOptions<MerchelloSettings> options)
 ## Next Steps
 
 - [Backoffice UI Overview](../backoffice/backoffice-overview.md): tour of the Merchello section, workspaces, and pickers
+- [Built-In MCP Server](../ai/mcp-server.md): enable AI diagnostics, guarded setup proposals, and zero-secret provider handoffs
 - [Storefront Context](../storefront/storefront-context.md): display context, currency, and tax flags for views
 - [Configuration Reference](../getting-started/configuration-reference.md): `appsettings.json` infrastructure settings and recipes
 - [Countries and Regions](./countries-and-regions.md): locality catalog for shipping and tax

@@ -33,6 +33,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
   @state() private _searchTerm = "";
+  @state() private _pendingSearchTerm = "";
   @state() private _includeAnonymized = false;
   @state() private _canWriteCustomers = false;
   @state() private _canReadOrders = false;
@@ -128,6 +129,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   private _handleSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
     const value = input.value;
+    this._pendingSearchTerm = value;
 
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
@@ -145,9 +147,44 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       clearTimeout(this._searchDebounceTimer);
       this._searchDebounceTimer = null;
     }
+    this._pendingSearchTerm = "";
     this._searchTerm = "";
     this._page = 1;
     this._loadCustomers();
+  }
+
+  private _isInteractiveElement(event: Event): boolean {
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "SELECT", "UUI-SELECT"]);
+    return event
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
+  private _handleRowClick(event: Event, customer: CustomerListItemDto): void {
+    if (this._isInteractiveElement(event)) return;
+    void this._handleEditCustomer(customer);
+  }
+
+  private _handleRowKeydown(event: KeyboardEvent, customer: CustomerListItemDto): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (this._isInteractiveElement(event)) return;
+    event.preventDefault();
+    void this._handleEditCustomer(customer);
+  }
+
+  private async _handleCopyEmail(event: Event, email: string): Promise<void> {
+    event.stopPropagation();
+    if (!email || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(email);
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Copied", message: `Copied ${email} to clipboard.` },
+      });
+    } catch {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Copy failed", message: "Unable to copy email address." },
+      });
+    }
   }
 
   private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
@@ -299,11 +336,11 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-input
               type="search"
               placeholder="Search by name or email"
-              .value=${this._searchTerm}
+              .value=${this._pendingSearchTerm}
               @input=${this._handleSearchInput}
               label="Search customers">
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
-              ${this._searchTerm
+              ${this._pendingSearchTerm
                 ? html`
                     <uui-button
                       slot="append"
@@ -356,7 +393,11 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     const customerName = this._getCustomerName(customer);
 
     return html`
-      <uui-table-row>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${(e: Event) => this._handleRowClick(e, customer)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, customer)}>
         <uui-table-cell>
           <div class="customer-info">
             <div class="customer-name-row">
@@ -373,8 +414,26 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             </div>
           </div>
         </uui-table-cell>
-        <uui-table-cell>${customer.email}</uui-table-cell>
-        <uui-table-cell class="center">${customer.orderCount}</uui-table-cell>
+        <uui-table-cell>
+          <div class="email-cell">
+            <span>${customer.email}</span>
+            ${customer.email && !customer.isAnonymized
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${`Copy email ${customer.email}`}
+                    title="Copy email"
+                    @click=${(e: Event) => void this._handleCopyEmail(e, customer.email!)}>
+                    <uui-icon name="icon-documents"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
+          </div>
+        </uui-table-cell>
+        <uui-table-cell class="center" title="Active and completed orders (click orders icon to view all including cancelled)">
+          ${customer.orderCount}
+        </uui-table-cell>
         <uui-table-cell>${formatShortDate(customer.dateCreated)}</uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
@@ -411,7 +470,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           <uui-table-head>
             <uui-table-head-cell>Name</uui-table-head-cell>
             <uui-table-head-cell>Email</uui-table-head-cell>
-            <uui-table-head-cell class="center">Orders</uui-table-head-cell>
+            <uui-table-head-cell class="center" title="Active and completed orders (excludes cancelled)">Orders</uui-table-head-cell>
             <uui-table-head-cell>Created</uui-table-head-cell>
             <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
           </uui-table-head>
@@ -478,6 +537,26 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
       .customers-table {
         width: 100%;
+      }
+
+      uui-table-row.clickable {
+        cursor: pointer;
+      }
+
+      uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
+      uui-table-row.clickable:focus-visible {
+        background: var(--uui-color-surface-emphasis);
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
+      }
+
+      .email-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
       }
 
       uui-table-head-cell,
