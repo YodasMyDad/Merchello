@@ -35,6 +35,14 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Category = "Orders",
             SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1},"previousStatus":"Pending","newStatus":"ReadyToFulfill","reason":"Payment confirmed"}"""
         },
+        [Constants.WebhookTopics.OrderCustomStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.OrderCustomStatusChanged,
+            DisplayName = "Order Custom Status Changed",
+            Description = "Triggered when a custom sub-status is assigned to or changed on an order",
+            Category = "Orders",
+            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":2},"previousCustomStatus":null,"newCustomStatus":{"id":"0194f2b0-0000-7000-8000-000000000099","alias":"awaiting-engraving","name":"Awaiting Engraving","colorHex":"#8b5cf6"},"reason":"Sent to engraving bench"}"""
+        },
         [Constants.WebhookTopics.OrderCancelled] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.OrderCancelled,

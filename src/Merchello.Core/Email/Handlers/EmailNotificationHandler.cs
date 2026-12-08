@@ -33,6 +33,7 @@ public class EmailNotificationHandler(
     IPaymentService? paymentService = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<InvoiceDeletedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
@@ -67,6 +68,18 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => ProcessEmailsAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", ct);
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
+    {
+        await ProcessEmailsAsync(Constants.EmailTopics.OrderCustomStatusChanged, notification, notification.Order.Id, "Order", ct);
+
+        var customTopic = notification.NewStatus?.TriggerEmailTopic;
+        if (!string.IsNullOrWhiteSpace(customTopic) &&
+            !string.Equals(customTopic, Constants.EmailTopics.OrderCustomStatusChanged, StringComparison.OrdinalIgnoreCase))
+        {
+            await ProcessEmailsAsync(customTopic, notification, notification.Order.Id, "Order", ct);
+        }
+    }
 
     #endregion
 

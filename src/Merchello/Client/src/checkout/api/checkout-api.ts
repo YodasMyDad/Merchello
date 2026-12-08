@@ -479,6 +479,28 @@ export class CheckoutApiClient {
     return fetchJson<CheckoutPaymentOptionsDto>(`${CHECKOUT_BASE_URL}/payment-options`, { signal });
   }
 
+  public async selectPaymentMethod(
+    payload: { providerAlias?: string | null; methodAlias?: string | null },
+    signal?: AbortSignal,
+  ): Promise<CheckoutBasketDto> {
+    return fetchJson<CheckoutBasketDto>(`${CHECKOUT_BASE_URL}/payment-method`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async completeFreeOrder(
+    payload?: { purchaseOrder?: string | null },
+    signal?: AbortSignal,
+  ): Promise<ProcessPaymentResultDto> {
+    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/complete-free-order`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+      signal,
+    });
+  }
+
   public async initiatePayment(
     payload: {
       providerAlias: string;

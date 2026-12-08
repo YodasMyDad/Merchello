@@ -1,5 +1,8 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -29,7 +32,8 @@ public class SettingsApiController(
     MerchelloDataTypeInitializer dataTypeInitializer,
     IMerchelloStoreSettingsService storeSettingsService,
     ILogger<SettingsApiController> logger,
-    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
+    ICurrencyService? currencyService = null,
+    IInvoiceNumberGenerator? invoiceNumberGenerator = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -59,7 +63,48 @@ public class SettingsApiController(
             DefaultWarehouseId = runtimeSettings.DefaultWarehouseId,
             SetupCompleted = runtimeSettings.SetupCompleted,
             InvoiceNumberPrefix = runtimeSettings.Merchello.InvoiceNumberPrefix,
+            InvoiceNumberTemplate = runtimeSettings.Merchello.InvoiceNumberTemplate,
+            MeasurementSystem = runtimeSettings.Merchello.MeasurementSystem,
+            OrderRoundingMode = runtimeSettings.Merchello.OrderRoundingMode,
+            TaxCalculationSource = runtimeSettings.Merchello.TaxCalculationSource,
+            FreezeBasketPrices = runtimeSettings.Merchello.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = runtimeSettings.Merchello.PriceFreezeDurationMinutes,
             LowStockThreshold = runtimeSettings.Merchello.LowStockThreshold
+        });
+    }
+
+    /// <summary>
+    /// Previews a rendered invoice number template using the configured IInvoiceNumberGenerator.
+    /// </summary>
+    [HttpGet("settings/invoice-number-preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<InvoiceNumberPreviewDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> PreviewInvoiceNumber(
+        [FromQuery] string? template = null,
+        [FromQuery] string? prefix = null,
+        [FromQuery] long sequence = 42,
+        CancellationToken ct = default)
+    {
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var effectivePrefix = string.IsNullOrWhiteSpace(prefix)
+            ? runtimeSettings.Merchello.InvoiceNumberPrefix
+            : prefix.Trim();
+        var effectiveTemplate = string.IsNullOrWhiteSpace(template) ? null : template.Trim();
+
+        var generator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
+        var preview = generator.FormatNumber(new InvoiceNumberGenerationContext
+        {
+            Prefix = effectivePrefix,
+            Template = effectiveTemplate,
+            StoreKey = "default",
+            Sequence = Math.Max(1, sequence),
+            UtcNow = DateTime.UtcNow
+        });
+
+        return Ok(new InvoiceNumberPreviewDto
+        {
+            Preview = preview,
+            NormalizedTemplate = effectiveTemplate
         });
     }
 

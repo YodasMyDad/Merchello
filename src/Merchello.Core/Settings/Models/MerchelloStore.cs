@@ -35,6 +35,18 @@ public class MerchelloStore
 
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
+    public string? InvoiceNumberTemplate { get; set; }
+
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    public bool FreezeBasketPrices { get; set; }
+
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
+
     public bool DisplayPricesIncTax { get; set; }
 
     public bool ShowStockLevels { get; set; }

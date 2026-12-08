@@ -596,7 +596,12 @@ public class ShippingQuoteService(
             AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit);
         }
 
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
         var subtotal = lineItems.Sum(item => item.Amount * item.Quantity);
+        var itemsTaxCurrency = basket.Currency ?? storeCurrencyCode;
+        var itemsTax = lineItems
+            .Where(item => item.IsTaxable && item.TaxRate > 0m)
+            .Sum(item => _currencyService.Round(item.Amount * item.Quantity * (item.TaxRate / 100m), itemsTaxCurrency));
 
         var request = new ShippingQuoteRequest
         {
@@ -606,8 +611,9 @@ public class ShippingQuoteService(
             PostalCode = basket.ShippingAddress?.PostalCode,
             City = basket.ShippingAddress?.TownCity,
             DestinationAddress = basket.ShippingAddress,
-            CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
+            CurrencyCode = storeCurrencyCode,
             ItemsSubtotal = subtotal,
+            ItemsTax = itemsTax,
             Items = items,
             Packages = packages
         };
@@ -688,10 +694,11 @@ public class ShippingQuoteService(
                 var usesLiveRates = usesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false);
 
                 // For live-rate providers, they're available if the warehouse can ship to the region
-                // For local-rate providers, they need a destination cost configured
+                // For local-rate providers, they need a destination cost OR price/quantity tier configured
+                var hasTierRates = option.PriceTiers.Count > 0 || option.QuantityTiers.Count > 0;
                 var canShipToDestination = !isExcludedForDestination && (usesLiveRates
                     ? canShip  // Live-rate providers calculate costs at runtime
-                    : canShip && destinationCost.HasValue);  // Local-rate providers need cost configured
+                    : canShip && (destinationCost.HasValue || hasTierRates));  // Local-rate providers need cost or tier configured
 
                 return new ShippingOptionSnapshot
                 {
@@ -729,6 +736,29 @@ public class ShippingQuoteService(
                             MinWeightKg = tier.MinWeightKg,
                             MaxWeightKg = tier.MaxWeightKg,
                             Surcharge = tier.Surcharge
+                        })
+                        .ToList(),
+                    PriceTiers = option.PriceTiers
+                        .Select(tier => new ShippingPriceTierSnapshot
+                        {
+                            CountryCode = tier.CountryCode,
+                            RegionCode = tier.RegionCode,
+                            MinOrderTotal = tier.MinOrderTotal,
+                            MaxOrderTotal = tier.MaxOrderTotal,
+                            RateMode = tier.RateMode,
+                            Rate = tier.Rate,
+                            IncludeTaxInThreshold = tier.IncludeTaxInThreshold
+                        })
+                        .ToList(),
+                    QuantityTiers = option.QuantityTiers
+                        .Select(tier => new ShippingQuantityTierSnapshot
+                        {
+                            CountryCode = tier.CountryCode,
+                            RegionCode = tier.RegionCode,
+                            MinQuantity = tier.MinQuantity,
+                            MaxQuantity = tier.MaxQuantity,
+                            RateMode = tier.RateMode,
+                            Rate = tier.Rate
                         })
                         .ToList(),
                     PostcodeRules = option.PostcodeRules

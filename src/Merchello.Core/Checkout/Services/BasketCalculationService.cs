@@ -8,6 +8,9 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -18,6 +21,7 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -39,7 +43,9 @@ public class BasketCalculationService(
     ICountryCurrencyMappingService? countryCurrencyMappingService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingProviderManager? shippingProviderManager = null,
-    ICustomerService? customerService = null) : IBasketCalculationService
+    ICustomerService? customerService = null,
+    IPaymentProviderManager? paymentProviderManager = null,
+    IWarehouseService? warehouseService = null) : IBasketCalculationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -62,6 +68,7 @@ public class BasketCalculationService(
             basket.AdjustedSubTotal = 0;
             basket.Tax = 0;
             basket.Shipping = 0;
+            basket.PaymentFee = null;
             basket.Total = 0;
             basket.EffectiveShippingTaxRate = null;
             basket.IsTaxEstimated = false;
@@ -72,7 +79,8 @@ public class BasketCalculationService(
         }
 
         // Resolve country code from settings if not provided
-        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
+        var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
         var resolvedCountryCode = countryCode ?? effectiveSettings.DefaultShippingCountry ?? "US";
         var stateCode = !string.IsNullOrWhiteSpace(parameters.RegionCode)
             ? parameters.RegionCode
@@ -80,11 +88,26 @@ public class BasketCalculationService(
         basket.IsTaxEstimated = false;
         basket.TaxEstimationReason = null;
 
+        // Resolve effective tax country/region (Origin vs Destination)
+        var taxSource = effectiveSettings.TaxCalculationSource;
+        Address? originAddress = null;
+        var taxCountryCode = resolvedCountryCode;
+        var taxStateCode = stateCode;
+        if (taxSource == TaxCalculationSource.Origin)
+        {
+            originAddress = await ResolveOriginTaxAddressAsync(runtimeSettings?.DefaultWarehouseId, effectiveSettings, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(originAddress?.CountryCode))
+            {
+                taxCountryCode = originAddress.CountryCode;
+                taxStateCode = originAddress.CountyState?.RegionCode;
+            }
+        }
+
         // Resolve location-specific tax rates for basket line items
-        if (taxService != null && !string.IsNullOrWhiteSpace(resolvedCountryCode))
+        if (taxService != null && !string.IsNullOrWhiteSpace(taxCountryCode))
         {
             await ResolveLineItemTaxRatesAsync(
-                basket.LineItems, resolvedCountryCode, stateCode, cancellationToken);
+                basket.LineItems, taxCountryCode, taxStateCode, cancellationToken);
         }
 
         basket.Errors = basket.Errors.Where(error => !error.IsShippingError).ToList();
@@ -160,6 +183,13 @@ public class BasketCalculationService(
 
         var (isTaxExempt, taxExemptionNumber) = await ResolveCustomerTaxExemptionAsync(basket, cancellationToken);
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
+        var roundingMode = effectiveSettings.OrderRoundingMode;
+
+        // Resolve optional payment method fee config if a payment method is selected
+        var paymentFeeConfig = await ResolvePaymentMethodFeeConfigAsync(
+            parameters.SelectedPaymentProviderAlias,
+            parameters.SelectedPaymentMethodAlias,
+            cancellationToken);
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -167,6 +197,8 @@ public class BasketCalculationService(
                 {
                     ShippingAddress = taxShippingAddress,
                     BillingAddress = basket.BillingAddress,
+                    OriginAddress = originAddress,
+                    TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = taxableLineItems,
                     ShippingAmount = effectiveNetTaxableShipping,
@@ -201,17 +233,30 @@ public class BasketCalculationService(
                 CurrencyCode = currencyCode,
                 IsShippingTaxable = false,
                 ShippingTaxRate = 0m,
-                IsTaxExempt = isTaxExempt
+                IsTaxExempt = isTaxExempt,
+                RoundingMode = roundingMode
             });
+
+            var providerBaseTax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
+            var preFeePayableTotal = currencyService.Round(baseResult.AdjustedSubTotal + providerBaseTax + baseResult.NetShipping, currencyCode);
+            var (paymentFee, paymentFeeTax) = await CalculatePaymentFeeAndTaxAsync(
+                paymentFeeConfig,
+                preFeePayableTotal,
+                isTaxExempt,
+                taxCountryCode,
+                taxStateCode,
+                currencyCode,
+                cancellationToken);
 
             basket.SubTotal = baseResult.SubTotal;
             basket.Discount = baseResult.Discount;
             basket.AdjustedSubTotal = baseResult.AdjustedSubTotal;
-            basket.Tax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
+            basket.Tax = currencyService.Round(providerBaseTax + paymentFeeTax, currencyCode);
             basket.Shipping = shippingCost;
             basket.TaxableShipping = isTaxExempt ? 0m : taxableShippingCost;
+            basket.PaymentFee = paymentFee > 0m ? paymentFee : null;
             basket.Total = currencyService.Round(
-                basket.AdjustedSubTotal + basket.Tax + baseResult.NetShipping,
+                basket.AdjustedSubTotal + basket.Tax + baseResult.NetShipping + paymentFee,
                 currencyCode);
             basket.EffectiveShippingTaxRate = !isTaxExempt && effectiveNetTaxableShipping > 0
                 ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / effectiveNetTaxableShipping) * 100m, 4)
@@ -226,8 +271,8 @@ public class BasketCalculationService(
         var shippingTaxConfiguration = isTaxExempt
             ? ShippingTaxConfigurationResult.NotTaxed()
             : await ResolveShippingTaxConfigurationAsync(
-                resolvedCountryCode,
-                stateCode,
+                taxCountryCode,
+                taxStateCode,
                 cancellationToken);
 
         var isShippingTaxable = !isTaxExempt && (parameters.IsShippingTaxable
@@ -239,8 +284,8 @@ public class BasketCalculationService(
                 ? shippingTaxConfiguration.Rate
                 : null;
 
-        // Use the unified calculation method that handles product, order, and FreeShipping discounts
-        var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+        // First calculate pre-fee totals so percentage payment fees compute against the exact payable total
+        var preFeeCalcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
         {
             LineItems = basket.LineItems,
             ShippingAmount = shippingCost,
@@ -248,8 +293,41 @@ public class BasketCalculationService(
             CurrencyCode = currencyCode,
             IsShippingTaxable = isShippingTaxable,
             ShippingTaxRate = shippingTaxRate,
-            IsTaxExempt = isTaxExempt
+            IsTaxExempt = isTaxExempt,
+            RoundingMode = roundingMode
         });
+
+        var preFeeTotal = isTaxExempt
+            ? currencyService.Round(preFeeCalcResult.AdjustedSubTotal + preFeeCalcResult.NetShipping, currencyCode)
+            : preFeeCalcResult.Total;
+
+        var computedFee = ComputePaymentFeeAmount(paymentFeeConfig, preFeeTotal, currencyCode);
+        var calcResult = preFeeCalcResult;
+        if (computedFee > 0m)
+        {
+            var feeTaxRate = 0m;
+            var isFeeTaxable = false;
+            if (!isTaxExempt && paymentFeeConfig?.FeeTaxGroupId is { } feeTaxGroupId && feeTaxGroupId != Guid.Empty && taxService != null)
+            {
+                feeTaxRate = await taxService.GetApplicableRateAsync(feeTaxGroupId, taxCountryCode, taxStateCode, cancellationToken);
+                isFeeTaxable = feeTaxRate > 0m;
+            }
+
+            calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+            {
+                LineItems = basket.LineItems,
+                ShippingAmount = shippingCost,
+                TaxableShippingAmount = isTaxExempt ? 0m : taxableShippingCost,
+                CurrencyCode = currencyCode,
+                IsShippingTaxable = isShippingTaxable,
+                ShippingTaxRate = shippingTaxRate,
+                IsTaxExempt = isTaxExempt,
+                RoundingMode = roundingMode,
+                PaymentFeeAmount = computedFee,
+                IsPaymentFeeTaxable = isFeeTaxable,
+                PaymentFeeTaxRate = feeTaxRate
+            });
+        }
 
         basket.SubTotal = calcResult.SubTotal;
         basket.Discount = calcResult.Discount;
@@ -257,8 +335,9 @@ public class BasketCalculationService(
         basket.Tax = isTaxExempt ? 0m : calcResult.Tax;
         basket.Shipping = calcResult.Shipping;
         basket.TaxableShipping = isTaxExempt ? 0m : taxableShippingCost;
+        basket.PaymentFee = calcResult.PaymentFee > 0m ? calcResult.PaymentFee : null;
         basket.Total = isTaxExempt
-            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping, currencyCode)
+            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping + calcResult.PaymentFee, currencyCode)
             : calcResult.Total;
         basket.EffectiveShippingTaxRate = isTaxExempt ? null : calcResult.EffectiveShippingTaxRate;
         basket.IsTaxEstimated = orchestrationResult.IsEstimated;
@@ -352,15 +431,133 @@ public class BasketCalculationService(
             : customer.TaxExemptionNumber.Trim());
     }
 
-    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    private async Task<MerchelloStoreRuntimeSettings?> GetEffectiveRuntimeSettingsAsync(CancellationToken ct)
     {
         if (storeSettingsService == null)
         {
-            return _settings;
+            return null;
         }
 
-        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        return runtime.Merchello;
+        return await storeSettingsService.GetRuntimeSettingsAsync(ct);
+    }
+
+    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    {
+        var runtime = await GetEffectiveRuntimeSettingsAsync(ct);
+        return runtime?.Merchello ?? _settings;
+    }
+
+    private async Task<Address?> ResolveOriginTaxAddressAsync(
+        Guid? defaultWarehouseId,
+        MerchelloSettings effectiveSettings,
+        CancellationToken ct)
+    {
+        if (warehouseService != null)
+        {
+            if (defaultWarehouseId.HasValue && defaultWarehouseId.Value != Guid.Empty)
+            {
+                var defaultWarehouse = await warehouseService.GetWarehouseByIdAsync(defaultWarehouseId.Value, ct);
+                if (!string.IsNullOrWhiteSpace(defaultWarehouse?.Address?.CountryCode))
+                {
+                    return defaultWarehouse.Address;
+                }
+            }
+
+            var warehouses = await warehouseService.GetWarehouses(ct);
+            var firstWithCountry = warehouses.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Address?.CountryCode));
+            if (firstWithCountry != null)
+            {
+                return firstWithCountry.Address;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
+        {
+            return new Address { CountryCode = effectiveSettings.DefaultShippingCountry };
+        }
+
+        return null;
+    }
+
+    private async Task<PaymentMethodSetting?> ResolvePaymentMethodFeeConfigAsync(
+        string? providerAlias,
+        string? methodAlias,
+        CancellationToken ct)
+    {
+        if (paymentProviderManager == null || string.IsNullOrWhiteSpace(providerAlias))
+        {
+            return null;
+        }
+
+        var provider = await paymentProviderManager.GetProviderAsync(providerAlias.Trim(), requireEnabled: true, ct);
+        if (provider?.Setting == null)
+        {
+            return null;
+        }
+
+        var effectiveMethodAlias = string.IsNullOrWhiteSpace(methodAlias)
+            ? provider.Provider.GetAvailablePaymentMethods().FirstOrDefault()?.Alias
+            : methodAlias.Trim();
+        if (string.IsNullOrWhiteSpace(effectiveMethodAlias))
+        {
+            return null;
+        }
+
+        var setting = provider.Setting.MethodSettings.FirstOrDefault(ms =>
+            string.Equals(ms.MethodAlias, effectiveMethodAlias, StringComparison.OrdinalIgnoreCase));
+
+        return setting is { FeeType: not PaymentFeeType.None, FeeAmount: > 0m } ? setting : null;
+    }
+
+    private decimal ComputePaymentFeeAmount(
+        PaymentMethodSetting? feeConfig,
+        decimal preFeePayableTotal,
+        string currencyCode)
+    {
+        if (feeConfig == null || feeConfig.FeeType == PaymentFeeType.None || !feeConfig.FeeAmount.HasValue || feeConfig.FeeAmount.Value <= 0m)
+        {
+            return 0m;
+        }
+
+        if (preFeePayableTotal <= 0m)
+        {
+            return 0m;
+        }
+
+        return feeConfig.FeeType switch
+        {
+            PaymentFeeType.FixedAmount => currencyService.Round(feeConfig.FeeAmount.Value, currencyCode),
+            PaymentFeeType.Percentage => currencyService.Round(preFeePayableTotal * (feeConfig.FeeAmount.Value / 100m), currencyCode),
+            _ => 0m
+        };
+    }
+
+    private async Task<(decimal PaymentFee, decimal PaymentFeeTax)> CalculatePaymentFeeAndTaxAsync(
+        PaymentMethodSetting? feeConfig,
+        decimal preFeePayableTotal,
+        bool isTaxExempt,
+        string taxCountryCode,
+        string? taxStateCode,
+        string currencyCode,
+        CancellationToken ct)
+    {
+        var paymentFee = ComputePaymentFeeAmount(feeConfig, preFeePayableTotal, currencyCode);
+        if (paymentFee <= 0m)
+        {
+            return (0m, 0m);
+        }
+
+        if (isTaxExempt || feeConfig?.FeeTaxGroupId is not { } taxGroupId || taxGroupId == Guid.Empty || taxService == null)
+        {
+            return (paymentFee, 0m);
+        }
+
+        var feeTaxRate = await taxService.GetApplicableRateAsync(taxGroupId, taxCountryCode, taxStateCode, ct);
+        var feeTax = feeTaxRate > 0m
+            ? currencyService.Round(paymentFee * (feeTaxRate / 100m), currencyCode)
+            : 0m;
+
+        return (paymentFee, feeTax);
     }
 
     private async Task ResolveLineItemTaxRatesAsync(

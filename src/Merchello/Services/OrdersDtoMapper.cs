@@ -70,10 +70,11 @@ public class OrdersDtoMapper(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
-        var itemCount = GetItemCount(orders, li => li.LineItemType != LineItemType.Discount);
+        var itemCount = GetItemCount(orders, li => li.LineItemType != LineItemType.Discount && li.LineItemType != LineItemType.PaymentFee);
 
         var fulfillmentStatus = GetFulfillmentStatus(orders);
         var deliveryStatus = GetDeliveryStatus(orders);
+        var primaryCustomStatus = orders.FirstOrDefault(o => o.CustomOrderStatus != null)?.CustomOrderStatus;
 
         return new OrderListItemDto
         {
@@ -110,7 +111,11 @@ public class OrdersDtoMapper(
             SourceName = invoice.Source?.SourceName ?? invoice.Source?.DisplayName,
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
-            RiskLevel = paymentDetails.RiskLevel
+            RiskLevel = paymentDetails.RiskLevel,
+            CustomOrderStatusId = primaryCustomStatus?.Id,
+            CustomOrderStatusAlias = primaryCustomStatus?.Alias,
+            CustomOrderStatusName = primaryCustomStatus?.Name,
+            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex
         };
     }
 
@@ -197,11 +202,13 @@ public class OrdersDtoMapper(
             DiscountTotal = discountTotal,
             Discounts = discounts,
             ShippingCost = shippingCost,
+            PaymentFee = invoice.PaymentFee,
             Tax = invoice.Tax,
             Total = invoice.Total,
             SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
             DiscountTotalInStoreCurrency = invoice.DiscountInStoreCurrency,
             ShippingCostInStoreCurrency = shippingCostInStoreCurrency,
+            PaymentFeeInStoreCurrency = invoice.PaymentFeeInStoreCurrency,
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
@@ -546,7 +553,11 @@ public class OrdersDtoMapper(
             CanReleaseSupplierDirect = canReleaseSupplierDirect,
             CanRetryFulfilment = canRetryFulfilment,
             FulfilmentProviderStatus = providerStatus,
-            FulfilmentStatusUpdatedAt = statusUpdatedAt
+            FulfilmentStatusUpdatedAt = statusUpdatedAt,
+            CustomOrderStatusId = order.CustomOrderStatusId,
+            CustomOrderStatusAlias = order.CustomOrderStatus?.Alias,
+            CustomOrderStatusName = order.CustomOrderStatus?.Name,
+            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex
         };
     }
 

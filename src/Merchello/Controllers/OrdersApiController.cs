@@ -56,7 +56,9 @@ public class OrdersApiController(
     IAddressLookupService addressLookupService,
     IOrdersDtoMapper ordersDtoMapper,
     IOrdersRequestMapper ordersRequestMapper,
-    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
+    IOrderDocumentRenderer? orderDocumentRenderer = null,
+    IOrderExportRenderer? orderExportRenderer = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -1075,5 +1077,134 @@ public class OrdersApiController(
         }
 
         return Ok(response);
+    }
+
+    /// <summary>
+    /// Download a printable PDF invoice for a single order/invoice.
+    /// </summary>
+    [HttpGet("orders/{invoiceId:guid}/invoice-pdf")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetInvoicePdf(
+        Guid invoiceId,
+        [FromQuery] string? templateAlias = null,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        var rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias, ct);
+        if (rendered == null)
+        {
+            return NotFound("Invoice not found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Download a printable PDF packing slip for a specific fulfillment order.
+    /// </summary>
+    [HttpGet("orders/{orderId:guid}/packing-slip-pdf")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetPackingSlipPdf(
+        Guid orderId,
+        [FromQuery] bool hidePrices = true,
+        [FromQuery] string? templateAlias = null,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        var rendered = await orderDocumentRenderer.RenderPackingSlipPdfAsync(orderId, hidePrices, templateAlias, ct);
+        if (rendered == null)
+        {
+            return NotFound("Order not found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Batch-print one or more invoices/orders using a selected print template (Invoice PDF, Packing Slip PDF, Pick List PDF, or custom print view).
+    /// </summary>
+    [HttpPost("orders/batch-print")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchPrintOrders(
+        [FromBody] BatchPrintOrdersDto dto,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        if (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0)
+        {
+            return BadRequest("At least one invoice ID is required.");
+        }
+
+        var rendered = await orderDocumentRenderer.RenderBatchPrintAsync(new RenderOrderDocumentParameters
+        {
+            InvoiceIds = dto.InvoiceIds,
+            TemplateId = dto.TemplateId,
+            TemplateAlias = dto.TemplateAlias,
+            HidePrices = dto.HidePrices
+        }, ct);
+
+        if (rendered == null)
+        {
+            return NotFound("No matching invoices found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Batch-export one or more orders/invoices using a selected export template (CSV, XML, JSON, or custom export view).
+    /// </summary>
+    [HttpPost("orders/batch-export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersExport)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchExportOrders(
+        [FromBody] BatchExportOrdersDto dto,
+        CancellationToken ct = default)
+    {
+        if (orderExportRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order export renderer is not registered.");
+        }
+
+        if (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0)
+        {
+            return BadRequest("At least one invoice ID is required.");
+        }
+
+        var rendered = await orderExportRenderer.RenderExportAsync(new RenderOrderExportParameters
+        {
+            InvoiceIds = dto.InvoiceIds,
+            TemplateId = dto.TemplateId,
+            TemplateAlias = dto.TemplateAlias,
+            FormatOverride = dto.FormatOverride
+        }, ct);
+
+        if (rendered == null)
+        {
+            return NotFound("No matching invoices found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
     }
 }

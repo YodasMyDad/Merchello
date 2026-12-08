@@ -98,6 +98,12 @@ public class MerchelloStoreSettingsService(
         merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
         merchello.DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry, existsInDb);
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
+        merchello.InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate);
+        merchello.OrderRoundingMode = store.OrderRoundingMode;
+        merchello.TaxCalculationSource = store.TaxCalculationSource;
+        merchello.MeasurementSystem = store.MeasurementSystem;
+        merchello.FreezeBasketPrices = store.FreezeBasketPrices;
+        merchello.PriceFreezeDurationMinutes = store.PriceFreezeDurationMinutes > 0 ? store.PriceFreezeDurationMinutes : 1440;
         merchello.DisplayPricesIncTax = store.DisplayPricesIncTax;
         merchello.ShowStockLevels = store.ShowStockLevels;
         merchello.LowStockThreshold = store.LowStockThreshold;
@@ -853,6 +859,12 @@ public class MerchelloStoreSettingsService(
             Store = new StoreConfigurationStorePanelDto
             {
                 InvoiceNumberPrefix = store.InvoiceNumberPrefix,
+                InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate),
+                OrderRoundingMode = store.OrderRoundingMode,
+                TaxCalculationSource = store.TaxCalculationSource,
+                MeasurementSystem = store.MeasurementSystem,
+                FreezeBasketPrices = store.FreezeBasketPrices,
+                PriceFreezeDurationMinutes = store.PriceFreezeDurationMinutes > 0 ? store.PriceFreezeDurationMinutes : 1440,
                 Name = store.StoreName,
                 Email = store.StoreEmail,
                 Phone = store.StorePhone,
@@ -1046,6 +1058,17 @@ public class MerchelloStoreSettingsService(
             if (invoicePrefix != null && invoicePrefix.Length > MaxInvoiceNumberPrefixLength)
             {
                 result.AddErrorMessage($"Invoice number prefix must be {MaxInvoiceNumberPrefixLength} characters or fewer.");
+            }
+
+            var invoiceTemplate = NullIfWhiteSpace(storePanel.InvoiceNumberTemplate);
+            if (invoiceTemplate != null && invoiceTemplate.Length > 100)
+            {
+                result.AddErrorMessage("Invoice number template must be 100 characters or fewer.");
+            }
+
+            if (storePanel.PriceFreezeDurationMinutes < 1 || storePanel.PriceFreezeDurationMinutes > 43200)
+            {
+                result.AddErrorMessage("Price freeze duration must be between 1 and 43200 minutes (30 days).");
             }
 
             var storeName = NullIfWhiteSpace(storePanel.Name);
@@ -1355,6 +1378,21 @@ public class MerchelloStoreSettingsService(
         store.InvoiceNumberPrefix = string.IsNullOrWhiteSpace(storePanel.InvoiceNumberPrefix)
             ? "INV-"
             : storePanel.InvoiceNumberPrefix.Trim();
+        store.InvoiceNumberTemplate = NullIfWhiteSpace(storePanel.InvoiceNumberTemplate);
+        store.OrderRoundingMode = Enum.IsDefined(storePanel.OrderRoundingMode)
+            ? storePanel.OrderRoundingMode
+            : OrderRoundingMode.Default;
+        store.TaxCalculationSource = Enum.IsDefined(storePanel.TaxCalculationSource)
+            ? storePanel.TaxCalculationSource
+            : TaxCalculationSource.Destination;
+        store.MeasurementSystem = Enum.IsDefined(storePanel.MeasurementSystem)
+            ? storePanel.MeasurementSystem
+            : MeasurementSystem.Metric;
+        store.FreezeBasketPrices = storePanel.FreezeBasketPrices;
+        store.PriceFreezeDurationMinutes = Math.Clamp(
+            storePanel.PriceFreezeDurationMinutes > 0 ? storePanel.PriceFreezeDurationMinutes : 1440,
+            1,
+            43200);
         store.DisplayPricesIncTax = storePanel.DisplayPricesIncTax;
         store.ShowStockLevels = storePanel.ShowStockLevels;
         store.LowStockThreshold = Math.Max(0, storePanel.LowStockThreshold);
@@ -1496,6 +1534,12 @@ public class MerchelloStoreSettingsService(
             EnableProductRendering = source.EnableProductRendering,
             InstallSeedData = source.InstallSeedData,
             InvoiceNumberPrefix = source.InvoiceNumberPrefix,
+            InvoiceNumberTemplate = source.InvoiceNumberTemplate,
+            OrderRoundingMode = source.OrderRoundingMode,
+            TaxCalculationSource = source.TaxCalculationSource,
+            MeasurementSystem = source.MeasurementSystem,
+            FreezeBasketPrices = source.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = source.PriceFreezeDurationMinutes,
             Store = source.Store == null
                 ? new StoreSettings()
                 : new StoreSettings
@@ -1901,6 +1945,12 @@ public class MerchelloStoreSettingsService(
             StoreCurrencyCode = NormalizeCurrencyCode(baseMerchello.StoreCurrencyCode),
             DefaultShippingCountry = NormalizeCountryCode(baseMerchello.DefaultShippingCountry),
             InvoiceNumberPrefix = NullIfWhiteSpace(baseMerchello.InvoiceNumberPrefix) ?? "INV-",
+            InvoiceNumberTemplate = NullIfWhiteSpace(baseMerchello.InvoiceNumberTemplate),
+            OrderRoundingMode = baseMerchello.OrderRoundingMode,
+            TaxCalculationSource = baseMerchello.TaxCalculationSource,
+            MeasurementSystem = baseMerchello.MeasurementSystem,
+            FreezeBasketPrices = baseMerchello.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = baseMerchello.PriceFreezeDurationMinutes > 0 ? baseMerchello.PriceFreezeDurationMinutes : 1440,
             DisplayPricesIncTax = baseMerchello.DisplayPricesIncTax,
             ShowStockLevels = baseMerchello.ShowStockLevels,
             LowStockThreshold = Math.Max(0, baseMerchello.LowStockThreshold),

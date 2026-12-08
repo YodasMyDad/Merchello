@@ -91,4 +91,24 @@ public class FulfillmentOrderDto
     /// Timestamp when the provider status was last updated.
     /// </summary>
     public DateTime? FulfilmentStatusUpdatedAt { get; set; }
+
+    /// <summary>
+    /// Optional merchant-defined custom order sub-status ID.
+    /// </summary>
+    public Guid? CustomOrderStatusId { get; set; }
+
+    /// <summary>
+    /// Optional merchant-defined custom order sub-status alias.
+    /// </summary>
+    public string? CustomOrderStatusAlias { get; set; }
+
+    /// <summary>
+    /// Optional merchant-defined custom order sub-status display name.
+    /// </summary>
+    public string? CustomOrderStatusName { get; set; }
+
+    /// <summary>
+    /// Optional merchant-defined custom order sub-status badge hex color.
+    /// </summary>
+    public string? CustomOrderStatusColorHex { get; set; }
 }

@@ -33,10 +33,12 @@ public sealed class MerchelloOrderEntityAdapter : AIEntityAdapterBase
                 var status = MerchelloEntityFormatHelper.TryGetString(order, "statusLabel")
                     ?? MerchelloEntityFormatHelper.TryGetString(order, "status")
                     ?? "Unknown";
+                var customStatus = MerchelloEntityFormatHelper.TryGetString(order, "customOrderStatusName");
+                var statusSegment = string.IsNullOrWhiteSpace(customStatus) ? status : $"{status} / {customStatus}";
                 var deliveryMethod = MerchelloEntityFormatHelper.TryGetString(order, "deliveryMethod") ?? "Standard";
                 var shippingCost = order.TryGetProperty("shippingCost", out var sc) ? sc.GetRawText() : "0";
 
-                sb.AppendLine($"- **Order** ({status}) | Shipping: {deliveryMethod} ({shippingCost})");
+                sb.AppendLine($"- **Order** ({statusSegment}) | Shipping: {deliveryMethod} ({shippingCost})");
                 if (order.TryGetProperty("lineItems", out var lineItems) && lineItems.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var li in lineItems.EnumerateArray())

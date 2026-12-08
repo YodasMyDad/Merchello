@@ -140,6 +140,16 @@ public class Invoice
     public decimal? TotalInStoreCurrency { get; set; }
 
     /// <summary>
+    /// Payment method fee / surcharge in invoice currency (null when no payment fee applies).
+    /// </summary>
+    public decimal? PaymentFee { get; set; }
+
+    /// <summary>
+    /// Store currency equivalent of PaymentFee (for reporting).
+    /// </summary>
+    public decimal? PaymentFeeInStoreCurrency { get; set; }
+
+    /// <summary>
     /// Date invoice was created
     /// </summary>
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;

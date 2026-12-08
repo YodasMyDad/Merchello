@@ -1049,6 +1049,10 @@ public class PaymentProvidersApiController(
                 SortOrder = persisted?.SortOrder ?? def.DefaultSortOrder,
                 IsExpressCheckout = def.IsExpressCheckout,
                 MethodType = def.MethodType,
+                FeeType = persisted?.FeeType ?? Core.Payments.Models.PaymentFeeType.None,
+                FeeAmount = persisted?.FeeAmount,
+                FeeTaxGroupId = persisted?.FeeTaxGroupId,
+                FeeSku = persisted?.FeeSku,
                 SupportedRegions = def.SupportedRegions?.Select(r => new PaymentMethodRegionDto
                 {
                     Code = r.Code,

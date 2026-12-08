@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Helpers;
 
 namespace Merchello.Core.Shared.Models;
@@ -30,6 +31,38 @@ public class MerchelloSettings
     /// Prefix for invoice numbers (e.g., "INV-")
     /// </summary>
     public string InvoiceNumberPrefix { get; set; } = "INV-";
+
+    /// <summary>
+    /// Optional customizable invoice number template supporting tokens
+    /// {Prefix}, {Seq}, {Seq:D6}, {Year}, {Month}, {Day}, {StoreKey}.
+    /// Null uses the legacy "{InvoiceNumberPrefix}{Seq:D4}" format.
+    /// </summary>
+    public string? InvoiceNumberTemplate { get; set; }
+
+    /// <summary>
+    /// Controls order/line tax rounding behavior (Default = legacy Merchello 2.x per-line rounding).
+    /// </summary>
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Controls whether tax is resolved from destination or warehouse/store origin address.
+    /// </summary>
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    /// <summary>
+    /// Display/input unit system for Backoffice weights and dimensions (DB always stores Metric).
+    /// </summary>
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    /// <summary>
+    /// When true, freezes basket line item unit prices for <see cref="PriceFreezeDurationMinutes"/>.
+    /// </summary>
+    public bool FreezeBasketPrices { get; set; }
+
+    /// <summary>
+    /// Duration in minutes for which frozen basket prices remain locked (default 1440 = 24 hours).
+    /// </summary>
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
 
     /// <summary>
     /// Store identity and contact information.

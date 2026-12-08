@@ -97,6 +97,16 @@ public class LineItem
     public decimal? OriginalAmountInStoreCurrency { get; set; }
 
     /// <summary>
+    /// Frozen unit price in store currency when store basket price freezing is enabled.
+    /// </summary>
+    public decimal? FrozenUnitPrice { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when <see cref="FrozenUnitPrice"/> was frozen.
+    /// </summary>
+    public DateTime? PriceFrozenAtUtc { get; set; }
+
+    /// <summary>
     /// Defines whether this line item is taxable. Might be zero rated tax product
     /// </summary>
     public bool IsTaxable { get; set; }

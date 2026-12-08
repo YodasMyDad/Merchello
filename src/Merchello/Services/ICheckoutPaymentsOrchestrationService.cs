@@ -71,4 +71,23 @@ public interface ICheckoutPaymentsOrchestrationService
     Task<CheckoutApiResult> ProcessSavedPaymentAsync(
         ProcessSavedPaymentMethodDto request,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Completes a zero-value ($0.00) checkout order after server-side total re-verification.
+    /// Default interface implementation preserves backward compatibility.
+    /// </summary>
+    Task<CheckoutApiResult> CompleteZeroTotalCheckoutAsync(
+        CompleteZeroTotalCheckoutDto? request = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(CheckoutApiResult.BadRequest("Zero-value checkout is not configured."));
+
+    /// <summary>
+    /// Selects the active payment method in the checkout session and recalculates basket totals
+    /// (including any configured payment method fee).
+    /// Default interface implementation preserves backward compatibility.
+    /// </summary>
+    Task<CheckoutApiResult> SelectPaymentMethodAsync(
+        SelectPaymentMethodDto request,
+        CancellationToken ct = default) =>
+        Task.FromResult(CheckoutApiResult.BadRequest("Payment method selection is not configured."));
 }

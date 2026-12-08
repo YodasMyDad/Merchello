@@ -462,6 +462,15 @@ public class DefaultOrderGroupingStrategy(
             }
 
             var totalWeightKg = BuildPackagesForGroup(group, context).Sum(p => p.WeightKg);
+            var groupSubTotal = group.LineItems.Sum(li => li.Amount * li.Quantity);
+            var groupQuantity = group.LineItems.Sum(li => Math.Max(0, li.Quantity));
+            var groupTax = group.LineItems.Sum(li =>
+            {
+                var basketItem = context.Basket.LineItems.FirstOrDefault(b => b.Id == li.LineItemId);
+                return basketItem is { IsTaxable: true, TaxRate: > 0m }
+                    ? li.Amount * li.Quantity * (basketItem.TaxRate / 100m)
+                    : 0m;
+            });
 
             for (var i = group.AvailableShippingOptions.Count - 1; i >= 0; i--)
             {
@@ -477,12 +486,25 @@ public class DefaultOrderGroupingStrategy(
                     continue;
                 }
 
-                var resolved = shippingCostResolver.GetTotalShippingCost(
-                    shippingOption,
-                    countryCode,
-                    regionCode,
-                    totalWeightKg,
-                    postalCode);
+                var hasOrderTiers = shippingOption.PriceTiers.Count > 0 || shippingOption.QuantityTiers.Count > 0;
+                var resolved = hasOrderTiers
+                    ? shippingCostResolver.GetTotalShippingCost(new ShippingCostCalculationParameters
+                    {
+                        ShippingOption = shippingOption,
+                        CountryCode = countryCode,
+                        RegionCode = regionCode,
+                        WeightKg = totalWeightKg,
+                        PostalCode = postalCode,
+                        OrderSubTotal = groupSubTotal,
+                        OrderTax = groupTax,
+                        ItemQuantity = groupQuantity
+                    })
+                    : shippingCostResolver.GetTotalShippingCost(
+                        shippingOption,
+                        countryCode,
+                        regionCode,
+                        totalWeightKg,
+                        postalCode);
 
                 if (resolved.HasValue)
                 {

@@ -172,6 +172,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<InvoiceFactory>();
         builder.Services.AddSingleton<LineItemFactory>();
         builder.Services.AddSingleton<OrderFactory>();
+        builder.Services.AddSingleton<CustomOrderStatusFactory>();
+        builder.Services.AddSingleton<DocumentTemplateFactory>();
         builder.Services.AddSingleton<PaymentFactory>();
         builder.Services.AddSingleton<ShipmentFactory>();
 
@@ -225,6 +227,7 @@ internal static partial class MerchelloBuilderExtensions
 
         // Checkout & Orders
         builder.Services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        builder.Services.AddScoped<IPriceFreezerService, PriceFreezerService>();
         builder.Services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
         builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
@@ -235,6 +238,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICheckoutSessionService, CheckoutSessionService>();
         builder.Services.AddScoped<ICheckoutValidator, CheckoutValidator>();
         builder.Services.AddScoped<IInvoiceService, InvoiceService>();
+        builder.Services.TryAddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
+        builder.Services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
+        builder.Services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        builder.Services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
+        builder.Services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
         builder.Services.AddScoped<IInvoiceReminderService, InvoiceReminderService>();
         builder.Services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
@@ -453,6 +461,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICheckoutStateService, CheckoutStateService>();
         builder.Services.AddScoped<IOrdersDtoMapper, OrdersDtoMapper>();
         builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
+        builder.Services.AddScoped<IDocumentRazorViewRenderer, DocumentRazorViewRenderer>();
         builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();
 
         // Front-End Rendering

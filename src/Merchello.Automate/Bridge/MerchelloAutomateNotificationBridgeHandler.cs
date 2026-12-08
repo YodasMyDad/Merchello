@@ -50,6 +50,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
     ISeedDataInstallationState? seedDataInstallationState = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
@@ -170,6 +171,55 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(OrderStatusChangedNotification));
+        }
+    }
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.OrderCustomStatusChanged, cancellationToken))
+            {
+                return;
+            }
+
+            var order = notification.Order;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, order.Invoice, order.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
+
+            await eventAggregator.PublishAsync(
+                new MerchelloAutomateOrderCustomStatusChangedNotification
+                {
+                    OrderId = order.Id,
+                    InvoiceId = order.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    WarehouseId = order.WarehouseId,
+                    WarehouseName = warehouseName,
+                    CoreOrderStatus = order.Status.ToString(),
+                    PreviousCustomStatusId = notification.PreviousStatus?.Id,
+                    PreviousCustomStatusAlias = notification.PreviousStatus?.Alias,
+                    PreviousCustomStatusName = notification.PreviousStatus?.Name,
+                    NewCustomStatusId = notification.NewStatus?.Id,
+                    NewCustomStatusAlias = notification.NewStatus?.Alias,
+                    NewCustomStatusName = notification.NewStatus?.Name,
+                    Reason = notification.Reason,
+                    CustomerId = invoice is not null && invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
+                    CustomerEmail = customerEmail,
+                    TotalInStoreCurrency = invoice?.TotalInStoreCurrency ?? invoice?.Total ?? 0m,
+                    StoreCurrencyCode = invoice?.StoreCurrencyCode ?? invoice?.CurrencyCode ?? string.Empty,
+                    DateUpdatedUtc = order.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(OrderCustomStatusChangedNotification));
         }
     }
 

@@ -1,3 +1,5 @@
+using Merchello.Core.Settings.Models;
+
 namespace Merchello.Core.Settings.Dtos;
 
 /// <summary>
@@ -44,6 +46,36 @@ public class StoreSettingsDto
     /// Invoice number prefix, e.g., "INV-"
     /// </summary>
     public string InvoiceNumberPrefix { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional customizable invoice number template.
+    /// </summary>
+    public string? InvoiceNumberTemplate { get; set; }
+
+    /// <summary>
+    /// Measurement system for Backoffice weight/dimension display and inputs.
+    /// </summary>
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    /// <summary>
+    /// Order/line tax rounding mode.
+    /// </summary>
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Tax calculation source (Destination or Origin).
+    /// </summary>
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    /// <summary>
+    /// Whether basket line-item price freezing is enabled.
+    /// </summary>
+    public bool FreezeBasketPrices { get; set; }
+
+    /// <summary>
+    /// Basket price freeze duration in minutes.
+    /// </summary>
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
 
     /// <summary>
     /// Stock threshold below which items are considered "low stock".

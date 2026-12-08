@@ -83,6 +83,7 @@ export interface CheckoutBasketDto {
   adjustedSubTotal: number;
   tax: number;
   shipping: number;
+  paymentFee?: number | null;
   total: number;
   isTaxEstimated: boolean;
   taxEstimationReason?: string | null;
@@ -91,6 +92,7 @@ export interface CheckoutBasketDto {
   formattedAdjustedSubTotal: string;
   formattedTax: string;
   formattedShipping: string;
+  formattedPaymentFee?: string | null;
   formattedTotal: string;
   currency: string;
   currencySymbol: string;
@@ -98,11 +100,13 @@ export interface CheckoutBasketDto {
   displayDiscount: number;
   displayTax: number;
   displayShipping: number;
+  displayPaymentFee?: number | null;
   displayTotal: number;
   formattedDisplaySubTotal: string;
   formattedDisplayDiscount: string;
   formattedDisplayTax: string;
   formattedDisplayShipping: string;
+  formattedDisplayPaymentFee?: string | null;
   formattedDisplayTotal: string;
   displayCurrencyCode: string;
   displayCurrencySymbol: string;
@@ -190,6 +194,9 @@ export interface PaymentMethodDto {
   sortOrder: number;
   showInCheckout: boolean;
   methodType?: string | null;
+  feeType?: number | string | null;
+  feeAmount?: number | null;
+  formattedFeeLabel?: string | null;
 }
 
 export interface StorefrontSavedMethodDto {

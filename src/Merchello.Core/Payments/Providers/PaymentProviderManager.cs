@@ -683,7 +683,11 @@ public class PaymentProviderManager(
                     IsExpressCheckout = methodDef.IsExpressCheckout,
                     SortOrder = methodSetting?.SortOrder ?? methodDef.DefaultSortOrder,
                     ShowInCheckout = methodSetting?.ShowInCheckout ?? methodDef.ShowInCheckoutByDefault,
-                    MethodType = methodDef.MethodType
+                    MethodType = methodDef.MethodType,
+                    FeeType = methodSetting?.FeeType ?? PaymentFeeType.None,
+                    FeeAmount = methodSetting?.FeeAmount,
+                    FeeTaxGroupId = methodSetting?.FeeTaxGroupId,
+                    FeeSku = methodSetting?.FeeSku
                 });
             }
         }
@@ -1208,11 +1212,29 @@ public class PaymentProviderManager(
                         }
                     }
 
+                    if (request.ClearFee || request.FeeType == PaymentFeeType.None)
+                    {
+                        existing.FeeType = PaymentFeeType.None;
+                        existing.FeeAmount = null;
+                        existing.FeeTaxGroupId = null;
+                        existing.FeeSku = null;
+                    }
+                    else if (request.FeeType.HasValue)
+                    {
+                        existing.FeeType = request.FeeType.Value;
+                        existing.FeeAmount = request.FeeAmount.HasValue ? Math.Max(0m, request.FeeAmount.Value) : null;
+                        existing.FeeTaxGroupId = request.FeeTaxGroupId;
+                        existing.FeeSku = string.IsNullOrWhiteSpace(request.FeeSku) ? null : request.FeeSku.Trim();
+                    }
+
                     existing.DateUpdated = DateTime.UtcNow;
                     result.ResultObject = existing;
                 }
                 else
                 {
+                    var effectiveFeeType = request.ClearFee
+                        ? PaymentFeeType.None
+                        : (request.FeeType ?? PaymentFeeType.None);
                     var newSetting = new PaymentMethodSetting
                     {
                         Id = GuidExtensions.NewSequentialGuid,
@@ -1224,6 +1246,14 @@ public class PaymentProviderManager(
                             ? null
                             : request.DisplayNameOverride,
                         IconMediaKey = request.ClearIcon ? null : request.IconMediaKey,
+                        FeeType = effectiveFeeType,
+                        FeeAmount = effectiveFeeType == PaymentFeeType.None
+                            ? null
+                            : (request.FeeAmount.HasValue ? Math.Max(0m, request.FeeAmount.Value) : null),
+                        FeeTaxGroupId = effectiveFeeType == PaymentFeeType.None ? null : request.FeeTaxGroupId,
+                        FeeSku = effectiveFeeType == PaymentFeeType.None || string.IsNullOrWhiteSpace(request.FeeSku)
+                            ? null
+                            : request.FeeSku.Trim(),
                         DateCreated = DateTime.UtcNow,
                         DateUpdated = DateTime.UtcNow
                     };
@@ -1421,20 +1451,23 @@ public class PaymentProviderManager(
     public async Task EnsureBuiltInProvidersAsync(CancellationToken cancellationToken = default)
     {
         // Built-in provider aliases that should always exist
-        const string manualProviderAlias = "manual";
+        const string manualProviderAlias = Constants.PaymentProviders.Aliases.Manual;
+        const string zeroProviderAlias = Constants.PaymentProviders.Aliases.Zero;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                // Check if Manual Payment provider setting exists
-                var manualExists = await db.ProviderConfigurations
+                var existingKeys = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
-                    .AnyAsync(s => s.ProviderKey == manualProviderAlias, cancellationToken);
+                    .Where(s => s.ProviderKey == manualProviderAlias || s.ProviderKey == zeroProviderAlias)
+                    .Select(s => s.ProviderKey)
+                    .ToListAsync(cancellationToken);
 
-                if (!manualExists)
+                var addedAny = false;
+
+                if (!existingKeys.Contains(manualProviderAlias, StringComparer.OrdinalIgnoreCase))
                 {
-                    // Create the Manual Payment provider setting
                     var manualSetting = new PaymentProviderSetting
                     {
                         Id = GuidExtensions.NewSequentialGuid,
@@ -1448,12 +1481,40 @@ public class PaymentProviderManager(
                     };
 
                     db.ProviderConfigurations.Add(manualSetting);
-                    await db.SaveChangesAsync(cancellationToken);
+                    addedAny = true;
 
                     logger.LogInformation(
                         "Created built-in payment provider '{ProviderAlias}'.",
                         manualProviderAlias);
                 }
+
+                if (!existingKeys.Contains(zeroProviderAlias, StringComparer.OrdinalIgnoreCase))
+                {
+                    var zeroSetting = new PaymentProviderSetting
+                    {
+                        Id = GuidExtensions.NewSequentialGuid,
+                        ProviderAlias = zeroProviderAlias,
+                        DisplayName = "No Payment Required",
+                        IsEnabled = true,
+                        IsTestMode = false,
+                        SortOrder = 200,
+                        DateCreated = DateTime.UtcNow,
+                        DateUpdated = DateTime.UtcNow
+                    };
+
+                    db.ProviderConfigurations.Add(zeroSetting);
+                    addedAny = true;
+
+                    logger.LogInformation(
+                        "Created built-in payment provider '{ProviderAlias}'.",
+                        zeroProviderAlias);
+                }
+
+                if (addedAny)
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
                 return true;
             });
             scope.Complete();

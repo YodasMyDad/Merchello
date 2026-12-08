@@ -41,12 +41,14 @@ public class OrderDetailDto
     /// </summary>
     public List<DiscountLineItemDto> Discounts { get; set; } = [];
     public decimal ShippingCost { get; set; }
+    public decimal? PaymentFee { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }
 
     public decimal? SubTotalInStoreCurrency { get; set; }
     public decimal? DiscountTotalInStoreCurrency { get; set; }
     public decimal? ShippingCostInStoreCurrency { get; set; }
+    public decimal? PaymentFeeInStoreCurrency { get; set; }
     public decimal? TaxInStoreCurrency { get; set; }
     public decimal? TotalInStoreCurrency { get; set; }
 

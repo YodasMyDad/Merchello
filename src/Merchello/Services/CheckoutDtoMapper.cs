@@ -189,6 +189,10 @@ public class CheckoutDtoMapper(
 
         // Get display amounts with proper tax-inclusive calculations
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
+        var storePaymentFee = basket.PaymentFee ?? 0m;
+        var displayPaymentFee = storePaymentFee > 0m
+            ? currencyService.Round(storePaymentFee * exchangeRate, displayCurrencyCode)
+            : 0m;
 
         return new CheckoutBasketDto
         {
@@ -201,6 +205,7 @@ public class CheckoutDtoMapper(
             AdjustedSubTotal = basket.AdjustedSubTotal,
             Tax = basket.Tax,
             Shipping = basket.Shipping,
+            PaymentFee = storePaymentFee,
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,
@@ -209,6 +214,7 @@ public class CheckoutDtoMapper(
             FormattedAdjustedSubTotal = currencyService.FormatWithSymbol(basket.AdjustedSubTotal, storeCurrencySymbol, storeDecimalPlaces),
             FormattedTax = currencyService.FormatWithSymbol(basket.Tax, storeCurrencySymbol, storeDecimalPlaces),
             FormattedShipping = currencyService.FormatWithSymbol(basket.Shipping, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedPaymentFee = currencyService.FormatWithSymbol(storePaymentFee, storeCurrencySymbol, storeDecimalPlaces),
             FormattedTotal = currencyService.FormatWithSymbol(basket.Total, storeCurrencySymbol, storeDecimalPlaces),
             Currency = effectiveStoreCurrencyCode,
             CurrencySymbol = storeCurrencySymbol,
@@ -218,11 +224,13 @@ public class CheckoutDtoMapper(
             DisplayDiscount = displayAmounts.Discount,
             DisplayTax = displayAmounts.Tax,
             DisplayShipping = displayAmounts.Shipping,
+            DisplayPaymentFee = displayPaymentFee,
             DisplayTotal = displayAmounts.Total,
             FormattedDisplaySubTotal = currencyService.FormatWithSymbol(displayAmounts.SubTotal, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayDiscount = currencyService.FormatWithSymbol(displayAmounts.Discount, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayTax = currencyService.FormatWithSymbol(displayAmounts.Tax, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayShipping = currencyService.FormatWithSymbol(displayAmounts.Shipping, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayPaymentFee = currencyService.FormatWithSymbol(displayPaymentFee, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayTotal = currencyService.FormatWithSymbol(displayAmounts.Total, displayCurrencySymbol, displayDecimalPlaces),
             DisplayCurrencyCode = displayCurrencyCode,
             DisplayCurrencySymbol = displayCurrencySymbol,

@@ -240,6 +240,26 @@ public class CheckoutPaymentsApiController(
             request,
             cancellationToken));
 
+    [HttpPost("complete-free-order")]
+    [ProducesResponseType<ProcessPaymentResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CompleteFreeOrder(
+        [FromBody] CompleteZeroTotalCheckoutDto? request = null,
+        CancellationToken cancellationToken = default) =>
+        ToActionResult(await checkoutPaymentsOrchestrationService.CompleteZeroTotalCheckoutAsync(
+            request,
+            cancellationToken));
+
+    [HttpPost("payment-method")]
+    [ProducesResponseType<CheckoutBasketDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SelectPaymentMethod(
+        [FromBody] SelectPaymentMethodDto request,
+        CancellationToken cancellationToken = default) =>
+        ToActionResult(await checkoutPaymentsOrchestrationService.SelectPaymentMethodAsync(
+            request,
+            cancellationToken));
+
     private IActionResult ToActionResult(CheckoutApiResult result) =>
         StatusCode(result.StatusCode, result.Payload);
 }

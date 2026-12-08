@@ -367,9 +367,22 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       case "fulfillmentStatus":
         return html`
           <uui-table-cell>
-            <span class="badge ${order.fulfillmentStatusCssClass}">
-              ${order.fulfillmentStatus}
-            </span>
+            <div class="status-cell-stack">
+              <span class="badge ${order.fulfillmentStatusCssClass}">
+                ${order.fulfillmentStatus}
+              </span>
+              ${order.customOrderStatusName
+                ? html`
+                    <span
+                      class="custom-status-pill"
+                      style="--custom-status-color: ${order.customOrderStatusColorHex || '#3544B1'}"
+                    >
+                      <span class="custom-status-dot"></span>
+                      ${order.customOrderStatusName}
+                    </span>
+                  `
+                : nothing}
+            </div>
           </uui-table-cell>
         `;
 
@@ -546,6 +559,33 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       .total-store-equivalent {
         font-size: 0.75rem;
         color: var(--uui-color-text-alt);
+      }
+
+      .status-cell-stack {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .custom-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border: 1px solid var(--custom-status-color, #3544b1);
+        color: var(--uui-color-text);
+        background: var(--uui-color-surface);
+      }
+
+      .custom-status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--custom-status-color, #3544b1);
       }
     `,
   ];

@@ -88,6 +88,18 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             [typeof(OrderCreatedNotification)] = () => new OrderCreatedNotification(CreateSampleOrder()),
             [typeof(OrderSavedNotification)] = () => new OrderSavedNotification(CreateSampleOrder()),
             [typeof(OrderStatusChangedNotification)] = () => new OrderStatusChangedNotification(CreateSampleOrder(), OrderStatus.Pending, OrderStatus.Processing),
+            [typeof(OrderCustomStatusChangedNotification)] = () => new OrderCustomStatusChangedNotification(
+                CreateSampleOrder(),
+                null,
+                new CustomOrderStatus
+                {
+                    Id = Guid.NewGuid(),
+                    Alias = "awaiting-engraving",
+                    Name = "Awaiting Engraving",
+                    ColorHex = "#8b5cf6",
+                    MappedOrderStatus = OrderStatus.Processing
+                },
+                "Assigned to engraving workshop"),
 
             // Shipment notifications
             [typeof(ShipmentCreatedNotification)] = () => new ShipmentCreatedNotification(CreateSampleShipment(ShipmentStatus.Preparing)),

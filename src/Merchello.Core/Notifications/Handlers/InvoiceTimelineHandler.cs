@@ -23,6 +23,7 @@ public class InvoiceTimelineHandler(
     ICurrencyService currencyService,
     ILogger<InvoiceTimelineHandler> logger)
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
@@ -52,6 +53,28 @@ public class InvoiceTimelineHandler(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to handle OrderStatusChangedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var order = notification.Order;
+            var previousLabel = notification.PreviousStatus?.Name ?? "None";
+            var newLabel = notification.NewStatus?.Name ?? "None";
+            var description = $"Custom order status changed from {previousLabel} to {newLabel}";
+
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(order.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle OrderCustomStatusChangedNotification timeline entry");
         }
     }
 

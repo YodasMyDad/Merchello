@@ -110,4 +110,40 @@ public class PaymentMethodDto
     /// </summary>
     [JsonPropertyName("methodType")]
     public string? MethodType { get; set; }
+
+    /// <summary>
+    /// Optional payment method surcharge type (None, FixedAmount, Percentage).
+    /// </summary>
+    [JsonPropertyName("feeType")]
+    public PaymentFeeType FeeType { get; set; } = PaymentFeeType.None;
+
+    /// <summary>
+    /// Optional payment method surcharge amount (fixed currency amount or percentage).
+    /// </summary>
+    [JsonPropertyName("feeAmount")]
+    public decimal? FeeAmount { get; set; }
+
+    /// <summary>
+    /// Optional tax group applied to the payment fee.
+    /// </summary>
+    [JsonPropertyName("feeTaxGroupId")]
+    public Guid? FeeTaxGroupId { get; set; }
+
+    /// <summary>
+    /// Optional SKU assigned to payment fee line items.
+    /// </summary>
+    [JsonPropertyName("feeSku")]
+    public string? FeeSku { get; set; }
+
+    /// <summary>
+    /// Estimated payment fee in display currency for the active checkout basket, if applicable.
+    /// </summary>
+    [JsonPropertyName("displayFeeAmount")]
+    public decimal? DisplayFeeAmount { get; set; }
+
+    /// <summary>
+    /// Formatted payment fee badge text shown in checkout (e.g., "+£2.50 fee" or "+2.5% fee").
+    /// </summary>
+    [JsonPropertyName("formattedFeeLabel")]
+    public string? FormattedFeeLabel { get; set; }
 }

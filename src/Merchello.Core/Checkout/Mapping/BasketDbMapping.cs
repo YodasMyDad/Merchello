@@ -24,6 +24,7 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.Property(x => x.Tax).HasPrecision(18, 4);
         builder.Property(x => x.Total).HasPrecision(18, 4);
         builder.Property(x => x.Shipping).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFee).HasPrecision(18, 4);
         builder.Property(x => x.DateCreated).IsRequired();
         builder.Property(x => x.DateUpdated).IsRequired();
         builder.Property(x => x.ConcurrencyStamp).HasMaxLength(36).IsConcurrencyToken();

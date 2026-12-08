@@ -233,8 +233,10 @@ export class MerchelloCheckoutElement extends LightDomElement {
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
-                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link) -->
-                <merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>
+                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total orders) -->
+                ${!this.engine.isZeroTotalOrder
+                  ? html`<merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>`
+                  : nothing}
 
                 <!-- Main Checkout Form -->
                 <form @submit=${(e: Event) => this._onFormSubmit(e)} novalidate>
@@ -300,7 +302,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
                         <span>Processing...</span>
                       </span>
                     `
-                  : html`<span>Pay ${totalLabel}</span>`}
+                  : this.engine.isZeroTotalOrder
+                    ? html`<span>Complete Order</span>`
+                    : html`<span>Pay ${totalLabel}</span>`}
               </button>
             </div>
           `

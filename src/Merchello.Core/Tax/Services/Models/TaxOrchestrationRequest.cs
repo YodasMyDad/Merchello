@@ -1,4 +1,5 @@
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Tax.Providers.Models;
 
 namespace Merchello.Core.Tax.Services.Models;
@@ -8,6 +9,16 @@ public class TaxOrchestrationRequest
     public required Address ShippingAddress { get; init; }
 
     public Address? BillingAddress { get; init; }
+
+    /// <summary>
+    /// Optional warehouse/store origin address used when <see cref="TaxCalculationSource"/> is Origin.
+    /// </summary>
+    public Address? OriginAddress { get; init; }
+
+    /// <summary>
+    /// Whether tax is calculated using Destination (default) or Origin address.
+    /// </summary>
+    public TaxCalculationSource TaxCalculationSource { get; init; } = TaxCalculationSource.Destination;
 
     public required string CurrencyCode { get; init; }
 

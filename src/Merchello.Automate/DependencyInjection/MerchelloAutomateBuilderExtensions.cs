@@ -59,6 +59,7 @@ public static class MerchelloAutomateBuilderExtensions
         // Orders & Invoices
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<InvoiceOverdueNotification, MerchelloAutomateNotificationBridgeHandler>();

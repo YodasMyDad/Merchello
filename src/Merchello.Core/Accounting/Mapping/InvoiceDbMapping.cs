@@ -83,6 +83,8 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.DiscountInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.TaxInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.TotalInStoreCurrency).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFee).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFeeInStoreCurrency).HasPrecision(18, 4);
 
         // Soft delete
         builder.Property(x => x.IsDeleted).HasDefaultValue(false);

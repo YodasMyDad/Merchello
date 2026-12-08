@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Settings.Models;
 
 namespace Merchello.Core.Accounting.Services.Parameters;
 
@@ -45,4 +46,24 @@ public class CalculateLineItemsParameters
     /// When true, the customer or invoice is tax-exempt so all product and shipping taxes are zeroed.
     /// </summary>
     public bool IsTaxExempt { get; init; }
+
+    /// <summary>
+    /// Controls order/line tax rounding mode (Default preserves legacy 2.x rounding).
+    /// </summary>
+    public OrderRoundingMode RoundingMode { get; init; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Optional explicit payment method fee amount in calculation currency (overrides LineItemType.PaymentFee sum when set).
+    /// </summary>
+    public decimal? PaymentFeeAmount { get; init; }
+
+    /// <summary>
+    /// Whether the explicit payment fee is taxable.
+    /// </summary>
+    public bool IsPaymentFeeTaxable { get; init; }
+
+    /// <summary>
+    /// Tax rate percentage applied to the explicit payment fee when taxable.
+    /// </summary>
+    public decimal PaymentFeeTaxRate { get; init; }
 }

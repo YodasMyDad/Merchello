@@ -159,8 +159,11 @@ public static class LineItemTaxCalculationExtensions
         var productItems = allItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
             .ToList();
+        var paymentFeeItems = allItems
+            .Where(li => li.LineItemType == LineItemType.PaymentFee)
+            .ToList();
 
-        if (productItems.Count == 0)
+        if (productItems.Count == 0 && paymentFeeItems.Count == 0)
         {
             return [];
         }
@@ -171,7 +174,10 @@ public static class LineItemTaxCalculationExtensions
 
         if (discountItems.Count == 0)
         {
-            return productItems.Select(li => MapTaxableLineItem(li, li.Amount)).ToList();
+            return productItems
+                .Concat(paymentFeeItems)
+                .Select(li => MapTaxableLineItem(li, li.Amount))
+                .ToList();
         }
 
         var subTotal = productItems.Sum(li => currencyService.Round(li.Amount * li.Quantity, currencyCode));
@@ -274,6 +280,12 @@ public static class LineItemTaxCalculationExtensions
                 : li.Amount;
 
             results.Add(MapTaxableLineItem(li, unitAmount));
+        }
+
+        // Payment fees are not discounted by product/order discounts; forward them untouched to tax providers.
+        foreach (var feeItem in paymentFeeItems)
+        {
+            results.Add(MapTaxableLineItem(feeItem, feeItem.Amount));
         }
 
         return results;

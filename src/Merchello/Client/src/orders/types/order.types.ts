@@ -294,6 +294,14 @@ export interface OrderListItemDto {
   riskLevel?: string | null;
   /** Whether the customer has exceeded their credit limit */
   creditLimitExceeded?: boolean;
+  /** Optional merchant-defined custom order sub-status ID */
+  customOrderStatusId?: string | null;
+  /** Optional merchant-defined custom order sub-status alias */
+  customOrderStatusAlias?: string | null;
+  /** Optional merchant-defined custom order sub-status name */
+  customOrderStatusName?: string | null;
+  /** Optional merchant-defined custom order sub-status color hex */
+  customOrderStatusColorHex?: string | null;
 }
 
 /** Invoice source tracking for analytics and auditing */
@@ -334,11 +342,13 @@ export interface OrderDetailDto {
   /** Individual discount line items for display */
   discounts: DiscountLineItemDto[];
   shippingCost: number;
+  paymentFee?: number | null;
   tax: number;
   total: number;
   subTotalInStoreCurrency?: number | null;
   discountTotalInStoreCurrency?: number | null;
   shippingCostInStoreCurrency?: number | null;
+  paymentFeeInStoreCurrency?: number | null;
   taxInStoreCurrency?: number | null;
   totalInStoreCurrency?: number | null;
   amountPaid: number;
@@ -405,6 +415,14 @@ export interface OrderDetailDto {
   canFulfill: boolean;
   /** Whether the customer has exceeded their credit limit */
   creditLimitExceeded?: boolean;
+  /** Optional merchant-defined custom order sub-status ID */
+  customOrderStatusId?: string | null;
+  /** Optional merchant-defined custom order sub-status alias */
+  customOrderStatusAlias?: string | null;
+  /** Optional merchant-defined custom order sub-status name */
+  customOrderStatusName?: string | null;
+  /** Optional merchant-defined custom order sub-status color hex */
+  customOrderStatusColorHex?: string | null;
 }
 
 export interface FulfillmentOrderDto {
@@ -447,6 +465,116 @@ export interface FulfillmentOrderDto {
   canReleaseSupplierDirect: boolean;
   /** Whether a failed fulfilment submission can be retried. */
   canRetryFulfilment?: boolean;
+  /** Optional merchant-defined custom order sub-status ID */
+  customOrderStatusId?: string | null;
+  /** Optional merchant-defined custom order sub-status alias */
+  customOrderStatusAlias?: string | null;
+  /** Optional merchant-defined custom order sub-status name */
+  customOrderStatusName?: string | null;
+  /** Optional merchant-defined custom order sub-status color hex */
+  customOrderStatusColorHex?: string | null;
+}
+
+export interface CustomOrderStatusDto {
+  id: string;
+  alias: string;
+  name: string;
+  colorHex: string;
+  mappedOrderStatus: OrderStatus;
+  mappedOrderStatusLabel: string;
+  sortOrder: number;
+  isActive: boolean;
+  triggerEmailTopic?: string | null;
+  triggerWebhookTopic?: string | null;
+  dateCreated: string;
+  dateUpdated: string;
+}
+
+export interface CreateCustomOrderStatusDto {
+  alias: string;
+  name: string;
+  colorHex: string;
+  mappedOrderStatus: OrderStatus;
+  sortOrder: number;
+  isActive: boolean;
+  triggerEmailTopic?: string | null;
+  triggerWebhookTopic?: string | null;
+}
+
+export type UpdateCustomOrderStatusDto = CreateCustomOrderStatusDto;
+
+export interface AssignCustomOrderStatusDto {
+  customOrderStatusId?: string | null;
+  customOrderStatusAlias?: string | null;
+  reason?: string | null;
+  syncMappedOrderStatus?: boolean;
+}
+
+export enum DocumentTemplateType {
+  Print = 0,
+  Export = 1,
+}
+
+export enum DocumentEntityType {
+  Invoice = 0,
+  Order = 1,
+  Shipment = 2,
+}
+
+export enum DocumentOutputFormat {
+  Pdf = 0,
+  Html = 1,
+  Csv = 2,
+  Xml = 3,
+  Json = 4,
+}
+
+export interface DocumentTemplateDto {
+  id: string;
+  alias: string;
+  name: string;
+  description?: string | null;
+  templateType: DocumentTemplateType;
+  entityType: DocumentEntityType;
+  outputFormat: DocumentOutputFormat;
+  viewPath?: string | null;
+  templateContent?: string | null;
+  isBuiltIn: boolean;
+  isDefault: boolean;
+  isEnabled: boolean;
+  sortOrder: number;
+  dateCreated: string;
+  dateUpdated: string;
+}
+
+export interface CreateDocumentTemplateDto {
+  alias: string;
+  name: string;
+  description?: string | null;
+  templateType: DocumentTemplateType;
+  entityType: DocumentEntityType;
+  outputFormat: DocumentOutputFormat;
+  viewPath?: string | null;
+  templateContent?: string | null;
+  isDefault: boolean;
+  isEnabled: boolean;
+  sortOrder: number;
+}
+
+export type UpdateDocumentTemplateDto = CreateDocumentTemplateDto;
+
+export interface BatchPrintOrdersDto {
+  invoiceIds: string[];
+  templateId?: string | null;
+  templateAlias?: string | null;
+  hidePrices?: boolean;
+}
+
+export interface BatchExportOrdersDto {
+  invoiceIds: string[];
+  templateId?: string | null;
+  templateAlias?: string | null;
+  formatOverride?: DocumentOutputFormat | null;
 }
 
 /** Selected product option for display (e.g., Color: Grey) */

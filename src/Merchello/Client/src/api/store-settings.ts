@@ -26,6 +26,11 @@ const defaultSettings: StoreSettingsDto = {
   defaultDiscountPriority: 1000,
   defaultPaginationPageSize: 50,
   refundQuickAmountPercentages: [50],
+  measurementSystem: 0,
+  orderRoundingMode: 0,
+  taxCalculationSource: 0,
+  freezeBasketPrices: false,
+  priceFreezeDurationMinutes: 1440,
 };
 
 function notifyListeners(settings: StoreSettingsDto): void {
@@ -149,6 +154,10 @@ export function getCurrencySymbol(): string {
 
 export function getCurrencyCode(): string {
   return cachedSettings?.currencyCode ?? defaultSettings.currencyCode;
+}
+
+export function getMeasurementSystem(): 0 | 1 | "Metric" | "Imperial" {
+  return (cachedSettings?.measurementSystem ?? defaultSettings.measurementSystem ?? 0) as 0 | 1 | "Metric" | "Imperial";
 }
 
 export function getStoreMode(): StoreModeValue {

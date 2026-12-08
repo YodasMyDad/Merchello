@@ -39,6 +39,7 @@ internal static partial class MerchelloBuilderExtensions
         // Invoice Timeline Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, InvoiceTimelineHandler>();
@@ -55,6 +56,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, WebhookNotificationHandler>();
         // Invoices
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, WebhookNotificationHandler>();
@@ -151,6 +153,7 @@ internal static partial class MerchelloBuilderExtensions
         // Orders
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, EmailNotificationHandler>();
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, EmailNotificationHandler>();

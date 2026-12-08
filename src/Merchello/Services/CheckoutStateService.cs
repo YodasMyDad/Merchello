@@ -9,6 +9,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -211,6 +212,7 @@ public class CheckoutStateService(
             if (paymentOptionsResult.Payload is CheckoutPaymentOptionsDto paymentOptions)
             {
                 paymentMethods = paymentOptions.Providers;
+                PopulatePaymentMethodFeeLabels(paymentMethods, basket, displayContext);
                 savedPaymentMethods = paymentOptions.SavedPaymentMethods;
                 canSavePaymentMethods = paymentOptions.CanSavePaymentMethods;
             }
@@ -263,12 +265,58 @@ public class CheckoutStateService(
             DefaultRegionCode = resolvedRegionCode,
             CurrencyDecimalPlaces = displayContext.DecimalPlaces,
             PaymentMethods = paymentMethods,
+            SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias,
             SavedPaymentMethods = savedPaymentMethods,
             CanSavePaymentMethods = canSavePaymentMethods,
             ExpressConfig = expressConfig,
             AddressLookup = addressLookupConfig,
             Upsells = upsells
         };
+    }
+
+    private void PopulatePaymentMethodFeeLabels(
+        IReadOnlyCollection<PaymentMethodDto> methods,
+        Basket basket,
+        StorefrontDisplayContext displayContext)
+    {
+        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m));
+        foreach (var method in methods)
+        {
+            if (method.FeeType == PaymentFeeType.None || !method.FeeAmount.HasValue || method.FeeAmount.Value <= 0m)
+            {
+                method.DisplayFeeAmount = null;
+                method.FormattedFeeLabel = null;
+                continue;
+            }
+
+            if (method.FeeType == PaymentFeeType.FixedAmount)
+            {
+                var displayFee = currencyService.Round(
+                    method.FeeAmount.Value * displayContext.ExchangeRate,
+                    displayContext.CurrencyCode);
+                method.DisplayFeeAmount = displayFee;
+                var formatted = currencyService.FormatWithSymbol(
+                    displayFee,
+                    displayContext.CurrencySymbol,
+                    displayContext.DecimalPlaces);
+                method.FormattedFeeLabel = $"+{formatted} fee";
+            }
+            else if (method.FeeType == PaymentFeeType.Percentage)
+            {
+                var estimatedStoreFee = baseStoreTotal > 0m
+                    ? baseStoreTotal * (method.FeeAmount.Value / 100m)
+                    : 0m;
+                var displayFee = currencyService.Round(
+                    estimatedStoreFee * displayContext.ExchangeRate,
+                    displayContext.CurrencyCode);
+                method.DisplayFeeAmount = displayFee;
+                var pct = method.FeeAmount.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                method.FormattedFeeLabel = displayFee > 0m
+                    ? $"+{currencyService.FormatWithSymbol(displayFee, displayContext.CurrencySymbol, displayContext.DecimalPlaces)} ({pct}% fee)"
+                    : $"+{pct}% fee";
+            }
+        }
     }
 
     private CheckoutSession BuildReadOnlyGroupingSession(

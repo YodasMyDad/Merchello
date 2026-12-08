@@ -5,15 +5,18 @@ import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import type {
-  OrderListItemDto,
-  OrderStatsDto,
-  OrderListParams,
-  OrderColumnKey,
-  OrderSortBy,
-  OrderSortDir,
-  OrderSortChangeEventDetail,
+import {
+  DocumentTemplateType,
+  type OrderListItemDto,
+  type OrderStatsDto,
+  type OrderListParams,
+  type OrderColumnKey,
+  type OrderSortBy,
+  type OrderSortDir,
+  type OrderSortChangeEventDetail,
+  type DocumentTemplateDto,
 } from "@orders/types/order.types.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
@@ -54,6 +57,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   @state() private _sortBy: OrderSortBy = "date";
   @state() private _sortDir: OrderSortDir = "desc";
   @state() private _isDeleting: boolean = false;
+  @state() private _printTemplates: DocumentTemplateDto[] = [];
+  @state() private _exportTemplates: DocumentTemplateDto[] = [];
+  @state() private _selectedPrintAlias = "invoice-pdf";
+  @state() private _selectedExportAlias = "orders-csv";
+  @state() private _isPrintingBatch = false;
+  @state() private _isExportingBatch = false;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
@@ -77,6 +86,58 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     this.#isConnected = true;
     this._readStateFromUrl();
     this._initializeAndLoad();
+    void this._loadDocumentTemplates();
+  }
+
+  private async _loadDocumentTemplates(): Promise<void> {
+    const { data } = await MerchelloApi.getDocumentTemplates();
+    if (!data) return;
+    const enabled = data.filter((t) => t.isEnabled);
+    this._printTemplates = enabled.filter((t) => t.templateType === DocumentTemplateType.Print);
+    this._exportTemplates = enabled.filter((t) => t.templateType === DocumentTemplateType.Export);
+    if (this._printTemplates.length > 0) {
+      this._selectedPrintAlias = (this._printTemplates.find((t) => t.isDefault) ?? this._printTemplates[0]).alias;
+    }
+    if (this._exportTemplates.length > 0) {
+      this._selectedExportAlias = (this._exportTemplates.find((t) => t.isDefault) ?? this._exportTemplates[0]).alias;
+    }
+  }
+
+  private async _handleBatchPrintSelected(): Promise<void> {
+    const invoiceIds = Array.from(this._selectedOrders);
+    if (invoiceIds.length === 0 || this._isPrintingBatch) return;
+    this._isPrintingBatch = true;
+    const { data, error } = await MerchelloApi.batchPrintOrders({
+      invoiceIds,
+      templateAlias: this._selectedPrintAlias,
+      hidePrices: this._selectedPrintAlias === "packing-slip-pdf",
+    });
+    this._isPrintingBatch = false;
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Print failed", message: error?.message ?? "Unable to generate print document." },
+      });
+      return;
+    }
+    triggerBlobDownload(data.blob, data.filename);
+  }
+
+  private async _handleBatchExportSelected(): Promise<void> {
+    const invoiceIds = Array.from(this._selectedOrders);
+    if (invoiceIds.length === 0 || this._isExportingBatch) return;
+    this._isExportingBatch = true;
+    const { data, error } = await MerchelloApi.batchExportOrders({
+      invoiceIds,
+      templateAlias: this._selectedExportAlias,
+    });
+    this._isExportingBatch = false;
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Export failed", message: error?.message ?? "Unable to export selected orders." },
+      });
+      return;
+    }
+    triggerBlobDownload(data.blob, data.filename);
   }
 
   private _readStateFromUrl(): void {
@@ -494,16 +555,18 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
   private _renderOrdersTable(): unknown {
     const canDeleteOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
+    const canReadOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead);
+    const canSelectRows = canDeleteOrders || canReadOrders;
     return html`
       <merchello-order-table
         .orders=${this._orders}
         .columns=${this._tableColumns}
-        .selectable=${canDeleteOrders}
+        .selectable=${canSelectRows}
         .clickable=${true}
         .sortable=${true}
         .sortBy=${this._sortBy}
         .sortDir=${this._sortDir}
-        .selectedIds=${canDeleteOrders ? Array.from(this._selectedOrders) : []}
+        .selectedIds=${canSelectRows ? Array.from(this._selectedOrders) : []}
         @order-click=${this._handleOrderClick}
         @selection-change=${this._handleSelectionChange}
         @sort-change=${this._handleSortChange}
@@ -622,6 +685,53 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               </uui-input>
             </div>
             <div class="header-actions">
+              ${this._selectedOrders.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
+                ? html`
+                    <div class="batch-doc-group">
+                      <uui-select
+                        label="Print template"
+                        .options=${this._printTemplates.map((t) => ({
+                          name: t.name,
+                          value: t.alias,
+                          selected: t.alias === this._selectedPrintAlias,
+                        }))}
+                        @change=${(e: Event) => (this._selectedPrintAlias = (e.target as HTMLSelectElement).value)}
+                      ></uui-select>
+                      <uui-button
+                        look="secondary"
+                        label="Print selected"
+                        ?disabled=${this._isPrintingBatch}
+                        @click=${this._handleBatchPrintSelected}
+                      >
+                        ${this._isPrintingBatch ? "Printing..." : `Print (${this._selectedOrders.size})`}
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
+              ${this._selectedOrders.size > 0 &&
+              this.#permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport])
+                ? html`
+                    <div class="batch-doc-group">
+                      <uui-select
+                        label="Export template"
+                        .options=${this._exportTemplates.map((t) => ({
+                          name: t.name,
+                          value: t.alias,
+                          selected: t.alias === this._selectedExportAlias,
+                        }))}
+                        @change=${(e: Event) => (this._selectedExportAlias = (e.target as HTMLSelectElement).value)}
+                      ></uui-select>
+                      <uui-button
+                        look="secondary"
+                        label="Export selected"
+                        ?disabled=${this._isExportingBatch}
+                        @click=${this._handleBatchExportSelected}
+                      >
+                        ${this._isExportingBatch ? "Exporting..." : `Export (${this._selectedOrders.size})`}
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
               ${this._selectedOrders.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete)
                 ? html`
                     <uui-button
@@ -845,6 +955,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     merchello-pagination {
       padding: var(--uui-size-space-3);
       border-top: 1px solid var(--uui-color-border);
+    }
+
+    .batch-doc-group {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
     }
   `,
   ];

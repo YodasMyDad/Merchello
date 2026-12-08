@@ -34,11 +34,13 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
@@ -56,6 +58,7 @@ using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -88,7 +91,10 @@ public class InvoiceService(
     ITaxOrchestrationService? taxOrchestrationService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IDiscountEngine? discountEngine = null,
-    ITaxService? taxService = null) : IInvoiceService
+    ITaxService? taxService = null,
+    IInvoiceNumberGenerator? invoiceNumberGenerator = null,
+    IPaymentProviderManager? paymentProviderManager = null,
+    IWarehouseService? warehouseService = null) : IInvoiceService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -185,7 +191,9 @@ public class InvoiceService(
         bool suppressNotifications = false)
     {
         var result = new CrudResult<Invoice>();
-        var invoiceNumberPrefix = await GetInvoiceNumberPrefixAsync(cancellationToken);
+        var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
+        var invoiceNumberPrefix = runtimeSettings?.Merchello.InvoiceNumberPrefix ?? _settings.InvoiceNumberPrefix;
+        var invoiceNumberTemplate = runtimeSettings?.Merchello.InvoiceNumberTemplate ?? _settings.InvoiceNumberTemplate;
 
         // Validate billing email exists
         var billingEmail = checkoutSession.BillingAddress.Email;
@@ -477,6 +485,70 @@ public class InvoiceService(
             preloadedDiscounts = loadedDiscounts.ToDictionary(d => d.Id);
         }
 
+        // Preload payment method fee config and its applicable tax rate OUTSIDE the write EFCoreScope
+        PaymentMethodSetting? selectedPaymentFeeSetting = null;
+        string? selectedPaymentMethodDisplayName = null;
+        decimal selectedPaymentFeeTaxRate = 0m;
+        if (paymentProviderManager != null &&
+            !string.IsNullOrWhiteSpace(checkoutSession.SelectedPaymentProviderAlias) &&
+            !string.IsNullOrWhiteSpace(checkoutSession.SelectedPaymentMethodAlias))
+        {
+            var registeredProvider = await paymentProviderManager.GetProviderAsync(
+                checkoutSession.SelectedPaymentProviderAlias,
+                requireEnabled: true,
+                cancellationToken);
+            if (registeredProvider?.Setting != null)
+            {
+                var methodSetting = registeredProvider.Setting.MethodSettings
+                    .FirstOrDefault(m =>
+                        m.IsEnabled &&
+                        string.Equals(m.MethodAlias, checkoutSession.SelectedPaymentMethodAlias, StringComparison.OrdinalIgnoreCase) &&
+                        m.FeeType != PaymentFeeType.None &&
+                        m.FeeAmount > 0m);
+
+                if (methodSetting != null)
+                {
+                    selectedPaymentFeeSetting = methodSetting;
+                    var methodDefinition = registeredProvider.Provider.GetAvailablePaymentMethods()
+                        .FirstOrDefault(m => string.Equals(m.Alias, methodSetting.MethodAlias, StringComparison.OrdinalIgnoreCase));
+                    selectedPaymentMethodDisplayName = methodSetting.DisplayNameOverride
+                        ?? methodDefinition?.DisplayName
+                        ?? methodSetting.MethodAlias;
+
+                    if (!applyCustomerTaxExemption &&
+                        methodSetting.FeeTaxGroupId is { } feeTaxGroupId &&
+                        feeTaxGroupId != Guid.Empty &&
+                        taxService != null)
+                    {
+                        var feeTaxCountry = checkoutSession.ShippingAddress.CountryCode;
+                        var feeTaxState = checkoutSession.ShippingAddress.CountyState?.RegionCode;
+                        if ((runtimeSettings?.Merchello.TaxCalculationSource ?? _settings.TaxCalculationSource) == TaxCalculationSource.Origin)
+                        {
+                            var originAddr = await ResolveOriginWarehouseAddressAsync(
+                                shippingResult.WarehouseGroups.FirstOrDefault()?.WarehouseId ?? runtimeSettings?.DefaultWarehouseId,
+                                runtimeSettings?.Merchello ?? _settings,
+                                db: null,
+                                cancellationToken);
+                            if (!string.IsNullOrWhiteSpace(originAddr?.CountryCode))
+                            {
+                                feeTaxCountry = originAddr.CountryCode;
+                                feeTaxState = originAddr.CountyState?.RegionCode;
+                            }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(feeTaxCountry))
+                        {
+                            selectedPaymentFeeTaxRate = await taxService.GetApplicableRateAsync(
+                                feeTaxGroupId,
+                                feeTaxCountry,
+                                feeTaxState,
+                                cancellationToken);
+                        }
+                    }
+                }
+            }
+        }
+
         Invoice? invoice = null;
         List<Order> orders = [];
         List<StockReleaseItem> supersededStockReleases = [];
@@ -497,8 +569,12 @@ public class InvoiceService(
                         var (createdInvoice, createdOrders, pendingSupersededReleases) =
                             await scope.ExecuteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
                             {
-                                // Generate next invoice number using bounded SQL MAX+1 (unique index prevents duplicates)
-                                var invoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
+                                // Generate next invoice number using configured generator/template (unique index prevents duplicates)
+                                var invoiceNumber = await GenerateNextInvoiceNumberAsync(
+                                    db,
+                                    invoiceNumberPrefix,
+                                    invoiceNumberTemplate,
+                                    cancellationToken);
 
             // Load flat-rate shipping options - parse SelectionKeys to extract Guids
             var shippingOptionIds = new List<Guid>();
@@ -663,11 +739,23 @@ public class InvoiceService(
                     orderShippingOptionId = shippingOptionId.Value;
                     orderProviderKey = shippingOption.ProviderKey;
                     var groupWeightKg = CalculateGroupTotalWeightKg(group, basket, products);
+                    var groupQuantity = group.LineItems.Sum(li => li.Quantity);
+                    var groupSubTotal = group.LineItems.Sum(li => currencyService.Round(li.Amount * li.Quantity, storeCurrency));
+                    var groupTax = group.LineItems.Sum(li =>
+                    {
+                        var bl = basket.LineItems.FirstOrDefault(x => x.Id == li.LineItemId);
+                        return bl is { IsTaxable: true }
+                            ? currencyService.Round(li.Amount * li.Quantity * (bl.TaxRate / 100m), storeCurrency)
+                            : 0m;
+                    });
                     var resolvedShippingCost = CalculateShippingCost(
                         shippingOption,
                         checkoutSession.ShippingAddress,
                         storeCurrency,
-                        groupWeightKg);
+                        groupWeightKg,
+                        groupSubTotal,
+                        groupTax,
+                        groupQuantity);
                     if (!resolvedShippingCost.HasValue)
                     {
                         logger.LogWarning(
@@ -1111,8 +1199,61 @@ public class InvoiceService(
 
             newInvoice.Orders = orders;
 
-            // Recalculate invoice totals from actual order line items and shipping (including shipping tax)
-            var recalcError = await RecalculateInvoiceTotalsAsync(newInvoice, orders, cancellationToken);
+            // Add payment method processing fee line item (if configured on the selected payment method)
+            if (selectedPaymentFeeSetting != null && selectedPaymentFeeSetting.FeeAmount is > 0m && orders.Count > 0 && orders[0].LineItems != null)
+            {
+                decimal feeAmountInPresentment;
+                if (selectedPaymentFeeSetting.FeeType == PaymentFeeType.FixedAmount)
+                {
+                    feeAmountInPresentment = ConvertToPresentmentCurrency(
+                        selectedPaymentFeeSetting.FeeAmount.Value,
+                        pricingQuote,
+                        presentmentCurrency);
+                }
+                else
+                {
+                    // Compute pre-fee payable total authoritatively first so percentage surcharge matches basket calculation
+                    var preFeeError = await RecalculateInvoiceTotalsAsync(newInvoice, orders, cancellationToken, db);
+                    if (!string.IsNullOrWhiteSpace(preFeeError))
+                    {
+                        result.AddErrorMessage(preFeeError);
+                        return (null, [], []);
+                    }
+
+                    feeAmountInPresentment = currencyService.Round(
+                        Math.Max(0m, newInvoice.Total) * (selectedPaymentFeeSetting.FeeAmount.Value / 100m),
+                        presentmentCurrency);
+                }
+
+                if (feeAmountInPresentment > 0m)
+                {
+                    var isFeeTaxable = !applyCustomerTaxExemption &&
+                        selectedPaymentFeeSetting.FeeTaxGroupId is { } tgId &&
+                        tgId != Guid.Empty &&
+                        selectedPaymentFeeTaxRate > 0m;
+                    var feeSku = !string.IsNullOrWhiteSpace(selectedPaymentFeeSetting.FeeSku)
+                        ? selectedPaymentFeeSetting.FeeSku.Trim()
+                        : $"PAYFEE-{selectedPaymentFeeSetting.MethodAlias.ToUpperInvariant()}";
+                    var feeName = string.IsNullOrWhiteSpace(selectedPaymentMethodDisplayName)
+                        ? "Payment Fee"
+                        : $"{selectedPaymentMethodDisplayName} Payment Fee";
+
+                    var paymentFeeLineItem = lineItemFactory.CreatePaymentFee(
+                        orders[0].Id,
+                        feeName,
+                        feeSku,
+                        feeAmountInPresentment,
+                        isFeeTaxable,
+                        isFeeTaxable ? selectedPaymentFeeTaxRate : 0m,
+                        selectedPaymentFeeSetting.FeeTaxGroupId,
+                        checkoutSession.SelectedPaymentProviderAlias!,
+                        selectedPaymentFeeSetting.MethodAlias);
+                    orders[0].LineItems!.Add(paymentFeeLineItem);
+                }
+            }
+
+            // Recalculate invoice totals from actual order line items and shipping (including shipping tax and payment fee)
+            var recalcError = await RecalculateInvoiceTotalsAsync(newInvoice, orders, cancellationToken, db);
             if (!string.IsNullOrWhiteSpace(recalcError))
             {
                 result.AddErrorMessage(recalcError);
@@ -1340,7 +1481,10 @@ public class InvoiceService(
         ShippingOption shippingOption,
         Merchello.Core.Locality.Models.Address shippingAddress,
         string storeCurrency,
-        decimal? totalWeightKg = null)
+        decimal? totalWeightKg = null,
+        decimal? orderSubTotal = null,
+        decimal? orderTax = null,
+        int? totalQuantity = null)
     {
         var countryCode = shippingAddress.CountryCode;
         if (string.IsNullOrEmpty(countryCode))
@@ -1351,12 +1495,17 @@ public class InvoiceService(
         }
 
         var regionCode = shippingAddress.CountyState?.RegionCode;
-        var cost = shippingCostResolver.GetTotalShippingCost(
-            shippingOption,
-            countryCode,
-            regionCode,
-            totalWeightKg,
-            shippingAddress.PostalCode);
+        var cost = shippingCostResolver.GetTotalShippingCost(new ShippingCostCalculationParameters
+        {
+            ShippingOption = shippingOption,
+            CountryCode = countryCode,
+            RegionCode = regionCode,
+            WeightKg = totalWeightKg,
+            PostalCode = shippingAddress.PostalCode,
+            OrderSubTotal = orderSubTotal,
+            OrderTax = orderTax,
+            ItemQuantity = totalQuantity
+        });
 
         if (!cost.HasValue)
         {
@@ -1660,71 +1809,21 @@ public class InvoiceService(
         return releasable;
     }
 
-    private static async Task<string> GenerateNextInvoiceNumberAsync(
+    private Task<string> GenerateNextInvoiceNumberAsync(
         MerchelloDbContext db,
         string invoiceNumberPrefix,
+        string? invoiceNumberTemplate,
         CancellationToken cancellationToken)
     {
-        var maxNumber = 0;
-        var foundNumeric = false;
-        int? cursorLength = null;
-        string? cursorNumber = null;
-
-        // Fetch bounded batches ordered by Length DESC, InvoiceNumber DESC so "INV-10000" sorts after "INV-9999".
-        // In standard production databases the very first row is the max numeric invoice number (single O(1) query).
-        for (var page = 0; page < 5; page++)
+        var generator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
+        var context = new InvoiceNumberGenerationContext
         {
-            IQueryable<Invoice> query = db.Invoices
-                .AsNoTracking()
-                .Where(i => i.InvoiceNumber.StartsWith(invoiceNumberPrefix));
+            Prefix = invoiceNumberPrefix,
+            Template = invoiceNumberTemplate,
+            UtcNow = DateTime.UtcNow
+        };
 
-            if (cursorLength.HasValue && cursorNumber != null)
-            {
-                var len = cursorLength.Value;
-                var num = cursorNumber;
-                query = query.Where(i =>
-                    i.InvoiceNumber.Length < len ||
-                    (i.InvoiceNumber.Length == len && string.Compare(i.InvoiceNumber, num) < 0));
-            }
-
-            var batch = await query
-                .OrderByDescending(i => i.InvoiceNumber.Length)
-                .ThenByDescending(i => i.InvoiceNumber)
-                .Select(i => i.InvoiceNumber)
-                .Take(50)
-                .ToListAsync(cancellationToken);
-
-            if (batch.Count == 0)
-            {
-                break;
-            }
-
-            foreach (var invoiceNumber in batch)
-            {
-                if (invoiceNumber.Length > invoiceNumberPrefix.Length &&
-                    int.TryParse(
-                        invoiceNumber.AsSpan(invoiceNumberPrefix.Length),
-                        NumberStyles.None,
-                        CultureInfo.InvariantCulture,
-                        out var parsed) &&
-                    parsed > maxNumber)
-                {
-                    maxNumber = parsed;
-                    foundNumeric = true;
-                }
-            }
-
-            if (foundNumeric || batch.Count < 50)
-            {
-                break;
-            }
-
-            var last = batch[^1];
-            cursorLength = last.Length;
-            cursorNumber = last;
-        }
-
-        return $"{invoiceNumberPrefix}{maxNumber + 1:D4}";
+        return generator.GenerateNextAsync(db, context, cancellationToken);
     }
 
     private static bool IsInvoiceNumberUniqueViolation(DbUpdateException ex)
@@ -2590,6 +2689,8 @@ public class InvoiceService(
                 .Where(i => invoiceIds.Contains(i.Id))
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders)!
+                    .ThenInclude(o => o.CustomOrderStatus)
                 .Include(i => i.Payments)
                 .AsSplitQuery();
 
@@ -2650,6 +2751,8 @@ public class InvoiceService(
                     .ThenInclude(o => o.Shipments)
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.FulfilmentProviderConfiguration)
+                .Include(i => i.Orders)!
+                    .ThenInclude(o => o.CustomOrderStatus)
                 .Include(i => i.Payments)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken));
@@ -3267,10 +3370,20 @@ public class InvoiceService(
 
 
 
-    private async Task<string?> RecalculateInvoiceTotalsAsync(Invoice invoice, List<Order> orders, CancellationToken ct)
+    private async Task<string?> RecalculateInvoiceTotalsAsync(
+        Invoice invoice,
+        List<Order> orders,
+        CancellationToken ct,
+        MerchelloDbContext? db = null)
     {
-        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(ct);
+        var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(ct);
+        var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
+        var effectiveStoreCurrency = !string.IsNullOrWhiteSpace(effectiveSettings.StoreCurrencyCode)
+            ? effectiveSettings.StoreCurrencyCode
+            : _settings.StoreCurrencyCode;
         var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+        var roundingMode = effectiveSettings.OrderRoundingMode;
+        var taxSource = effectiveSettings.TaxCalculationSource;
         var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
         var shippingTotal = orders.Sum(o => o.ShippingCost);
         var taxableShippingTotal = shippingTotal > 0
@@ -3280,6 +3393,21 @@ public class InvoiceService(
         var shippingAddress = invoice.ShippingAddress ?? new Address();
         var countryCode = shippingAddress.CountryCode;
         var stateCode = shippingAddress.CountyState?.RegionCode;
+        Address? originAddress = null;
+        var taxCountryCode = countryCode;
+        var taxStateCode = stateCode;
+        if (taxSource == TaxCalculationSource.Origin)
+        {
+            var originWarehouseId = orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId
+                ?? runtimeSettings?.DefaultWarehouseId;
+            originAddress = await ResolveOriginWarehouseAddressAsync(originWarehouseId, effectiveSettings, db, ct);
+            if (!string.IsNullOrWhiteSpace(originAddress?.CountryCode))
+            {
+                taxCountryCode = originAddress.CountryCode;
+                taxStateCode = originAddress.CountyState?.RegionCode;
+            }
+        }
+
         var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
             allLineItems,
             currencyService,
@@ -3301,6 +3429,8 @@ public class InvoiceService(
                 {
                     ShippingAddress = shippingAddress,
                     BillingAddress = invoice.BillingAddress,
+                    OriginAddress = originAddress,
+                    TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = taxableLineItems,
                     ShippingAmount = effectiveNetTaxableShipping,
@@ -3331,15 +3461,18 @@ public class InvoiceService(
                 TaxableShippingAmount = isTaxExempt ? 0m : taxableShippingTotal,
                 CurrencyCode = currencyCode,
                 IsShippingTaxable = false,
-                ShippingTaxRate = 0m
+                ShippingTaxRate = 0m,
+                IsTaxExempt = isTaxExempt,
+                RoundingMode = roundingMode
             });
 
             invoice.SubTotal = baseResult.SubTotal;
             invoice.Discount = baseResult.Discount;
             invoice.AdjustedSubTotal = baseResult.AdjustedSubTotal;
+            invoice.PaymentFee = baseResult.PaymentFee > 0m ? baseResult.PaymentFee : null;
             invoice.Tax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
             invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + invoice.Tax + baseResult.NetShipping,
+                invoice.AdjustedSubTotal + invoice.Tax + baseResult.NetShipping + baseResult.PaymentFee,
                 currencyCode);
 
             decimal? effectiveShippingTaxRate = !isTaxExempt && effectiveNetTaxableShipping > 0
@@ -3358,11 +3491,11 @@ public class InvoiceService(
         var isShippingTaxable = false;
         decimal? shippingTaxRate = null;
 
-        if (!isTaxExempt && !string.IsNullOrWhiteSpace(countryCode))
+        if (!isTaxExempt && !string.IsNullOrWhiteSpace(taxCountryCode))
         {
             var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
-                countryCode,
-                stateCode,
+                taxCountryCode,
+                taxStateCode,
                 ct) ?? ShippingTaxConfigurationResult.NotTaxed();
 
             isShippingTaxable = shippingTaxConfiguration.Mode != ShippingTaxMode.NotTaxed;
@@ -3379,15 +3512,17 @@ public class InvoiceService(
             CurrencyCode = currencyCode,
             IsShippingTaxable = !isTaxExempt && isShippingTaxable,
             ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate,
-            IsTaxExempt = isTaxExempt
+            IsTaxExempt = isTaxExempt,
+            RoundingMode = roundingMode
         });
 
         invoice.SubTotal = calcResult.SubTotal;
         invoice.Discount = calcResult.Discount;
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
+        invoice.PaymentFee = calcResult.PaymentFee > 0m ? calcResult.PaymentFee : null;
         invoice.Tax = isTaxExempt ? 0m : calcResult.Tax;
         invoice.Total = isTaxExempt
-            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping, currencyCode)
+            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping + calcResult.PaymentFee, currencyCode)
             : calcResult.Total;
 
         SetEffectiveShippingTaxRate(invoice, calcResult.EffectiveShippingTaxRate);
@@ -3411,7 +3546,7 @@ public class InvoiceService(
         }
 
         var taxableLineItems = lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.PaymentFee)
             .ToList();
 
         var byId = taxableLineItems.ToDictionary(li => li.Id);
@@ -3591,6 +3726,7 @@ public class InvoiceService(
             invoice.SubTotalInStoreCurrency = null;
             invoice.DiscountInStoreCurrency = null;
             invoice.TaxInStoreCurrency = null;
+            invoice.PaymentFeeInStoreCurrency = null;
             invoice.TotalInStoreCurrency = null;
 
             foreach (var order in orders)
@@ -3648,7 +3784,76 @@ public class InvoiceService(
         invoice.SubTotalInStoreCurrency = currencyService.Round(invoice.SubTotal * rate, storeCurrency);
         invoice.DiscountInStoreCurrency = currencyService.Round(invoice.Discount * rate, storeCurrency);
         invoice.TaxInStoreCurrency = currencyService.Round(invoice.Tax * rate, storeCurrency);
+        invoice.PaymentFeeInStoreCurrency = invoice.PaymentFee.HasValue
+            ? currencyService.Round(invoice.PaymentFee.Value * rate, storeCurrency)
+            : null;
         invoice.TotalInStoreCurrency = currencyService.Round(invoice.Total * rate, storeCurrency);
+    }
+
+    private async Task<MerchelloStoreRuntimeSettings?> GetEffectiveRuntimeSettingsAsync(CancellationToken ct = default)
+    {
+        if (_storeSettingsService == null)
+        {
+            return null;
+        }
+
+        return await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+    }
+
+    private async Task<Address?> ResolveOriginWarehouseAddressAsync(
+        Guid? warehouseId,
+        MerchelloSettings effectiveSettings,
+        MerchelloDbContext? db,
+        CancellationToken ct)
+    {
+        if (warehouseId.HasValue && warehouseId.Value != Guid.Empty)
+        {
+            if (db != null)
+            {
+                var warehouse = await db.Warehouses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId.Value, ct);
+                if (!string.IsNullOrWhiteSpace(warehouse?.Address?.CountryCode))
+                {
+                    return warehouse.Address;
+                }
+            }
+            else if (warehouseService != null)
+            {
+                var warehouse = await warehouseService.GetWarehouseByIdAsync(warehouseId.Value, ct);
+                if (!string.IsNullOrWhiteSpace(warehouse?.Address?.CountryCode))
+                {
+                    return warehouse.Address;
+                }
+            }
+        }
+
+        if (db != null)
+        {
+            var firstWarehouse = await db.Warehouses
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrWhiteSpace(firstWarehouse?.Address?.CountryCode))
+            {
+                return firstWarehouse.Address;
+            }
+        }
+        else if (warehouseService != null)
+        {
+            var warehouses = await warehouseService.GetWarehouses(ct);
+            var firstWarehouse = warehouses.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Address?.CountryCode));
+            if (firstWarehouse?.Address != null)
+            {
+                return firstWarehouse.Address;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
+        {
+            return new Address { CountryCode = effectiveSettings.DefaultShippingCountry };
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -3731,7 +3936,9 @@ public class InvoiceService(
         string? authorName,
         CancellationToken cancellationToken = default)
     {
-        var invoiceNumberPrefix = await GetInvoiceNumberPrefixAsync(cancellationToken);
+        var manualRuntimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
+        var invoiceNumberPrefix = manualRuntimeSettings?.Merchello.InvoiceNumberPrefix ?? _settings.InvoiceNumberPrefix;
+        var invoiceNumberTemplate = manualRuntimeSettings?.Merchello.InvoiceNumberTemplate ?? _settings.InvoiceNumberTemplate;
 
         // Validate billing email exists
         var billingEmail = request.BillingAddress.Email;
@@ -3798,8 +4005,12 @@ public class InvoiceService(
 
                     result = await scope.ExecuteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
                     {
-                        // Generate next invoice number using bounded SQL MAX+1 (unique index prevents duplicates)
-                        var invoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
+                        // Generate next invoice number using configured generator/template (unique index prevents duplicates)
+                        var invoiceNumber = await GenerateNextInvoiceNumberAsync(
+                            db,
+                            invoiceNumberPrefix,
+                            invoiceNumberTemplate,
+                            cancellationToken);
 
                         var currencyCode = effectiveStoreCurrency;
 

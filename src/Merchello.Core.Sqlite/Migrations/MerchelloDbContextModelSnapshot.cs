@@ -17,6 +17,148 @@ namespace Merchello.Core.Sqlite.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
+            modelBuilder.Entity("Merchello.Core.Accounting.Models.CustomOrderStatus", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ColorHex")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("#3544B1");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<int>("MappedOrderStatus")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("TriggerEmailTopic")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TriggerWebhookTopic")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique();
+
+                    b.HasIndex("MappedOrderStatus");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.ToTable("merchelloCustomOrderStatuses", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Accounting.Models.DocumentTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EntityType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool>("IsDefault")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("OutputFormat")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TemplateContent")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TemplateType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("ViewPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique();
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("TemplateType", "EntityType", "IsEnabled", "SortOrder");
+
+                    b.ToTable("merchelloDocumentTemplates", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Accounting.Models.Invoice", b =>
                 {
                     b.Property<Guid>("Id")
@@ -100,6 +242,14 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("Notes")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("PaymentFee")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("PaymentFeeInStoreCurrency")
+                        .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
                     b.Property<decimal?>("PricingExchangeRate")
@@ -214,6 +364,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("FrozenUnitPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("InvoiceId")
                         .HasColumnType("TEXT");
 
@@ -236,6 +390,9 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<decimal?>("OriginalAmountInStoreCurrency")
                         .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PriceFrozenAtUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("ProductId")
@@ -286,6 +443,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("CompletedDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CustomOrderStatusId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateCreated")
@@ -387,6 +547,8 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CompletedDate");
+
+                    b.HasIndex("CustomOrderStatusId");
 
                     b.HasIndex("FulfilmentProviderConfigurationId");
 
@@ -910,6 +1072,10 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("LineItems")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("PaymentFee")
+                        .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("Shipping")
@@ -3878,6 +4044,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("EmailJson");
 
+                    b.Property<bool>("FreezeBasketPrices")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("GettingStartedDismissed")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -3889,6 +4060,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("INV-");
+
+                    b.Property<string>("InvoiceNumberTemplate")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("InvoiceReminders")
                         .IsRequired()
@@ -3905,10 +4080,25 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("McpJson");
 
+                    b.Property<int>("MeasurementSystem")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("OrderRoundingMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("Policies")
                         .IsRequired()
                         .HasColumnType("TEXT")
                         .HasColumnName("PoliciesJson");
+
+                    b.Property<int>("PriceFreezeDurationMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1440);
 
                     b.Property<bool>("SetupCompleted")
                         .ValueGeneratedOnAdd()
@@ -3967,6 +4157,11 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("StoreWebsiteUrl")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("TaxCalculationSource")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("Ucp")
                         .IsRequired()
@@ -4171,6 +4366,12 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ShippingCostsJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ShippingPriceTiersJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ShippingQuantityTiersJson")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ShippingWeightTiersJson")
@@ -5160,6 +5361,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
             modelBuilder.Entity("Merchello.Core.Accounting.Models.Order", b =>
                 {
+                    b.HasOne("Merchello.Core.Accounting.Models.CustomOrderStatus", "CustomOrderStatus")
+                        .WithMany()
+                        .HasForeignKey("CustomOrderStatusId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Merchello.Core.Fulfilment.Models.FulfilmentProviderConfiguration", "FulfilmentProviderConfiguration")
                         .WithMany()
                         .HasForeignKey("FulfilmentProviderConfigurationId")
@@ -5170,6 +5376,8 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasForeignKey("InvoiceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("CustomOrderStatus");
 
                     b.Navigation("FulfilmentProviderConfiguration");
 

@@ -282,6 +282,8 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<LineItemFactory>();
         services.AddSingleton<AddressFactory>();
         services.AddSingleton<CustomerSegmentFactory>();
+        services.AddSingleton<CustomOrderStatusFactory>();
+        services.AddSingleton<DocumentTemplateFactory>();
 
         // Utilities
         services.AddSingleton<SlugHelper>();
@@ -327,6 +329,12 @@ public class ServiceTestFixture : IDisposable
 
         // Services
         services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
+        services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
+        services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
+        services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
+        services.AddScoped<IPriceFreezerService, PriceFreezerService>();
+        services.AddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
         services.AddScoped<IInventoryService, InventoryService>();
         services.AddScoped<IWarehouseService, WarehouseService>();
         services.AddScoped<IProductService, ProductService>();
@@ -596,7 +604,12 @@ public class ServiceTestFixture : IDisposable
         shippingProviderManagerMock
             .Setup(x => x.GetProviderAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((RegisteredShippingProvider?)null);
+        shippingProviderManagerMock
+            .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<RegisteredShippingProvider>());
         services.AddSingleton(shippingProviderManagerMock.Object);
+        services.AddScoped<IShippingOptionService, ShippingOptionService>();
+        services.AddSingleton<IPdfService, PdfService>();
 
         // Mock payment provider manager with a manual provider that supports refunds
         _paymentProviderManagerMock = new Mock<IPaymentProviderManager>();
@@ -1452,6 +1465,10 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CustomerStatementDto>>>()))
                     .Returns((Func<MerchelloDbContext, Task<CustomerStatementDto>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ShippingOption?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ShippingOption?>> func) => func(dbContext));
 
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);

@@ -40,7 +40,8 @@ public class CheckoutPaymentsOrchestrationService(
     ICheckoutPaymentGuardService guardService,
     ICheckoutExpressPaymentService expressPaymentService,
     ICheckoutSavedPaymentService savedPaymentService,
-    ILogger<CheckoutPaymentsOrchestrationService> logger) : ICheckoutPaymentsOrchestrationService
+    ILogger<CheckoutPaymentsOrchestrationService> logger,
+    ICheckoutDtoMapper? checkoutDtoMapper = null) : ICheckoutPaymentsOrchestrationService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -1818,6 +1819,332 @@ public class CheckoutPaymentsOrchestrationService(
         ProcessSavedPaymentMethodDto request,
         CancellationToken cancellationToken = default)
         => savedPaymentService.ProcessSavedPaymentAsync(request, cancellationToken);
+
+    /// <summary>
+    /// Completes a zero-value ($0.00) checkout order after server-side total re-verification.
+    /// </summary>
+    public async Task<CheckoutApiResult> CompleteZeroTotalCheckoutAsync(
+        CompleteZeroTotalCheckoutDto? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (currentBasket == null || currentBasket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = "No items in basket."
+            });
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+
+        // Fallback to basket addresses if volatile HTTP session expired
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
+            !string.IsNullOrWhiteSpace(currentBasket.BillingAddress.Name))
+        {
+            session.BillingAddress = currentBasket.BillingAddress;
+            session.ShippingAddress = currentBasket.ShippingAddress;
+        }
+
+        // Validate digital products require an authenticated customer account
+        if (await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = currentBasket },
+                cancellationToken))
+        {
+            if (!await guardService.IsAuthenticatedCustomerAsync(cancellationToken))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "An account is required to purchase digital products. Please sign in or create an account."
+                });
+            }
+        }
+
+        // Validate addresses
+        var validation = guardService.ValidateCheckoutSession(session);
+        if (!validation.IsValid)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = validation.ErrorMessage
+            });
+        }
+
+        // Enforce shipping selection requirement when physical items require shipping
+        var requiresShipping = guardService.BasketRequiresShipping(currentBasket);
+        if (requiresShipping && session.SelectedShippingOptions.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = "Please select a shipping method before continuing."
+            });
+        }
+
+        // Clear any selected payment method fee before recalculating for zero-value verification
+        session.SelectedPaymentProviderAlias = null;
+        session.SelectedPaymentMethodAlias = null;
+
+        // Authoritatively resolve shipping cost and recalculate basket server-side (tamper guard)
+        decimal? shippingOverride = 0m;
+        if (requiresShipping)
+        {
+            var groupingResult = await checkoutService.GetOrderGroupsAsync(
+                new GetOrderGroupsParameters
+                {
+                    Basket = currentBasket,
+                    Session = session
+                },
+                cancellationToken);
+
+            decimal resolvedShipping = 0m;
+            foreach (var group in groupingResult.Groups)
+            {
+                if (!session.SelectedShippingOptions.TryGetValue(group.GroupId, out var selectedKey) ||
+                    string.IsNullOrWhiteSpace(selectedKey))
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "Please select a shipping method for all items before continuing."
+                    });
+                }
+
+                var matchedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                    string.Equals(o.SelectionKey, selectedKey, StringComparison.OrdinalIgnoreCase));
+                if (matchedOption == null)
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "Selected shipping method is no longer available. Please review your shipping selection."
+                    });
+                }
+
+                resolvedShipping += Math.Max(0m, matchedOption.Cost);
+            }
+
+            shippingOverride = resolvedShipping;
+        }
+
+        await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = currentBasket,
+            CountryCode = session.ShippingAddress.CountryCode ?? session.BillingAddress.CountryCode,
+            RegionCode = session.ShippingAddress.CountyState?.RegionCode ?? session.BillingAddress.CountyState?.RegionCode,
+            ShippingAmountOverride = shippingOverride
+        }, cancellationToken);
+
+        // Strict server-side zero-total tamper guard
+        if (currentBasket.Total != 0m)
+        {
+            logger.LogWarning(
+                "Rejected zero-total checkout for basket {BasketId}: recalculated total is {Total}",
+                currentBasket.Id,
+                currentBasket.Total);
+
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = "Order total is not zero. Please select a payment method to complete your order."
+            });
+        }
+
+        // Sync display currency
+        var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        if (currencyCtx != null && !string.IsNullOrWhiteSpace(currencyCtx.CurrencyCode))
+        {
+            currentBasket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = currentBasket,
+                CurrencyCode = currencyCtx.CurrencyCode,
+                CurrencySymbol = currencyCtx.CurrencySymbol
+            }, cancellationToken);
+        }
+
+        // Check for reusable unpaid invoice or validate stock before creating invoice
+        var existingUnpaidInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+        Invoice invoice;
+        if (existingUnpaidInvoice != null && existingUnpaidInvoice.Total == 0m)
+        {
+            invoice = existingUnpaidInvoice;
+            await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
+        }
+        else
+        {
+            var availability = await storefrontContextService.GetBasketAvailabilityAsync(
+                currentBasket.LineItems,
+                session.ShippingAddress.CountryCode,
+                session.ShippingAddress.CountyState?.RegionCode,
+                cancellationToken);
+
+            if (!availability.AllItemsAvailable)
+            {
+                var onlyStockBlocked = availability.Items.All(i => i.CanShipToLocation);
+                var hasOwnReleasableReservations = onlyStockBlocked &&
+                    await invoiceService.HasReleasableUnpaidInvoiceReservationsAsync(currentBasket.Id, cancellationToken);
+
+                if (!hasOwnReleasableReservations)
+                {
+                    var unavailableItems = availability.Items
+                        .Where(i => !i.CanShipToLocation || !i.HasStock)
+                        .Select(i => i.StatusMessage)
+                        .ToList();
+
+                    await notificationPublisher.PublishAsync(
+                        new StockValidationFailedAtCheckoutNotification(currentBasket.Id, unavailableItems),
+                        cancellationToken);
+
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "Some items in your basket are no longer available. Please review your basket and try again."
+                    });
+                }
+            }
+
+            var createResult = await invoiceService.CreateOrderFromBasketAsync(
+                currentBasket,
+                session,
+                source: null,
+                cancellationToken: cancellationToken,
+                suppressNotifications: true);
+
+            if (!createResult.Success || createResult.ResultObject == null)
+            {
+                var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create order.";
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = errorMsg
+                });
+            }
+
+            invoice = createResult.ResultObject;
+            await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
+        }
+
+        // Belt-and-suspenders check against finalized invoice total
+        if (invoice.Total != 0m)
+        {
+            logger.LogWarning(
+                "Rejected zero-total checkout for invoice {InvoiceId}: finalized invoice total is {Total}",
+                invoice.Id,
+                invoice.Total);
+
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                ErrorMessage = "Order total is not zero. Please select a payment method to complete your order."
+            });
+        }
+
+        var idempotencyKey = string.IsNullOrWhiteSpace(request?.IdempotencyKey)
+            ? $"zero-{invoice.Id:N}"
+            : request.IdempotencyKey.Trim();
+
+        var recordResult = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = Core.Constants.PaymentProviders.Aliases.Zero,
+            MethodAlias = Core.Constants.PaymentProviders.Aliases.Zero,
+            MethodDisplayName = "No Payment Required",
+            TransactionId = $"zero-{invoice.Id:N}",
+            IdempotencyKey = idempotencyKey,
+            Amount = 0m,
+            CurrencyCode = invoice.CurrencyCode,
+            CaptureStatus = PaymentCaptureStatus.Captured
+        }, cancellationToken);
+
+        if (!recordResult.Success || recordResult.ResultObject == null)
+        {
+            var errorMsg = recordResult.Messages.FirstOrDefault()?.Message ?? "Failed to complete free order.";
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                ErrorMessage = errorMsg
+            });
+        }
+
+        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+        guardService.SetConfirmationToken(invoice.Id);
+        guardService.ClearBasketCookieAndSession();
+
+        var redirectUrl = $"/checkout/confirmation/{invoice.Id}";
+        return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+        {
+            Success = true,
+            InvoiceId = invoice.Id,
+            PaymentId = recordResult.ResultObject.Id,
+            TransactionId = recordResult.ResultObject.TransactionId,
+            RedirectUrl = redirectUrl,
+            HasPostPurchaseOffers = false
+        });
+    }
+
+    /// <summary>
+    /// Saves the selected payment method in the checkout session and recalculates basket totals
+    /// including any configured payment method fee.
+    /// </summary>
+    public async Task<CheckoutApiResult> SelectPaymentMethodAsync(
+        SelectPaymentMethodDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest("No items in basket.");
+        }
+
+        var providerAlias = string.IsNullOrWhiteSpace(request.ProviderAlias) ? null : request.ProviderAlias.Trim();
+        var methodAlias = string.IsNullOrWhiteSpace(request.MethodAlias) ? null : request.MethodAlias.Trim();
+
+        await checkoutSessionService.SaveSelectedPaymentMethodAsync(
+            basket.Id,
+            providerAlias,
+            methodAlias,
+            cancellationToken);
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var shippingOverride = basket.Shipping > 0m || !guardService.BasketRequiresShipping(basket)
+            ? basket.Shipping
+            : (decimal?)null;
+
+        await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = session.ShippingAddress.CountryCode ?? basket.ShippingAddress.CountryCode,
+            RegionCode = session.ShippingAddress.CountyState?.RegionCode ?? basket.ShippingAddress.CountyState?.RegionCode,
+            ShippingAmountOverride = shippingOverride,
+            SelectedPaymentProviderAlias = providerAlias,
+            SelectedPaymentMethodAlias = methodAlias
+        }, cancellationToken);
+
+        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+
+        if (checkoutDtoMapper != null)
+        {
+            var dto = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(basket, cancellationToken);
+            return CheckoutApiResult.Ok(dto);
+        }
+
+        return CheckoutApiResult.Ok(new CheckoutBasketDto
+        {
+            Id = basket.Id,
+            SubTotal = basket.SubTotal,
+            Discount = basket.Discount,
+            AdjustedSubTotal = basket.AdjustedSubTotal,
+            Tax = basket.Tax,
+            Shipping = basket.Shipping,
+            PaymentFee = basket.PaymentFee ?? 0m,
+            Total = basket.Total
+        });
+    }
 
     // =====================================================
     // Helper Methods

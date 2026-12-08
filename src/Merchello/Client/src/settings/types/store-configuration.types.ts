@@ -26,7 +26,15 @@ export type {
   StoreConfigurationMcpDto,
 };
 
-export type SettingsTabKey = "store" | "policies" | "checkout" | "email" | "ucp" | "mcp";
+export type SettingsTabKey =
+  | "store"
+  | "policies"
+  | "checkout"
+  | "email"
+  | "ucp"
+  | "mcp"
+  | "order-statuses"
+  | "document-templates";
 
 export interface RichTextEditorValue {
   markup: string;

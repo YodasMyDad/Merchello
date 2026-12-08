@@ -46,6 +46,24 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasMaxLength(20)
             .HasDefaultValue("INV-");
 
+        builder.Property(x => x.InvoiceNumberTemplate)
+            .HasMaxLength(100);
+
+        builder.Property(x => x.OrderRoundingMode)
+            .HasDefaultValue(OrderRoundingMode.Default);
+
+        builder.Property(x => x.TaxCalculationSource)
+            .HasDefaultValue(TaxCalculationSource.Destination);
+
+        builder.Property(x => x.MeasurementSystem)
+            .HasDefaultValue(MeasurementSystem.Metric);
+
+        builder.Property(x => x.FreezeBasketPrices)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.PriceFreezeDurationMinutes)
+            .HasDefaultValue(1440);
+
         builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(false);
         builder.Property(x => x.ShowStockLevels).HasDefaultValue(false);
         builder.Property(x => x.LowStockThreshold).HasDefaultValue(5);

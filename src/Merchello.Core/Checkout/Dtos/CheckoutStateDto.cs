@@ -126,6 +126,16 @@ public class CheckoutStateDto
     public IReadOnlyCollection<PaymentMethodDto> PaymentMethods { get; set; } = [];
 
     /// <summary>
+    /// Currently selected payment provider alias in the checkout session (if any).
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Currently selected payment method alias in the checkout session (if any).
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
     /// Vaulted saved payment methods for the authenticated customer.
     /// </summary>
     public List<StorefrontSavedMethodDto> SavedPaymentMethods { get; set; } = [];

@@ -33,6 +33,11 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
 
         // Status fields
         builder.Property(x => x.Status).IsRequired().HasDefaultValue(OrderStatus.Pending);
+        builder.Property(x => x.CustomOrderStatusId).IsRequired(false);
+        builder.HasOne(x => x.CustomOrderStatus)
+            .WithMany()
+            .HasForeignKey(x => x.CustomOrderStatusId)
+            .OnDelete(DeleteBehavior.SetNull);
         builder.Property(x => x.ProcessingStartedDate).IsRequired(false);
         builder.Property(x => x.ShippedDate).IsRequired(false);
         builder.Property(x => x.CompletedDate).IsRequired(false);
@@ -55,6 +60,7 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
 
         // Indexes for fulfillment queries
         builder.HasIndex(x => x.Status);
+        builder.HasIndex(x => x.CustomOrderStatusId);
         builder.HasIndex(x => x.WarehouseId);
         builder.HasIndex(x => x.FulfilmentProviderConfigurationId);
         builder.HasIndex(x => x.FulfilmentProviderReference);

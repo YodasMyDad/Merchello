@@ -55,6 +55,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         showCreditWarning ||
         (Boolean(s.paymentSession) && hasDirectFormFields));
     const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
+    const isZeroTotal = this.engine.isZeroTotalOrder;
     const totalLabel =
       s.basket.formattedDisplayTotal ||
       formatCurrency(s.basket.displayTotal, s.basket.displayCurrencySymbol || s.basket.currencySymbol, s.currencyDecimalPlaces);
@@ -65,10 +66,26 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
           <h2 id="checkout-payment-heading" class="font-heading text-lg font-semibold text-gray-900">
             Payment
           </h2>
-          <p class="text-xs text-gray-500 mt-0.5">All transactions are secure and encrypted.</p>
+          <p class="text-xs text-gray-500 mt-0.5">
+            ${isZeroTotal
+              ? "No payment is required for this order."
+              : "All transactions are secure and encrypted."}
+          </p>
         </div>
 
-        ${s.isPaymentLoading
+        ${isZeroTotal
+          ? html`
+              <div
+                role="status"
+                class="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 flex items-center gap-3 text-sm text-green-900"
+              >
+                <svg class="w-5 h-5 text-green-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>
+                <span>No payment required — your order total is ${totalLabel}. Click <strong>Complete Order</strong> below to finish.</span>
+              </div>
+            `
+          : s.isPaymentLoading
           ? html`
               <div class="space-y-2.5">
                 <div class="h-14 checkout-skeleton rounded-lg"></div>
@@ -218,7 +235,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                           <span>Processing payment...</span>
                         </span>
                       `
-                    : html`<span>Pay ${totalLabel}</span>`}
+                    : isZeroTotal
+                      ? html`<span>Complete Order</span>`
+                      : html`<span>Pay ${totalLabel}</span>`}
                 </button>
               </div>
             `
@@ -303,8 +322,13 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         />
         <div class="flex items-center gap-2.5 flex-1 min-w-0">
           ${iconHtml ? html`<span class="flex-shrink-0">${unsafeHTML(iconHtml)}</span>` : nothing}
-          <div class="min-w-0">
-            <span class="text-sm font-medium text-gray-900 block">${method.displayName}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-medium text-gray-900 block">${method.displayName}</span>
+              ${method.formattedFeeLabel
+                ? html`<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-700 flex-shrink-0">${method.formattedFeeLabel}</span>`
+                : nothing}
+            </div>
             ${method.description
               ? html`<span class="text-xs text-gray-500 block mt-0.5">${method.description}</span>`
               : nothing}

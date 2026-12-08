@@ -60,6 +60,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     const formattedTotal = b.formattedDisplayTotal || formatCurrency(b.displayTotal, symbol, decimals);
     const formattedTax = b.formattedDisplayTax || formatCurrency(b.displayTax, symbol, decimals);
     const formattedShipping = b.formattedDisplayShipping || formatCurrency(b.displayShipping, symbol, decimals);
+    const displayPaymentFee = b.displayPaymentFee ?? b.paymentFee ?? 0;
+    const formattedPaymentFee =
+      b.formattedDisplayPaymentFee ||
+      b.formattedPaymentFee ||
+      formatCurrency(displayPaymentFee, symbol, decimals);
 
     return html`
       <div class="-mx-4 lg:mx-0 bg-[#fafafa] lg:bg-transparent">
@@ -231,6 +236,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                         : this.engine.allShippingSelected
                           ? html`<span class="font-medium text-green-700">FREE</span>`
                           : html`<span class="text-xs text-gray-500">Enter shipping address</span>`}
+                    </div>
+                  `
+                : nothing}
+
+              ${displayPaymentFee > 0
+                ? html`
+                    <div class="flex justify-between">
+                      <span class="text-gray-600">Payment fee</span>
+                      <span class="font-medium text-gray-900">${formattedPaymentFee}</span>
                     </div>
                   `
                 : nothing}

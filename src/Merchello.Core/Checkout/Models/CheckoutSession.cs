@@ -88,5 +88,14 @@ public class CheckoutSession
     /// </summary>
     public List<RemovedAutoAddRecord> RemovedAutoAddUpsells { get; set; } = [];
 
+    /// <summary>
+    /// Selected payment provider alias in checkout (used for payment method fee calculation).
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Selected payment method alias in checkout (used for payment method fee calculation).
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
 }
 

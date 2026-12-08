@@ -367,6 +367,38 @@ async function apiPostProposal(
   }
 }
 
+async function apiDownloadBlob(
+  method: 'GET' | 'POST',
+  endpoint: string,
+  fallbackFilename: string,
+  body?: unknown
+): Promise<{ data?: { blob: Blob; filename: string }; error?: Error }> {
+  try {
+    const headers = await getHeaders();
+    const baseUrl = apiConfig.baseUrl || '';
+    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+      method,
+      credentials: apiConfig.credentials,
+      headers,
+      body: method === 'POST' && body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
+    }
+
+    const blob = await response.blob();
+    const filename = extractFilenameFromContentDisposition(
+      response.headers.get('content-disposition'),
+      fallbackFilename
+    );
+    return { data: { blob, filename } };
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 // Types (only what we actually use)
 // Import action types
 import type { ActionDto, ExecuteActionDto, ExecuteActionResultDto } from "@shared/types/action.types.js";
@@ -430,6 +462,16 @@ import type {
   CreateManualOrderResultDto,
   CustomerLookupResultDto,
   OrderProductAutocompleteDto,
+  CustomOrderStatusDto,
+  CreateCustomOrderStatusDto,
+  UpdateCustomOrderStatusDto,
+  AssignCustomOrderStatusDto,
+  DocumentTemplateType,
+  DocumentTemplateDto,
+  CreateDocumentTemplateDto,
+  UpdateDocumentTemplateDto,
+  BatchPrintOrdersDto,
+  BatchExportOrdersDto,
 } from '@orders/types/order.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
@@ -492,6 +534,10 @@ import type {
   CreateShippingCostDto,
   ShippingWeightTierDto,
   CreateShippingWeightTierDto,
+  ShippingPriceTierDto,
+  CreateShippingPriceTierDto,
+  ShippingQuantityTierDto,
+  CreateShippingQuantityTierDto,
   ShippingPostcodeRuleDto,
   CreateShippingPostcodeRuleDto,
   ProviderMethodConfigDto,
@@ -881,10 +927,35 @@ export interface StoreSettingsDto {
   defaultPaginationPageSize: number;
   /** Quick-select refund amount percentages shown in the refund modal. */
   refundQuickAmountPercentages: number[];
+  /** Optional dynamic invoice number template (e.g. INV-{YYYY}-{SEQ:00000}). */
+  invoiceNumberTemplate?: string | null;
+  /** Order calculation rounding mode (0=Default, 1=Unit, 2=Line, 3=Total). */
+  orderRoundingMode?: number;
+  /** Tax calculation jurisdiction source (0=Destination, 1=Origin). */
+  taxCalculationSource?: number;
+  /** Preferred weight/dimension display system (0=Metric, 1=Imperial). */
+  measurementSystem?: number;
+  /** Whether basket product unit prices are frozen on add. */
+  freezeBasketPrices?: boolean;
+  /** Basket price freeze window in minutes. */
+  priceFreezeDurationMinutes?: number;
+}
+
+export interface InvoiceNumberPreviewDto {
+  sampleInvoiceNumber: string;
+  effectiveTemplate: string;
+  isValid: boolean;
+  validationMessage?: string | null;
 }
 
 export interface StoreConfigurationStorePanelDto {
   invoiceNumberPrefix: string;
+  invoiceNumberTemplate?: string | null;
+  orderRoundingMode?: number;
+  taxCalculationSource?: number;
+  measurementSystem?: number;
+  freezeBasketPrices?: boolean;
+  priceFreezeDurationMinutes?: number;
   name: string;
   email?: string | null;
   phone?: string | null;
@@ -1218,6 +1289,13 @@ export const MerchelloApi = {
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
   saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
     apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  getInvoiceNumberPreview: (template?: string | null, prefix?: string | null) => {
+    const query = new URLSearchParams();
+    if (template) query.set('template', template);
+    if (prefix) query.set('prefix', prefix);
+    const qs = query.toString();
+    return apiGet<InvoiceNumberPreviewDto>(`settings/invoice-number-preview${qs ? `?${qs}` : ''}`);
+  },
   switchStoreMode: (storeMode: StoreModeValue) =>
     apiPut<StoreConfigurationDto>('settings/store-mode', { storeMode }),
   getCurrencies: () => apiGet<CurrencyDto[]>('currencies'),
@@ -1429,6 +1507,48 @@ export const MerchelloApi = {
   /** Export orders within a date range for CSV generation */
   exportOrders: (request: ExportOrderDto) =>
     apiPost<OrderExportItemDto[]>('orders/export', request),
+
+  /** Download a single order's PDF invoice */
+  downloadOrderInvoicePdf: (invoiceId: string, templateAlias?: string | null) => {
+    const qs = templateAlias ? `?templateAlias=${encodeURIComponent(templateAlias)}` : '';
+    return apiDownloadBlob('GET', `orders/${invoiceId}/invoice-pdf${qs}`, `Invoice-${invoiceId}.pdf`);
+  },
+
+  /** Download a single fulfillment order's PDF packing slip */
+  downloadOrderPackingSlipPdf: (orderId: string, hidePrices = true, templateAlias?: string | null) => {
+    const query = new URLSearchParams({ hidePrices: String(hidePrices) });
+    if (templateAlias) query.set('templateAlias', templateAlias);
+    return apiDownloadBlob('GET', `orders/${orderId}/packing-slip-pdf?${query.toString()}`, `PackingSlip-${orderId}.pdf`);
+  },
+
+  /** Batch-print selected invoices/orders with a chosen print template */
+  batchPrintOrders: (request: BatchPrintOrdersDto) =>
+    apiDownloadBlob('POST', 'orders/batch-print', 'Orders-Print.pdf', request),
+
+  /** Batch-export selected invoices/orders with a chosen export template */
+  batchExportOrders: (request: BatchExportOrdersDto) =>
+    apiDownloadBlob('POST', 'orders/batch-export', 'Orders-Export.csv', request),
+
+  // Custom Order Sub-Statuses
+  getCustomOrderStatuses: () => apiGet<CustomOrderStatusDto[]>('custom-order-statuses'),
+  createCustomOrderStatus: (data: CreateCustomOrderStatusDto) =>
+    apiPost<CustomOrderStatusDto>('custom-order-statuses', data),
+  updateCustomOrderStatus: (id: string, data: UpdateCustomOrderStatusDto) =>
+    apiPut<CustomOrderStatusDto>(`custom-order-statuses/${id}`, data),
+  deleteCustomOrderStatus: (id: string) => apiDelete(`custom-order-statuses/${id}`),
+  assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
+    apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
+
+  // Print & Export Document Templates
+  getDocumentTemplates: (templateType?: DocumentTemplateType) => {
+    const qs = templateType !== undefined ? `?templateType=${templateType}` : '';
+    return apiGet<DocumentTemplateDto[]>(`document-templates${qs}`);
+  },
+  createDocumentTemplate: (data: CreateDocumentTemplateDto) =>
+    apiPost<DocumentTemplateDto>('document-templates', data),
+  updateDocumentTemplate: (id: string, data: UpdateDocumentTemplateDto) =>
+    apiPut<DocumentTemplateDto>(`document-templates/${id}`, data),
+  deleteDocumentTemplate: (id: string) => apiDelete(`document-templates/${id}`),
 
   /** Soft-delete multiple orders/invoices */
   deleteOrders: (ids: string[]) =>
@@ -2282,6 +2402,28 @@ export const MerchelloApi = {
 
   /** Delete a weight tier */
   deleteShippingWeightTier: (tierId: string) => apiDelete(`shipping-weight-tiers/${tierId}`),
+
+  /** Add a price tier to a shipping option */
+  addShippingPriceTier: (optionId: string, data: CreateShippingPriceTierDto) =>
+    apiPost<ShippingPriceTierDto>(`shipping-options/${optionId}/price-tiers`, data),
+
+  /** Update a price tier */
+  updateShippingPriceTier: (tierId: string, data: CreateShippingPriceTierDto) =>
+    apiPut<ShippingPriceTierDto>(`shipping-price-tiers/${tierId}`, data),
+
+  /** Delete a price tier */
+  deleteShippingPriceTier: (tierId: string) => apiDelete(`shipping-price-tiers/${tierId}`),
+
+  /** Add a quantity tier to a shipping option */
+  addShippingQuantityTier: (optionId: string, data: CreateShippingQuantityTierDto) =>
+    apiPost<ShippingQuantityTierDto>(`shipping-options/${optionId}/quantity-tiers`, data),
+
+  /** Update a quantity tier */
+  updateShippingQuantityTier: (tierId: string, data: CreateShippingQuantityTierDto) =>
+    apiPut<ShippingQuantityTierDto>(`shipping-quantity-tiers/${tierId}`, data),
+
+  /** Delete a quantity tier */
+  deleteShippingQuantityTier: (tierId: string) => apiDelete(`shipping-quantity-tiers/${tierId}`),
 
   /** Add a postcode rule to a shipping option */
   addShippingPostcodeRule: (optionId: string, data: CreateShippingPostcodeRuleDto) =>

@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
@@ -14,7 +15,9 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     /// <inheritdoc />
     public OrderTaxResult CalculateOrderTax(OrderTaxInput input, string currencyCode)
     {
-        decimal lineItemTax = 0;
+        decimal lineItemTax = 0m;
+        decimal rawLineItemTax = 0m;
+        var roundingMode = input.RoundingMode;
 
         // Pro-rate unlinked before-tax order discounts across post-linked-discount remaining amounts
         // for ALL eligible items (taxable and non-taxable) so order discounts do not shift 100% onto taxable lines.
@@ -44,12 +47,34 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             // Calculate tax only for taxable items with positive taxable amounts and positive tax rates
             if (item.IsTaxable && taxableAmount > 0m && item.TaxRate > 0m)
             {
-                lineItemTax += currencyService.Round(taxableAmount * (item.TaxRate / 100m), currencyCode);
+                var unroundedLineTax = taxableAmount * (item.TaxRate / 100m);
+                rawLineItemTax += unroundedLineTax;
+
+                lineItemTax += roundingMode switch
+                {
+                    OrderRoundingMode.Unit when item.Quantity > 1 =>
+                        currencyService.Round(
+                            currencyService.Round((taxableAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
+                            currencyCode),
+                    OrderRoundingMode.Total => unroundedLineTax,
+                    _ => currencyService.Round(unroundedLineTax, currencyCode)
+                };
             }
         }
 
+        // Calculate payment method fee tax if applicable
+        if (input.IsPaymentFeeTaxable && input.PaymentFeeAmount > 0m && input.PaymentFeeTaxRate > 0m)
+        {
+            var rawFeeTax = input.PaymentFeeAmount * (input.PaymentFeeTaxRate / 100m);
+            rawLineItemTax += rawFeeTax;
+            lineItemTax += roundingMode == OrderRoundingMode.Total
+                ? rawFeeTax
+                : currencyService.Round(rawFeeTax, currencyCode);
+        }
+
         // Calculate shipping tax if applicable
-        decimal shippingTax = 0;
+        decimal shippingTax = 0m;
+        decimal rawShippingTax = 0m;
         if (input.IsShippingTaxable && input.ShippingAmount > 0)
         {
             if (input.ShippingTaxRate.HasValue)
@@ -57,8 +82,10 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 if (input.ShippingTaxRate.Value > 0m)
                 {
                     // Use the configured shipping tax rate (from regional override or shipping tax group)
-                    shippingTax = currencyService.Round(
-                        input.ShippingAmount * (input.ShippingTaxRate.Value / 100m), currencyCode);
+                    rawShippingTax = input.ShippingAmount * (input.ShippingTaxRate.Value / 100m);
+                    shippingTax = roundingMode == OrderRoundingMode.Total
+                        ? rawShippingTax
+                        : currencyService.Round(rawShippingTax, currencyCode);
                 }
             }
             else
@@ -74,17 +101,32 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                     var weightedTaxRate = taxableForShipping.Sum(i => i.ItemTotal * Math.Max(0m, i.TaxRate)) / totalTaxableAmount;
                     if (weightedTaxRate > 0m)
                     {
-                        shippingTax = currencyService.Round(
-                            input.ShippingAmount * (weightedTaxRate / 100m), currencyCode);
+                        rawShippingTax = input.ShippingAmount * (weightedTaxRate / 100m);
+                        shippingTax = roundingMode == OrderRoundingMode.Total
+                            ? rawShippingTax
+                            : currencyService.Round(rawShippingTax, currencyCode);
                     }
                 }
             }
         }
 
+        if (roundingMode == OrderRoundingMode.Total)
+        {
+            var roundedTotal = currencyService.Round(rawLineItemTax + rawShippingTax, currencyCode);
+            var roundedShipping = currencyService.Round(rawShippingTax, currencyCode);
+            var roundedLines = Math.Max(0m, roundedTotal - roundedShipping);
+            return new OrderTaxResult
+            {
+                TotalTax = roundedTotal,
+                LineItemTax = roundedLines,
+                ShippingTax = roundedShipping
+            };
+        }
+
         return new OrderTaxResult
         {
             TotalTax = currencyService.Round(lineItemTax + shippingTax, currencyCode),
-            LineItemTax = lineItemTax,
+            LineItemTax = currencyService.Round(lineItemTax, currencyCode),
             ShippingTax = shippingTax
         };
     }
@@ -149,7 +191,16 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var taxAmount = 0m;
             if (item.IsTaxable && item.TaxRate > 0)
             {
-                taxAmount = currencyService.Round(taxableAmount * (item.TaxRate / 100m), currencyCode);
+                var rawTax = taxableAmount * (item.TaxRate / 100m);
+                taxAmount = request.RoundingMode switch
+                {
+                    OrderRoundingMode.Unit when item.Quantity > 1 =>
+                        currencyService.Round(
+                            currencyService.Round((taxableAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
+                            currencyCode),
+                    OrderRoundingMode.Total => rawTax,
+                    _ => currencyService.Round(rawTax, currencyCode)
+                };
             }
 
             totalTax += taxAmount;
@@ -163,7 +214,9 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 ProRatedOrderDiscount = proRatedOrderDiscount,
                 TaxableAmount = taxableAmount,
                 TaxRate = item.TaxRate,
-                TaxAmount = taxAmount
+                TaxAmount = request.RoundingMode == OrderRoundingMode.Total
+                    ? currencyService.Round(taxAmount, currencyCode)
+                    : taxAmount
             });
         }
 

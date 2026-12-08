@@ -280,6 +280,19 @@ public class CheckoutSessionService(
         }
     }
 
+    /// <inheritdoc />
+    public async Task SaveSelectedPaymentMethodAsync(
+        Guid basketId,
+        string? providerAlias,
+        string? methodAlias,
+        CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        checkoutSession.SelectedPaymentProviderAlias = string.IsNullOrWhiteSpace(providerAlias) ? null : providerAlias.Trim();
+        checkoutSession.SelectedPaymentMethodAlias = string.IsNullOrWhiteSpace(methodAlias) ? null : methodAlias.Trim();
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
     private const string BasketCacheKey = "merchello:Basket";
 
     /// <inheritdoc />
@@ -476,6 +489,8 @@ public class CheckoutSessionService(
         QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(source.QuotedShippingCosts),
         UpsellImpressions = [.. source.UpsellImpressions],
         RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
+        SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
+        SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
         InvoiceId = source.InvoiceId,
         CreatedAt = source.CreatedAt,
         LastActivityAt = source.LastActivityAt

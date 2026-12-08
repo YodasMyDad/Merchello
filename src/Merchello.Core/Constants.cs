@@ -120,6 +120,10 @@ public static class Constants
         public const string GoogleAutoDiscountOfferId = "GoogleAutoDiscountOfferId";
         public const string GoogleAutoDiscountCode = "GoogleAutoDiscountCode";
 
+        // Payment fees
+        public const string PaymentFeeProviderAlias = "PaymentFeeProviderAlias";
+        public const string PaymentFeeMethodAlias = "PaymentFeeMethodAlias";
+
         // Digital products
         public const string IsDigital = "IsDigital";
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
@@ -178,6 +182,7 @@ public static class Constants
         {
             public const string Manual = "manual";
             public const string PurchaseOrder = "purchaseorder";
+            public const string Zero = "zero";
             public const string Stripe = "stripe";
             public const string PayPal = "paypal";
             public const string Braintree = "braintree";
@@ -282,6 +287,7 @@ public static class Constants
         public const string OrderCreated = "order.created";
         public const string OrderUpdated = "order.updated";
         public const string OrderStatusChanged = "order.status_changed";
+        public const string OrderCustomStatusChanged = "order.custom_status_changed";
         public const string OrderCancelled = "order.cancelled";
 
         // Invoices
@@ -348,6 +354,7 @@ public static class Constants
         // Orders
         public const string OrderCreated = "order.created";
         public const string OrderStatusChanged = "order.status_changed";
+        public const string OrderCustomStatusChanged = "order.custom_status_changed";
         public const string OrderCancelled = "order.cancelled";
 
         // Invoices

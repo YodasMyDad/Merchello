@@ -38,6 +38,7 @@ public class WebhookNotificationHandler(
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderSavedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<InvoiceDeletedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
@@ -114,6 +115,43 @@ public class WebhookNotificationHandler(
             NewStatus = notification.NewStatus.ToString(),
             notification.Reason
         }, notification.Order.Id, "Order", ct);
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
+    {
+        var payload = new
+        {
+            Order = new
+            {
+                notification.Order.Id,
+                notification.Order.InvoiceId,
+                notification.Order.Status
+            },
+            PreviousCustomStatus = notification.PreviousStatus == null ? null : new
+            {
+                notification.PreviousStatus.Id,
+                notification.PreviousStatus.Alias,
+                notification.PreviousStatus.Name,
+                notification.PreviousStatus.ColorHex
+            },
+            NewCustomStatus = notification.NewStatus == null ? null : new
+            {
+                notification.NewStatus.Id,
+                notification.NewStatus.Alias,
+                notification.NewStatus.Name,
+                notification.NewStatus.ColorHex
+            },
+            notification.Reason
+        };
+
+        await DispatchAsync(Constants.WebhookTopics.OrderCustomStatusChanged, payload, notification.Order.Id, "Order", ct);
+
+        var customTopic = notification.NewStatus?.TriggerWebhookTopic;
+        if (!string.IsNullOrWhiteSpace(customTopic) &&
+            !string.Equals(customTopic, Constants.WebhookTopics.OrderCustomStatusChanged, StringComparison.OrdinalIgnoreCase))
+        {
+            await DispatchAsync(customTopic, payload, notification.Order.Id, "Order", ct);
+        }
+    }
 
     #endregion
 

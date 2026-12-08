@@ -1,4 +1,5 @@
 using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Services.Parameters;
 
 namespace Merchello.Core.Shipping.Services.Interfaces;
 
@@ -53,4 +54,37 @@ public interface IShippingCostResolver
         string? regionCode,
         decimal? weightKg = null,
         string? postalCode = null);
+
+    /// <summary>
+    /// Resolves a matching order-value price tier shipping rate for a destination with priority matching.
+    /// Returns null when no price tier matches.
+    /// </summary>
+    decimal? ResolvePriceTierCost(
+        IReadOnlyCollection<ShippingPriceTier> tiers,
+        decimal orderSubTotal,
+        decimal orderTax,
+        string countryCode,
+        string? regionCode) => null;
+
+    /// <summary>
+    /// Resolves a matching item-quantity tier shipping rate for a destination with priority matching.
+    /// Returns null when no quantity tier matches.
+    /// </summary>
+    decimal? ResolveQuantityTierCost(
+        IReadOnlyCollection<ShippingQuantityTier> tiers,
+        int itemQuantity,
+        string countryCode,
+        string? regionCode) => null;
+
+    /// <summary>
+    /// Evaluates total flat-rate shipping cost using base cost, order-value price tiers,
+    /// item-quantity tiers, weight tiers, and postcode rules.
+    /// </summary>
+    decimal? GetTotalShippingCost(ShippingCostCalculationParameters parameters) =>
+        GetTotalShippingCost(
+            parameters.ShippingOption,
+            parameters.CountryCode,
+            parameters.RegionCode,
+            parameters.WeightKg,
+            parameters.PostalCode);
 }

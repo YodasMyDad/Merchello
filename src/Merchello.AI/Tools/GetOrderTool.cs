@@ -80,6 +80,7 @@ public sealed class GetOrderTool(
                 subTotal = invoice.SubTotal,
                 discount = invoice.Discount,
                 adjustedSubTotal = invoice.AdjustedSubTotal,
+                paymentFee = invoice.PaymentFee,
                 tax = invoice.Tax,
                 total = invoice.Total,
                 totalInStoreCurrency = invoice.TotalInStoreCurrency
@@ -115,6 +116,8 @@ public sealed class GetOrderTool(
                 orderId = o.Id,
                 warehouseId = o.WarehouseId,
                 status = o.Status.ToString(),
+                customOrderStatusAlias = o.CustomOrderStatus?.Alias,
+                customOrderStatusName = o.CustomOrderStatus?.Name,
                 shippingProviderKey = o.ShippingProviderKey,
                 shippingServiceName = o.ShippingServiceName,
                 shippingCost = o.ShippingCost,

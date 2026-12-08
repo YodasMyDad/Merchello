@@ -95,6 +95,11 @@ public class Basket
     public decimal Shipping { get; set; }
 
     /// <summary>
+    /// Optional payment method fee / surcharge in store currency when a payment method with a fee is selected.
+    /// </summary>
+    public decimal? PaymentFee { get; set; }
+
+    /// <summary>
     /// Portion of <see cref="Shipping"/> that is subject to tax calculation
     /// (excludes shipping providers whose rates already include tax). Not persisted to DB.
     /// </summary>

@@ -1,0 +1,379 @@
+using System.Text.RegularExpressions;
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Accounting.Services;
+
+/// <summary>
+/// Service managing merchant-defined custom order sub-statuses and order status assignments.
+/// </summary>
+public partial class CustomOrderStatusService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    CustomOrderStatusFactory customOrderStatusFactory,
+    IMerchelloNotificationPublisher notificationPublisher,
+    ILogger<CustomOrderStatusService> logger) : ICustomOrderStatusService
+{
+    [GeneratedRegex("^[a-z0-9][a-z0-9\\-_]{0,99}$", RegexOptions.Compiled)]
+    private static partial Regex AliasRegex();
+
+    [GeneratedRegex("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled)]
+    private static partial Regex HexColorRegex();
+
+    /// <inheritdoc />
+    public async Task<List<CustomOrderStatus>> GetAllAsync(CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var items = await scope.ExecuteWithContextAsync(async db =>
+            await db.CustomOrderStatuses
+                .AsNoTracking()
+                .OrderBy(s => s.SortOrder)
+                .ThenBy(s => s.Name)
+                .ToListAsync(ct));
+        scope.Complete();
+        return items;
+    }
+
+    /// <inheritdoc />
+    public async Task<CustomOrderStatus?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var item = await scope.ExecuteWithContextAsync(async db =>
+            await db.CustomOrderStatuses
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == id, ct));
+        scope.Complete();
+        return item;
+    }
+
+    /// <inheritdoc />
+    public async Task<CustomOrderStatus?> GetByAliasAsync(string alias, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            return null;
+        }
+
+        var normalized = alias.Trim().ToLowerInvariant();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var item = await scope.ExecuteWithContextAsync(async db =>
+            await db.CustomOrderStatuses
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Alias == normalized, ct));
+        scope.Complete();
+        return item;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomOrderStatus>> CreateAsync(
+        CreateCustomOrderStatusParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomOrderStatus>();
+        var normalizedAlias = (parameters.Alias ?? string.Empty).Trim().ToLowerInvariant();
+        var normalizedColor = CustomOrderStatusFactory.NormalizeColorHex(parameters.ColorHex);
+
+        if (!ValidateFields(normalizedAlias, parameters.Name, normalizedColor, result))
+        {
+            return result;
+        }
+
+        var entity = customOrderStatusFactory.Create(
+            normalizedAlias,
+            parameters.Name,
+            normalizedColor,
+            parameters.MappedOrderStatus,
+            parameters.SortOrder,
+            parameters.IsActive,
+            parameters.TriggerEmailTopic,
+            parameters.TriggerWebhookTopic);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var created = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var exists = await db.CustomOrderStatuses
+                .AnyAsync(s => s.Alias == entity.Alias, ct);
+            if (exists)
+            {
+                result.AddErrorMessage($"A custom order status with alias '{entity.Alias}' already exists.");
+                return (CustomOrderStatus?)null;
+            }
+
+            db.CustomOrderStatuses.Add(entity);
+            await db.SaveChangesAsync(ct);
+            return entity;
+        });
+        scope.Complete();
+
+        if (created != null)
+        {
+            result.ResultObject = created;
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomOrderStatus>> UpdateAsync(
+        UpdateCustomOrderStatusParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomOrderStatus>();
+        var normalizedAlias = (parameters.Alias ?? string.Empty).Trim().ToLowerInvariant();
+        var normalizedColor = CustomOrderStatusFactory.NormalizeColorHex(parameters.ColorHex);
+
+        if (!ValidateFields(normalizedAlias, parameters.Name, normalizedColor, result))
+        {
+            return result;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updated = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var entity = await db.CustomOrderStatuses
+                .FirstOrDefaultAsync(s => s.Id == parameters.Id, ct);
+            if (entity == null)
+            {
+                result.AddErrorMessage("Custom order status not found.");
+                return (CustomOrderStatus?)null;
+            }
+
+            var duplicate = await db.CustomOrderStatuses
+                .AnyAsync(s => s.Alias == normalizedAlias && s.Id != parameters.Id, ct);
+            if (duplicate)
+            {
+                result.AddErrorMessage($"A custom order status with alias '{normalizedAlias}' already exists.");
+                return (CustomOrderStatus?)null;
+            }
+
+            entity.Alias = normalizedAlias;
+            entity.Name = parameters.Name.Trim();
+            entity.ColorHex = normalizedColor;
+            entity.MappedOrderStatus = parameters.MappedOrderStatus;
+            entity.SortOrder = parameters.SortOrder;
+            entity.IsActive = parameters.IsActive;
+            entity.TriggerEmailTopic = string.IsNullOrWhiteSpace(parameters.TriggerEmailTopic)
+                ? null
+                : parameters.TriggerEmailTopic.Trim();
+            entity.TriggerWebhookTopic = string.IsNullOrWhiteSpace(parameters.TriggerWebhookTopic)
+                ? null
+                : parameters.TriggerWebhookTopic.Trim();
+            entity.DateUpdated = DateTime.UtcNow;
+
+            await db.SaveChangesAsync(ct);
+            return entity;
+        });
+        scope.Complete();
+
+        if (updated != null)
+        {
+            result.ResultObject = updated;
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var entity = await db.CustomOrderStatuses
+                .FirstOrDefaultAsync(s => s.Id == id, ct);
+            if (entity == null)
+            {
+                result.AddErrorMessage("Custom order status not found.");
+                return false;
+            }
+
+            // Clear any referencing orders explicitly as well as relying on FK SetNull
+            var linkedOrders = await db.Orders
+                .Where(o => o.CustomOrderStatusId == id)
+                .ToListAsync(ct);
+            foreach (var order in linkedOrders)
+            {
+                order.CustomOrderStatusId = null;
+                order.DateUpdated = DateTime.UtcNow;
+            }
+
+            db.CustomOrderStatuses.Remove(entity);
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+        scope.Complete();
+
+        result.ResultObject = deleted;
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Order>> AssignToOrderAsync(
+        AssignCustomOrderStatusParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Order>();
+
+        // Phase 1 (short read scope): load order + previous status + target status
+        Order? orderSnapshot;
+        CustomOrderStatus? previousStatus;
+        CustomOrderStatus? targetStatus = null;
+
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            (orderSnapshot, previousStatus, targetStatus) = await readScope.ExecuteWithContextAsync(async db =>
+            {
+                var order = await db.Orders
+                    .AsNoTracking()
+                    .Include(o => o.CustomOrderStatus)
+                    .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
+                if (order == null)
+                {
+                    return ((Order?)null, (CustomOrderStatus?)null, (CustomOrderStatus?)null);
+                }
+
+                CustomOrderStatus? target = null;
+                if (parameters.CustomOrderStatusId.HasValue)
+                {
+                    target = await db.CustomOrderStatuses
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.Id == parameters.CustomOrderStatusId.Value, ct);
+                }
+                else if (!string.IsNullOrWhiteSpace(parameters.CustomOrderStatusAlias))
+                {
+                    var normalizedAlias = parameters.CustomOrderStatusAlias.Trim().ToLowerInvariant();
+                    target = await db.CustomOrderStatuses
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.Alias == normalizedAlias, ct);
+                }
+
+                return (order, order.CustomOrderStatus, target);
+            });
+            readScope.Complete();
+        }
+
+        if (orderSnapshot == null)
+        {
+            result.AddErrorMessage($"Order '{parameters.OrderId}' not found.");
+            return result;
+        }
+
+        var wantsAssignment = parameters.CustomOrderStatusId.HasValue || !string.IsNullOrWhiteSpace(parameters.CustomOrderStatusAlias);
+        if (wantsAssignment && targetStatus == null)
+        {
+            result.AddErrorMessage("Specified custom order status was not found.");
+            return result;
+        }
+
+        // Phase 2 (no DB scope): publish cancelable notification
+        var changingNotification = new OrderCustomStatusChangingNotification(
+            orderSnapshot,
+            previousStatus,
+            targetStatus,
+            parameters.Reason);
+        if (await notificationPublisher.PublishCancelableAsync(changingNotification, ct))
+        {
+            result.AddErrorMessage(changingNotification.CancelReason ?? "Custom order status change was cancelled by a handler.");
+            return result;
+        }
+
+        // Phase 3 (short write scope): persist update
+        var oldCoreStatus = orderSnapshot.Status;
+        var coreStatusChanged = false;
+        Order? updatedOrder;
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            updatedOrder = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var order = await db.Orders
+                    .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
+                if (order == null)
+                {
+                    result.AddErrorMessage($"Order '{parameters.OrderId}' not found.");
+                    return (Order?)null;
+                }
+
+                order.CustomOrderStatusId = targetStatus?.Id;
+                order.CustomOrderStatus = targetStatus;
+                if (parameters.SyncMappedOrderStatus && targetStatus != null && order.Status != targetStatus.MappedOrderStatus)
+                {
+                    oldCoreStatus = order.Status;
+                    order.Status = targetStatus.MappedOrderStatus;
+                    coreStatusChanged = true;
+                }
+
+                order.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return order;
+            });
+            writeScope.Complete();
+        }
+
+        if (updatedOrder == null)
+        {
+            return result;
+        }
+
+        // Phase 4 (outside write scope): publish post-save notifications
+        try
+        {
+            await notificationPublisher.PublishAsync(
+                new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason),
+                ct);
+
+            if (coreStatusChanged)
+            {
+                await notificationPublisher.PublishAsync(
+                    new OrderStatusChangedNotification(updatedOrder, oldCoreStatus, updatedOrder.Status, parameters.Reason),
+                    ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error publishing custom order status notifications for order {OrderId}.", updatedOrder.Id);
+        }
+
+        result.ResultObject = updatedOrder;
+        return result;
+    }
+
+    private static bool ValidateFields(
+        string normalizedAlias,
+        string? name,
+        string normalizedColor,
+        CrudResult<CustomOrderStatus> result)
+    {
+        var isValid = true;
+        if (string.IsNullOrWhiteSpace(normalizedAlias) || !AliasRegex().IsMatch(normalizedAlias))
+        {
+            result.AddErrorMessage("Alias is required and may only contain lowercase letters, numbers, hyphens, and underscores.");
+            isValid = false;
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            result.AddErrorMessage("Name is required.");
+            isValid = false;
+        }
+
+        if (!HexColorRegex().IsMatch(normalizedColor))
+        {
+            result.AddErrorMessage("ColorHex must be a valid 6-digit hex color (e.g. #3b82f6).");
+            isValid = false;
+        }
+
+        return isValid;
+    }
+}

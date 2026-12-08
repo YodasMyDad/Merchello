@@ -154,8 +154,9 @@ public class FlatRateShippingProvider(
             };
         }
 
-        // Calculate total weight for weight tier lookup
+        // Calculate total weight and quantity for tier lookup
         var totalWeightKg = shippableItems.Sum(item => item.TotalWeightKg ?? 0);
+        var totalQuantity = shippableItems.Sum(item => Math.Max(0, item.Quantity));
 
         // Build service levels from common options
         List<ShippingServiceLevel> serviceLevels = [];
@@ -165,6 +166,9 @@ public class FlatRateShippingProvider(
             var (cost, isBlocked, itemErrors) = CalculateOptionCost(
                 option,
                 totalWeightKg,
+                request.ItemsSubtotal,
+                request.ItemsTax,
+                totalQuantity,
                 request.CountryCode,
                 request.RegionCode,
                 request.PostalCode);
@@ -251,12 +255,15 @@ public class FlatRateShippingProvider(
     }
 
     /// <summary>
-    /// Calculate the total cost for a shipping option: base cost + weight tier surcharge + postcode surcharge.
+    /// Calculate the total cost for a shipping option: base/price/quantity tier cost + weight tier surcharge + postcode surcharge.
     /// Returns IsBlocked=true if a postcode rule blocks delivery.
     /// </summary>
     private (decimal? Cost, bool IsBlocked, List<string> Errors) CalculateOptionCost(
         ShippingOptionSnapshot option,
         decimal totalWeightKg,
+        decimal orderSubTotal,
+        decimal orderTax,
+        int itemQuantity,
         string countryCode,
         string? regionCode,
         string? postalCode)
@@ -272,8 +279,51 @@ public class FlatRateShippingProvider(
             return (null, true, errors);
         }
 
-        // 2. Use pre-resolved destination cost from ShippingCostResolver
-        var baseCost = option.DestinationCost;
+        // 2. Resolve price tier or quantity tier rate if configured, falling back to pre-resolved destination cost
+        decimal? tierCost = null;
+        if (option.PriceTiers.Count > 0)
+        {
+            var priceTiers = option.PriceTiers
+                .Select(t => new ShippingPriceTier
+                {
+                    CountryCode = t.CountryCode,
+                    RegionCode = t.RegionCode,
+                    MinOrderTotal = t.MinOrderTotal,
+                    MaxOrderTotal = t.MaxOrderTotal,
+                    RateMode = t.RateMode,
+                    Rate = t.Rate,
+                    IncludeTaxInThreshold = t.IncludeTaxInThreshold
+                })
+                .ToList();
+            tierCost = _shippingCostResolver.ResolvePriceTierCost(
+                priceTiers,
+                orderSubTotal,
+                orderTax,
+                countryCode,
+                regionCode);
+        }
+
+        if (!tierCost.HasValue && option.QuantityTiers.Count > 0)
+        {
+            var quantityTiers = option.QuantityTiers
+                .Select(t => new ShippingQuantityTier
+                {
+                    CountryCode = t.CountryCode,
+                    RegionCode = t.RegionCode,
+                    MinQuantity = t.MinQuantity,
+                    MaxQuantity = t.MaxQuantity,
+                    RateMode = t.RateMode,
+                    Rate = t.Rate
+                })
+                .ToList();
+            tierCost = _shippingCostResolver.ResolveQuantityTierCost(
+                quantityTiers,
+                itemQuantity,
+                countryCode,
+                regionCode);
+        }
+
+        var baseCost = tierCost ?? option.DestinationCost;
 
         if (!baseCost.HasValue)
         {
@@ -301,7 +351,7 @@ public class FlatRateShippingProvider(
         // 4. Add postcode surcharge from matching rule
         var postcodeSurcharge = postcodeResult.Surcharge;
 
-        // 5. Total = base + weight surcharge + postcode surcharge
+        // 5. Total = base/tier + weight surcharge + postcode surcharge
         var totalCost = baseCost.Value + weightSurcharge + postcodeSurcharge;
 
         return (totalCost, false, errors);

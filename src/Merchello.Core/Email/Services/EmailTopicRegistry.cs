@@ -41,6 +41,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Orders",
                 NotificationType = typeof(OrderStatusChangedNotification)
             },
+            [Constants.EmailTopics.OrderCustomStatusChanged] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.OrderCustomStatusChanged,
+                DisplayName = "Order Custom Status Changed",
+                Description = "Triggered when a merchant-defined custom sub-status is assigned to or changed on an order.",
+                Category = "Orders",
+                NotificationType = typeof(OrderCustomStatusChangedNotification)
+            },
             [Constants.EmailTopics.OrderCancelled] = new EmailTopic
             {
                 Topic = Constants.EmailTopics.OrderCancelled,

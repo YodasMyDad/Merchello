@@ -6,14 +6,18 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type {
-  ShippingOptionDetailDto,
-  ShippingCostDto,
-  ShippingWeightTierDto,
-  ShippingDestinationExclusionDto,
-  ShippingPostcodeRuleDto,
-  CreateShippingOptionDto,
-  WarehouseDto,
+import {
+  ShippingPriceTierRateMode,
+  ShippingQuantityTierRateMode,
+  type ShippingOptionDetailDto,
+  type ShippingCostDto,
+  type ShippingWeightTierDto,
+  type ShippingPriceTierDto,
+  type ShippingQuantityTierDto,
+  type ShippingDestinationExclusionDto,
+  type ShippingPostcodeRuleDto,
+  type CreateShippingOptionDto,
+  type WarehouseDto,
 } from "@shipping/types/shipping.types.js";
 import type { ShippingOptionDetailModalData, ShippingOptionDetailModalValue } from "@shipping/modals/shipping-option-detail-modal.token.js";
 import { MERCHELLO_SHIPPING_COST_MODAL } from "@shipping/modals/shipping-cost-modal.token.js";
@@ -52,6 +56,29 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   @state() private _isDeliveryDateGuaranteed = false;
   @state() private _isEnabled = true;
   @state() private _activeTab: ShippingOptionModalTab = "overview";
+
+  // Inline Price Tier form state
+  @state() private _showPriceTierForm = false;
+  @state() private _editingPriceTierId: string | null = null;
+  @state() private _priceTierCountry = "*";
+  @state() private _priceTierRegion = "";
+  @state() private _priceTierMinTotal = "0";
+  @state() private _priceTierMaxTotal = "";
+  @state() private _priceTierRate = "0";
+  @state() private _priceTierRateMode: ShippingPriceTierRateMode = ShippingPriceTierRateMode.FixedPerOrder;
+  @state() private _priceTierIncludeTax = false;
+  @state() private _isSavingPriceTier = false;
+
+  // Inline Quantity Tier form state
+  @state() private _showQuantityTierForm = false;
+  @state() private _editingQuantityTierId: string | null = null;
+  @state() private _quantityTierCountry = "*";
+  @state() private _quantityTierRegion = "";
+  @state() private _quantityTierMinQty = "1";
+  @state() private _quantityTierMaxQty = "";
+  @state() private _quantityTierRate = "0";
+  @state() private _quantityTierRateMode: ShippingQuantityTierRateMode = ShippingQuantityTierRateMode.FixedPerOrder;
+  @state() private _isSavingQuantityTier = false;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -819,6 +846,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           ? html`
               ${this._renderCostsTable()}
               ${this._renderWeightTiersTable()}
+              ${this._renderPriceTiersTable()}
+              ${this._renderQuantityTiersTable()}
               ${this._renderPostcodeRulesTable()}
             `
           : this._renderPricingRequiresSave();
@@ -912,6 +941,482 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
                         <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteWeightTier(tier)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
+            `}
+      </uui-box>
+    `;
+  }
+
+  private _openPriceTierForm(tier?: ShippingPriceTierDto): void {
+    this._editingPriceTierId = tier?.id ?? null;
+    this._priceTierCountry = tier?.countryCode ?? "*";
+    this._priceTierRegion = tier?.regionCode ?? "";
+    this._priceTierMinTotal = String(tier?.minOrderTotal ?? 0);
+    this._priceTierMaxTotal = tier?.maxOrderTotal != null ? String(tier.maxOrderTotal) : "";
+    this._priceTierRate = String(tier?.rate ?? 0);
+    this._priceTierRateMode = tier?.rateMode ?? ShippingPriceTierRateMode.FixedPerOrder;
+    this._priceTierIncludeTax = tier?.includeTaxInThreshold ?? false;
+    this._showPriceTierForm = true;
+  }
+
+  private async _savePriceTier(): Promise<void> {
+    if (!this._detail || this._isSavingPriceTier) return;
+    const minVal = Number(this._priceTierMinTotal);
+    const maxVal = this._priceTierMaxTotal.trim() !== "" ? Number(this._priceTierMaxTotal) : null;
+    const rate = Number(this._priceTierRate);
+    if (!this._priceTierCountry.trim() || !Number.isFinite(minVal) || minVal < 0 || !Number.isFinite(rate) || rate < 0) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Provide a valid destination, minimum order total, and shipping rate." },
+      });
+      return;
+    }
+
+    this._isSavingPriceTier = true;
+    const payload = {
+      countryCode: this._priceTierCountry.trim().toUpperCase(),
+      regionCode: this._priceTierRegion.trim().toUpperCase() || undefined,
+      minOrderTotal: minVal,
+      maxOrderTotal: maxVal != null && Number.isFinite(maxVal) ? maxVal : null,
+      rate,
+      rateMode: this._priceTierRateMode,
+      includeTaxInThreshold: this._priceTierIncludeTax,
+    };
+
+    const { error } = this._editingPriceTierId
+      ? await MerchelloApi.updateShippingPriceTier(this._editingPriceTierId, payload)
+      : await MerchelloApi.addShippingPriceTier(this._detail.id, payload);
+    this._isSavingPriceTier = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      return;
+    }
+
+    this._showPriceTierForm = false;
+    this._editingPriceTierId = null;
+    await this._loadDetail();
+  }
+
+  private async _deletePriceTier(tier: ShippingPriceTierDto): Promise<void> {
+    const rangeLabel = tier.maxOrderTotal != null
+      ? `${formatCurrency(tier.minOrderTotal)} – ${formatCurrency(tier.maxOrderTotal)}`
+      : `${formatCurrency(tier.minOrderTotal)}+`;
+    const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Delete Price Tier",
+        content: `Delete order-value price tier "${rangeLabel}"?`,
+        confirmLabel: "Delete",
+        color: "danger",
+      },
+    });
+    try {
+      await modal?.onSubmit();
+    } catch {
+      return;
+    }
+
+    const { error } = await MerchelloApi.deleteShippingPriceTier(tier.id);
+    if (error) {
+      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      return;
+    }
+
+    await this._loadDetail();
+  }
+
+  private _renderPriceTiersTable(): unknown {
+    if (!this._detail) return nothing;
+    const tiers = this._detail.priceTiers ?? [];
+    const rateModeOptions = [
+      {
+        name: "Fixed Per Order (e.g., £0 for free shipping over £50)",
+        value: String(ShippingPriceTierRateMode.FixedPerOrder),
+        selected: this._priceTierRateMode === ShippingPriceTierRateMode.FixedPerOrder,
+      },
+      {
+        name: "Percentage of Order Subtotal (%)",
+        value: String(ShippingPriceTierRateMode.PercentageOfSubtotal),
+        selected: this._priceTierRateMode === ShippingPriceTierRateMode.PercentageOfSubtotal,
+      },
+    ];
+
+    return html`
+      <uui-box headline="Order-Value Price Tiers">
+        <p class="section-hint">
+          Set shipping rates by order subtotal (for example, £5 under £50 and £0 Free over £50, or a percentage of subtotal). Use "*" for all destinations.
+        </p>
+        <div class="table-header">
+          <uui-button look="outline" label="Add Price Tier" @click=${() => this._openPriceTierForm()}>
+            + Add Price Tier
+          </uui-button>
+        </div>
+
+        ${this._showPriceTierForm
+          ? html`
+              <div class="inline-tier-form">
+                <div class="inline-tier-grid">
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Country (* = All)</uui-label>
+                    <uui-input
+                      label="Country code"
+                      .value=${this._priceTierCountry}
+                      @input=${(e: Event) => (this._priceTierCountry = (e.target as HTMLInputElement).value)}
+                      placeholder="*"
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Region (Optional)</uui-label>
+                    <uui-input
+                      label="Region code"
+                      .value=${this._priceTierRegion}
+                      @input=${(e: Event) => (this._priceTierRegion = (e.target as HTMLInputElement).value)}
+                      placeholder="CA"
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Min Order Total</uui-label>
+                    <uui-input
+                      label="Min order total"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      .value=${this._priceTierMinTotal}
+                      @input=${(e: Event) => (this._priceTierMinTotal = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Max Order Total (Blank = ∞)</uui-label>
+                    <uui-input
+                      label="Max order total"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      .value=${this._priceTierMaxTotal}
+                      placeholder="No limit"
+                      @input=${(e: Event) => (this._priceTierMaxTotal = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">
+                      ${this._priceTierRateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
+                        ? "Rate (% of Subtotal)"
+                        : "Rate (0 = Free)"}
+                    </uui-label>
+                    <uui-input
+                      label="Shipping rate"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      .value=${this._priceTierRate}
+                      @input=${(e: Event) => (this._priceTierRate = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Rate Mode</uui-label>
+                    <uui-select
+                      label="Price tier rate mode"
+                      .options=${rateModeOptions}
+                      @change=${(e: Event) =>
+                        (this._priceTierRateMode = Number((e.target as HTMLSelectElement).value) as ShippingPriceTierRateMode)}
+                    ></uui-select>
+                  </uui-form-layout-item>
+                </div>
+                <div class="inline-tier-actions">
+                  <uui-checkbox
+                    label="Include tax in order threshold"
+                    .checked=${this._priceTierIncludeTax}
+                    @change=${(e: Event) => (this._priceTierIncludeTax = (e.target as HTMLInputElement).checked)}
+                  ></uui-checkbox>
+                  <div class="inline-tier-buttons">
+                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showPriceTierForm = false)}>
+                      Cancel
+                    </uui-button>
+                    <uui-button
+                      look="primary"
+                      color="positive"
+                      label="Save Price Tier"
+                      ?disabled=${this._isSavingPriceTier}
+                      @click=${this._savePriceTier}
+                    >
+                      ${this._editingPriceTierId ? "Update Tier" : "Add Tier"}
+                    </uui-button>
+                  </div>
+                </div>
+              </div>
+            `
+          : nothing}
+
+        ${tiers.length === 0
+          ? html`<p class="no-items">No order-value price tiers configured.</p>`
+          : html`
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Destination</uui-table-head-cell>
+                  <uui-table-head-cell>Order Total</uui-table-head-cell>
+                  <uui-table-head-cell>Mode</uui-table-head-cell>
+                  <uui-table-head-cell>Rate</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${tiers.map(
+                  (tier) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${this._formatRegionDisplay(tier.countryCode, tier.displayLocation)}</uui-table-cell>
+                      <uui-table-cell>
+                        ${tier.maxOrderTotal != null
+                          ? `${formatCurrency(tier.minOrderTotal)} – ${formatCurrency(tier.maxOrderTotal)}`
+                          : `${formatCurrency(tier.minOrderTotal)}+`}
+                      </uui-table-cell>
+                      <uui-table-cell>
+                        ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal ? "% of Subtotal" : "Fixed Per Order"}
+                      </uui-table-cell>
+                      <uui-table-cell class="cost-cell">
+                        ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
+                          ? `${tier.rate}%`
+                          : formatCurrency(tier.rate)}
+                      </uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openPriceTierForm(tier)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deletePriceTier(tier)}>
+                          <uui-icon name="icon-trash"></uui-icon>
+                        </uui-button>
+                      </uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
+            `}
+      </uui-box>
+    `;
+  }
+
+  private _openQuantityTierForm(tier?: ShippingQuantityTierDto): void {
+    this._editingQuantityTierId = tier?.id ?? null;
+    this._quantityTierCountry = tier?.countryCode ?? "*";
+    this._quantityTierRegion = tier?.regionCode ?? "";
+    this._quantityTierMinQty = String(tier?.minQuantity ?? 1);
+    this._quantityTierMaxQty = tier?.maxQuantity != null ? String(tier.maxQuantity) : "";
+    this._quantityTierRate = String(tier?.rate ?? 0);
+    this._quantityTierRateMode = tier?.rateMode ?? ShippingQuantityTierRateMode.FixedPerOrder;
+    this._showQuantityTierForm = true;
+  }
+
+  private async _saveQuantityTier(): Promise<void> {
+    if (!this._detail || this._isSavingQuantityTier) return;
+    const minQty = Number.parseInt(this._quantityTierMinQty, 10);
+    const maxQty = this._quantityTierMaxQty.trim() !== "" ? Number.parseInt(this._quantityTierMaxQty, 10) : null;
+    const rate = Number(this._quantityTierRate);
+    if (!this._quantityTierCountry.trim() || !Number.isFinite(minQty) || minQty < 1 || !Number.isFinite(rate) || rate < 0) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Provide a valid destination, minimum item quantity (>= 1), and rate." },
+      });
+      return;
+    }
+
+    this._isSavingQuantityTier = true;
+    const payload = {
+      countryCode: this._quantityTierCountry.trim().toUpperCase(),
+      regionCode: this._quantityTierRegion.trim().toUpperCase() || undefined,
+      minQuantity: minQty,
+      maxQuantity: maxQty != null && Number.isFinite(maxQty) ? maxQty : null,
+      rate,
+      rateMode: this._quantityTierRateMode,
+    };
+
+    const { error } = this._editingQuantityTierId
+      ? await MerchelloApi.updateShippingQuantityTier(this._editingQuantityTierId, payload)
+      : await MerchelloApi.addShippingQuantityTier(this._detail.id, payload);
+    this._isSavingQuantityTier = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      return;
+    }
+
+    this._showQuantityTierForm = false;
+    this._editingQuantityTierId = null;
+    await this._loadDetail();
+  }
+
+  private async _deleteQuantityTier(tier: ShippingQuantityTierDto): Promise<void> {
+    const qtyLabel = tier.maxQuantity != null ? `${tier.minQuantity}–${tier.maxQuantity} items` : `${tier.minQuantity}+ items`;
+    const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Delete Quantity Tier",
+        content: `Delete item-quantity tier "${qtyLabel}"?`,
+        confirmLabel: "Delete",
+        color: "danger",
+      },
+    });
+    try {
+      await modal?.onSubmit();
+    } catch {
+      return;
+    }
+
+    const { error } = await MerchelloApi.deleteShippingQuantityTier(tier.id);
+    if (error) {
+      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      return;
+    }
+
+    await this._loadDetail();
+  }
+
+  private _renderQuantityTiersTable(): unknown {
+    if (!this._detail) return nothing;
+    const tiers = this._detail.quantityTiers ?? [];
+    const rateModeOptions = [
+      {
+        name: "Fixed Per Order",
+        value: String(ShippingQuantityTierRateMode.FixedPerOrder),
+        selected: this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerOrder,
+      },
+      {
+        name: "Fixed Per Item (Rate × Item Quantity)",
+        value: String(ShippingQuantityTierRateMode.FixedPerItem),
+        selected: this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerItem,
+      },
+    ];
+
+    return html`
+      <uui-box headline="Item-Quantity Tiers">
+        <p class="section-hint">
+          Set shipping rates based on shippable item count (either fixed per order or fixed per item).
+        </p>
+        <div class="table-header">
+          <uui-button look="outline" label="Add Quantity Tier" @click=${() => this._openQuantityTierForm()}>
+            + Add Quantity Tier
+          </uui-button>
+        </div>
+
+        ${this._showQuantityTierForm
+          ? html`
+              <div class="inline-tier-form">
+                <div class="inline-tier-grid">
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Country (* = All)</uui-label>
+                    <uui-input
+                      label="Country code"
+                      .value=${this._quantityTierCountry}
+                      @input=${(e: Event) => (this._quantityTierCountry = (e.target as HTMLInputElement).value)}
+                      placeholder="*"
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Region (Optional)</uui-label>
+                    <uui-input
+                      label="Region code"
+                      .value=${this._quantityTierRegion}
+                      @input=${(e: Event) => (this._quantityTierRegion = (e.target as HTMLInputElement).value)}
+                      placeholder="CA"
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Min Qty</uui-label>
+                    <uui-input
+                      label="Minimum quantity"
+                      type="number"
+                      step="1"
+                      min="1"
+                      .value=${this._quantityTierMinQty}
+                      @input=${(e: Event) => (this._quantityTierMinQty = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Max Qty (Blank = ∞)</uui-label>
+                    <uui-input
+                      label="Maximum quantity"
+                      type="number"
+                      step="1"
+                      min="1"
+                      .value=${this._quantityTierMaxQty}
+                      placeholder="No limit"
+                      @input=${(e: Event) => (this._quantityTierMaxQty = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">
+                      ${this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerItem
+                        ? "Rate Per Item"
+                        : "Rate Per Order"}
+                    </uui-label>
+                    <uui-input
+                      label="Quantity tier rate"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      .value=${this._quantityTierRate}
+                      @input=${(e: Event) => (this._quantityTierRate = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Rate Mode</uui-label>
+                    <uui-select
+                      label="Quantity tier rate mode"
+                      .options=${rateModeOptions}
+                      @change=${(e: Event) =>
+                        (this._quantityTierRateMode = Number((e.target as HTMLSelectElement).value) as ShippingQuantityTierRateMode)}
+                    ></uui-select>
+                  </uui-form-layout-item>
+                </div>
+                <div class="inline-tier-actions">
+                  <span></span>
+                  <div class="inline-tier-buttons">
+                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showQuantityTierForm = false)}>
+                      Cancel
+                    </uui-button>
+                    <uui-button
+                      look="primary"
+                      color="positive"
+                      label="Save Quantity Tier"
+                      ?disabled=${this._isSavingQuantityTier}
+                      @click=${this._saveQuantityTier}
+                    >
+                      ${this._editingQuantityTierId ? "Update Tier" : "Add Tier"}
+                    </uui-button>
+                  </div>
+                </div>
+              </div>
+            `
+          : nothing}
+
+        ${tiers.length === 0
+          ? html`<p class="no-items">No item-quantity tiers configured.</p>`
+          : html`
+              <uui-table class="data-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Destination</uui-table-head-cell>
+                  <uui-table-head-cell>Quantity</uui-table-head-cell>
+                  <uui-table-head-cell>Mode</uui-table-head-cell>
+                  <uui-table-head-cell>Rate</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                </uui-table-head>
+                ${tiers.map(
+                  (tier) => html`
+                    <uui-table-row>
+                      <uui-table-cell>${this._formatRegionDisplay(tier.countryCode, tier.displayLocation)}</uui-table-cell>
+                      <uui-table-cell>
+                        ${tier.maxQuantity != null ? `${tier.minQuantity}–${tier.maxQuantity} items` : `${tier.minQuantity}+ items`}
+                      </uui-table-cell>
+                      <uui-table-cell>
+                        ${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem ? "Fixed Per Item" : "Fixed Per Order"}
+                      </uui-table-cell>
+                      <uui-table-cell class="cost-cell">
+                        ${formatCurrency(tier.rate)}${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem ? " / item" : ""}
+                      </uui-table-cell>
+                      <uui-table-cell class="actions-col">
+                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openQuantityTierForm(tier)}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteQuantityTier(tier)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -1359,6 +1864,34 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     .rule-action-surcharge {
       background: var(--merchello-color-warning-status-background, #8a6500);
       color: #fff;
+    }
+
+    .inline-tier-form {
+      border: 1px solid var(--uui-color-border);
+      background: var(--uui-color-surface-alt);
+      border-radius: var(--uui-border-radius);
+      padding: var(--uui-size-space-4);
+      margin-bottom: var(--uui-size-space-4);
+    }
+
+    .inline-tier-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .inline-tier-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+    }
+
+    .inline-tier-buttons {
+      display: flex;
+      gap: var(--uui-size-space-2);
     }
 
   `,

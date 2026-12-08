@@ -22,6 +22,148 @@ namespace Merchello.Core.SqlServer.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Merchello.Core.Accounting.Models.CustomOrderStatus", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ColorHex")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("#3544B1");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<int>("MappedOrderStatus")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("TriggerEmailTopic")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("TriggerWebhookTopic")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique();
+
+                    b.HasIndex("MappedOrderStatus");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.ToTable("merchelloCustomOrderStatuses", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Accounting.Models.DocumentTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("EntityType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool>("IsDefault")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("OutputFormat")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TemplateContent")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("TemplateType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("ViewPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique();
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("TemplateType", "EntityType", "IsEnabled", "SortOrder");
+
+                    b.ToTable("merchelloDocumentTemplates", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Accounting.Models.Invoice", b =>
                 {
                     b.Property<Guid>("Id")
@@ -106,6 +248,14 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("Notes")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("PaymentFee")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal?>("PaymentFeeInStoreCurrency")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
 
                     b.Property<decimal?>("PricingExchangeRate")
                         .HasPrecision(18, 8)
@@ -219,6 +369,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<decimal?>("FrozenUnitPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<Guid?>("InvoiceId")
                         .HasColumnType("uniqueidentifier");
 
@@ -242,6 +396,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<decimal?>("OriginalAmountInStoreCurrency")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTime?>("PriceFrozenAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<Guid?>("ProductId")
                         .HasColumnType("uniqueidentifier");
@@ -292,6 +449,9 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<DateTime?>("CompletedDate")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CustomOrderStatusId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("datetime2");
@@ -392,6 +552,8 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CompletedDate");
+
+                    b.HasIndex("CustomOrderStatusId");
 
                     b.HasIndex("FulfilmentProviderConfigurationId");
 
@@ -916,6 +1078,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("LineItems")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("PaymentFee")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
 
                     b.Property<decimal>("Shipping")
                         .HasPrecision(18, 4)
@@ -3883,6 +4049,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("EmailJson");
 
+                    b.Property<bool>("FreezeBasketPrices")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("GettingStartedDismissed")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -3894,6 +4065,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)")
                         .HasDefaultValue("INV-");
+
+                    b.Property<string>("InvoiceNumberTemplate")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("InvoiceReminders")
                         .IsRequired()
@@ -3910,10 +4085,25 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("McpJson");
 
+                    b.Property<int>("MeasurementSystem")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("OrderRoundingMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("Policies")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("PoliciesJson");
+
+                    b.Property<int>("PriceFreezeDurationMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1440);
 
                     b.Property<bool>("SetupCompleted")
                         .ValueGeneratedOnAdd()
@@ -3972,6 +4162,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("StoreWebsiteUrl")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("TaxCalculationSource")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("Ucp")
                         .IsRequired()
@@ -4176,6 +4371,12 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(50)");
 
                     b.Property<string>("ShippingCostsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ShippingPriceTiersJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ShippingQuantityTiersJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ShippingWeightTiersJson")
@@ -5166,6 +5367,11 @@ namespace Merchello.Core.SqlServer.Migrations
 
             modelBuilder.Entity("Merchello.Core.Accounting.Models.Order", b =>
                 {
+                    b.HasOne("Merchello.Core.Accounting.Models.CustomOrderStatus", "CustomOrderStatus")
+                        .WithMany()
+                        .HasForeignKey("CustomOrderStatusId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Merchello.Core.Fulfilment.Models.FulfilmentProviderConfiguration", "FulfilmentProviderConfiguration")
                         .WithMany()
                         .HasForeignKey("FulfilmentProviderConfigurationId")
@@ -5176,6 +5382,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasForeignKey("InvoiceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("CustomOrderStatus");
 
                     b.Navigation("FulfilmentProviderConfiguration");
 

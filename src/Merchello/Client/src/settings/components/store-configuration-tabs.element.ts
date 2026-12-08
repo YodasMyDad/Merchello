@@ -19,7 +19,7 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto, type InvoiceNumberPreviewDto } from "@api/merchello-api.js";
 import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
 import { getEmailsListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
@@ -32,6 +32,8 @@ import type {
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
+import "@settings/components/custom-order-statuses-tab.element.js";
+import "@settings/components/document-templates-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -104,6 +106,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _smtpStatus: EmailSmtpStatusDto | null = null;
 
   @state()
+  private _invoiceNumberPreview: InvoiceNumberPreviewDto | null = null;
+
+  @state()
   private _isDirty = false;
 
   @query("merchello-mcp-settings-tab")
@@ -150,6 +155,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     if (tabParam === "mcp" || proposalId) {
       this._activeTab = "mcp";
+    } else if (tabParam === "order-statuses") {
+      this._activeTab = "order-statuses";
+    } else if (tabParam === "document-templates") {
+      this._activeTab = "document-templates";
     }
 
     if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
@@ -1317,6 +1326,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-dataset>
       </uui-box>
 
+      ${this._renderOrderCalculationAndNumberingBox()}
+
       <uui-box headline="Invoice Reminders">
         <umb-property-dataset
           .value=${this._getInvoiceRemindersDatasetValue()}
@@ -1837,9 +1848,171 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderUcpTab();
       case "mcp":
         return this._renderMcpTab();
+      case "order-statuses":
+        return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
+      case "document-templates":
+        return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
       default:
         return nothing;
     }
+  }
+
+  private async _refreshInvoiceNumberPreview(template?: string | null, prefix?: string | null): Promise<void> {
+    const { data } = await MerchelloApi.getInvoiceNumberPreview(template, prefix);
+    if (data) {
+      this._invoiceNumberPreview = data;
+    }
+  }
+
+  private _renderOrderCalculationAndNumberingBox(): unknown {
+    if (!this._configuration) return nothing;
+    const store = this._configuration.store;
+    const roundingMode = store.orderRoundingMode ?? 0;
+    const taxSource = store.taxCalculationSource ?? 0;
+    const measurementSystem = store.measurementSystem ?? 0;
+    const freezePrices = store.freezeBasketPrices ?? false;
+    const freezeDuration = store.priceFreezeDurationMinutes ?? 1440;
+
+    const roundingOptions = [
+      { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
+      { name: "Unit (Round each unit before multiplying qty)", value: "1", selected: roundingMode === 1 },
+      { name: "Line (Round each line total individually)", value: "2", selected: roundingMode === 2 },
+      { name: "Total (Sum exact values, round order totals)", value: "3", selected: roundingMode === 3 },
+    ];
+
+    const taxSourceOptions = [
+      { name: "Destination (Customer shipping address)", value: "0", selected: taxSource === 0 },
+      { name: "Origin (Warehouse / store address)", value: "1", selected: taxSource === 1 },
+    ];
+
+    const measurementOptions = [
+      { name: "Metric (kg / cm)", value: "0", selected: measurementSystem === 0 },
+      { name: "Imperial (lb / in)", value: "1", selected: measurementSystem === 1 },
+    ];
+
+    const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
+      if (!this._configuration) return;
+      this._configuration = {
+        ...this._configuration,
+        store: {
+          ...this._configuration.store,
+          ...patch,
+        },
+      };
+      this._isDirty = true;
+    };
+
+    return html`
+      <uui-box headline="Order Calculation, Numbering &amp; Measurements">
+        <umb-property-layout
+          label="Invoice Number Template"
+          description="Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.">
+          <div slot="editor" class="template-preview-row">
+            <uui-input
+              label="Invoice number template"
+              .value=${store.invoiceNumberTemplate ?? ""}
+              placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
+              @input=${(e: Event) => {
+                const val = (e.target as HTMLInputElement).value;
+                updateStorePatch({ invoiceNumberTemplate: val || null });
+              }}
+            ></uui-input>
+            <uui-button
+              look="secondary"
+              label="Preview"
+              @click=${() => void this._refreshInvoiceNumberPreview(store.invoiceNumberTemplate, store.invoiceNumberPrefix)}>
+              Preview
+            </uui-button>
+            ${this._invoiceNumberPreview
+              ? html`
+                  <uui-tag
+                    color=${this._invoiceNumberPreview.isValid ? "positive" : "danger"}
+                    look="secondary">
+                    ${this._invoiceNumberPreview.isValid
+                      ? `Example: ${this._invoiceNumberPreview.sampleInvoiceNumber}`
+                      : (this._invoiceNumberPreview.validationMessage ?? "Invalid template")}
+                  </uui-tag>
+                `
+              : nothing}
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Order Rounding Mode"
+          description="Controls where tax and line totals are rounded to match ERP or local VAT accounting rules.">
+          <div slot="editor">
+            <uui-select
+              label="Order rounding mode"
+              .options=${roundingOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ orderRoundingMode: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Tax Calculation Source"
+          description="Choose whether centralized tax rates and shipping tax resolve from the customer's destination address or your origin warehouse address.">
+          <div slot="editor">
+            <uui-select
+              label="Tax calculation source"
+              .options=${taxSourceOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Measurement System"
+          description="Display weight and dimensions in Metric (kg/cm) or Imperial (lb/in) across Backoffice product &amp; shipping editors. Values always persist canonically in metric.">
+          <div slot="editor">
+            <uui-select
+              label="Measurement system"
+              .options=${measurementOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ measurementSystem: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Freeze Basket Prices"
+          description="Locks product unit prices when added to a basket so mid-checkout catalog edits do not change totals during the freeze window.">
+          <div slot="editor">
+            <uui-toggle
+              label="Freeze basket prices"
+              .checked=${freezePrices}
+              @change=${(e: Event) =>
+                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${freezePrices
+          ? html`
+              <umb-property-layout
+                label="Price Freeze Duration (Minutes)"
+                description="How long frozen basket prices remain valid before automatically thawing to current catalog prices (default 1440 = 24 hours).">
+                <div slot="editor">
+                  <uui-input
+                    label="Price freeze duration in minutes"
+                    type="number"
+                    min="1"
+                    .value=${String(freezeDuration)}
+                    @input=${(e: Event) => {
+                      const val = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      updateStorePatch({
+                        priceFreezeDurationMinutes: Number.isFinite(val) && val > 0 ? val : 1440,
+                      });
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+      </uui-box>
+    `;
   }
 
   private _renderErrorBanner(): unknown {
@@ -1896,6 +2069,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label="AI &amp; MCP" ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
           AI &amp; MCP
+        </uui-tab>
+        <uui-tab label="Order Statuses" ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
+          Order Statuses
+        </uui-tab>
+        <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
+          Document Templates
         </uui-tab>
       </uui-tab-group>
 

@@ -89,6 +89,8 @@ public class MerchelloDbContext : DbContext
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<LineItem> LineItems => Set<LineItem>();
     public DbSet<Order> Orders => Set<Order>();
+    public DbSet<CustomOrderStatus> CustomOrderStatuses => Set<CustomOrderStatus>();
+    public DbSet<DocumentTemplate> DocumentTemplates => Set<DocumentTemplate>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<TaxGroup> TaxGroups => Set<TaxGroup>();
     public DbSet<TaxGroupRate> TaxGroupRates => Set<TaxGroupRate>();

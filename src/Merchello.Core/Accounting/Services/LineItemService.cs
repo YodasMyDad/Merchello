@@ -236,9 +236,40 @@ public class LineItemService(
                 TaxRate = lineItem.IsTaxable ? lineItem.TaxRate : 0m,
                 IsTaxable = lineItem.IsTaxable,
                 LinkedDiscount = lineItemDiscount,
-                AfterTaxDiscountContribution = afterTaxContribution
+                AfterTaxDiscountContribution = afterTaxContribution,
+                Quantity = Math.Max(1, lineItem.Quantity)
             };
         }).ToList();
+
+        // Extract payment fee line items (when not explicitly supplied via parameters)
+        var paymentFeeItems = lineItems.Where(li => li.LineItemType == LineItemType.PaymentFee).ToList();
+        var effectivePaymentFee = parameters.PaymentFeeAmount.HasValue
+            ? currencyService.Round(Math.Max(0m, parameters.PaymentFeeAmount.Value), currencyCode)
+            : currencyService.Round(paymentFeeItems.Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity))), currencyCode);
+
+        var isPaymentFeeTaxable = false;
+        var paymentFeeTaxRate = 0m;
+        if (!isTaxExempt && effectivePaymentFee > 0m)
+        {
+            if (parameters.PaymentFeeAmount.HasValue)
+            {
+                isPaymentFeeTaxable = parameters.IsPaymentFeeTaxable && parameters.PaymentFeeTaxRate > 0m;
+                paymentFeeTaxRate = isPaymentFeeTaxable ? parameters.PaymentFeeTaxRate : 0m;
+            }
+            else if (paymentFeeItems.Count > 0)
+            {
+                var taxableFeeTotal = paymentFeeItems
+                    .Where(li => li.IsTaxable && li.TaxRate > 0m)
+                    .Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity)));
+                if (taxableFeeTotal > 0m)
+                {
+                    isPaymentFeeTaxable = true;
+                    paymentFeeTaxRate = paymentFeeItems
+                        .Where(li => li.IsTaxable && li.TaxRate > 0m)
+                        .Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity)) * li.TaxRate) / effectivePaymentFee;
+                }
+            }
+        }
 
         // Calculate shipping discount (capped at gross shipping, never capped at product subtotal)
         var rawShippingDiscount = shippingDiscounts.Sum(d => Math.Abs(d.Amount));
@@ -268,18 +299,22 @@ public class LineItemService(
                     TotalTaxableAmount = totalTaxableAmount,
                     ShippingAmount = netTaxableShippingAmount,
                     IsShippingTaxable = isShippingTaxable,
-                    ShippingTaxRate = shippingTaxRate
+                    ShippingTaxRate = shippingTaxRate,
+                    RoundingMode = parameters.RoundingMode,
+                    PaymentFeeAmount = effectivePaymentFee,
+                    IsPaymentFeeTaxable = isPaymentFeeTaxable,
+                    PaymentFeeTaxRate = paymentFeeTaxRate
                 },
                 currencyCode).TotalTax;
 
-        var total = currencyService.Round(adjustedSubTotal + tax + netShippingAmount, currencyCode);
+        var total = currencyService.Round(adjustedSubTotal + tax + netShippingAmount + effectivePaymentFee, currencyCode);
         // Cap product/order discount at subtotal; shipping discount is capped separately at gross shipping
         var productDiscountAbsolute = currencyService.Round(Math.Min(Math.Abs(totalDiscountAmount), subTotal), currencyCode);
         var discountAbsolute = currencyService.Round(productDiscountAbsolute + shippingDiscountApplied, currencyCode);
 
         // Reconcile tax to ensure displayed values sum to total (prevents rounding discrepancies)
-        // Total = AdjustedSubTotal + Tax + NetShipping (equivalently SubTotal - Discount + Tax + GrossShipping)
-        var reconciledTax = isTaxExempt ? 0m : Math.Max(0, total - adjustedSubTotal - netShippingAmount);
+        // Total = AdjustedSubTotal + Tax + NetShipping + PaymentFee
+        var reconciledTax = isTaxExempt ? 0m : Math.Max(0, total - adjustedSubTotal - netShippingAmount - effectivePaymentFee);
 
         // Calculate effective shipping tax rate for display purposes (proportional mode)
         // This is the weighted average of taxable line item tax rates, used when ShippingTaxRate is null
@@ -301,7 +336,8 @@ public class LineItemService(
             Total = total,
             Shipping = shippingAmount,
             ShippingDiscount = shippingDiscountApplied,
-            EffectiveShippingTaxRate = effectiveShippingTaxRate
+            EffectiveShippingTaxRate = effectiveShippingTaxRate,
+            PaymentFee = effectivePaymentFee
         };
     }
 

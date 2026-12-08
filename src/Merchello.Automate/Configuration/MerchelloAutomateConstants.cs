@@ -82,6 +82,7 @@ public static class MerchelloAutomateConstants
     {
         public const string OrderCreated = "merchello.orderCreated";
         public const string OrderStatusChanged = "merchello.orderStatusChanged";
+        public const string OrderCustomStatusChanged = "merchello.orderCustomStatusChanged";
         public const string InvoiceCreated = "merchello.invoiceCreated";
         public const string InvoicePaid = "merchello.invoicePaid";
         public const string InvoiceCancelled = "merchello.invoiceCancelled";
@@ -116,6 +117,7 @@ public static class MerchelloAutomateConstants
         public const string GetOrder = "merchello.getOrder";
         public const string SearchInvoices = "merchello.searchInvoices";
         public const string UpdateOrderStatus = "merchello.updateOrderStatus";
+        public const string SetOrderCustomStatus = "merchello.setOrderCustomStatus";
         public const string AddInvoiceNote = "merchello.addInvoiceNote";
         public const string CancelInvoice = "merchello.cancelInvoice";
         public const string SubmitOrderToFulfilment = "merchello.submitOrderToFulfilment";

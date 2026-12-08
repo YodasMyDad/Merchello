@@ -1,3 +1,5 @@
+using Merchello.Core.Settings.Models;
+
 namespace Merchello.Core.Tax.Services.Models;
 
 /// <summary>
@@ -20,4 +22,9 @@ public class LineItemTaxInput
     /// Whether tax should be removed entirely (tax-exempt order).
     /// </summary>
     public bool IsTaxExempt { get; init; }
+
+    /// <summary>
+    /// Rounding mode controlling unit, line, or total tax rounding.
+    /// </summary>
+    public OrderRoundingMode RoundingMode { get; init; } = OrderRoundingMode.Default;
 }

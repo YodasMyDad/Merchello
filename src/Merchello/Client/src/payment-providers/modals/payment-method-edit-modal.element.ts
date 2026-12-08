@@ -5,9 +5,12 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type {
-  PaymentMethodCheckoutStyleDto,
-  UpdatePaymentMethodSettingDto,
+import { getCurrencySymbol } from "@api/store-settings.js";
+import type { TaxGroupDto } from "@orders/types/order.types.js";
+import {
+  PaymentFeeType,
+  type PaymentMethodCheckoutStyleDto,
+  type UpdatePaymentMethodSettingDto,
 } from "@payment-providers/types/payment-providers.types.js";
 import type {
   PaymentMethodEditModalData,
@@ -30,6 +33,11 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   @state() private _selectedBackgroundColor = "";
   @state() private _selectedBorderColor = "";
   @state() private _selectedTextColor = "";
+  @state() private _feeType: PaymentFeeType = PaymentFeeType.None;
+  @state() private _feeAmount = "";
+  @state() private _feeTaxGroupId = "";
+  @state() private _feeSku = "";
+  @state() private _taxGroups: TaxGroupDto[] = [];
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
 
@@ -45,6 +53,14 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   override connectedCallback(): void {
     super.connectedCallback();
     this._initializeFromMethod();
+    void this._loadTaxGroups();
+  }
+
+  private async _loadTaxGroups(): Promise<void> {
+    const { data } = await MerchelloApi.getTaxGroups();
+    if (data) {
+      this._taxGroups = data;
+    }
   }
 
   private _initializeFromMethod(): void {
@@ -53,6 +69,10 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
     this._displayNameOverride = method.displayNameOverride ?? "";
     this._iconMediaKey = method.iconMediaKey ?? null;
+    this._feeType = method.feeType ?? PaymentFeeType.None;
+    this._feeAmount = method.feeAmount != null ? String(method.feeAmount) : "";
+    this._feeTaxGroupId = method.feeTaxGroupId ?? "";
+    this._feeSku = method.feeSku ?? "";
 
     // Initialize style fields from checkoutStyleOverride
     const style = method.checkoutStyleOverride;
@@ -137,6 +157,10 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     this._selectedBackgroundColor = "";
     this._selectedBorderColor = "";
     this._selectedTextColor = "";
+    this._feeType = PaymentFeeType.None;
+    this._feeAmount = "";
+    this._feeTaxGroupId = "";
+    this._feeSku = "";
   }
 
   private async _handleSave(): Promise<void> {
@@ -149,8 +173,22 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
 
     // Build the update request (empty string "" explicitly clears override on backend)
+    const parsedFeeAmount = this._feeAmount.trim() !== "" ? Number(this._feeAmount) : null;
+    if (
+      this._feeType !== PaymentFeeType.None &&
+      (parsedFeeAmount == null || !Number.isFinite(parsedFeeAmount) || parsedFeeAmount <= 0)
+    ) {
+      this._errorMessage = "Enter a fee amount greater than 0, or set Fee Type to None.";
+      this._isSaving = false;
+      return;
+    }
+
     const request: UpdatePaymentMethodSettingDto = {
       displayNameOverride: this._displayNameOverride.trim(),
+      feeType: this._feeType,
+      feeAmount: this._feeType === PaymentFeeType.None ? null : parsedFeeAmount,
+      feeTaxGroupId: this._feeType === PaymentFeeType.None ? null : (this._feeTaxGroupId || null),
+      feeSku: this._feeType === PaymentFeeType.None ? null : (this._feeSku.trim() || null),
     };
 
     // Handle icon
@@ -312,6 +350,89 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     `;
   }
 
+  private _renderFeeSection(): unknown {
+    const currencySymbol = getCurrencySymbol();
+    const feeTypeOptions = [
+      { name: "None (no fee)", value: String(PaymentFeeType.None), selected: this._feeType === PaymentFeeType.None },
+      { name: `Fixed Amount (${currencySymbol})`, value: String(PaymentFeeType.FixedAmount), selected: this._feeType === PaymentFeeType.FixedAmount },
+      { name: "Percentage (%)", value: String(PaymentFeeType.Percentage), selected: this._feeType === PaymentFeeType.Percentage },
+    ];
+    const taxGroupOptions = [
+      { name: "Not taxed (0%)", value: "", selected: !this._feeTaxGroupId },
+      ...this._taxGroups.map((tg) => ({
+        name: `${tg.name} (${tg.taxPercentage}%)`,
+        value: tg.id,
+        selected: tg.id === this._feeTaxGroupId,
+      })),
+    ];
+
+    return html`
+      <uui-box headline="Payment Method Fee / Surcharge">
+        <div class="form-section">
+          <div class="form-row">
+            <label>Fee Type</label>
+            <uui-select
+              label="Fee type"
+              .options=${feeTypeOptions}
+              @change=${(e: Event) => {
+                this._feeType = Number((e.target as HTMLSelectElement).value) as PaymentFeeType;
+              }}
+            ></uui-select>
+            <span class="hint">
+              Note: Consumer card surcharges are restricted in the UK &amp; EU under PSD2. Use only where legally permitted (e.g., B2B, COD, bank transfer, or invoice handling fees).
+            </span>
+          </div>
+
+          ${this._feeType !== PaymentFeeType.None
+            ? html`
+                <div class="form-row">
+                  <label>
+                    ${this._feeType === PaymentFeeType.Percentage ? "Fee Percentage (%)" : `Fee Amount (${currencySymbol})`}
+                  </label>
+                  <uui-input
+                    label="Fee amount"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    .value=${this._feeAmount}
+                    placeholder=${this._feeType === PaymentFeeType.Percentage ? "2.50" : "1.50"}
+                    @input=${(e: Event) => {
+                      this._feeAmount = (e.target as HTMLInputElement).value;
+                    }}
+                  ></uui-input>
+                </div>
+
+                <div class="form-row">
+                  <label>Fee Tax Group</label>
+                  <uui-select
+                    label="Fee tax group"
+                    .options=${taxGroupOptions}
+                    @change=${(e: Event) => {
+                      this._feeTaxGroupId = (e.target as HTMLSelectElement).value;
+                    }}
+                  ></uui-select>
+                  <span class="hint">Optional tax group applied to the payment fee line item.</span>
+                </div>
+
+                <div class="form-row">
+                  <label>Fee Accounting SKU</label>
+                  <uui-input
+                    label="Fee SKU"
+                    .value=${this._feeSku}
+                    placeholder="PAYFEE-COD"
+                    @input=${(e: Event) => {
+                      this._feeSku = (e.target as HTMLInputElement).value;
+                    }}
+                  ></uui-input>
+                  <span class="hint">Optional SKU exported to ERP/accounting systems (defaults to PAYFEE-{METHOD}).</span>
+                </div>
+              `
+            : nothing}
+        </div>
+      </uui-box>
+    `;
+  }
+
   private _renderColorPicker(
     label: string,
     value: string,
@@ -427,6 +548,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
           ${this._renderPreview()}
           ${this._renderDisplaySection()}
+          ${this._renderFeeSection()}
           ${this._renderStyleSection()}
         </div>
 

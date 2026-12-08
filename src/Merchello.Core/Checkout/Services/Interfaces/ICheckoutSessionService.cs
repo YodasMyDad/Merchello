@@ -73,4 +73,13 @@ public interface ICheckoutSessionService
     /// </summary>
     Task TrackRemovedAutoAddAsync(Guid basketId, RemovedAutoAddRecord record, CancellationToken ct = default);
 
+    /// <summary>
+    /// Saves the selected payment method in the checkout session for payment method fee calculation.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveSelectedPaymentMethodAsync(
+        Guid basketId,
+        string? providerAlias,
+        string? methodAlias,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

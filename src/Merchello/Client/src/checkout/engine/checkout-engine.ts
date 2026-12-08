@@ -400,7 +400,12 @@ export class CheckoutEngine extends EventTarget {
     );
   }
 
+  public get isZeroTotalOrder(): boolean {
+    return !this._state.basket.isEmpty && this._state.basket.total <= 0;
+  }
+
   public get isWidgetOwnedSubmit(): boolean {
+    if (this.isZeroTotalOrder) return false;
     const method = this.selectedPaymentMethod;
     return Boolean(method && method.integrationType === IntegrationType.Widget);
   }
@@ -1460,6 +1465,10 @@ export class CheckoutEngine extends EventTarget {
       paymentError: null,
       isCreditLimitExceeded: false,
     });
+
+    if ((this._state.basket.paymentFee ?? 0) > 0) {
+      await this._syncSelectedPaymentMethodFee(saved.providerAlias, null);
+    }
   }
 
   public async selectPaymentMethod(method: PaymentMethodDto): Promise<void> {
@@ -1479,7 +1488,32 @@ export class CheckoutEngine extends EventTarget {
       ...(!method.supportsVaulting ? { savePaymentMethod: false, setAsDefaultMethod: false } : {}),
     });
 
+    const hasAnyMethodFee =
+      (this._state.basket.paymentFee ?? 0) > 0 ||
+      Boolean(method.formattedFeeLabel) ||
+      this._state.paymentMethods.some((m) => Boolean(m.formattedFeeLabel) || (m.feeAmount ?? 0) > 0);
+    if (hasAnyMethodFee) {
+      await this._syncSelectedPaymentMethodFee(method.providerAlias, method.methodAlias);
+    }
+
     await this.onPaymentMethodActivated(method);
+  }
+
+  private async _syncSelectedPaymentMethodFee(
+    providerAlias: string | null | undefined,
+    methodAlias: string | null | undefined,
+  ): Promise<void> {
+    try {
+      const updatedBasket = await this._api.selectPaymentMethod({
+        providerAlias: providerAlias ?? null,
+        methodAlias: methodAlias ?? null,
+      });
+      if (updatedBasket && typeof updatedBasket.total === "number") {
+        this._patch({ basket: updatedBasket });
+      }
+    } catch {
+      // Non-fatal: server will still calculate authoritatively when creating invoice.
+    }
   }
 
   public async onPaymentMethodActivated(method: PaymentMethodDto): Promise<void> {
@@ -1981,7 +2015,7 @@ export class CheckoutEngine extends EventTarget {
       generalError = "One or more items cannot be shipped to your selected address.";
     } else if (!this.allShippingSelected) {
       generalError = "Please select a shipping method for every shipment.";
-    } else if (!this.selectedPaymentMethod && !this.selectedSavedMethod) {
+    } else if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
       generalError = "Please select a payment method.";
     }
 
@@ -2059,6 +2093,24 @@ export class CheckoutEngine extends EventTarget {
         if (!shippingResult.success) {
           throw new Error(extractDetailedError(shippingResult, "Unable to save shipping selections."));
         }
+      }
+
+      // 2.5. Zero-value order completion (server verifies total === 0 authoritatively)
+      if (this.isZeroTotalOrder) {
+        inPaymentStage = true;
+        const freeResult = await this._api.completeFreeOrder();
+        if (freeResult.invoiceId) {
+          this._patch({ invoiceId: freeResult.invoiceId });
+        }
+
+        if (!freeResult.success) {
+          throw new Error(freeResult.errorMessage || "Unable to complete free order.");
+        }
+
+        const resolvedInvoiceId = freeResult.invoiceId || this._state.invoiceId || "";
+        this._patch({ phase: "redirecting" });
+        safeRedirect(freeResult.redirectUrl || `/checkout/confirmation/${resolvedInvoiceId}`);
+        return;
       }
 
       // 3. Saved Payment Method flow (fresh idempotency key per submit attempt!)

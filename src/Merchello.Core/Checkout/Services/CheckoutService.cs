@@ -75,7 +75,8 @@ public class CheckoutService(
     ICustomerService? customerService = null,
     IAbandonedCheckoutService? abandonedCheckoutService = null,
     Lazy<ICheckoutDiscountService>? checkoutDiscountService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IPriceFreezerService? priceFreezerService = null) : ICheckoutService
 {
     private readonly ILocationsService _locationsService = locationsService ?? new NoopLocationsService();
     private readonly MerchelloSettings _settings = settings.Value;
@@ -121,6 +122,14 @@ public class CheckoutService(
                 basket.Errors.Add(new BasketError { Message = "Add to basket cancelled by notification handler", RelatedLineItemId = newLineItem.Id });
                 return;
             }
+        }
+
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        if (effectiveSettings.FreezeBasketPrices &&
+            priceFreezerService != null &&
+            newLineItem.LineItemType == LineItemType.Product)
+        {
+            priceFreezerService.FreezePrice(newLineItem, newLineItem.Amount);
         }
 
         basket.Errors = lineItemService.AddLineItem(basket.LineItems, newLineItem)
@@ -230,8 +239,24 @@ public class CheckoutService(
     /// </remarks>
     /// <param name="parameters">Parameters for calculating the basket</param>
     /// <param name="cancellationToken">Cancellation token</param>
-    public Task CalculateBasketAsync(CalculateBasketParameters parameters, CancellationToken cancellationToken = default)
-        => basketCalculationService.CalculateBasketAsync(parameters, cancellationToken);
+    public async Task CalculateBasketAsync(CalculateBasketParameters parameters, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(parameters.SelectedPaymentProviderAlias) &&
+            string.IsNullOrWhiteSpace(parameters.SelectedPaymentMethodAlias) &&
+            parameters.Basket.Id != Guid.Empty)
+        {
+            var session = await checkoutSessionService.GetSessionAsync(parameters.Basket.Id, cancellationToken);
+            if (session != null &&
+                !string.IsNullOrWhiteSpace(session.SelectedPaymentProviderAlias) &&
+                !string.IsNullOrWhiteSpace(session.SelectedPaymentMethodAlias))
+            {
+                parameters.SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias;
+                parameters.SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias;
+            }
+        }
+
+        await basketCalculationService.CalculateBasketAsync(parameters, cancellationToken);
+    }
 
     /// <summary>
     /// Get basket for a customer or anonymous user
@@ -361,6 +386,28 @@ public class CheckoutService(
                     httpContext,
                     expires: DateTimeOffset.UtcNow.AddDays(30),
                     httpOnly: true));
+        }
+
+        // Thaw any expired (or disabled) frozen prices before returning the basket
+        if (basket != null &&
+            priceFreezerService != null &&
+            basket.LineItems.Any(li => li.PriceFrozenAtUtc.HasValue))
+        {
+            var effectiveSettingsForFreeze = await GetEffectiveSettingsAsync(cancellationToken);
+            var thawedCount = await priceFreezerService.ThawPricesAsync(
+                new ThawPricesParameters
+                {
+                    Basket = basket,
+                    FreezeDurationMinutes = effectiveSettingsForFreeze.PriceFreezeDurationMinutes,
+                    Force = !effectiveSettingsForFreeze.FreezeBasketPrices,
+                    RefreshFromCatalog = true
+                },
+                cancellationToken);
+
+            if (thawedCount > 0)
+            {
+                needsRecalculationAfterMerge = true;
+            }
         }
 
         if (needsRecalculationAfterMerge && basket != null)
@@ -577,6 +624,13 @@ public class CheckoutService(
                         if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
                         return;
                     }
+                }
+
+                if (effectiveSettings.FreezeBasketPrices &&
+                    priceFreezerService != null &&
+                    itemForAttempt.LineItemType == LineItemType.Product)
+                {
+                    priceFreezerService.FreezePrice(itemForAttempt, itemForAttempt.Amount);
                 }
 
                 basket.Errors = lineItemService.AddLineItem(basket.LineItems, itemForAttempt)

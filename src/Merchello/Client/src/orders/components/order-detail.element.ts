@@ -11,8 +11,17 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { UMB_CURRENT_USER_CONTEXT, type UmbCurrentUserModel } from "@umbraco-cms/backoffice/current-user";
-import type { OrderDetailDto, AddressDto, FulfillmentOrderDto, InvoiceNoteDto, LineItemDto, ShipmentDto } from "@orders/types/order.types.js";
+import type {
+  OrderDetailDto,
+  AddressDto,
+  FulfillmentOrderDto,
+  InvoiceNoteDto,
+  LineItemDto,
+  ShipmentDto,
+  CustomOrderStatusDto,
+} from "@orders/types/order.types.js";
 import { OrderStatus } from "@orders/types/order.types.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-workspace.context.js";
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
@@ -79,6 +88,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   @state() private _releasingOrderId: string | null = null;
   @state() private _retryingOrderId: string | null = null;
   @state() private _isDeletingInvoice: boolean = false;
+  @state() private _customStatuses: CustomOrderStatusDto[] = [];
+  @state() private _updatingCustomStatusOrderId: string | null = null;
+  @state() private _isDownloadingDocument: boolean = false;
 
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
@@ -141,6 +153,80 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this.#isConnected = true;
     this._createRoutes();
     this._loadCountries();
+    void this._loadCustomStatuses();
+  }
+
+  private async _loadCustomStatuses(): Promise<void> {
+    const { data } = await MerchelloApi.getCustomOrderStatuses();
+    if (data) {
+      this._customStatuses = data.filter((s) => s.isActive);
+    }
+  }
+
+  private async _handleAssignCustomStatus(orderId: string, statusId: string): Promise<void> {
+    if (this._updatingCustomStatusOrderId) return;
+    this._updatingCustomStatusOrderId = orderId;
+    const { error } = await MerchelloApi.assignOrderCustomStatus(orderId, {
+      customOrderStatusId: statusId || null,
+    });
+    this._updatingCustomStatusOrderId = null;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Error", message: error.message },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: { headline: "Updated", message: "Custom order status updated." },
+    });
+    await this.#workspaceContext?.reload();
+  }
+
+  private async _handleDownloadInvoicePdf(): Promise<void> {
+    if (!this._order || this._isDownloadingDocument) return;
+    this._isDownloadingDocument = true;
+    const { data, error } = await MerchelloApi.downloadOrderInvoicePdf(this._order.id);
+    this._isDownloadingDocument = false;
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Print failed", message: error?.message ?? "Unable to generate invoice PDF." },
+      });
+      return;
+    }
+    triggerBlobDownload(data.blob, data.filename);
+  }
+
+  private async _handleDownloadPackingSlipPdf(orderId: string): Promise<void> {
+    if (this._isDownloadingDocument) return;
+    this._isDownloadingDocument = true;
+    const { data, error } = await MerchelloApi.downloadOrderPackingSlipPdf(orderId, true);
+    this._isDownloadingDocument = false;
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Print failed", message: error?.message ?? "Unable to generate packing slip PDF." },
+      });
+      return;
+    }
+    triggerBlobDownload(data.blob, data.filename);
+  }
+
+  private async _handleExportSingleOrder(alias: string): Promise<void> {
+    if (!this._order || this._isDownloadingDocument) return;
+    this._isDownloadingDocument = true;
+    const { data, error } = await MerchelloApi.batchExportOrders({
+      invoiceIds: [this._order.id],
+      templateAlias: alias,
+    });
+    this._isDownloadingDocument = false;
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Export failed", message: error?.message ?? "Unable to export order." },
+      });
+      return;
+    }
+    triggerBlobDownload(data.blob, data.filename);
   }
 
   private _createRoutes(): void {
@@ -948,6 +1034,53 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-box"></uui-icon>
             ${fulfillmentOrder.statusLabel}
           </span>
+          ${fulfillmentOrder.customOrderStatusName
+            ? html`
+                <span
+                  class="custom-status-pill"
+                  style="--custom-status-color: ${fulfillmentOrder.customOrderStatusColorHex || '#3544B1'}"
+                >
+                  <span class="custom-status-dot"></span>
+                  ${fulfillmentOrder.customOrderStatusName}
+                </span>
+              `
+            : nothing}
+          ${this._customStatuses.length > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+            ? html`
+                <uui-select
+                  class="custom-status-select"
+                  label="Custom order stage"
+                  ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
+                  .options=${[
+                    {
+                      name: "No custom stage",
+                      value: "",
+                      selected: !fulfillmentOrder.customOrderStatusId,
+                    },
+                    ...this._customStatuses.map((cs) => ({
+                      name: cs.name,
+                      value: cs.id,
+                      selected: cs.id === fulfillmentOrder.customOrderStatusId,
+                    })),
+                  ]}
+                  @change=${(e: Event) =>
+                    void this._handleAssignCustomStatus(fulfillmentOrder.id, (e.target as HTMLSelectElement).value)}
+                ></uui-select>
+              `
+            : nothing}
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label="Print Packing Slip"
+                  ?disabled=${this._isDownloadingDocument}
+                  @click=${() => void this._handleDownloadPackingSlipPdf(fulfillmentOrder.id)}
+                >
+                  Packing Slip
+                </uui-button>
+              `
+            : nothing}
           ${!isSimpleMode() && fulfillmentOrder.warehouseName ? html`
             <span class="fulfillment-warehouse-badge">
               <uui-icon name="icon-home"></uui-icon>
@@ -1619,6 +1752,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       : nothing}
                   </span>
                 </div>
+                ${(order.paymentFee ?? 0) > 0 ? html`
+                  <div class="summary-row">
+                    <span>Payment Fee</span>
+                    <span></span>
+                    <span>
+                      ${formatCurrency(order.paymentFee!, order.currencyCode, order.currencySymbol)}
+                      ${order.paymentFeeInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(${formatCurrency(order.paymentFeeInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
+                  </div>
+                ` : nothing}
                 ${order.tax > 0 ? html`
                   <div class="summary-row">
                     <span>Tax</span>
@@ -2028,9 +2173,35 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         </umb-body-layout>
 
         <!-- Footer -->
-        ${this.#permissions.hasAny([MERCHELLO_PERMISSIONS.ordersDelete, MERCHELLO_PERMISSIONS.ordersWrite])
+        ${this.#permissions.hasAny([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.ordersDelete, MERCHELLO_PERMISSIONS.ordersWrite])
           ? html`
               <umb-footer-layout slot="footer">
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label="Print Invoice PDF"
+                        ?disabled=${this._isDownloadingDocument}
+                        @click=${this._handleDownloadInvoicePdf}
+                      >
+                        Print Invoice
+                      </uui-button>
+                    `
+                  : nothing}
+                ${this.#permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport])
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label="Export CSV"
+                        ?disabled=${this._isDownloadingDocument}
+                        @click=${() => void this._handleExportSingleOrder("orders-csv")}
+                      >
+                        Export CSV
+                      </uui-button>
+                    `
+                  : nothing}
                 ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete)
                   ? html`
                       <uui-button
@@ -3352,6 +3523,30 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         flex-direction: column;
         padding-left: 0;
       }
+    }
+
+    .custom-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid var(--custom-status-color, #3544b1);
+      color: var(--uui-color-text);
+      background: var(--uui-color-surface);
+    }
+
+    .custom-status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--custom-status-color, #3544b1);
+    }
+
+    .custom-status-select {
+      min-width: 150px;
     }
   `;
 }
