@@ -2,6 +2,7 @@ import { manifests as entrypoints } from "@entrypoints/manifest.js";
 import { manifests as localization } from "@localization/manifest.js";
 import { manifests as mcp } from "@mcp/manifest.js";
 import { manifests as ai } from "@ai/manifest.js";
+import { manifests as automate } from "@automate/manifest.js";
 import { manifests as section } from "@section/manifest.js";
 import { manifests as tree } from "@tree/manifest.js";
 import { manifests as orders } from "@orders/manifest.js";
@@ -49,6 +50,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...localization,
   ...mcp,
   ...ai,
+  ...automate,
   ...section,
   ...tree,
   ...orders,

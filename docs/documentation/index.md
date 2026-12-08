@@ -18,7 +18,7 @@ hide:
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
 
 <p class="merch-hero__lead">
-  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
+  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, native Umbraco.AI tools, and visual Umbraco Automate workflows with 100% control over your storefront HTML, CSS, and content model.
 </p>
 
 <div class="merch-hero__actions">
@@ -227,12 +227,12 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
 
 ## Quick Start
 
-Merchello ships one dedicated major release line per Umbraco major version. All 6 NuGet packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
+Merchello ships one dedicated major release line per Umbraco major version. All 7 NuGet packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
-| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | Branch |
-| --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `v18/main` |
+| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | `Umbraco.Automate.Core` (optional) | Branch |
+| --- | --- | --- | --- | --- |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `v18/main` |
 
 === "Starter Site Template"
 
@@ -249,12 +249,16 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     Adds the Merchello backoffice section, shared EF Core tables/migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views; you build your own Home, Category, Product, and Basket views.
 
     ```bash
-    # Umbraco 17 LTS (use 3.4.0 / Umbraco.AI 18.* for Umbraco 18)
+    # Umbraco 17 LTS (use 3.4.0 / Umbraco.AI 18.* / Umbraco.Automate 18.* for Umbraco 18)
     dotnet add package Umbraco.Community.Merchello --version 2.4.0
 
     # Optional: Native Umbraco.AI Copilot tools, entity adapters & knowledge set
     dotnet add package Umbraco.AI --version 17.*
     dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
+
+    # Optional: Native Umbraco Automate workflows (28 triggers, 25 actions, human approvals)
+    dotnet add package Umbraco.Automate --version 17.*
+    dotnet add package Umbraco.Community.Merchello.Automate --version 2.4.0
     ```
 
     Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
@@ -354,12 +358,28 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     [Orders](orders/orders-overview.md) &middot; [Customers &amp; GDPR](customers/gdpr-and-privacy.md) &middot; [Permissions (RBAC)](store-configuration/permissions-and-rbac.md) &middot; [Fulfilment](fulfilment/fulfilment-overview.md) &middot; [Reporting](reporting/reporting-overview.md) &middot; [Webhooks](webhooks/webhooks-overview.md)
 
--   :material-code-braces-box:{ .lg .middle .merch-icon--emerald } **Extending, AI &amp; APIs**
+-   :material-robot-outline:{ .lg .middle .merch-icon--emerald } **AI &amp; Agents**
 
     ---
 
-    Built-in OAuth 2.1 MCP server (63 tools, guarded Backoffice proposals, zero-secret provider handoff), `llms.txt` &amp; Agent Skill, 12 `ExtensionManager` plugin interfaces, Umbraco.AI Copilot tools, UCP, Google/OpenAI product feeds, and OpenAPI docs.
+    Native `Umbraco.AI` companion package (6 entity adapters, 18 RBAC Copilot tools, 7 scopes, `MerchelloKnowledgeSet`), built-in OAuth 2.1 MCP server (63 tools, guarded proposals, zero-secret provider handoff), and Universal Commerce Protocol (UCP).
 
-    [Built-In MCP Server](ai/mcp-server.md) &middot; [Developer Setup with AI](ai/developer-setup-with-ai.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
+    [AI Overview](ai/index.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Copilot Tools](ai/umbraco-ai-copilot-tools.md) &middot; [Built-In MCP Server](ai/mcp-server.md) &middot; [Developer Setup with AI](ai/developer-setup-with-ai.md) &middot; [UCP](ucp/ucp-overview.md)
+
+-   :material-flash-outline:{ .lg .middle .merch-icon--emerald } **Visual Workflow Automation**
+
+    ---
+
+    Native `Umbraco.Automate` companion package with **28 triggers**, **25 actions**, branching outcomes, human approvals, 4 Backoffice pickers, Service Account RBAC, opt-in financial guardrails with store-currency refund caps, and zero-PII GDPR erasure.
+
+    [Automation Overview](automation/index.md) &middot; [Installation](automation/installation.md) &middot; [Security &amp; RBAC](automation/security-and-permissions.md) &middot; [Triggers](automation/triggers.md) &middot; [Actions](automation/actions.md) &middot; [Recipes](automation/recipes.md)
+
+-   :material-code-braces-box:{ .lg .middle .merch-icon } **Extending &amp; APIs**
+
+    ---
+
+    12 `ExtensionManager` plugin interfaces, prioritized notification system, custom Backoffice actions, Google/OpenAI product feeds, Storefront/Checkout/Admin REST APIs, and collision-free OpenAPI docs.
+
+    [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [Actions System](advanced/actions-system.md) &middot; [Product Feeds](product-feeds/product-feeds-overview.md) &middot; [API Reference](api/storefront-api.md) &middot; [OpenAPI](api/openapi-swagger.md)
 
 </div>

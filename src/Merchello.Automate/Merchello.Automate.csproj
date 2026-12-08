@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Product>Merchello Automate</Product>
+    <PackageId>Umbraco.Community.Merchello.Automate</PackageId>
+    <Title>Merchello Automate</Title>
+    <Description>Native Umbraco Automate integration for Merchello ecommerce on Umbraco v17+. Provides commerce triggers, permission-gated workflow actions, named branching outcomes, refund-cap enforcement, and loop-safe event bridging.</Description>
+    <PackageTags>umbraco;umbraco-automate;umbraco-marketplace;ecommerce;commerce;merchello;automation;workflows</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Merchello.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Umbraco.Automate.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello\Merchello.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

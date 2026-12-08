@@ -6,6 +6,7 @@
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Merchello.Site' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">true</ManagePackageVersionsCentrally>
     <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
     <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
+    <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[17.6.0, 18.0.0)</UmbracoAutomatePackageVersion>
   </PropertyGroup>
 
   <!-- Umbraco CMS v17 (bounded major range matching Umbraco enterprise package standards; 17.4.0+ for shareUmbracoConnection) -->
@@ -21,6 +22,12 @@
   <!-- Umbraco.AI v17 (companion package Umbraco.Community.Merchello.AI) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.AI.Core" Version="$(UmbracoAiPackageVersion)" />
+  </ItemGroup>
+
+  <!-- Umbraco Automate v17 (companion package Umbraco.Community.Merchello.Automate) -->
+  <ItemGroup>
+    <PackageVersion Include="Umbraco.Automate.Core" Version="$(UmbracoAutomatePackageVersion)" />
+    <PackageVersion Include="Umbraco.Automate.Testing" Version="$(UmbracoAutomatePackageVersion)" />
   </ItemGroup>
 
   <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->

@@ -1,0 +1,79 @@
+---
+title: Triggers Reference (28 Triggers)
+description: Complete reference for all 28 Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, filters, and output bindings.
+---
+
+# Triggers Reference
+
+`Umbraco.Community.Merchello.Automate` ships **28 event-driven triggers** under the **`Merchello`** group.
+
+All triggers share the following guarantees:
+
+- **Section & RBAC Gated:** Require `Merchello.Section` and the granular read permission listed below.
+- **Zero-Overhead When Unused:** `MerchelloAutomateNotificationBridgeHandler` checks `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` before performing any database enrichment.
+- **Seed Data Safe:** Silently skipped while `ISeedDataInstallationState.IsInstalling` is `true`.
+- **Native Loop Protection:** Every trigger exposes `Advanced → When triggered by another automation` (`Skip if this would loop` by default via `SkipOnCycle`, `Skip always`, or `Run always`).
+- **Dual-Currency Safe:** Monetary triggers expose both presentment totals (`total`, `currencyCode`) and canonical store-currency totals (`totalInStoreCurrency`, `storeCurrencyCode`), and threshold filters evaluate against **store currency** so rules behave consistently across international checkouts.
+
+## Orders & Invoices (7 Triggers)
+
+| Alias | Display Name | Source Notification(s) | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.orderCreated` | **Order Created** | `OrderCreatedNotification` | `Merchello.Orders.Read` | `Warehouse` *(picker)*, `SourceType`, `MinTotalInStoreCurrency` | `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `warehouseName`, `status`, `customerId`, `customerEmail`, `memberKey`, `sourceType`, `total`, `currencyCode`, `totalInStoreCurrency`, `storeCurrencyCode`, `shippingCost`, `itemCount`, `dateCreatedUtc` |
+| `merchello.orderStatusChanged` | **Order Status Changed** | `OrderStatusChangedNotification` | `Merchello.Orders.Read` | `FromStatus`, `ToStatus`, `Warehouse` *(picker)* | `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `warehouseName`, `oldStatus`, `newStatus`, `reason`, `customerId`, `customerEmail`, `totalInStoreCurrency`, `storeCurrencyCode`, `dateUpdatedUtc` |
+| `merchello.invoiceCreated` | **Invoice Created** | `InvoiceSavedNotification` | `Merchello.Orders.Read` | `SourceType`, `CurrencyCode`, `MinTotalInStoreCurrency` | `invoiceId`, `invoiceNumber`, `customerId`, `customerEmail`, `memberKey`, `sourceType`, `channel`, `subTotal`, `tax`, `total`, `currencyCode`, `totalInStoreCurrency`, `storeCurrencyCode`, `pricingExchangeRate`, `orderCount`, `purchaseOrder`, `dateCreatedUtc` |
+| `merchello.invoicePaid` | **Invoice Paid** | `PaymentCreatedNotification` + `PaymentCapturedNotification` *(derived when `GetInvoicePaymentStatusAsync == Paid`)* | `Merchello.Orders.Read` | `PaymentProviderAlias`, `SourceType`, `MinTotalInStoreCurrency` | `invoiceId`, `invoiceNumber`, `paymentId`, `paymentProviderAlias`, `customerId`, `customerEmail`, `memberKey`, `sourceType`, `amountPaid`, `currencyCode`, `totalInStoreCurrency`, `storeCurrencyCode`, `isDigitalOnly`, `paidAtUtc` |
+| `merchello.invoiceCancelled` | **Invoice Cancelled** | `InvoiceCancelledNotification` | `Merchello.Orders.Read` | `MinTotalInStoreCurrency` | `invoiceId`, `invoiceNumber`, `reason`, `cancelledOrderCount`, `customerId`, `customerEmail`, `totalInStoreCurrency`, `storeCurrencyCode`, `cancelledAtUtc` |
+| `merchello.invoiceOverdue` | **Invoice Overdue** | `InvoiceOverdueNotification` | `Merchello.Orders.Read` | `MinDaysOverdue`, `ReminderNumber` | `invoiceId`, `invoiceNumber`, `daysOverdue`, `reminderNumber`, `dueDateUtc`, `balanceDue`, `currencyCode`, `balanceDueInStoreCurrency`, `storeCurrencyCode`, `customerId`, `customerEmail` |
+| `merchello.invoiceDueSoon` | **Invoice Due Soon** | `InvoiceReminderNotification` | `Merchello.Orders.Read` | `MaxDaysUntilDue`, `MinBalanceDueInStoreCurrency` | `invoiceId`, `invoiceNumber`, `daysUntilDue`, `dueDateUtc`, `balanceDue`, `currencyCode`, `balanceDueInStoreCurrency`, `storeCurrencyCode`, `customerId`, `customerEmail` |
+
+## Payments & Disputes (4 Triggers)
+
+| Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.paymentRefunded` | **Payment Refunded** | `PaymentRefundedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `MinRefundAmountInStoreCurrency` | `invoiceId`, `invoiceNumber`, `originalPaymentId`, `refundPaymentId`, `paymentProviderAlias`, `refundAmount`, `currencyCode`, `refundAmountInStoreCurrency`, `storeCurrencyCode`, `refundReason`, `customerId`, `customerEmail`, `refundedAtUtc` |
+| `merchello.paymentFailed` | **Payment Failed** | `PaymentFailedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `ExcludeCancelled` | `invoiceId`, `invoiceNumber`, `providerAlias`, `transactionId`, `isCancelled`, `reason`, `amount`, `currencyCode`, `customerId`, `customerEmail`, `failedAtUtc` |
+| `merchello.paymentDisputeOpened` | **Payment Dispute Opened** | `PaymentDisputeOpenedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `MinAmount` | `invoiceId`, `invoiceNumber`, `paymentId`, `paymentProviderAlias`, `disputeId`, `reason`, `amount`, `currencyCode`, `customerId`, `customerEmail`, `openedAtUtc` |
+| `merchello.paymentDisputeResolved` | **Payment Dispute Resolved** | `PaymentDisputeResolvedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `Outcome` *(e.g. `won`, `lost`)* | `invoiceId`, `invoiceNumber`, `paymentId`, `paymentProviderAlias`, `disputeId`, `outcome`, `amount`, `currencyCode`, `customerId`, `customerEmail`, `resolvedAtUtc` |
+
+## Shipments & Fulfilment (3 Triggers)
+
+| Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.shipmentStatusChanged` | **Shipment Status Changed** | `ShipmentStatusChangedNotification` | `Merchello.Orders.Read` | `FromStatus`, `ToStatus`, `Carrier` | `shipmentId`, `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `oldStatus`, `newStatus`, `carrier`, `trackingNumber`, `trackingUrl`, `customerEmail`, `dateUpdatedUtc` |
+| `merchello.fulfilmentSubmitted` | **Fulfilment Submitted** | `FulfilmentSubmittedNotification` | `Merchello.Orders.Read` | `ProviderKey`, `Warehouse` *(picker)* | `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `warehouseName`, `providerKey`, `providerName`, `providerReference`, `customerEmail`, `totalInStoreCurrency`, `storeCurrencyCode`, `submittedAtUtc` |
+| `merchello.fulfilmentSubmissionFailed` | **Fulfilment Submission Failed** | `FulfilmentSubmissionFailedNotification` | `Merchello.Orders.Read` | `ProviderKey`, `MinRetryCount` | `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `providerKey`, `providerName`, `errorMessage`, `retryCount`, `failedAtUtc` |
+
+## Inventory & Catalog (4 Triggers)
+
+| Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.lowStock` | **Low Stock Detected** | `LowStockNotification` | `Merchello.Catalog.Read` | `Warehouse` *(picker)*, `MaxStock` | `productId`, `productRootId`, `sku`, `productName`, `warehouseId`, `warehouseName`, `currentStock`, `threshold` |
+| `merchello.stockAdjusted` | **Stock Adjusted** | `StockAdjustedNotification` | `Merchello.Catalog.Read` | `Warehouse` *(picker)*, `Direction` (`Increased`/`Decreased`/`OutOfStock`), `MinAbsoluteChange` | `productId`, `productRootId`, `sku`, `productName`, `warehouseId`, `warehouseName`, `previousStock`, `newStock`, `change`, `direction`, `reason`, `adjustedAtUtc` |
+| `merchello.productCreated` | **Product Created** | `ProductCreatedNotification` | `Merchello.Catalog.Read` | `IsDigitalProduct` | `productRootId`, `rootName`, `rootUrl`, `isDigitalProduct`, `allowExternalCarrierShipping`, `variantCount`, `primarySku`, `minPrice`, `maxPrice`, `occurredAtUtc` |
+| `merchello.productSaved` | **Product Updated** | `ProductSavedNotification` | `Merchello.Catalog.Read` | `IsDigitalProduct` | `productRootId`, `rootName`, `rootUrl`, `isDigitalProduct`, `allowExternalCarrierShipping`, `variantCount`, `primarySku`, `minPrice`, `maxPrice`, `occurredAtUtc` |
+
+## Customers & GDPR (3 Triggers)
+
+| Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.customerCreated` | **Customer Created** | `CustomerCreatedNotification` | `Merchello.Customers.Read` | `AcceptsMarketing`, `HasMemberAccount` | `customerId`, `email`, `firstName`, `lastName`, `phone`, `memberKey`, `acceptsMarketing`, `hasAccountTerms`, `tags`, `dateCreatedUtc` |
+| `merchello.customerUpdated` | **Customer Updated** | `CustomerSavedNotification` *(skips anonymized customers)* | `Merchello.Customers.Read` | `IsFlagged`, `AcceptsMarketing`, `RequiredTag` | `customerId`, `email`, `firstName`, `lastName`, `phone`, `memberKey`, `acceptsMarketing`, `isFlagged`, `hasAccountTerms`, `taxExempt`, `tags`, `dateUpdatedUtc` |
+| `merchello.customerErased` | **Customer Erased (GDPR)** | `CustomerErasedNotification` | `Merchello.Customers.Read` | `LinkedMemberDeleted` | **Zero PII:** `customerId`, `anonymizedAtUtc`, `anonymizedBy`, `linkedMemberDeleted`, `invoicesPreservedAndScrubbed` |
+
+## Checkout & Recovery (3 Triggers)
+
+| Alias | Display Name | Source Notification(s) | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.checkoutAbandoned` | **Checkout Abandoned** | `CheckoutAbandoned*Notification` (`Detected`, `First`, `Reminder`, `Final`) | `Merchello.Orders.Read` | `Stage`, `CurrencyCode`, `MinBasketTotalInStoreCurrency` | `abandonedCheckoutId`, `basketId`, `stage`, `emailSequenceNumber`, `customerEmail`, `customerName`, `basketTotal`, `currencyCode`, `basketTotalInStoreCurrency`, `storeCurrencyCode`, `formattedTotal`, `itemCount`, `recoveryLink` |
+| `merchello.checkoutRecovered` | **Checkout Recovered** | `CheckoutRecoveredNotification` | `Merchello.Orders.Read` | `CurrencyCode`, `MinBasketTotal` | `abandonedCheckoutId`, `basketId`, `customerEmail`, `basketTotal`, `currencyCode`, `originalAbandonmentDateUtc`, `recoveredDateUtc`, `hoursToRecovery` |
+| `merchello.checkoutRecoveryConverted` | **Abandoned Checkout Converted** | `CheckoutRecoveryConvertedNotification` | `Merchello.Orders.Read` | `CurrencyCode`, `MinOrderTotalInStoreCurrency` | `abandonedCheckoutId`, `invoiceId`, `invoiceNumber`, `customerEmail`, `orderTotal`, `currencyCode`, `totalInStoreCurrency`, `storeCurrencyCode`, `originalAbandonmentDateUtc`, `recoveredDateUtc`, `convertedDateUtc`, `hoursToConversion` |
+
+## Discounts & Platform (4 Triggers)
+
+| Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.discountCodeApplied` | **Discount Code Applied** | `DiscountCodeAppliedNotification` | `Merchello.Discounts.Read` | `DiscountCode`, `DiscountId` | `basketId`, `discountId`, `discountName`, `discountCode`, `valueType`, `value`, `customerId`, `basketTotal`, `currencyCode`, `appliedAtUtc` |
+| `merchello.discountStatusChanged` | **Discount Status Changed** | `DiscountStatusChangedNotification` | `Merchello.Discounts.Read` | `FromStatus`, `ToStatus` | `discountId`, `discountName`, `discountCode`, `oldStatus`, `newStatus`, `startsAtUtc`, `endsAtUtc`, `changedAtUtc` |
+| `merchello.digitalProductDelivered` | **Digital Product Delivered** | `DigitalProductDeliveredNotification` | `Merchello.Orders.Read` | `MinLinkCount` | **Zero Secret Tokens:** `invoiceId`, `invoiceNumber`, `customerId`, `customerEmail`, `linkCount`, `fileNames`, `earliestExpiryUtc`, `deliveredAtUtc` |
+| `merchello.exchangeRateFetchFailed` | **Exchange Rate Fetch Failed** | `ExchangeRateFetchFailedNotification` | `Merchello.Settings.Read` | `ProviderAlias`, `MinConsecutiveFailures` | `providerAlias`, `baseCurrency`, `errorMessage`, `consecutiveFailureCount`, `occurredAtUtc` |
