@@ -26,6 +26,28 @@ namespace Merchello.Core.SqlServer.Migrations
                 name: "IX_merchelloLineItems_DependantLineItemSku",
                 table: "merchelloLineItems");
 
+            // Guard against SQL Server Error 8152 (truncation) on upgraded databases with existing rows
+            // that exceed narrowed index/concurrency column limits (DATALENGTH checks full byte length,
+            // including trailing spaces that LEN() ignores).
+            migrationBuilder.Sql(
+                """
+                UPDATE [merchelloProducts]
+                SET [Url] = LEFT([Url], 850)
+                WHERE [Url] IS NOT NULL AND DATALENGTH([Url]) > 1700;
+
+                UPDATE [merchelloProductRoots]
+                SET [RootUrl] = LEFT([RootUrl], 850)
+                WHERE [RootUrl] IS NOT NULL AND DATALENGTH([RootUrl]) > 1700;
+
+                UPDATE [merchelloLineItems]
+                SET [DependantLineItemSku] = LEFT([DependantLineItemSku], 150)
+                WHERE [DependantLineItemSku] IS NOT NULL AND DATALENGTH([DependantLineItemSku]) > 300;
+
+                UPDATE [merchelloProductWarehouse]
+                SET [RowVersion] = SUBSTRING([RowVersion], 1, 16)
+                WHERE DATALENGTH([RowVersion]) > 16;
+                """);
+
             migrationBuilder.AlterColumn<string>(
                 name: "Address",
                 table: "merchelloWarehouses",
@@ -99,6 +121,44 @@ namespace Merchello.Core.SqlServer.Migrations
                 name: "IX_merchelloLineItems_DependantLineItemSku",
                 table: "merchelloLineItems",
                 column: "DependantLineItemSku");
+
+            // Deduplicate any legacy country-level (StateOrProvinceCode IS NULL) rows before enforcing
+            // filtered uniqueness, preserving the most recently updated row for each key.
+            migrationBuilder.Sql(
+                """
+                WITH RankedTaxGroupRates AS (
+                    SELECT
+                        [Id],
+                        ROW_NUMBER() OVER (
+                            PARTITION BY [TaxGroupId], LOWER([CountryCode])
+                            ORDER BY [DateUpdated] DESC, [DateCreated] DESC, [Id] DESC
+                        ) AS [RowNum]
+                    FROM [merchelloTaxGroupRates]
+                    WHERE [StateOrProvinceCode] IS NULL
+                )
+                DELETE r
+                FROM [merchelloTaxGroupRates] r
+                INNER JOIN RankedTaxGroupRates ranked ON r.[Id] = ranked.[Id]
+                WHERE ranked.[RowNum] > 1;
+                """);
+
+            migrationBuilder.Sql(
+                """
+                WITH RankedShippingTaxOverrides AS (
+                    SELECT
+                        [Id],
+                        ROW_NUMBER() OVER (
+                            PARTITION BY LOWER([CountryCode])
+                            ORDER BY [DateUpdated] DESC, [DateCreated] DESC, [Id] DESC
+                        ) AS [RowNum]
+                    FROM [merchelloShippingTaxOverrides]
+                    WHERE [StateOrProvinceCode] IS NULL
+                )
+                DELETE o
+                FROM [merchelloShippingTaxOverrides] o
+                INNER JOIN RankedShippingTaxOverrides ranked ON o.[Id] = ranked.[Id]
+                WHERE ranked.[RowNum] > 1;
+                """);
 
             migrationBuilder.CreateIndex(
                 name: "IX_merchelloTaxGroupRates_TaxGroupId_CountryCode_CountryOnly",

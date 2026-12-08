@@ -38,12 +38,15 @@ using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Upgrade.Services;
 using Merchello.Core.Warehouses.Factories;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -648,6 +651,181 @@ public class EfCoreAuditRegressionTests
             var wh = await db.Warehouses.FirstAsync(w => w.Id == warehouseId);
             db.Warehouses.Remove(wh);
             await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    public async Task SqliteMigrations_UpgradeFromPopulatedV1Database_DeduplicatesLegacyRowsAndPreservesData()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection, b => b.MigrationsAssembly("Merchello.Core.Sqlite"))
+            .Options;
+
+        // Step 1: Migrate ONLY to v1.0.0 Initial schema
+        await using (var v1Db = new MerchelloDbContext(options))
+        {
+            var migrator = v1Db.GetService<IMigrator>();
+            await migrator.MigrateAsync("20260220140323_Initial");
+
+            var appliedBefore = (await v1Db.Database.GetAppliedMigrationsAsync()).ToList();
+            appliedBefore.ShouldBe(["20260220140323_Initial"]);
+            UpgradeDetectionHelper.IsV1ToV2Upgrade(appliedBefore).ShouldBeTrue();
+        }
+
+        // Step 2: Populate realistic v1.0.0 rows INCLUDING legacy duplicate provider configs
+        // and legacy duplicate country-level (StateOrProvinceCode IS NULL) tax rows
+        var storeId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var customerId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var taxGroupId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var olderTaxRateId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var newerTaxRateId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var stateTaxRateId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var olderShippingOverrideId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var newerShippingOverrideId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var stateShippingOverrideId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var dupProviderOldId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var dupProviderNewId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var warehouseId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var invoiceId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var orderId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var shipmentId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+        var basketId = GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant();
+
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = $$"""
+                INSERT INTO "merchelloStores"
+                    ("Id", "StoreKey", "InvoiceNumberPrefix", "DisplayPricesIncTax", "ShowStockLevels", "LowStockThreshold",
+                     "StoreName", "StoreAddress", "UcpJson", "InvoiceRemindersJson", "PoliciesJson", "CheckoutJson",
+                     "AbandonedCheckoutJson", "EmailJson", "DateCreatedUtc", "DateUpdatedUtc")
+                VALUES
+                    ('{{storeId}}', 'default', 'INV-', 1, 1, 5,
+                     'Legacy Store', '1 High St', '{}', '{}', '{}', '{}', '{}', '{}',
+                     '2026-02-20 12:00:00', '2026-02-20 12:00:00');
+
+                INSERT INTO "merchelloCustomers"
+                    ("Id", "Email", "FirstName", "LastName", "DateCreated", "DateUpdated", "IsFlagged", "AcceptsMarketing", "HasAccountTerms")
+                VALUES
+                    ('{{customerId}}', 'v1-upgrade@example.com', 'Legacy', 'Customer',
+                     '2026-02-20 12:00:00', '2026-02-20 12:00:00', 0, 1, 0);
+
+                INSERT INTO "merchelloProviderConfigurations"
+                    ("Id", "ProviderKey", "DisplayName", "IsEnabled", "SortOrder", "CreateDate", "UpdateDate", "ProviderType")
+                VALUES
+                    ('{{dupProviderOldId}}', 'manual', 'Manual Old', 0, 1, '2026-02-20 12:00:00', '2026-02-20 12:00:00', 'Payment'),
+                    ('{{dupProviderNewId}}', 'manual', 'Manual Active', 1, 0, '2026-02-20 12:00:00', '2026-02-21 12:00:00', 'Payment');
+
+                INSERT INTO "merchelloTaxGroups"
+                    ("Id", "Name", "TaxPercentage", "DateCreated", "DateUpdated")
+                VALUES
+                    ('{{taxGroupId}}', 'Standard VAT', '20', '2026-02-20 12:00:00', '2026-02-20 12:00:00');
+
+                INSERT INTO "merchelloTaxGroupRates"
+                    ("Id", "TaxGroupId", "CountryCode", "StateOrProvinceCode", "TaxPercentage", "DateCreated", "DateUpdated")
+                VALUES
+                    ('{{olderTaxRateId}}', '{{taxGroupId}}', 'GB', NULL, '15', '2026-02-20 10:00:00', '2026-02-20 10:00:00'),
+                    ('{{newerTaxRateId}}', '{{taxGroupId}}', 'GB', NULL, '20', '2026-02-20 10:00:00', '2026-02-25 10:00:00'),
+                    ('{{stateTaxRateId}}', '{{taxGroupId}}', 'US', 'CA', '8.25', '2026-02-20 10:00:00', '2026-02-20 10:00:00');
+
+                INSERT INTO "merchelloShippingTaxOverrides"
+                    ("Id", "CountryCode", "StateOrProvinceCode", "ShippingTaxGroupId", "DateCreated", "DateUpdated")
+                VALUES
+                    ('{{olderShippingOverrideId}}', 'US', NULL, NULL, '2026-02-20 10:00:00', '2026-02-20 10:00:00'),
+                    ('{{newerShippingOverrideId}}', 'US', NULL, '{{taxGroupId}}', '2026-02-20 10:00:00', '2026-02-25 10:00:00'),
+                    ('{{stateShippingOverrideId}}', 'US', 'CA', NULL, '2026-02-20 10:00:00', '2026-02-20 10:00:00');
+
+                INSERT INTO "merchelloWarehouses"
+                    ("Id", "Name", "Code", "Address", "DateCreated", "DateUpdated", "ExtendedData")
+                VALUES
+                    ('{{warehouseId}}', 'Legacy WH', 'WH-V1', '{}', '2026-02-20 12:00:00', '2026-02-20 12:00:00', '{}');
+
+                INSERT INTO "merchelloInvoices"
+                    ("Id", "CustomerId", "InvoiceNumber", "Channel", "Notes", "SubTotal", "CurrencyCode", "CurrencySymbol",
+                     "StoreCurrencyCode", "Discount", "AdjustedSubTotal", "Tax", "Total", "DateCreated", "DateUpdated",
+                     "IsDeleted", "IsCancelled", "ExtendedData")
+                VALUES
+                    ('{{invoiceId}}', '{{customerId}}', 'INV-V1-001', 'Web', '[]', '100', 'GBP', '£', 'GBP',
+                     '0', '100', '20', '120', '2026-02-20 12:00:00', '2026-02-20 12:00:00', 0, 0, '{}');
+
+                INSERT INTO "merchelloOrders"
+                    ("Id", "InvoiceId", "WarehouseId", "ShippingOptionId", "ShippingCost", "Status",
+                     "ExtendedData", "FulfilmentRetryCount", "DateCreated", "DateUpdated")
+                VALUES
+                    ('{{orderId}}', '{{invoiceId}}', '{{warehouseId}}', '{{GuidExtensions.NewSequentialGuid.ToString().ToUpperInvariant()}}',
+                     '5', 0, '{}', 0, '2026-02-20 12:00:00', '2026-02-20 12:00:00');
+
+                INSERT INTO "merchelloShipments"
+                    ("Id", "OrderId", "LineItems", "Address", "CourierId", "WarehouseId", "TrackingNumber",
+                     "ExtendedData", "DateCreated", "Status")
+                VALUES
+                    ('{{shipmentId}}', '{{orderId}}', '[]', '{}', '{{Guid.Empty.ToString().ToUpperInvariant()}}',
+                     '{{warehouseId}}', 'TRACK-V1-123', '{}', '2026-02-20 12:00:00', 1);
+
+                INSERT INTO "merchelloBaskets"
+                    ("Id", "CustomerId", "LineItems", "DateCreated", "DateUpdated", "ConcurrencyStamp",
+                     "SubTotal", "Discount", "AdjustedSubTotal", "Tax", "IsTaxEstimated", "Total", "Shipping",
+                     "BillingAddress", "ShippingAddress")
+                VALUES
+                    ('{{basketId}}', '{{customerId}}', '[]', '2026-02-20 12:00:00', '2026-02-20 12:00:00', '{{Guid.NewGuid()}}',
+                     '50', '0', '50', '10', 0, '60', '0', '{}', '{}');
+                """;
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        // Step 3: Upgrade all the way through every v2.x migration to latest
+        await using (var upgradeDb = new MerchelloDbContext(options))
+        {
+            await upgradeDb.Database.MigrateAsync();
+            (await upgradeDb.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+        }
+
+        // Step 4: Verify all legacy data survived and duplicates were cleaned up deterministically
+        await using (var verifyDb = new MerchelloDbContext(options))
+        {
+            var store = await verifyDb.MerchelloStores.AsNoTracking().SingleAsync();
+            store.StoreName.ShouldBe("Legacy Store");
+            store.Mcp.ShouldNotBeNull();
+            store.Mcp.Enabled.ShouldBeFalse();
+
+            var customer = await verifyDb.Customers.AsNoTracking().SingleAsync();
+            customer.Email.ShouldBe("v1-upgrade@example.com");
+            customer.ExtendedData.ShouldNotBeNull();
+            customer.IsAnonymized.ShouldBeFalse();
+
+            var gbCountryRates = await verifyDb.TaxGroupRates.AsNoTracking()
+                .Where(r => r.CountryCode == "GB" && r.RegionCode == null)
+                .ToListAsync();
+            gbCountryRates.Count.ShouldBe(1);
+            gbCountryRates[0].Id.ShouldBe(Guid.Parse(newerTaxRateId));
+            gbCountryRates[0].TaxPercentage.ShouldBe(20m);
+
+            var caRate = await verifyDb.TaxGroupRates.AsNoTracking()
+                .SingleAsync(r => r.CountryCode == "US" && r.RegionCode == "CA");
+            caRate.TaxPercentage.ShouldBe(8.25m);
+
+            var usCountryOverrides = await verifyDb.ShippingTaxOverrides.AsNoTracking()
+                .Where(o => o.CountryCode == "US" && o.RegionCode == null)
+                .ToListAsync();
+            usCountryOverrides.Count.ShouldBe(1);
+            usCountryOverrides[0].Id.ShouldBe(Guid.Parse(newerShippingOverrideId));
+            usCountryOverrides[0].ShippingTaxGroupId.ShouldBe(Guid.Parse(taxGroupId));
+
+            var caOverride = await verifyDb.ShippingTaxOverrides.AsNoTracking()
+                .SingleAsync(o => o.CountryCode == "US" && o.RegionCode == "CA");
+            caOverride.ShippingTaxGroupId.ShouldBeNull();
+
+            var shipment = await verifyDb.Shipments.AsNoTracking().SingleAsync();
+            shipment.TrackingNumber.ShouldBe("TRACK-V1-123");
+
+            var basket = await verifyDb.Baskets.AsNoTracking().SingleAsync();
+            basket.Total.ShouldBe(60m);
+
+            // Upgraded Warehouse -> Shipment FK now enforces Restrict
+            var warehouse = await verifyDb.Warehouses.SingleAsync();
+            verifyDb.Warehouses.Remove(warehouse);
+            await Should.ThrowAsync<DbUpdateException>(() => verifyDb.SaveChangesAsync());
         }
     }
 

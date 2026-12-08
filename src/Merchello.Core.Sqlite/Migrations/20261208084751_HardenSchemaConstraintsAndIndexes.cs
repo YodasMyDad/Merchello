@@ -10,6 +10,44 @@ namespace Merchello.Core.Sqlite.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // Deduplicate any legacy country-level (StateOrProvinceCode IS NULL) rows before enforcing
+            // filtered uniqueness, preserving the most recently updated row for each key.
+            // Run before DropForeignKey so no SQLite table rebuild is pending during SqlOperation.
+            migrationBuilder.Sql(
+                """
+                DELETE FROM "merchelloTaxGroupRates"
+                WHERE "StateOrProvinceCode" IS NULL
+                  AND "Id" IN (
+                      SELECT "Id" FROM (
+                          SELECT
+                              "Id",
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY "TaxGroupId", "CountryCode"
+                                  ORDER BY "DateUpdated" DESC, "DateCreated" DESC, "Id" DESC
+                              ) AS "RowNum"
+                          FROM "merchelloTaxGroupRates"
+                          WHERE "StateOrProvinceCode" IS NULL
+                      )
+                      WHERE "RowNum" > 1
+                  );
+
+                DELETE FROM "merchelloShippingTaxOverrides"
+                WHERE "StateOrProvinceCode" IS NULL
+                  AND "Id" IN (
+                      SELECT "Id" FROM (
+                          SELECT
+                              "Id",
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY "CountryCode"
+                                  ORDER BY "DateUpdated" DESC, "DateCreated" DESC, "Id" DESC
+                              ) AS "RowNum"
+                          FROM "merchelloShippingTaxOverrides"
+                          WHERE "StateOrProvinceCode" IS NULL
+                      )
+                      WHERE "RowNum" > 1
+                  );
+                """);
+
             migrationBuilder.DropForeignKey(
                 name: "FK_merchelloShipments_merchelloWarehouses_WarehouseId",
                 table: "merchelloShipments");
