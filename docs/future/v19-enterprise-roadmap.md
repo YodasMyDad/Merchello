@@ -395,14 +395,8 @@ See [umbraco-commerce-parity-plan.md](umbraco-commerce-parity-plan.md) for full 
     - Trigger asynchronously on `PaymentCreatedNotification` (priority `2200`, never throwing) via `OutboundDelivery` for guaranteed retries, carrying a shared `EventId` generated in `CheckoutSession` and echoed by `analytics.js` for client/server deduplication, respecting stored marketing consent flags.
 
 ### 6.7 Merchant Workflow Automation Engine (Shopify Flow Equivalent)
-- **Current State:** Merchello already publishes 150+ strongly typed domain notifications (`src/Merchello.Core/Notifications/`) and discovers custom `IMerchelloAction` plugins, but merchants must write C# notification handlers to automate operational rules.
-- **Target Architecture (`4.x`):**
-  - Build a low-code **Trigger -> Condition -> Action** automation engine layered cleanly over Merchello's notification pipeline:
-    - `AutomationWorkflow` (`Id`, `StoreId?`, `Name`, `TriggerKey`, `IsEnabled`, `DefinitionJson` DAG of condition/action nodes, `Version`, `DateUpdatedUtc`) and `AutomationExecutionLog` (correlation ID, entity ID, step trace, outcome, error message, duration).
-    - **Trigger Registry:** Maps curated domain notifications (`OrderCreated`, `OrderStatusChanged`, `PaymentCreated`, `PaymentDisputeOpened`, `InventoryLowStock`, `CustomerCreated`, `AbandonedCheckoutDetected`, `ReturnRequested`, etc.) into a safe typed context dictionary.
-    - **Safe Condition Evaluator:** Declarative rule evaluator (equals, contains, numeric comparisons, list membership, AND/OR groups — no dynamic script compilation or arbitrary code execution).
-    - **Built-In Actions:** Add/remove order or customer tag, place/release order hold, flag customer, send internal staff email / Slack / Teams HTTP webhook (`OutboundDelivery`), update customer segment, adjust store credit, or invoke any registered `IMerchelloAction`.
-  - Runs at notification priority `2250` (catch-and-log; offloads heavy/external steps to `OutboundDelivery` or queued execution to keep checkout latency unaffected).
+- **Status (Superseded by `Umbraco.Community.Merchello.Automate`):** Rather than building and maintaining a proprietary workflow engine inside core Merchello, this capability is delivered natively via the optional companion package **`Umbraco.Community.Merchello.Automate`** (`src/Merchello.Automate/`, shipped for Umbraco 17 LTS `2.x` and Umbraco 18 `3.x`) integrating with **Umbraco Automate** (28 triggers, 25 actions, human approvals, schedules, branching, 4 Backoffice pickers, Service Account RBAC, opt-in financial mutations with store-currency refund caps, and zero-PII GDPR erasure).
+- **Future `4.x` Incremental Additions:** As `4.x` ships Multi-Store (`StoreId` filter on `MerchelloNotificationTriggerBase`), Gift Cards, Returns/RMA, and Subscriptions, add incremental triggers and actions to `Umbraco.Community.Merchello.Automate` with zero breaking changes.
 
 ---
 

@@ -135,6 +135,7 @@ jobs:
           VERSION="${{ needs.validate-and-test.outputs.version }}"
           dotnet build src/Merchello/Merchello.csproj -c Release /p:Version="${VERSION}"
           dotnet build src/Merchello.AI/Merchello.AI.csproj -c Release /p:Version="${VERSION}"
+          dotnet build src/Merchello.Automate/Merchello.Automate.csproj -c Release /p:Version="${VERSION}"
 
       - name: Prepare and pack starter site template
         shell: bash
@@ -285,6 +286,7 @@ jobs:
             "Umbraco.Community.Merchello.Core.Sqlite"
             "Umbraco.Community.Merchello.Core.SqlServer"
             "Umbraco.Community.Merchello.AI"
+            "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.StarterSite"
           )
 
@@ -340,6 +342,7 @@ jobs:
             "Umbraco.Community.Merchello.Core.SqlServer"
             "Umbraco.Community.Merchello"
             "Umbraco.Community.Merchello.AI"
+            "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.StarterSite"
           )
 

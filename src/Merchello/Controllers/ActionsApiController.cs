@@ -17,33 +17,54 @@ public class ActionsApiController(
     IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     /// <summary>
-    /// Lists available actions for a category that the current user is authorized to run.
+    /// Lists available actions for an optional category and/or behavior that the current user is authorized to run.
     /// </summary>
     [HttpGet("actions")]
     [ProducesResponseType<List<ActionDto>>(StatusCodes.Status200OK)]
-    public IActionResult GetActions([FromQuery] string category)
+    public IActionResult GetActions([FromQuery] string? category = null, [FromQuery] string? behavior = null)
     {
-        if (!Enum.TryParse<ActionCategory>(category, ignoreCase: true, out var actionCategory))
+        IEnumerable<IMerchelloAction> actions;
+        if (string.IsNullOrWhiteSpace(category))
+        {
+            actions = actionResolver.GetActions();
+        }
+        else if (Enum.TryParse<ActionCategory>(category, ignoreCase: true, out var actionCategory))
+        {
+            actions = actionResolver.GetActionsForCategory(actionCategory);
+        }
+        else
         {
             return BadRequest($"Invalid category: {category}");
         }
 
-        var actions = actionResolver.GetActionsForCategory(actionCategory)
-            .Where(CanExecuteAction);
-
-        var dtos = actions.Select(a => new ActionDto
+        if (!string.IsNullOrWhiteSpace(behavior))
         {
-            Key = a.Metadata.Key,
-            DisplayName = a.Metadata.DisplayName,
-            Category = a.Metadata.Category.ToString(),
-            Behavior = ToCamelCase(a.Metadata.Behavior.ToString()),
-            Icon = a.Metadata.Icon,
-            Description = a.Metadata.Description,
-            SortOrder = a.Metadata.SortOrder,
-            SidebarJsModule = a.Metadata.SidebarJsModule,
-            SidebarElementTag = a.Metadata.SidebarElementTag,
-            SidebarSize = a.Metadata.SidebarSize
-        }).ToList();
+            if (!Enum.TryParse<ActionBehavior>(behavior, ignoreCase: true, out var actionBehavior))
+            {
+                return BadRequest($"Invalid behavior: {behavior}");
+            }
+
+            actions = actions.Where(a => a.Metadata.Behavior == actionBehavior);
+        }
+
+        var dtos = actions
+            .Where(CanExecuteAction)
+            .OrderBy(a => a.Metadata.Category.ToString(), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(a => a.Metadata.SortOrder)
+            .ThenBy(a => a.Metadata.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Select(a => new ActionDto
+            {
+                Key = a.Metadata.Key,
+                DisplayName = a.Metadata.DisplayName,
+                Category = a.Metadata.Category.ToString(),
+                Behavior = ToCamelCase(a.Metadata.Behavior.ToString()),
+                Icon = a.Metadata.Icon,
+                Description = a.Metadata.Description,
+                SortOrder = a.Metadata.SortOrder,
+                SidebarJsModule = a.Metadata.SidebarJsModule,
+                SidebarElementTag = a.Metadata.SidebarElementTag,
+                SidebarSize = a.Metadata.SidebarSize
+            }).ToList();
 
         return Ok(dtos);
     }

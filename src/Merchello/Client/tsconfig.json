@@ -28,6 +28,7 @@
       "@ai/*": [ "src/ai/*" ],
       "@api/*": [ "src/api/*" ],
       "@analytics/*": [ "src/analytics/*" ],
+      "@automate/*": [ "src/automate/*" ],
       "@checkout/*": [ "src/checkout/*" ],
       "@collections/*": [ "src/collections/*" ],
       "@customers/*": [ "src/customers/*" ],
