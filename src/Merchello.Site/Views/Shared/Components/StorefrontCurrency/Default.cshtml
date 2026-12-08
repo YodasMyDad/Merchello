@@ -1,11 +1,15 @@
 @model Merchello.Core.Storefront.Models.StorefrontCurrencyContext
-@using System.Globalization
+@using System.Text.Json
+@{
+    var currencyPayload = JsonSerializer.Serialize(new
+    {
+        code = Model.CurrencyCode,
+        symbol = Model.CurrencySymbol,
+        decimals = Model.DecimalPlaces,
+        rate = Model.ExchangeRate,
+        storeCode = Model.StoreCurrencyCode
+    });
+}
 <script>
-window.merchelloCurrency = {
-    code: '@Model.CurrencyCode',
-    symbol: '@Model.CurrencySymbol',
-    decimals: @Model.DecimalPlaces,
-    rate: @Model.ExchangeRate.ToString(CultureInfo.InvariantCulture),
-    storeCode: '@Model.StoreCurrencyCode'
-};
+window.merchelloCurrency = @Html.Raw(currencyPayload);
 </script>

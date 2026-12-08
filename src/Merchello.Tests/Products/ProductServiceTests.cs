@@ -270,6 +270,71 @@ public class ProductServiceTests
         result.Items.Single().Id.ShouldBe(lowVariant.Id);
     }
 
+    [Fact]
+    public async Task QueryProducts_WithFilterKeyGroups_AppliesOrWithinGroupAndAndAcrossGroups()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var collection = dataBuilder.CreateProductCollection("Faceted Apparel");
+
+        var colorGroup = new ProductFilterGroup { Id = Guid.NewGuid(), Name = "Color", SortOrder = 0 };
+        var redFilter = new ProductFilter { Id = Guid.NewGuid(), Name = "Red", HexColour = "#FF0000", ProductFilterGroupId = colorGroup.Id, SortOrder = 0 };
+        var blackFilter = new ProductFilter { Id = Guid.NewGuid(), Name = "Black", HexColour = "#000000", ProductFilterGroupId = colorGroup.Id, SortOrder = 1 };
+        colorGroup.Filters = [redFilter, blackFilter];
+
+        var sizeGroup = new ProductFilterGroup { Id = Guid.NewGuid(), Name = "Size", SortOrder = 1 };
+        var xsFilter = new ProductFilter { Id = Guid.NewGuid(), Name = "XS", ProductFilterGroupId = sizeGroup.Id, SortOrder = 0 };
+        var mediumFilter = new ProductFilter { Id = Guid.NewGuid(), Name = "M", ProductFilterGroupId = sizeGroup.Id, SortOrder = 1 };
+        sizeGroup.Filters = [xsFilter, mediumFilter];
+
+        _fixture.DbContext.ProductFilterGroups.AddRange(colorGroup, sizeGroup);
+
+        var teeRoot = dataBuilder.CreateProductRoot("Classic Tee");
+        teeRoot.Collections.Add(collection);
+        var redMediumTee = dataBuilder.CreateProduct("Red - M", teeRoot, price: 20m);
+        redMediumTee.Filters.Add(redFilter);
+        redMediumTee.Filters.Add(mediumFilter);
+
+        var hoodieRoot = dataBuilder.CreateProductRoot("Pullover Hoodie");
+        hoodieRoot.Collections.Add(collection);
+        var blackXsHoodie = dataBuilder.CreateProduct("Black - XS", hoodieRoot, price: 60m);
+        blackXsHoodie.Filters.Add(blackFilter);
+        blackXsHoodie.Filters.Add(xsFilter);
+
+        await dataBuilder.SaveChangesAsync();
+
+        // Cross-group intersection with no matching variant (Red AND XS) returns 0 results
+        var noMatchResult = await _productService.QueryProducts(new ProductQueryParameters
+        {
+            CollectionIds = [collection.Id],
+            FilterKeyGroups = [[redFilter.Id], [xsFilter.Id]],
+            AvailabilityFilter = ProductAvailabilityFilter.Available,
+            NoTracking = true
+        });
+        noMatchResult.TotalItems.ShouldBe(0);
+
+        // Cross-group intersection (Red AND M) returns only the Classic Tee
+        var singleMatchResult = await _productService.QueryProducts(new ProductQueryParameters
+        {
+            CollectionIds = [collection.Id],
+            FilterKeyGroups = [[redFilter.Id], [mediumFilter.Id]],
+            AvailabilityFilter = ProductAvailabilityFilter.Available,
+            NoTracking = true
+        });
+        singleMatchResult.TotalItems.ShouldBe(1);
+        singleMatchResult.Items.Single().Id.ShouldBe(redMediumTee.Id);
+
+        // Within-group OR combined with cross-group AND ((Red OR Black) AND XS) returns only the Black XS Hoodie
+        var orAndResult = await _productService.QueryProducts(new ProductQueryParameters
+        {
+            CollectionIds = [collection.Id],
+            FilterKeyGroups = [[redFilter.Id, blackFilter.Id], [xsFilter.Id]],
+            AvailabilityFilter = ProductAvailabilityFilter.Available,
+            NoTracking = true
+        });
+        orAndResult.TotalItems.ShouldBe(1);
+        orAndResult.Items.Single().Id.ShouldBe(blackXsHoodie.Id);
+    }
+
     #region Variant Generation and Surgical Updates
 
     [Fact]
