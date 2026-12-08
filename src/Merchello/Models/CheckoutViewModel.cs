@@ -255,4 +255,14 @@ public class CheckoutViewModel
     /// Optional warnings (price updates / unavailable items) shown after restoring a recovered basket.
     /// </summary>
     public List<string> RecoveryWarnings { get; init; } = [];
+
+    /// <summary>
+    /// Resolved storefront culture code (e.g., "en-US", "da-DK", "de-DE") for localized checkout rendering (P4.3).
+    /// </summary>
+    public string Culture { get; init; } = "en";
+
+    /// <summary>
+    /// Localized checkout UI string bundle resolved from Umbraco Dictionary / built-in defaults (P4.3).
+    /// </summary>
+    public Dictionary<string, string> LocalizedStrings { get; init; } = [];
 }

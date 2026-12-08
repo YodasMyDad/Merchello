@@ -97,6 +97,30 @@ public class MerchelloSettings
     public bool DisplayPricesIncTax { get; set; }
 
     /// <summary>
+    /// When true, catalog base product prices are stored tax-inclusive (gross VAT/GST, P4.1) and tax is backed out.
+    /// Default: false (NET exclusive catalog pricing).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// When true, configured shipping option prices already include tax (gross shipping, P4.1) and shipping tax is backed out.
+    /// Default: false.
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// When true alongside <see cref="PricesIncludeTax"/>, strips home-country VAT and recalculates destination VAT for cross-border orders.
+    /// Default: false.
+    /// </summary>
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    /// <summary>
+    /// Optional ISO-2 home tax country code used to determine embedded home VAT rate under gross pricing.
+    /// Falls back to <see cref="DefaultShippingCountry"/> when null.
+    /// </summary>
+    public string? HomeTaxCountryCode { get; set; }
+
+    /// <summary>
     /// When true, shows stock counts on product pages (e.g., "In Stock (50 available)").
     /// When false, shows only status (e.g., "In Stock" or "Out of Stock").
     /// Default: false

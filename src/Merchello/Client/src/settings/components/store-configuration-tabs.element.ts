@@ -41,6 +41,7 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -107,6 +108,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   @state()
   private _invoiceNumberPreview: InvoiceNumberPreviewDto | null = null;
+
+  @state()
+  private _vatPreviewPrice = 19.99;
+
+  @state()
+  private _vatPreviewRate = 20;
 
   @state()
   private _isDirty = false;
@@ -1872,6 +1879,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const measurementSystem = store.measurementSystem ?? 0;
     const freezePrices = store.freezeBasketPrices ?? false;
     const freezeDuration = store.priceFreezeDurationMinutes ?? 1440;
+    const pricesIncludeTax = store.pricesIncludeTax ?? false;
+    const shippingPricesIncludeTax = store.shippingPricesIncludeTax ?? false;
+    const enableCrossBorderDynamicVat = store.enableCrossBorderDynamicVat ?? false;
+    const vatPreview = calculateGrossVatPreview(this._vatPreviewPrice, this._vatPreviewRate, pricesIncludeTax);
+    const homeCountryOptions = [
+      { name: "Use Default Shipping Country", value: "", selected: !store.homeTaxCountryCode },
+      ...this._countries.map((c) => ({
+        name: c.name,
+        value: c.code,
+        selected: c.code.toUpperCase() === (store.homeTaxCountryCode ?? "").toUpperCase(),
+      })),
+    ];
 
     const roundingOptions = [
       { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
@@ -2011,6 +2030,100 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               </umb-property-layout>
             `
           : nothing}
+
+        <umb-property-layout
+          label="Catalog Prices Include Tax (Gross Pricing)"
+          description="When enabled, catalog prices are stored inclusive of VAT/GST (e.g. UK/EU retail). Tax is extracted cleanly via penny-accurate back-out instead of added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Catalog prices include tax"
+              .checked=${pricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Shipping Prices Include Tax"
+          description="When enabled, flat-rate shipping prices are entered inclusive of VAT/GST and tax is backed out rather than added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Shipping prices include tax"
+              .checked=${shippingPricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${pricesIncludeTax
+          ? html`
+              <umb-property-layout
+                label="Cross-Border Dynamic VAT"
+                description="For gross catalogs selling across VAT jurisdictions, strip home VAT to derive the net base price and re-apply the destination country's VAT rate (OSS/IOSS).">
+                <div slot="editor">
+                  <uui-toggle
+                    label="Enable cross-border dynamic VAT"
+                    .checked=${enableCrossBorderDynamicVat}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}
+                  ></uui-toggle>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label="Home Tax Country"
+                description="Country whose VAT rate is embedded in your gross catalog prices (used for B2B Tax-Exempt VAT stripping and Cross-Border Dynamic VAT).">
+                <div slot="editor">
+                  <uui-select
+                    label="Home tax country"
+                    .options=${homeCountryOptions}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ homeTaxCountryCode: (e.target as HTMLSelectElement).value || null })}
+                  ></uui-select>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+
+        <div class="vat-preview-box">
+          <div class="vat-preview-header">
+            <strong>Live Tax Preview (${pricesIncludeTax ? "Gross / Tax-Inclusive" : "Net / Tax-Exclusive"})</strong>
+            <div class="vat-preview-inputs">
+              <label>
+                Price
+                <uui-input
+                  label="Sample catalog price"
+                  type="number"
+                  step="0.01"
+                  .value=${String(this._vatPreviewPrice)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewPrice = n;
+                  }}></uui-input>
+              </label>
+              <label>
+                VAT %
+                <uui-input
+                  label="Sample tax rate percent"
+                  type="number"
+                  step="0.5"
+                  .value=${String(this._vatPreviewRate)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewRate = n;
+                  }}></uui-input>
+              </label>
+            </div>
+          </div>
+          <div class="vat-preview-results">
+            <span>Net: <strong>${vatPreview.netPrice.toFixed(2)}</strong></span>
+            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${vatPreview.taxAmount.toFixed(2)}</strong></span>
+            <span>Customer Total: <strong>${vatPreview.grossTotal.toFixed(2)}</strong></span>
+            <span>B2B Tax-Exempt: <strong>${vatPreview.b2bTaxExemptTotal.toFixed(2)}</strong></span>
+          </div>
+        </div>
       </uui-box>
     `;
   }
@@ -2274,6 +2387,48 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       padding: 12px 16px;
       text-align: center;
       font-size: 0.75rem;
+    }
+
+    .vat-preview-box {
+      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .vat-preview-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .vat-preview-inputs {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+    }
+
+    .vat-preview-inputs label {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .vat-preview-inputs uui-input {
+      width: 90px;
+    }
+
+    .vat-preview-results {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-4);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
     }
   `;
 }

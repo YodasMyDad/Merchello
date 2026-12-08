@@ -65,6 +65,17 @@ public class LineItem
     public int Quantity { get; set; }
 
     /// <summary>
+    /// Optional Price List identifier that produced this line item's unit price (P4.2).
+    /// </summary>
+    public Guid? PriceListId { get; set; }
+
+    /// <summary>
+    /// Optional exact presentment-currency unit price override from a fixed Multi-Currency Price List (P4.2).
+    /// Preserved directly at invoice creation to guarantee zero reverse-FX rounding drift.
+    /// </summary>
+    public decimal? PresentmentUnitPriceOverride { get; set; }
+
+    /// <summary>
     /// The price of this item
     /// </summary>
     public decimal Amount { get; set; }

@@ -17,6 +17,7 @@ public class AbandonedCheckoutDbMapping : IEntityTypeConfiguration<AbandonedChec
         builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.Email).HasMaxLength(254);
+        builder.Property(x => x.Culture).HasMaxLength(20);
         builder.Property(x => x.RecoveryToken).HasMaxLength(64);
         builder.Property(x => x.CurrencyCode).HasMaxLength(10);
         builder.Property(x => x.CurrencySymbol).HasMaxLength(5);

@@ -86,6 +86,15 @@ using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Factories;
+using Merchello.Core.Localization.Models;
+using Merchello.Core.Localization.Services;
+using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Markets.Factories;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Markets.Services;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
@@ -299,6 +308,8 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<GiftCardFactory>();
         services.AddSingleton<DraftOrderFactory>();
         services.AddSingleton<MerchelloStoreFactory>();
+        services.AddSingleton<MarketFactory>();
+        services.AddSingleton<LocalizationTranslationFactory>();
 
         // Utilities
         services.AddSingleton<SlugHelper>();
@@ -596,6 +607,11 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         services.AddScoped<IGiftCardService, GiftCardService>();
         services.AddScoped<IDraftOrderService, DraftOrderService>();
+        services.AddScoped<IMarketService, MarketService>();
+        services.AddScoped<IPriceListService, PriceListService>();
+        services.AddScoped<IPriceResolutionService, PriceResolutionService>();
+        services.AddScoped<ICatalogLocalizationService, CatalogLocalizationService>();
+        services.AddScoped<ICheckoutLocalizationService, CheckoutLocalizationService>();
         services.AddScoped<IDigitalProductService, DigitalProductService>();
         services.AddScoped<IInvoiceEditService, InvoiceEditService>();
 
@@ -1184,6 +1200,55 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaymentProviderSetting?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaymentProviderSetting?>> func) => func(dbContext));
 
+                // Milestone P4 return types (Markets, Price Lists & Localization)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Market?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Market?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Market>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<Market>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PriceList?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<PriceList?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<PriceList>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<PriceList>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductRootTranslationDto?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductRootTranslationDto?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<string>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<string>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Guid?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Guid?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ProductRootTranslation>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<ProductRootTranslation>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductCollectionTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductCollectionTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductFilterTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductFilterTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ShippingOptionTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ShippingOptionTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<EmailConfigurationTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<EmailConfigurationTranslation?>> func) => func(dbContext));
+
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ShippingOptionListItemDto>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<ShippingOptionListItemDto>>> func) => func(dbContext));
@@ -1656,6 +1721,55 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaymentProviderSetting?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaymentProviderSetting?>> func) => func(dbContext));
 
+                // Milestone P4 return types (Markets, Price Lists & Localization)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Market?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Market?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Market>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<Market>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PriceList?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<PriceList?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<PriceList>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<PriceList>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductRootTranslationDto?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductRootTranslationDto?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<string>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<string>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Guid?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Guid?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ProductRootTranslation>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<ProductRootTranslation>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductCollectionTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductCollectionTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProductFilterTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProductFilterTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ShippingOptionTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ShippingOptionTranslation?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<EmailConfigurationTranslation?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<EmailConfigurationTranslation?>> func) => func(dbContext));
+
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
 
@@ -1880,6 +1994,22 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<Guid>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<Market>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<Market>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<PriceList>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<PriceList>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

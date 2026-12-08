@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Mail;
 using System.Reflection;
@@ -10,6 +11,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -42,7 +44,8 @@ public class EmailService(
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<EmailService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IOptionsMonitor<GlobalSettings>? globalSettings = null) : IEmailService
+    IOptionsMonitor<GlobalSettings>? globalSettings = null,
+    ICatalogLocalizationService? catalogLocalizationService = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
@@ -1074,7 +1077,21 @@ public class EmailService(
         var effectiveEmail = await GetEffectiveEmailSettingsAsync(ct);
         var from = ResolveFromAddress(config, context, effectiveEmail);
         var replyTo = ResolveReplyToAddress(config, context, effectiveEmail);
-        var subject = ResolveTokensRuntime(config.SubjectExpression, context.EmailModel, context.NotificationType);
+        var effectiveSubjectExpression = config.SubjectExpression;
+        if (catalogLocalizationService != null && config.Id != Guid.Empty)
+        {
+            var targetCulture = ExtractNotificationCulture(context.EmailModel);
+            if (!string.IsNullOrWhiteSpace(targetCulture))
+            {
+                var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.SubjectExpression))
+                {
+                    effectiveSubjectExpression = emailTranslation.SubjectExpression;
+                }
+            }
+        }
+
+        var subject = ResolveTokensRuntime(effectiveSubjectExpression, context.EmailModel, context.NotificationType);
         if (!string.IsNullOrWhiteSpace(subjectPrefix))
         {
             subject = $"{subjectPrefix}{subject}";
@@ -1200,7 +1217,70 @@ public class EmailService(
         RuntimeEmailContext context,
         CancellationToken ct)
     {
-        return await templateRenderer.RenderAsync(config.TemplatePath, context.EmailModel, ct);
+        var effectiveTemplatePath = config.TemplatePath;
+        if (catalogLocalizationService != null && config.Id != Guid.Empty)
+        {
+            var targetCulture = ExtractNotificationCulture(context.EmailModel);
+            if (!string.IsNullOrWhiteSpace(targetCulture))
+            {
+                var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.TemplatePath))
+                {
+                    effectiveTemplatePath = emailTranslation.TemplatePath;
+                }
+            }
+        }
+
+        return await templateRenderer.RenderAsync(effectiveTemplatePath, context.EmailModel, ct);
+    }
+
+    private static string? ExtractNotificationCulture(object? emailModel)
+    {
+        var notification = emailModel as MerchelloNotification
+            ?? emailModel?.GetType().GetProperty(nameof(EmailModel.Notification))?.GetValue(emailModel) as MerchelloNotification;
+        if (notification == null)
+        {
+            return null;
+        }
+
+        var type = notification.GetType();
+        foreach (var propName in new[] { "Culture", "PreferredCulture" })
+        {
+            if (type.GetProperty(propName)?.GetValue(notification) is string direct && !string.IsNullOrWhiteSpace(direct))
+            {
+                return direct.Trim();
+            }
+        }
+
+        foreach (var nestedName in new[] { "Invoice", "Order", "AbandonedCheckout", "Basket", "Customer" })
+        {
+            var nested = type.GetProperty(nestedName)?.GetValue(notification);
+            if (nested == null)
+            {
+                continue;
+            }
+
+            var nestedType = nested.GetType();
+            if (nestedType.GetProperty("Culture")?.GetValue(nested) is string c && !string.IsNullOrWhiteSpace(c))
+            {
+                return c.Trim();
+            }
+
+            if (nestedType.GetProperty("PreferredCulture")?.GetValue(nested) is string pc && !string.IsNullOrWhiteSpace(pc))
+            {
+                return pc.Trim();
+            }
+
+            if (nestedType.GetProperty("Invoice")?.GetValue(nested) is { } orderInvoice &&
+                orderInvoice.GetType().GetProperty("Culture")?.GetValue(orderInvoice) is string ic &&
+                !string.IsNullOrWhiteSpace(ic))
+            {
+                return ic.Trim();
+            }
+        }
+
+        var uiCulture = CultureInfo.CurrentUICulture.Name;
+        return string.IsNullOrWhiteSpace(uiCulture) ? null : uiCulture;
     }
 
     private async Task<IReadOnlyList<EmailAttachmentResult>> GenerateAttachmentResultsRuntimeAsync(

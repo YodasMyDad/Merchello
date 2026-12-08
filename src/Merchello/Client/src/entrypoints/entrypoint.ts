@@ -15,6 +15,7 @@ import {
   preloadAccessibleStores,
   setActiveStoreUserId,
 } from "@stores/services/active-store.store.js";
+import { preloadLanguages } from "@localization/services/languages.store.js";
 
 const MERCHELLO_MODAL_WIDTH_STYLE_ID = "merchello-modal-width";
 const MERCHELLO_MODAL_DIALOG_SELECTOR = "uui-modal-dialog";
@@ -329,10 +330,11 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
       storeId: () => getActiveStoreId(),
     });
 
-    // Preload store settings, effective permissions, and accessible stores
+    // Preload store settings, effective permissions, accessible stores, and configured languages
     preloadSettings();
     preloadPermissions();
     preloadAccessibleStores();
+    preloadLanguages();
   });
 
   _host.consumeContext(UMB_CURRENT_USER_CONTEXT, (currentUserContext) => {

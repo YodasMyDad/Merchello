@@ -92,6 +92,10 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasDefaultValue(1440);
 
         builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(false);
+        builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.ShippingPricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.EnableCrossBorderDynamicVat).HasDefaultValue(false);
+        builder.Property(x => x.HomeTaxCountryCode).HasMaxLength(2);
         builder.Property(x => x.ShowStockLevels).HasDefaultValue(false);
         builder.Property(x => x.LowStockThreshold).HasDefaultValue(5);
 

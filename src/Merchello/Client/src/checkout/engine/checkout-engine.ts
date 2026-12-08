@@ -256,6 +256,8 @@ export class CheckoutEngine extends EventTarget {
       orderTerms: initial.orderTerms,
       acceptedTerms: false,
       storeName: initial.storeName || "Store",
+      culture: initial.culture || "en",
+      strings: initial.strings ?? {},
 
       isSignInPanelOpen: false,
       signInPassword: "",
@@ -358,6 +360,15 @@ export class CheckoutEngine extends EventTarget {
 
   public get state(): Readonly<CheckoutEngineState> {
     return this._state;
+  }
+
+  /**
+   * Resolves a localized checkout UI string injected by ICheckoutLocalizationService,
+   * falling back cleanly to the English default string.
+   */
+  public t(key: string, fallback: string): string {
+    const value = this._state.strings?.[key];
+    return typeof value === "string" && value.trim().length > 0 ? value : fallback;
   }
 
   public get paymentHost(): PaymentHost {

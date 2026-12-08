@@ -175,6 +175,9 @@ public static class Constants
         public const string GoogleShoppingTaxonomyPrefix = "merchello:products:google-shopping-taxonomy:";
         public const string StoreSettingsPrefix = "merchello:store-settings:";
         public const string StoreDirectoryPrefix = "merchello:stores:";
+        public const string MarketsPrefix = "merchello:markets:";
+        public const string PriceListsPrefix = "merchello:price-lists:";
+        public const string TranslationsPrefix = "merchello:translations:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -188,6 +191,9 @@ public static class Constants
         public const string GoogleShoppingTaxonomy = "merchello:products:google-shopping-taxonomy";
         public const string StoreSettings = "merchello:store-settings";
         public const string StoreDirectory = "merchello:stores";
+        public const string Markets = "merchello:markets";
+        public const string PriceLists = "merchello:price-lists";
+        public const string Translations = "merchello:translations";
     }
 
     public static class MultiStore

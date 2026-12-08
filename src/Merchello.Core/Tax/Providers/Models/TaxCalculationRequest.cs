@@ -71,4 +71,15 @@ public class TaxCalculationRequest
     /// Extended data for provider-specific requirements.
     /// </summary>
     public Dictionary<string, string>? ExtendedData { get; init; }
+
+    /// <summary>
+    /// When true, line item prices already include tax (gross pricing, P4.1).
+    /// Defaults to false (tax-exclusive) for full backward compatibility.
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true, shipping amount already includes tax (P4.1).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
 }

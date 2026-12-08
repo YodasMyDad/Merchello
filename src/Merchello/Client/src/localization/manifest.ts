@@ -1,11 +1,50 @@
 export const manifests: Array<UmbExtensionManifest> = [
   {
+    type: "condition",
+    name: "Merchello Multi-Language Condition",
+    alias: "Merchello.Condition.MultiLanguage",
+    api: () => import("@localization/conditions/multi-language.condition.js"),
+  },
+  {
     type: "localization",
     alias: "Merchello.Localization.En",
     name: "Merchello English Localization",
-    meta: {
-      culture: "en",
-    },
+    meta: { culture: "en" },
     js: () => import("@localization/en.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.Da",
+    name: "Merchello Danish Localization",
+    meta: { culture: "da" },
+    js: () => import("@localization/da.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.De",
+    name: "Merchello German Localization",
+    meta: { culture: "de" },
+    js: () => import("@localization/de.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.Nl",
+    name: "Merchello Dutch Localization",
+    meta: { culture: "nl" },
+    js: () => import("@localization/nl.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.Fr",
+    name: "Merchello French Localization",
+    meta: { culture: "fr" },
+    js: () => import("@localization/fr.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.Es",
+    name: "Merchello Spanish Localization",
+    meta: { culture: "es" },
+    js: () => import("@localization/es.js"),
   },
 ];

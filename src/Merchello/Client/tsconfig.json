@@ -42,6 +42,7 @@
       "@gift-cards/*": [ "src/gift-cards/*" ],
       "@health-checks/*": [ "src/health-checks/*" ],
       "@localization/*": [ "src/localization/*" ],
+      "@markets/*": [ "src/markets/*" ],
       "@mcp/*": [ "src/mcp/*" ],
       "@notifications/*": [ "src/notifications/*" ],
       "@orders/*": [ "src/orders/*" ],

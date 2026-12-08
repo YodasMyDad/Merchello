@@ -705,6 +705,26 @@ import type {
   HealthCheckDetailPageDto,
 } from '@health-checks/types/health-check.types.js';
 
+// Import markets & price lists types (Milestone P4)
+import type {
+  MarketDto,
+  CreateMarketDto,
+  UpdateMarketDto,
+  PriceListDto,
+  CreatePriceListDto,
+  UpdatePriceListDto,
+  PriceListEntryDto,
+  UpsertPriceListEntryDto,
+} from '@markets/types/market.types.js';
+
+// Import localization types (Milestone P4)
+import type {
+  LanguagesOverviewDto,
+  ProductRootTranslationDto,
+  SimpleEntityTranslationDto,
+  EmailConfigurationTranslationDto,
+} from '@localization/types/localization.types.js';
+
 // Import analytics types
 import type {
   AnalyticsSummaryDto,
@@ -984,6 +1004,14 @@ export interface StoreSettingsDto {
   freezeBasketPrices?: boolean;
   /** Basket price freeze window in minutes. */
   priceFreezeDurationMinutes?: number;
+  /** Whether catalog prices are entered inclusive of tax (gross pricing). */
+  pricesIncludeTax?: boolean;
+  /** Whether flat-rate shipping prices are entered inclusive of tax. */
+  shippingPricesIncludeTax?: boolean;
+  /** Whether cross-border dynamic VAT recalculation is enabled for gross catalogs. */
+  enableCrossBorderDynamicVat?: boolean;
+  /** Home country ISO-2 code used for embedded gross VAT rate lookup. */
+  homeTaxCountryCode?: string | null;
 }
 
 export interface InvoiceNumberPreviewDto {
@@ -1001,6 +1029,10 @@ export interface StoreConfigurationStorePanelDto {
   measurementSystem?: number;
   freezeBasketPrices?: boolean;
   priceFreezeDurationMinutes?: number;
+  pricesIncludeTax?: boolean;
+  shippingPricesIncludeTax?: boolean;
+  enableCrossBorderDynamicVat?: boolean;
+  homeTaxCountryCode?: string | null;
   name: string;
   email?: string | null;
   phone?: string | null;
@@ -3674,4 +3706,109 @@ export const MerchelloApi = {
 
   updateProductStores: (productRootId: string, storeIds: string[]) =>
     apiPut<void>(`products/${encodeURIComponent(productRootId)}/stores`, { storeIds }),
+
+  // ============================================
+  // Markets & Fixed Price Lists API (Milestone P4)
+  // ============================================
+
+  getMarkets: (includeInactive = true) =>
+    apiGet<MarketDto[]>(`markets?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getMarket: (id: string) =>
+    apiGet<MarketDto>(`markets/${encodeURIComponent(id)}`),
+
+  createMarket: (request: CreateMarketDto) =>
+    apiPost<MarketDto>('markets', request),
+
+  updateMarket: (id: string, request: UpdateMarketDto) =>
+    apiPut<MarketDto>(`markets/${encodeURIComponent(id)}`, request),
+
+  deleteMarket: (id: string) =>
+    apiDelete(`markets/${encodeURIComponent(id)}`),
+
+  getPriceLists: (includeInactive = true) =>
+    apiGet<PriceListDto[]>(`price-lists?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getPriceList: (id: string) =>
+    apiGet<PriceListDto>(`price-lists/${encodeURIComponent(id)}`),
+
+  createPriceList: (request: CreatePriceListDto) =>
+    apiPost<PriceListDto>('price-lists', request),
+
+  updatePriceList: (id: string, request: UpdatePriceListDto) =>
+    apiPut<PriceListDto>(`price-lists/${encodeURIComponent(id)}`, request),
+
+  deletePriceList: (id: string) =>
+    apiDelete(`price-lists/${encodeURIComponent(id)}`),
+
+  upsertPriceListEntries: (id: string, entries: UpsertPriceListEntryDto[]) =>
+    apiPut<PriceListEntryDto[]>(`price-lists/${encodeURIComponent(id)}/entries`, entries),
+
+  deletePriceListEntry: (id: string, entryId: string) =>
+    apiDelete(`price-lists/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}`),
+
+  // ============================================
+  // Multi-Language Localization API (Milestone P4)
+  // ============================================
+
+  getConfiguredLanguages: () =>
+    apiGet<LanguagesOverviewDto>('localization/languages'),
+
+  getProductTranslatedCultures: (productRootId: string) =>
+    apiGet<string[]>(`localization/products/${encodeURIComponent(productRootId)}/cultures`),
+
+  getProductTranslation: (productRootId: string, culture: string) =>
+    apiGet<ProductRootTranslationDto>(
+      `localization/products/${encodeURIComponent(productRootId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveProductTranslation: (productRootId: string, culture: string, dto: ProductRootTranslationDto) =>
+    apiPut<ProductRootTranslationDto>(
+      `localization/products/${encodeURIComponent(productRootId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getCollectionTranslation: (collectionId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/collections/${encodeURIComponent(collectionId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveCollectionTranslation: (collectionId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/collections/${encodeURIComponent(collectionId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getFilterTranslation: (filterId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/filters/${encodeURIComponent(filterId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveFilterTranslation: (filterId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/filters/${encodeURIComponent(filterId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getShippingOptionTranslation: (shippingOptionId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/shipping-options/${encodeURIComponent(shippingOptionId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveShippingOptionTranslation: (shippingOptionId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/shipping-options/${encodeURIComponent(shippingOptionId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getEmailTranslation: (emailConfigurationId: string, culture: string) =>
+    apiGet<EmailConfigurationTranslationDto>(
+      `localization/emails/${encodeURIComponent(emailConfigurationId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveEmailTranslation: (emailConfigurationId: string, culture: string, dto: EmailConfigurationTranslationDto) =>
+    apiPut<EmailConfigurationTranslationDto>(
+      `localization/emails/${encodeURIComponent(emailConfigurationId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
 };

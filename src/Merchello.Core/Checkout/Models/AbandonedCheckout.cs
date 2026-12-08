@@ -33,6 +33,11 @@ public class AbandonedCheckout
     public string? Email { get; set; }
 
     /// <summary>
+    /// Optional culture code captured during checkout for localized recovery emails (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
+
+    /// <summary>
     /// Current status of the abandoned checkout.
     /// </summary>
     public AbandonedCheckoutStatus Status { get; set; } = AbandonedCheckoutStatus.Active;

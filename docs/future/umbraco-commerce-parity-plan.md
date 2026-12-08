@@ -288,7 +288,7 @@ Follows `docs/internal/backoffice-ui.md` strictly (UUI/Umbraco primitives, group
 
 ---
 
-### Milestone P4 — Tax-Inclusive (Gross) Pricing, Markets / Fixed Price Lists & Multi-Language (i18n)
+### Milestone P4 — Tax-Inclusive (Gross) Pricing, Markets / Fixed Price Lists & Multi-Language (i18n) — *Implemented & Verified (`2.x`)*
 
 **Goal:** Deliver full UK/EU/Global commercial parity (the #1 reason European agencies pick Umbraco Commerce today).
 

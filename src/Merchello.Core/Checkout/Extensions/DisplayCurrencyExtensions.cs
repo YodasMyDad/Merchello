@@ -72,6 +72,20 @@ public static class DisplayCurrencyExtensions
             return baseResult;
         }
 
+        // When catalog prices already include tax (P4.1 gross base pricing), basket subtotal/discount/total
+        // are already tax-inclusive — never multiply by (1 + taxRate) a second time.
+        if (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax)
+        {
+            return baseResult with
+            {
+                TaxInclusiveSubTotal = baseResult.SubTotal,
+                TaxInclusiveDiscount = baseResult.Discount,
+                TaxInclusiveShipping = displayContext.ShippingPricesIncludeTax
+                    ? baseResult.Shipping
+                    : baseResult.TaxInclusiveShipping
+            };
+        }
+
         var rate = effectiveContext.ExchangeRate;
         var currency = effectiveContext.CurrencyCode;
 
@@ -182,11 +196,17 @@ public static class DisplayCurrencyExtensions
         // Always calculate NET shipping for tax reconciliation formula
         var netShipping = currencyService.Round(shippingAmount * rate, currency);
 
-        // Calculate shipping for display - apply tax if DisplayPricesIncTax is enabled and we have a rate
+        // Calculate shipping for display - apply tax if DisplayPricesIncTax is enabled and shipping prices do not already include tax
         decimal shipping;
         decimal taxInclusiveShipping;
 
-        if (displayContext.DisplayPricesIncTax && shippingAmount > 0 &&
+        if (displayContext.ShippingPricesIncludeTax)
+        {
+            // Shipping amount is already tax-inclusive (P4.1 gross shipping) — never multiply by (1 + taxRate) again
+            shipping = netShipping;
+            taxInclusiveShipping = netShipping;
+        }
+        else if (displayContext.DisplayPricesIncTax && shippingAmount > 0 &&
             displayContext.IsShippingTaxable && displayContext.ShippingTaxRate.HasValue)
         {
             // Use the configured shipping tax rate from the provider
@@ -204,14 +224,16 @@ public static class DisplayCurrencyExtensions
         }
 
         // Reconcile tax to prevent rounding discrepancies when currency conversion AND DisplayIncTax are both active
-        // When each component is rounded independently, their sum may not equal the independently rounded total
-        // This mirrors the reconciliation in LineItemService.CalculateFromLineItems
-        // Backend formula: total = (subTotal - discount) + tax + shipping (where shipping is NET)
-        // So: tax = total - subTotal + discount - netShipping (ensures displayed values sum correctly)
-        var tax = Math.Max(0, displayTotal - displaySubTotal + displayDiscount - netShipping);
+        // For gross catalogs (CatalogPricesIncludeTax == true), tax is already embedded inside displaySubTotal/displayTotal
+        // so use the directly converted tax amount rather than subtracting gross subtotal from gross total.
+        var tax = displayContext.CatalogPricesIncludeTax
+            ? currencyService.Round(taxAmount * rate, currency)
+            : Math.Max(0, displayTotal - displaySubTotal + displayDiscount - netShipping);
 
         // Tax-inclusive calculations (subtotal is calculated from line items in the controller)
-        var taxInclusiveSubTotal = displaySubTotal + tax;
+        var taxInclusiveSubTotal = displayContext.CatalogPricesIncludeTax
+            ? displaySubTotal
+            : displaySubTotal + tax;
         string? taxIncludedMessage = null;
 
         if (displayContext.DisplayPricesIncTax && tax > 0)
@@ -220,9 +242,9 @@ public static class DisplayCurrencyExtensions
         }
 
         // Calculate tax-inclusive discount using the effective tax rate
-        // This is an approximation that works well for most cases
+        // When catalog prices already include tax, discount is already gross.
         decimal taxInclusiveDiscount = displayDiscount;
-        if (displayContext.DisplayPricesIncTax && displayDiscount > 0 && displaySubTotal > 0)
+        if (!displayContext.CatalogPricesIncludeTax && displayContext.DisplayPricesIncTax && displayDiscount > 0 && displaySubTotal > 0)
         {
             // Effective tax rate = tax / subtotal (as a multiplier, e.g., 0.20 for 20%)
             var effectiveTaxRate = tax / displaySubTotal;

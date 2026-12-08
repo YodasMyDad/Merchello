@@ -39,4 +39,14 @@ public class TaxOrchestrationRequest
     public string? ReferenceNumber { get; init; }
 
     public bool AllowEstimate { get; init; }
+
+    /// <summary>
+    /// When true, catalog line item amounts already include tax (gross pricing, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true, shipping amount already includes tax (P4.1).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
 }

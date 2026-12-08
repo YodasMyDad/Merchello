@@ -1,3 +1,5 @@
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Models;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -12,7 +14,10 @@ public class MerchelloProductViewModel : IContentModel
     public MerchelloProductViewModel(
         IPublishedContent content,
         ProductRoot productRoot,
-        Product selectedVariant)
+        Product selectedVariant,
+        string? culture = null,
+        ProductRootTranslationDto? translation = null,
+        IReadOnlyList<ProductAlternateUrl>? alternateUrls = null)
     {
         Content = content;
         ProductRoot = productRoot;
@@ -20,7 +25,29 @@ public class MerchelloProductViewModel : IContentModel
         AllVariants = productRoot.Products.ToList().AsReadOnly();
         VariantOptions = productRoot.ProductOptions.Where(o => o.IsVariant).ToList().AsReadOnly();
         AddOnOptions = productRoot.ProductOptions.Where(o => !o.IsVariant).ToList().AsReadOnly();
+        Culture = culture;
+        Translation = translation;
+        AlternateUrls = alternateUrls ?? [];
     }
+
+    public string? Culture { get; }
+
+    public ProductRootTranslationDto? Translation { get; }
+
+    /// <summary>
+    /// Alternate culture URLs for emitting <c>&lt;link rel="alternate" hreflang="..." /&gt;</c> tags (P4.3).
+    /// </summary>
+    public IReadOnlyList<ProductAlternateUrl> AlternateUrls { get; }
+
+    public string LocalizedRootName =>
+        !string.IsNullOrWhiteSpace(Translation?.RootName)
+            ? Translation.RootName
+            : (ProductRoot.RootName ?? string.Empty);
+
+    public string? LocalizedDescription =>
+        !string.IsNullOrWhiteSpace(Translation?.Description)
+            ? Translation.Description
+            : ProductRoot.Description;
 
     /// <summary>
     /// IContentModel implementation (for Umbraco view compatibility).
@@ -83,9 +110,17 @@ public class MerchelloProductViewModel : IContentModel
         }
     }
 
-    // SEO (from ProductRoot)
-    public string? MetaTitle => ProductRoot.PageTitle ?? ProductRoot.RootName;
-    public string? MetaDescription => ProductRoot.MetaDescription;
+    // SEO (prefers localized translation when available, falls back to ProductRoot default)
+    public string? MetaTitle =>
+        !string.IsNullOrWhiteSpace(Translation?.PageTitle)
+            ? Translation.PageTitle
+            : (!string.IsNullOrWhiteSpace(Translation?.RootName)
+                ? Translation.RootName
+                : (ProductRoot.PageTitle ?? ProductRoot.RootName));
+    public string? MetaDescription =>
+        !string.IsNullOrWhiteSpace(Translation?.MetaDescription)
+            ? Translation.MetaDescription
+            : ProductRoot.MetaDescription;
     public string? CanonicalUrl => ProductRoot.CanonicalUrl;
 
     // URLs

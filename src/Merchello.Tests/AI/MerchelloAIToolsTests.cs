@@ -116,7 +116,7 @@ public class MerchelloAIToolsTests
             .Where(t => !t.IsAbstract && typeof(IAIEntityAdapter).IsAssignableFrom(t))
             .ToList();
 
-        toolTypes.Count.ShouldBe(23);
+        toolTypes.Count.ShouldBe(24);
         adapterTypes.Count.ShouldBe(6);
 
         foreach (var type in toolTypes.Concat(adapterTypes))

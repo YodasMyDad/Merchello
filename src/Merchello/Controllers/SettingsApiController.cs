@@ -68,6 +68,10 @@ public class SettingsApiController(
             MeasurementSystem = runtimeSettings.Merchello.MeasurementSystem,
             OrderRoundingMode = runtimeSettings.Merchello.OrderRoundingMode,
             TaxCalculationSource = runtimeSettings.Merchello.TaxCalculationSource,
+            PricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax,
+            ShippingPricesIncludeTax = runtimeSettings.Merchello.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = runtimeSettings.Merchello.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = runtimeSettings.Merchello.HomeTaxCountryCode,
             FreezeBasketPrices = runtimeSettings.Merchello.FreezeBasketPrices,
             PriceFreezeDurationMinutes = runtimeSettings.Merchello.PriceFreezeDurationMinutes,
             LowStockThreshold = runtimeSettings.Merchello.LowStockThreshold

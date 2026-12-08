@@ -128,6 +128,21 @@ public sealed class MerchelloCacheRefresher(
             return Constants.CacheKeys.StoreDirectoryPrefix;
         }
 
+        if (string.Equals(tag, Constants.CacheTags.Markets, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.MarketsPrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.PriceLists, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.PriceListsPrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.Translations, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.TranslationsPrefix;
+        }
+
         // Store-partitioned tags follow merchello:s:{storeId:N}:{domain} or merchello:s:{storeId:N}
         if (tag.StartsWith(StoreCacheKeyHelper.StorePrefixSegment, StringComparison.OrdinalIgnoreCase))
         {

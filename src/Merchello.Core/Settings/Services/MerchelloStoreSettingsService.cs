@@ -108,6 +108,10 @@ public class MerchelloStoreSettingsService(
         merchello.FreezeBasketPrices = store.FreezeBasketPrices;
         merchello.PriceFreezeDurationMinutes = store.PriceFreezeDurationMinutes > 0 ? store.PriceFreezeDurationMinutes : 1440;
         merchello.DisplayPricesIncTax = store.DisplayPricesIncTax;
+        merchello.PricesIncludeTax = store.PricesIncludeTax;
+        merchello.ShippingPricesIncludeTax = store.ShippingPricesIncludeTax;
+        merchello.EnableCrossBorderDynamicVat = store.EnableCrossBorderDynamicVat;
+        merchello.HomeTaxCountryCode = NullIfWhiteSpace(store.HomeTaxCountryCode)?.ToUpperInvariant();
         merchello.ShowStockLevels = store.ShowStockLevels;
         merchello.LowStockThreshold = store.LowStockThreshold;
         merchello.Store.Name = store.StoreName;
@@ -899,6 +903,10 @@ public class MerchelloStoreSettingsService(
                 LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
                     ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.LogoUrl) : null),
                 DisplayPricesIncTax = store.DisplayPricesIncTax,
+                PricesIncludeTax = store.PricesIncludeTax,
+                ShippingPricesIncludeTax = store.ShippingPricesIncludeTax,
+                EnableCrossBorderDynamicVat = store.EnableCrossBorderDynamicVat,
+                HomeTaxCountryCode = NullIfWhiteSpace(store.HomeTaxCountryCode)?.ToUpperInvariant(),
                 ShowStockLevels = store.ShowStockLevels,
                 LowStockThreshold = store.LowStockThreshold,
                 StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode),
@@ -1419,6 +1427,10 @@ public class MerchelloStoreSettingsService(
             1,
             43200);
         store.DisplayPricesIncTax = storePanel.DisplayPricesIncTax;
+        store.PricesIncludeTax = storePanel.PricesIncludeTax;
+        store.ShippingPricesIncludeTax = storePanel.ShippingPricesIncludeTax;
+        store.EnableCrossBorderDynamicVat = storePanel.EnableCrossBorderDynamicVat;
+        store.HomeTaxCountryCode = NormalizeCountryCode(storePanel.HomeTaxCountryCode);
         store.ShowStockLevels = storePanel.ShowStockLevels;
         store.LowStockThreshold = Math.Max(0, storePanel.LowStockThreshold);
         store.StoreName = NullIfWhiteSpace(storePanel.Name) ?? string.Empty;
@@ -1589,6 +1601,10 @@ public class MerchelloStoreSettingsService(
             StoreCurrencyCode = source.StoreCurrencyCode,
             DefaultShippingCountry = source.DefaultShippingCountry,
             DisplayPricesIncTax = source.DisplayPricesIncTax,
+            PricesIncludeTax = source.PricesIncludeTax,
+            ShippingPricesIncludeTax = source.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = source.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = source.HomeTaxCountryCode,
             ShowStockLevels = source.ShowStockLevels,
             DefaultRounding = source.DefaultRounding,
             OrderGroupingStrategy = source.OrderGroupingStrategy,
@@ -1977,6 +1993,10 @@ public class MerchelloStoreSettingsService(
             FreezeBasketPrices = baseMerchello.FreezeBasketPrices,
             PriceFreezeDurationMinutes = baseMerchello.PriceFreezeDurationMinutes > 0 ? baseMerchello.PriceFreezeDurationMinutes : 1440,
             DisplayPricesIncTax = baseMerchello.DisplayPricesIncTax,
+            PricesIncludeTax = baseMerchello.PricesIncludeTax,
+            ShippingPricesIncludeTax = baseMerchello.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = baseMerchello.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = NormalizeCountryCode(baseMerchello.HomeTaxCountryCode),
             ShowStockLevels = baseMerchello.ShowStockLevels,
             LowStockThreshold = Math.Max(0, baseMerchello.LowStockThreshold),
             StoreName = NullIfWhiteSpace(baseStore.Name) ?? string.Empty,

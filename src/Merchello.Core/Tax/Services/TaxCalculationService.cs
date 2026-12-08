@@ -15,8 +15,27 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     /// <inheritdoc />
     public OrderTaxResult CalculateOrderTax(OrderTaxInput input, string currencyCode)
     {
+        if (input.PricesIncludeTax || input.ShippingPricesIncludeTax)
+        {
+            return CalculateGrossOrderTax(input, currencyCode);
+        }
+
+        if (input.IsTaxExempt)
+        {
+            return new OrderTaxResult
+            {
+                TotalTax = 0m,
+                LineItemTax = 0m,
+                ShippingTax = 0m,
+                PaymentFeeTax = 0m,
+                GrossSubtotalAdjustment = 0m,
+                PricesIncludedTax = false
+            };
+        }
+
         decimal lineItemTax = 0m;
         decimal rawLineItemTax = 0m;
+        decimal paymentFeeTax = 0m;
         var roundingMode = input.RoundingMode;
 
         // Pro-rate unlinked before-tax order discounts across post-linked-discount remaining amounts
@@ -67,9 +86,11 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         {
             var rawFeeTax = input.PaymentFeeAmount * (input.PaymentFeeTaxRate / 100m);
             rawLineItemTax += rawFeeTax;
-            lineItemTax += roundingMode == OrderRoundingMode.Total
+            var feeTax = roundingMode == OrderRoundingMode.Total
                 ? rawFeeTax
                 : currencyService.Round(rawFeeTax, currencyCode);
+            lineItemTax += feeTax;
+            paymentFeeTax = currencyService.Round(rawFeeTax, currencyCode);
         }
 
         // Calculate shipping tax if applicable
@@ -119,7 +140,10 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             {
                 TotalTax = roundedTotal,
                 LineItemTax = roundedLines,
-                ShippingTax = roundedShipping
+                ShippingTax = roundedShipping,
+                PaymentFeeTax = paymentFeeTax,
+                GrossSubtotalAdjustment = 0m,
+                PricesIncludedTax = false
             };
         }
 
@@ -127,8 +151,202 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         {
             TotalTax = currencyService.Round(lineItemTax + shippingTax, currencyCode),
             LineItemTax = currencyService.Round(lineItemTax, currencyCode),
-            ShippingTax = shippingTax
+            ShippingTax = shippingTax,
+            PaymentFeeTax = paymentFeeTax,
+            GrossSubtotalAdjustment = 0m,
+            PricesIncludedTax = false
         };
+    }
+
+    private OrderTaxResult CalculateGrossOrderTax(OrderTaxInput input, string currencyCode)
+    {
+        decimal lineItemTax = 0m;
+        decimal rawLineItemTax = 0m;
+        decimal paymentFeeTax = 0m;
+        decimal grossSubtotalAdjustment = 0m;
+        var roundingMode = input.RoundingMode;
+
+        var totalRemainingAll = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
+
+        foreach (var item in input.TaxableItems)
+        {
+            var remainingAfterLinked = Math.Max(0m, item.ItemTotal + item.LinkedDiscount);
+            var effectiveAmount = remainingAfterLinked;
+
+            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingAll > 0 && remainingAfterLinked > 0)
+            {
+                var proportion = remainingAfterLinked / totalRemainingAll;
+                var proRatedDiscount = currencyService.Round(
+                    input.UnlinkedBeforeTaxDiscountTotal * proportion, currencyCode);
+                effectiveAmount += proRatedDiscount;
+            }
+
+            effectiveAmount = Math.Max(0m, effectiveAmount - item.AfterTaxDiscountContribution);
+
+            if (!input.PricesIncludeTax)
+            {
+                // Products are NET, only shipping is tax-inclusive
+                if (!input.IsTaxExempt && item.IsTaxable && effectiveAmount > 0m && item.TaxRate > 0m)
+                {
+                    var unroundedLineTax = effectiveAmount * (item.TaxRate / 100m);
+                    rawLineItemTax += unroundedLineTax;
+                    lineItemTax += roundingMode switch
+                    {
+                        OrderRoundingMode.Unit when item.Quantity > 1 =>
+                            currencyService.Round(
+                                currencyService.Round((effectiveAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
+                                currencyCode),
+                        OrderRoundingMode.Total => unroundedLineTax,
+                        _ => currencyService.Round(unroundedLineTax, currencyCode)
+                    };
+                }
+
+                continue;
+            }
+
+            if (!item.IsTaxable || effectiveAmount <= 0m)
+            {
+                continue;
+            }
+
+            if (input.IsTaxExempt)
+            {
+                // B2B Tax-Exempt under gross pricing: strip embedded home VAT so buyer pays true NET
+                var homeRate = item.HomeTaxRate ?? input.HomeTaxRate ?? item.TaxRate;
+                if (homeRate > 0m)
+                {
+                    var net = currencyService.Round(effectiveAmount / (1m + (homeRate / 100m)), currencyCode);
+                    var strippedVat = Math.Max(0m, effectiveAmount - net);
+                    grossSubtotalAdjustment -= strippedVat;
+                }
+
+                continue;
+            }
+
+            var destinationRate = Math.Max(0m, item.TaxRate);
+            var embeddedHomeRate = item.HomeTaxRate ?? input.HomeTaxRate;
+
+            if (input.EnableCrossBorderDynamicVat &&
+                embeddedHomeRate.HasValue &&
+                embeddedHomeRate.Value > 0m &&
+                embeddedHomeRate.Value != destinationRate)
+            {
+                // Cross-border dynamic VAT: strip home VAT to base NET, then apply destination VAT
+                var baseNetUnrounded = effectiveAmount / (1m + (embeddedHomeRate.Value / 100m));
+                var baseNet = currencyService.Round(baseNetUnrounded, currencyCode);
+                var destTaxUnrounded = baseNetUnrounded * (destinationRate / 100m);
+                var destTax = destinationRate > 0m
+                    ? (roundingMode == OrderRoundingMode.Total ? destTaxUnrounded : currencyService.Round(destTaxUnrounded, currencyCode))
+                    : 0m;
+                var adjustedGross = currencyService.Round(baseNet + currencyService.Round(destTaxUnrounded, currencyCode), currencyCode);
+                grossSubtotalAdjustment += adjustedGross - effectiveAmount;
+                rawLineItemTax += destTaxUnrounded;
+                lineItemTax += destTax;
+                continue;
+            }
+
+            if (destinationRate > 0m)
+            {
+                // Standard domestic gross back-out: net = Round(gross / (1 + rate)), tax = gross - net
+                var rawBackedOut = effectiveAmount - (effectiveAmount / (1m + (destinationRate / 100m)));
+                rawLineItemTax += rawBackedOut;
+
+                var backedOutLineTax = roundingMode switch
+                {
+                    OrderRoundingMode.Unit when item.Quantity > 1 =>
+                        CalculateUnitGrossBackOutTax(effectiveAmount, item.Quantity, destinationRate, currencyCode),
+                    OrderRoundingMode.Total => rawBackedOut,
+                    _ => Math.Max(0m, effectiveAmount - currencyService.Round(effectiveAmount / (1m + (destinationRate / 100m)), currencyCode))
+                };
+
+                lineItemTax += backedOutLineTax;
+            }
+        }
+
+        // Payment method fee tax (payment fees remain NET-exclusive unless exempt)
+        if (!input.IsTaxExempt && input.IsPaymentFeeTaxable && input.PaymentFeeAmount > 0m && input.PaymentFeeTaxRate > 0m)
+        {
+            var rawFeeTax = input.PaymentFeeAmount * (input.PaymentFeeTaxRate / 100m);
+            rawLineItemTax += rawFeeTax;
+            var feeTax = roundingMode == OrderRoundingMode.Total
+                ? rawFeeTax
+                : currencyService.Round(rawFeeTax, currencyCode);
+            lineItemTax += feeTax;
+            paymentFeeTax = currencyService.Round(rawFeeTax, currencyCode);
+        }
+
+        // Shipping tax (supports both gross-inclusive shipping back-out and exclusive shipping tax)
+        decimal shippingTax = 0m;
+        decimal rawShippingTax = 0m;
+        if (!input.IsTaxExempt && input.IsShippingTaxable && input.ShippingAmount > 0m)
+        {
+            decimal effectiveShippingRate = 0m;
+            if (input.ShippingTaxRate.HasValue)
+            {
+                effectiveShippingRate = Math.Max(0m, input.ShippingTaxRate.Value);
+            }
+            else
+            {
+                var taxableForShipping = input.TaxableItems.Where(i => i.IsTaxable).ToList();
+                var totalTaxableAmount = taxableForShipping.Sum(i => i.ItemTotal);
+                if (totalTaxableAmount > 0m)
+                {
+                    effectiveShippingRate = taxableForShipping.Sum(i => i.ItemTotal * Math.Max(0m, i.TaxRate)) / totalTaxableAmount;
+                }
+            }
+
+            if (effectiveShippingRate > 0m)
+            {
+                if (input.ShippingPricesIncludeTax)
+                {
+                    rawShippingTax = input.ShippingAmount - (input.ShippingAmount / (1m + (effectiveShippingRate / 100m)));
+                    shippingTax = roundingMode == OrderRoundingMode.Total
+                        ? rawShippingTax
+                        : Math.Max(0m, input.ShippingAmount - currencyService.Round(input.ShippingAmount / (1m + (effectiveShippingRate / 100m)), currencyCode));
+                }
+                else
+                {
+                    rawShippingTax = input.ShippingAmount * (effectiveShippingRate / 100m);
+                    shippingTax = roundingMode == OrderRoundingMode.Total
+                        ? rawShippingTax
+                        : currencyService.Round(rawShippingTax, currencyCode);
+                }
+            }
+        }
+
+        if (roundingMode == OrderRoundingMode.Total)
+        {
+            var roundedTotal = currencyService.Round(rawLineItemTax + rawShippingTax, currencyCode);
+            var roundedShipping = currencyService.Round(rawShippingTax, currencyCode);
+            var roundedLines = Math.Max(0m, roundedTotal - roundedShipping);
+            return new OrderTaxResult
+            {
+                TotalTax = roundedTotal,
+                LineItemTax = roundedLines,
+                ShippingTax = roundedShipping,
+                PaymentFeeTax = paymentFeeTax,
+                GrossSubtotalAdjustment = currencyService.Round(grossSubtotalAdjustment, currencyCode),
+                PricesIncludedTax = input.PricesIncludeTax
+            };
+        }
+
+        return new OrderTaxResult
+        {
+            TotalTax = currencyService.Round(lineItemTax + shippingTax, currencyCode),
+            LineItemTax = currencyService.Round(lineItemTax, currencyCode),
+            ShippingTax = currencyService.Round(shippingTax, currencyCode),
+            PaymentFeeTax = paymentFeeTax,
+            GrossSubtotalAdjustment = currencyService.Round(grossSubtotalAdjustment, currencyCode),
+            PricesIncludedTax = input.PricesIncludeTax
+        };
+    }
+
+    private decimal CalculateUnitGrossBackOutTax(decimal grossLineTotal, int quantity, decimal taxRate, string currencyCode)
+    {
+        var unitGross = grossLineTotal / quantity;
+        var unitNet = currencyService.Round(unitGross / (1m + (taxRate / 100m)), currencyCode);
+        var unitTax = Math.Max(0m, unitGross - unitNet);
+        return currencyService.Round(unitTax * quantity, currencyCode);
     }
 
     /// <inheritdoc />
@@ -191,16 +409,30 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var taxAmount = 0m;
             if (item.IsTaxable && item.TaxRate > 0)
             {
-                var rawTax = taxableAmount * (item.TaxRate / 100m);
-                taxAmount = request.RoundingMode switch
+                if (request.PricesIncludeTax)
                 {
-                    OrderRoundingMode.Unit when item.Quantity > 1 =>
-                        currencyService.Round(
-                            currencyService.Round((taxableAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
-                            currencyCode),
-                    OrderRoundingMode.Total => rawTax,
-                    _ => currencyService.Round(rawTax, currencyCode)
-                };
+                    var rawTax = taxableAmount - (taxableAmount / (1m + (item.TaxRate / 100m)));
+                    taxAmount = request.RoundingMode switch
+                    {
+                        OrderRoundingMode.Unit when item.Quantity > 1 =>
+                            CalculateUnitGrossBackOutTax(taxableAmount, item.Quantity, item.TaxRate, currencyCode),
+                        OrderRoundingMode.Total => rawTax,
+                        _ => Math.Max(0m, taxableAmount - currencyService.Round(taxableAmount / (1m + (item.TaxRate / 100m)), currencyCode))
+                    };
+                }
+                else
+                {
+                    var rawTax = taxableAmount * (item.TaxRate / 100m);
+                    taxAmount = request.RoundingMode switch
+                    {
+                        OrderRoundingMode.Unit when item.Quantity > 1 =>
+                            currencyService.Round(
+                                currencyService.Round((taxableAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
+                                currencyCode),
+                        OrderRoundingMode.Total => rawTax,
+                        _ => currencyService.Round(rawTax, currencyCode)
+                    };
+                }
             }
 
             totalTax += taxAmount;
@@ -246,17 +478,64 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     }
 
     /// <inheritdoc />
-    public TaxPreviewResult PreviewTax(decimal price, int quantity, decimal taxRate, string currencyCode)
-    {
-        var subtotal = currencyService.Round(price * quantity, currencyCode);
-        var taxAmount = currencyService.Round(subtotal * (taxRate / 100m), currencyCode);
+    public TaxPreviewResult PreviewTax(decimal price, int quantity, decimal taxRate, string currencyCode) =>
+        PreviewTax(price, quantity, taxRate, currencyCode, pricesIncludeTax: false, isTaxExempt: false);
 
+    /// <inheritdoc />
+    public TaxPreviewResult PreviewTax(
+        decimal price,
+        int quantity,
+        decimal taxRate,
+        string currencyCode,
+        bool pricesIncludeTax,
+        bool isTaxExempt = false)
+    {
+        var lineTotal = currencyService.Round(price * quantity, currencyCode);
+
+        if (!pricesIncludeTax)
+        {
+            var taxAmount = isTaxExempt || taxRate <= 0m
+                ? 0m
+                : currencyService.Round(lineTotal * (taxRate / 100m), currencyCode);
+            return new TaxPreviewResult
+            {
+                Subtotal = lineTotal,
+                TaxRate = isTaxExempt ? 0m : taxRate,
+                TaxAmount = taxAmount,
+                Total = lineTotal + taxAmount
+            };
+        }
+
+        if (taxRate <= 0m)
+        {
+            return new TaxPreviewResult
+            {
+                Subtotal = lineTotal,
+                TaxRate = 0m,
+                TaxAmount = 0m,
+                Total = lineTotal
+            };
+        }
+
+        var net = currencyService.Round(lineTotal / (1m + (taxRate / 100m)), currencyCode);
+        if (isTaxExempt)
+        {
+            return new TaxPreviewResult
+            {
+                Subtotal = net,
+                TaxRate = 0m,
+                TaxAmount = 0m,
+                Total = net
+            };
+        }
+
+        var backedOutTax = Math.Max(0m, lineTotal - net);
         return new TaxPreviewResult
         {
-            Subtotal = subtotal,
+            Subtotal = net,
             TaxRate = taxRate,
-            TaxAmount = taxAmount,
-            Total = subtotal + taxAmount
+            TaxAmount = backedOutTax,
+            Total = lineTotal
         };
     }
 
@@ -265,7 +544,16 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         decimal shippingAmount,
         decimal lineItemTax,
         decimal taxableSubtotal,
-        string currencyCode)
+        string currencyCode) =>
+        CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode, shippingPricesIncludeTax: false);
+
+    /// <inheritdoc />
+    public decimal CalculateProportionalShippingTax(
+        decimal shippingAmount,
+        decimal lineItemTax,
+        decimal taxableSubtotal,
+        string currencyCode,
+        bool shippingPricesIncludeTax)
     {
         if (shippingAmount <= 0 || lineItemTax <= 0 || taxableSubtotal <= 0)
         {
@@ -273,6 +561,11 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         }
 
         var effectiveRate = lineItemTax / taxableSubtotal;
+        if (shippingPricesIncludeTax)
+        {
+            return currencyService.Round(shippingAmount * (effectiveRate / (1m + effectiveRate)), currencyCode);
+        }
+
         return currencyService.Round(shippingAmount * effectiveRate, currencyCode);
     }
 

@@ -54,6 +54,21 @@ public class Basket
     public string? CurrencySymbol { get; set; }
 
     /// <summary>
+    /// Whether catalog prices in this basket include tax (gross base pricing snapshot, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Optional resolved Market identifier for this basket (P4.2).
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Optional customer/storefront culture code (e.g., "en-GB", "de-DE") for localization (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
+
+    /// <summary>
     /// Holds the sub total of the basket
     /// </summary>
     public decimal SubTotal { get; set; }

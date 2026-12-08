@@ -1,6 +1,9 @@
+using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -40,7 +43,9 @@ public class StorefrontApiController(
     IStorefrontDtoMapper storefrontDtoMapper,
     IOptions<MerchelloSettings> settings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IMemberManager? memberManager = null) : ControllerBase
+    IMemberManager? memberManager = null,
+    IMarketService? marketService = null,
+    ICheckoutLocalizationService? checkoutLocalizationService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -256,14 +261,48 @@ public class StorefrontApiController(
             ? await memberManager.GetCurrentMemberAsync()
             : null;
 
-        return Ok(storefrontDtoMapper.MapStorefrontContext(
+        var dto = storefrontDtoMapper.MapStorefrontContext(
             location,
             currency,
             basket,
             await GetStoreCurrencySymbolAsync(ct),
             displayContext,
             isLoggedIn: currentMember != null,
-            memberEmail: currentMember?.Email));
+            memberEmail: currentMember?.Email);
+
+        dto.Culture = !string.IsNullOrWhiteSpace(basket?.Culture)
+            ? basket.Culture
+            : CultureInfo.CurrentUICulture.Name;
+        if (marketService != null)
+        {
+            var resolvedMarket = await marketService.ResolveMarketForCountryAsync(location.CountryCode, ct);
+            dto.MarketId = basket?.MarketId ?? resolvedMarket?.Id;
+        }
+
+        return Ok(dto);
+    }
+
+    /// <summary>
+    /// Returns localized storefront checkout, account portal, and mini-cart UI string bundles (P4.3).
+    /// </summary>
+    [HttpGet("localization")]
+    public async Task<IActionResult> GetLocalization([FromQuery] string? culture = null, CancellationToken ct = default)
+    {
+        var effectiveCulture = !string.IsNullOrWhiteSpace(culture)
+            ? culture.Trim()
+            : (!string.IsNullOrWhiteSpace(Request.Headers.AcceptLanguage.FirstOrDefault())
+                ? Request.Headers.AcceptLanguage.FirstOrDefault()!.Split(',')[0].Split(';')[0].Trim()
+                : CultureInfo.CurrentUICulture.Name);
+
+        var strings = checkoutLocalizationService != null
+            ? await checkoutLocalizationService.GetLocalizedStringsAsync(effectiveCulture, ct)
+            : new Dictionary<string, string>();
+
+        return Ok(new
+        {
+            culture = string.IsNullOrWhiteSpace(effectiveCulture) ? "en" : effectiveCulture,
+            strings
+        });
     }
 
     /// <summary>

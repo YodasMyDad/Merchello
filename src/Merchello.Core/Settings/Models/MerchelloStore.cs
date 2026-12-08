@@ -63,6 +63,14 @@ public class MerchelloStore
 
     public bool DisplayPricesIncTax { get; set; }
 
+    public bool PricesIncludeTax { get; set; }
+
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    public string? HomeTaxCountryCode { get; set; }
+
     public bool ShowStockLevels { get; set; }
 
     public int LowStockThreshold { get; set; } = 5;

@@ -55,6 +55,21 @@ public class Invoice
     public string? PurchaseOrder { get; set; }
 
     /// <summary>
+    /// Whether catalog prices on this invoice were tax-inclusive (gross base pricing snapshot, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Optional Market identifier active when this invoice was created (P4.2).
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Optional culture code (e.g., "en-GB", "de-DE") used for emails, PDFs, and localized documents (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
+
+    /// <summary>
     /// Line items on this invoice
     /// </summary>
     public virtual ICollection<Order>? Orders { get; set; }

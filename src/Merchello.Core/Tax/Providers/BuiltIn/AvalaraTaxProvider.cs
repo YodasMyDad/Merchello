@@ -291,7 +291,7 @@ public class AvalaraTaxProvider(ILogger<AvalaraTaxProvider>? logger = null) : Ta
                     quantity = item.Quantity,
                     amount = item.Amount * item.Quantity,
                     taxCode = taxCode,
-                    taxIncluded = false
+                    taxIncluded = request.PricesIncludeTax
                 });
                 lineNumber++;
             }
@@ -308,7 +308,7 @@ public class AvalaraTaxProvider(ILogger<AvalaraTaxProvider>? logger = null) : Ta
                     quantity = 1,
                     amount = request.ShippingAmount,
                     taxCode = shippingCode,
-                    taxIncluded = false
+                    taxIncluded = request.ShippingPricesIncludeTax
                 });
             }
 

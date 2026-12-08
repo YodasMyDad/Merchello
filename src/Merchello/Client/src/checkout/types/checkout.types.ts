@@ -537,6 +537,8 @@ export interface CheckoutInitialPayload {
   storeName: string;
   storeEmail?: string | null;
   storePhone?: string | null;
+  culture?: string | null;
+  strings?: Record<string, string> | null;
 }
 
 export interface CheckoutAddressLookupState {
@@ -591,6 +593,8 @@ export interface CheckoutEngineState {
   orderTerms: OrderTermsConfig;
   acceptedTerms: boolean;
   storeName: string;
+  culture: string;
+  strings: Record<string, string>;
 
   // Account & Auth UI state
   isSignInPanelOpen: boolean;

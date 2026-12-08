@@ -171,7 +171,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
         <!-- Right Column on Desktop / TOP Collapsible Summary on Mobile -->
         <aside
-          aria-label="Order summary"
+          aria-label=${this.engine.t("checkout.orderSummary", "Order summary")}
           class="order-first lg:order-last lg:col-span-5 relative lg:border-l lg:border-gray-200"
         >
           <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] bg-[#fafafa] -z-10"></div>
@@ -250,7 +250,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                     ? html`
                         <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
                           <h2 id="checkout-delivery-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
-                            Delivery
+                            ${this.engine.t("checkout.delivery", "Delivery")}
                           </h2>
                           ${s.isLoggedIn && s.savedAddresses.length > 0
                             ? html`

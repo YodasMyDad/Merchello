@@ -26,4 +26,6 @@ public record StorefrontDisplayContext(
     string? TaxRegionCode,
     bool IsShippingTaxable = true,
     decimal? ShippingTaxRate = null,
-    Tax.Providers.Models.ShippingTaxMode ShippingTaxMode = Tax.Providers.Models.ShippingTaxMode.ProviderCalculated);
+    Tax.Providers.Models.ShippingTaxMode ShippingTaxMode = Tax.Providers.Models.ShippingTaxMode.ProviderCalculated,
+    bool CatalogPricesIncludeTax = false,
+    bool ShippingPricesIncludeTax = false);

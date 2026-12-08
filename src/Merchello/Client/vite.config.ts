@@ -25,6 +25,7 @@ export default defineConfig({
       "@gift-cards": resolve(__dirname, "src/gift-cards"),
       "@health-checks": resolve(__dirname, "src/health-checks"),
       "@localization": resolve(__dirname, "src/localization"),
+      "@markets": resolve(__dirname, "src/markets"),
       "@mcp": resolve(__dirname, "src/mcp"),
       "@notifications": resolve(__dirname, "src/notifications"),
       "@orders": resolve(__dirname, "src/orders"),

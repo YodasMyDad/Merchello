@@ -22,6 +22,8 @@ public class LineItemDbMapping : IEntityTypeConfiguration<LineItem>
         builder.Property(x => x.OriginalAmount).HasPrecision(18, 4);
         builder.Property(x => x.OriginalAmountInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.FrozenUnitPrice).HasPrecision(18, 4);
+        builder.Property(x => x.PriceListId).IsRequired(false);
+        builder.Property(x => x.PresentmentUnitPriceOverride).HasPrecision(18, 4);
         builder.Property(x => x.PriceFrozenAtUtc)
             .IsRequired(false)
             .HasConversion(

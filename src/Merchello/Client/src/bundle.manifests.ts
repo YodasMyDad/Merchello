@@ -1,5 +1,6 @@
 import { manifests as entrypoints } from "@entrypoints/manifest.js";
 import { manifests as localization } from "@localization/manifest.js";
+import { manifests as markets } from "@markets/manifest.js";
 import { manifests as mcp } from "@mcp/manifest.js";
 import { manifests as ai } from "@ai/manifest.js";
 import { manifests as automate } from "@automate/manifest.js";
@@ -51,6 +52,7 @@ import { manifests as dropdownLayoutPropertyContext } from "@property-editors/dr
 export const manifests: Array<UmbExtensionManifest> = [
   ...entrypoints,
   ...localization,
+  ...markets,
   ...mcp,
   ...ai,
   ...automate,

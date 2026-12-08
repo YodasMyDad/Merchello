@@ -73,6 +73,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         "DataSyncApiController.DeletePreset",
         "DataSyncApiController.DownloadTemplate",
         "StoresApiController.GetAccessibleStores",
+        "LocalizationApiController.GetLanguages",
     };
 
     [Fact]

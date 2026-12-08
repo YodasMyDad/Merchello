@@ -31,6 +31,10 @@ const defaultSettings: StoreSettingsDto = {
   taxCalculationSource: 0,
   freezeBasketPrices: false,
   priceFreezeDurationMinutes: 1440,
+  pricesIncludeTax: false,
+  shippingPricesIncludeTax: false,
+  enableCrossBorderDynamicVat: false,
+  homeTaxCountryCode: null,
 };
 
 function notifyListeners(settings: StoreSettingsDto): void {

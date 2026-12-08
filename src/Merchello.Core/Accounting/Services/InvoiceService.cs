@@ -621,6 +621,15 @@ public class InvoiceService(
                 }
             }
 
+            // Snapshot gross pricing, market, and culture metadata onto the invoice (Milestone P4)
+            newInvoice.PricesIncludeTax = basket.PricesIncludeTax || (runtimeSettings?.Merchello.PricesIncludeTax ?? _settings.PricesIncludeTax);
+            newInvoice.MarketId = basket.MarketId;
+            newInvoice.Culture = !string.IsNullOrWhiteSpace(basket.Culture)
+                ? basket.Culture
+                : (!string.IsNullOrWhiteSpace(customer.PreferredCulture)
+                    ? customer.PreferredCulture
+                    : System.Globalization.CultureInfo.CurrentUICulture.Name);
+
             // Persist upsell impressions from checkout session for conversion attribution
             if (checkoutSession.UpsellImpressions.Count > 0)
             {
@@ -865,13 +874,20 @@ public class InvoiceService(
                         cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
                     }
 
-                    // Convert line item amount and original amount from store currency to presentment currency
+                    // Preserve exact fixed presentment Price List override when set (zero reverse-FX rounding drift),
+                    // otherwise convert line item amount from store currency to presentment currency.
+                    var unitPriceInPresentment = basketLineItem.PresentmentUnitPriceOverride.HasValue
+                        ? currencyService.Round(basketLineItem.PresentmentUnitPriceOverride.Value, presentmentCurrency)
+                        : ConvertToPresentmentCurrency(shippingLineItem.Amount, pricingQuote, presentmentCurrency);
+
                     var orderLineItem = lineItemFactory.CreateForOrder(
                         basketLineItem,
                         shippingLineItem.Quantity,
-                        ConvertToPresentmentCurrency(shippingLineItem.Amount, pricingQuote, presentmentCurrency),
+                        unitPriceInPresentment,
                         cost);
                     orderLineItem.OrderId = order.Id;
+                    orderLineItem.PriceListId = basketLineItem.PriceListId;
+                    orderLineItem.PresentmentUnitPriceOverride = basketLineItem.PresentmentUnitPriceOverride;
                     if (basketLineItem.OriginalAmount.HasValue)
                     {
                         orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
@@ -1058,12 +1074,18 @@ public class InvoiceService(
                         cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
                     }
 
+                    var ungroupedUnitPriceInPresentment = basketLineItem.PresentmentUnitPriceOverride.HasValue
+                        ? currencyService.Round(basketLineItem.PresentmentUnitPriceOverride.Value, presentmentCurrency)
+                        : ConvertToPresentmentCurrency(basketLineItem.Amount, pricingQuote, presentmentCurrency);
+
                     var orderLineItem = lineItemFactory.CreateForOrder(
                         basketLineItem,
                         basketLineItem.Quantity,
-                        ConvertToPresentmentCurrency(basketLineItem.Amount, pricingQuote, presentmentCurrency),
+                        ungroupedUnitPriceInPresentment,
                         cost);
                     orderLineItem.OrderId = targetOrder.Id;
+                    orderLineItem.PriceListId = basketLineItem.PriceListId;
+                    orderLineItem.PresentmentUnitPriceOverride = basketLineItem.PresentmentUnitPriceOverride;
                     if (basketLineItem.OriginalAmount.HasValue)
                     {
                         orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
@@ -3476,6 +3498,26 @@ public class InvoiceService(
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
         var taxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice);
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
+        var pricesIncludeTax = invoice.PricesIncludeTax;
+        var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
+        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+
+        Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
+        if (pricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat) && taxService != null)
+        {
+            var homeCountry = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
+                ? effectiveSettings.HomeTaxCountryCode
+                : (effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+
+            homeTaxRatesByGroup = new Dictionary<Guid, decimal>();
+            foreach (var groupId in allLineItems
+                         .Where(li => li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
+                         .Select(li => li.TaxGroupId!.Value)
+                         .Distinct())
+            {
+                homeTaxRatesByGroup[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, ct);
+            }
+        }
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -3494,7 +3536,9 @@ public class InvoiceService(
                     TaxExemptionNumber = taxExemptionNumber,
                     TransactionDate = invoice.DateCreated,
                     ReferenceNumber = invoice.InvoiceNumber,
-                    AllowEstimate = false
+                    AllowEstimate = false,
+                    PricesIncludeTax = pricesIncludeTax,
+                    ShippingPricesIncludeTax = shippingPricesIncludeTax
                 },
                 ct)
             : TaxOrchestrationResult.Centralized();
@@ -3520,13 +3564,19 @@ public class InvoiceService(
                 RoundingMode = roundingMode
             });
 
+            var providerTotalTax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
+            var providerShippingTax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.ShippingTax, currencyCode);
+            var providerExclusiveTaxToAdd = pricesIncludeTax
+                ? (shippingPricesIncludeTax ? 0m : providerShippingTax)
+                : (shippingPricesIncludeTax ? Math.Max(0m, providerTotalTax - providerShippingTax) : providerTotalTax);
+
             invoice.SubTotal = baseResult.SubTotal;
             invoice.Discount = baseResult.Discount;
             invoice.AdjustedSubTotal = baseResult.AdjustedSubTotal;
             invoice.PaymentFee = baseResult.PaymentFee > 0m ? baseResult.PaymentFee : null;
-            invoice.Tax = isTaxExempt ? 0m : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
+            invoice.Tax = providerTotalTax;
             invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + invoice.Tax + baseResult.NetShipping + baseResult.PaymentFee,
+                invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + baseResult.NetShipping + baseResult.PaymentFee,
                 currencyCode);
 
             decimal? effectiveShippingTaxRate = !isTaxExempt && effectiveNetTaxableShipping > 0
@@ -3567,7 +3617,11 @@ public class InvoiceService(
             IsShippingTaxable = !isTaxExempt && isShippingTaxable,
             ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate,
             IsTaxExempt = isTaxExempt,
-            RoundingMode = roundingMode
+            RoundingMode = roundingMode,
+            PricesIncludeTax = pricesIncludeTax,
+            ShippingPricesIncludeTax = shippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
+            HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
 
         invoice.SubTotal = calcResult.SubTotal;
@@ -3575,9 +3629,7 @@ public class InvoiceService(
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         invoice.PaymentFee = calcResult.PaymentFee > 0m ? calcResult.PaymentFee : null;
         invoice.Tax = isTaxExempt ? 0m : calcResult.Tax;
-        invoice.Total = isTaxExempt
-            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping + calcResult.PaymentFee, currencyCode)
-            : calcResult.Total;
+        invoice.Total = calcResult.Total;
 
         SetEffectiveShippingTaxRate(invoice, calcResult.EffectiveShippingTaxRate);
         SetInvoiceTaxMetadata(

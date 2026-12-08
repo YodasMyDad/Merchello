@@ -33,7 +33,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Web;
+using System.Globalization;
 using System.Threading;
+using Merchello.Core.Localization.Services.Interfaces;
 using Umbraco.Cms.Web.Common.Controllers;
 
 namespace Merchello.Controllers;
@@ -63,7 +65,8 @@ public class MerchelloCheckoutController(
     IDataProtectionProvider? dataProtectionProvider = null,
     IRateLimiter? rateLimiter = null,
     ICheckoutStateService? checkoutStateService = null,
-    IUpsellEngine? upsellEngine = null)
+    IUpsellEngine? upsellEngine = null,
+    ICheckoutLocalizationService? checkoutLocalizationService = null)
     : RenderController(logger, compositeViewEngine, umbracoContextAccessor)
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
@@ -452,6 +455,15 @@ public class MerchelloCheckoutController(
         // Calculate display amounts using centralized method (includes tax-inclusive calculations and GROSS reconciliation)
         var displayAmounts = basket.GetDisplayAmounts(effectiveDisplayContext, currencyService);
 
+        var checkoutCulture = !string.IsNullOrWhiteSpace(basket.Culture)
+            ? basket.Culture
+            : (!string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+                ? CultureInfo.CurrentUICulture.Name
+                : "en");
+        var localizedStrings = checkoutLocalizationService != null
+            ? await checkoutLocalizationService.GetLocalizedStringsAsync(checkoutCulture, ct)
+            : new Dictionary<string, string>();
+
         var viewModel = new CheckoutViewModel(
             CheckoutStep.Information,
             checkoutSettings,
@@ -462,6 +474,8 @@ public class MerchelloCheckoutController(
             shippingCountries,
             shippingGroups)
         {
+            Culture = checkoutCulture,
+            LocalizedStrings = localizedStrings,
             DefaultCountryCode = defaultCountryCode,
             DefaultStateCode = defaultStateCode,
             IsSinglePageCheckout = true,

@@ -209,6 +209,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
                         .HasMaxLength(3)
@@ -264,6 +268,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
 
+                    b.Property<Guid?>("MarketId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Notes")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -275,6 +282,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<decimal?>("PaymentFeeInStoreCurrency")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<bool>("PricesIncludeTax")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<decimal?>("PricingExchangeRate")
                         .HasPrecision(18, 8)
@@ -428,8 +440,15 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<decimal?>("PresentmentUnitPriceOverride")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<DateTime?>("PriceFrozenAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("PriceListId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid?>("ProductId")
                         .HasColumnType("uniqueidentifier");
@@ -990,6 +1009,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("CurrencyCode")
                         .HasMaxLength(10)
                         .HasColumnType("nvarchar(10)");
@@ -1107,6 +1130,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(36)
                         .HasColumnType("nvarchar(36)");
 
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("Currency")
                         .HasMaxLength(10)
                         .HasColumnType("nvarchar(10)");
@@ -1135,9 +1162,17 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid?>("MarketId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal?>("PaymentFee")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<bool>("PricesIncludeTax")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<decimal>("Shipping")
                         .HasPrecision(18, 4)
@@ -1246,6 +1281,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("Phone")
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("PreferredCulture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("TagsJson")
                         .HasColumnType("nvarchar(max)");
@@ -2678,6 +2717,511 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("GiftCardId");
 
                     b.ToTable("merchelloGiftCardTransactions", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.EmailConfigurationTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BodyTemplate")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmailConfigurationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SubjectExpression")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("TemplatePath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailConfigurationId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloEmailConfigurationTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductCollectionTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("ProductCollectionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductCollectionId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductCollectionTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductFilterTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("ProductFilterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductFilterId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductFilterTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductOptionTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("ProductOptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("ProductOptionId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductOptionTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductOptionValueTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FullName")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("ProductOptionValueId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("ProductOptionValueId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductOptionValueTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductRootTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ElementPropertyDataJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MetaDescription")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("PageTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RootName")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("RootUrl")
+                        .HasMaxLength(850)
+                        .HasColumnType("nvarchar(850)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Culture", "RootUrl")
+                        .HasFilter("[RootUrl] IS NOT NULL");
+
+                    b.HasIndex("ProductRootId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloProductRootTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ShippingOptionTranslation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Culture")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(350)
+                        .HasColumnType("nvarchar(350)");
+
+                    b.Property<Guid>("ShippingOptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShippingOptionId", "Culture")
+                        .IsUnique();
+
+                    b.ToTable("merchelloShippingOptionTranslations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.Market", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)")
+                        .HasDefaultValue("USD");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DefaultCulture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDefault")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("PercentageAdjustment")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)")
+                        .HasDefaultValue(0m);
+
+                    b.Property<bool?>("PricesIncludeTax")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("RoundingRule")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool?>("ShippingPricesIncludeTax")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloMarkets_Alias_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.HasIndex("StoreId", "Alias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloMarkets_StoreId_Alias")
+                        .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.ToTable("merchelloMarkets", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.MarketCountry", b =>
+                {
+                    b.Property<Guid>("MarketId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CountryCode")
+                        .HasMaxLength(2)
+                        .HasColumnType("nvarchar(2)");
+
+                    b.HasKey("MarketId", "CountryCode");
+
+                    b.HasIndex("CountryCode");
+
+                    b.ToTable("merchelloMarketCountries", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceList", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)")
+                        .HasDefaultValue("USD");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool?>("PricesIncludeTax")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Priority")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1000);
+
+                    b.Property<DateTime?>("StartsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Alias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloPriceLists_Alias_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("IsActive", "Priority");
+
+                    b.HasIndex("StoreId", "Alias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloPriceLists_StoreId_Alias")
+                        .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.ToTable("merchelloPriceLists", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceListAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AssignmentType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("CustomerSegmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("MarketId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("MemberGroupKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MemberGroupName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("PriceListId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerSegmentId")
+                        .HasFilter("[CustomerSegmentId] IS NOT NULL");
+
+                    b.HasIndex("MarketId")
+                        .HasFilter("[MarketId] IS NOT NULL");
+
+                    b.HasIndex("MemberGroupKey")
+                        .HasFilter("[MemberGroupKey] IS NOT NULL");
+
+                    b.HasIndex("PriceListId");
+
+                    b.ToTable("merchelloPriceListAssignments", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceListEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("CompareAtPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<int>("MinQuantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("PriceListId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool?>("PricesIncludeTax")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "CurrencyCode");
+
+                    b.HasIndex("PriceListId", "ProductId", "CurrencyCode", "MinQuantity")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloPriceListEntries_List_Product_Currency_MinQty");
+
+                    b.ToTable("merchelloPriceListEntries", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Mcp.Models.McpActionProposal", b =>
@@ -4496,6 +5040,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("EmailJson");
 
+                    b.Property<bool>("EnableCrossBorderDynamicVat")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("FreezeBasketPrices")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -4505,6 +5054,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("HomeTaxCountryCode")
+                        .HasMaxLength(2)
+                        .HasColumnType("nvarchar(2)");
 
                     b.Property<string>("InvoiceNumberPrefix")
                         .IsRequired()
@@ -4562,6 +5115,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(1440);
 
+                    b.Property<bool>("PricesIncludeTax")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("RestrictCatalogToAssignedProducts")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -4579,6 +5137,11 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<DateTime?>("SetupCompletedUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<bool>("ShippingPricesIncludeTax")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("ShowStockLevels")
                         .ValueGeneratedOnAdd()
@@ -6359,6 +6922,116 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Navigation("GiftCard");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Localization.Models.EmailConfigurationTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Email.Models.EmailConfiguration", "EmailConfiguration")
+                        .WithMany()
+                        .HasForeignKey("EmailConfigurationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("EmailConfiguration");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductCollectionTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductCollection", "ProductCollection")
+                        .WithMany()
+                        .HasForeignKey("ProductCollectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductCollection");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductFilterTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductFilter", "ProductFilter")
+                        .WithMany()
+                        .HasForeignKey("ProductFilterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductFilter");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductOptionTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductRoot");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductOptionValueTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductRoot");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ProductRootTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductRoot");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Localization.Models.ShippingOptionTranslation", b =>
+                {
+                    b.HasOne("Merchello.Core.Shipping.Models.ShippingOption", "ShippingOption")
+                        .WithMany()
+                        .HasForeignKey("ShippingOptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ShippingOption");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.MarketCountry", b =>
+                {
+                    b.HasOne("Merchello.Core.Markets.Models.Market", "Market")
+                        .WithMany("Countries")
+                        .HasForeignKey("MarketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Market");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceListAssignment", b =>
+                {
+                    b.HasOne("Merchello.Core.Markets.Models.PriceList", "PriceList")
+                        .WithMany("Assignments")
+                        .HasForeignKey("PriceListId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("PriceList");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceListEntry", b =>
+                {
+                    b.HasOne("Merchello.Core.Markets.Models.PriceList", "PriceList")
+                        .WithMany("Entries")
+                        .HasForeignKey("PriceListId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("PriceList");
+                });
+
             modelBuilder.Entity("Merchello.Core.Payments.Models.SavedPaymentMethod", b =>
                 {
                     b.HasOne("Merchello.Core.Customers.Models.Customer", "Customer")
@@ -6806,6 +7479,18 @@ namespace Merchello.Core.SqlServer.Migrations
             modelBuilder.Entity("Merchello.Core.GiftCards.Models.GiftCard", b =>
                 {
                     b.Navigation("Transactions");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.Market", b =>
+                {
+                    b.Navigation("Countries");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Markets.Models.PriceList", b =>
+                {
+                    b.Navigation("Assignments");
+
+                    b.Navigation("Entries");
                 });
 
             modelBuilder.Entity("Merchello.Core.ProductSync.Models.ProductSyncRun", b =>

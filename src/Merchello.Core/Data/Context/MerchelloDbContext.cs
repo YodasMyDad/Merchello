@@ -24,6 +24,8 @@ using Merchello.Core.Data.Interfaces;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Localization.Models;
+using Merchello.Core.Markets.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Search.Models;
@@ -157,6 +159,22 @@ public class MerchelloDbContext : DbContext
     public DbSet<MerchelloStoreDomain> MerchelloStoreDomains => Set<MerchelloStoreDomain>();
     public DbSet<MerchelloStoreProduct> MerchelloStoreProducts => Set<MerchelloStoreProduct>();
     public DbSet<MerchelloStoreWarehouse> MerchelloStoreWarehouses => Set<MerchelloStoreWarehouse>();
+
+    // Markets & Multi-Currency Price Lists DbSets (P4.2)
+    public DbSet<Market> Markets => Set<Market>();
+    public DbSet<MarketCountry> MarketCountries => Set<MarketCountry>();
+    public DbSet<PriceList> PriceLists => Set<PriceList>();
+    public DbSet<PriceListEntry> PriceListEntries => Set<PriceListEntry>();
+    public DbSet<PriceListAssignment> PriceListAssignments => Set<PriceListAssignment>();
+
+    // Localization Translation DbSets (P4.3)
+    public DbSet<ProductRootTranslation> ProductRootTranslations => Set<ProductRootTranslation>();
+    public DbSet<ProductOptionTranslation> ProductOptionTranslations => Set<ProductOptionTranslation>();
+    public DbSet<ProductOptionValueTranslation> ProductOptionValueTranslations => Set<ProductOptionValueTranslation>();
+    public DbSet<ProductCollectionTranslation> ProductCollectionTranslations => Set<ProductCollectionTranslation>();
+    public DbSet<ProductFilterTranslation> ProductFilterTranslations => Set<ProductFilterTranslation>();
+    public DbSet<ShippingOptionTranslation> ShippingOptionTranslations => Set<ShippingOptionTranslation>();
+    public DbSet<EmailConfigurationTranslation> EmailConfigurationTranslations => Set<EmailConfigurationTranslation>();
 
     // Returns DbSets
     public DbSet<Return> Returns => Set<Return>();

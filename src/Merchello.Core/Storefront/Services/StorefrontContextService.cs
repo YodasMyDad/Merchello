@@ -659,10 +659,14 @@ public class StorefrontContextService(
             ? shippingTaxConfiguration.Rate
             : null;
         var displayPricesIncTax = _settings.DisplayPricesIncTax;
+        var catalogPricesIncludeTax = _settings.PricesIncludeTax;
+        var shippingPricesIncludeTax = _settings.ShippingPricesIncludeTax;
         if (_storeSettingsService != null)
         {
             var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
             displayPricesIncTax = runtime.Merchello.DisplayPricesIncTax;
+            catalogPricesIncludeTax = runtime.Merchello.PricesIncludeTax;
+            shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
         }
 
         var displayContext = new StorefrontDisplayContext(
@@ -671,12 +675,14 @@ public class StorefrontContextService(
             currencyContext.DecimalPlaces,
             currencyContext.ExchangeRate,
             currencyContext.StoreCurrencyCode,
-            displayPricesIncTax,
+            displayPricesIncTax || catalogPricesIncludeTax,
             shippingLocation.CountryCode,
             shippingLocation.RegionCode,
             IsShippingTaxable: isShippingTaxed,
             ShippingTaxRate: shippingTaxRate,
-            ShippingTaxMode: shippingTaxConfiguration.Mode);
+            ShippingTaxMode: shippingTaxConfiguration.Mode,
+            CatalogPricesIncludeTax: catalogPricesIncludeTax,
+            ShippingPricesIncludeTax: shippingPricesIncludeTax);
         httpContext?.Items[DisplayContextCacheKey] = displayContext;
         return displayContext;
     }

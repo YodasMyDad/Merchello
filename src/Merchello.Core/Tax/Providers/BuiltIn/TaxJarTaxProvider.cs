@@ -311,6 +311,14 @@ public class TaxJarTaxProvider(
             return TaxCalculationResult.Failed("Shipping address country code is required for TaxJar calculation.");
         }
 
+        if (request.PricesIncludeTax || request.ShippingPricesIncludeTax)
+        {
+            _logger?.LogWarning(
+                "TaxJar API v2 expects tax-exclusive prices, but PricesIncludeTax={PricesIncludeTax} / ShippingPricesIncludeTax={ShippingPricesIncludeTax} was requested.",
+                request.PricesIncludeTax,
+                request.ShippingPricesIncludeTax);
+        }
+
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
         var taxableLineItems = new List<TaxJarLineItemRequest>();
 

@@ -51,5 +51,6 @@ public static class MerchelloAIConstants
         public const string GetDraftOrder = "merchello_get_draft_order";
         public const string SearchDraftOrders = "merchello_search_draft_orders";
         public const string ListStores = "merchello_list_stores";
+        public const string ListMarkets = "merchello_list_markets";
     }
 }

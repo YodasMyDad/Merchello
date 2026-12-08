@@ -65,7 +65,9 @@ public class TaxOrchestrationService(
             TaxExemptionNumber = request.TaxExemptionNumber,
             TransactionDate = request.TransactionDate,
             ReferenceNumber = request.ReferenceNumber,
-            IsEstimate = request.AllowEstimate
+            IsEstimate = request.AllowEstimate,
+            PricesIncludeTax = request.PricesIncludeTax,
+            ShippingPricesIncludeTax = request.ShippingPricesIncludeTax
         };
 
         TaxCalculationResult providerResult;

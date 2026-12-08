@@ -43,6 +43,12 @@ using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Services;
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.Localization.Factories;
+using Merchello.Core.Localization.Services;
+using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Markets.Factories;
+using Merchello.Core.Markets.Services;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
@@ -226,6 +232,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<SupplierFactory>();
         builder.Services.AddSingleton<TaxGroupFactory>();
         builder.Services.AddSingleton<WarehouseFactory>();
+        builder.Services.AddSingleton<MarketFactory>();
+        builder.Services.AddSingleton<LocalizationTranslationFactory>();
 
         // MCP Server & Guarded Action Proposals
         builder.AddMerchelloMcp();
@@ -401,6 +409,13 @@ internal static partial class MerchelloBuilderExtensions
         // Storefront
         builder.Services.AddScoped<IStorefrontContextService, StorefrontContextService>();
         builder.Services.AddScoped<ICurrencyConversionService, CurrencyConversionService>();
+
+        // Markets, Fixed Price Lists & Localization (P4)
+        builder.Services.AddScoped<IMarketService, MarketService>();
+        builder.Services.AddScoped<IPriceListService, PriceListService>();
+        builder.Services.AddScoped<IPriceResolutionService, PriceResolutionService>();
+        builder.Services.AddScoped<ICatalogLocalizationService, CatalogLocalizationService>();
+        builder.Services.AddScoped<ICheckoutLocalizationService, CheckoutLocalizationService>();
 
         // Exchange Rates
         builder.Services.AddScoped<IExchangeRateProviderManager, ExchangeRateProviderManager>();

@@ -62,4 +62,30 @@ public class OrderTaxInput
     /// Tax rate percentage applied to the payment method fee when <see cref="IsPaymentFeeTaxable"/> is true.
     /// </summary>
     public decimal PaymentFeeTaxRate { get; init; }
+
+    /// <summary>
+    /// When true, catalog item prices already include tax (gross pricing, P4.1) and tax is backed out.
+    /// Defaults to false (tax-exclusive NET pricing) for 100% backward compatibility.
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true, shipping amounts already include tax and shipping tax is backed out rather than added.
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true alongside <see cref="PricesIncludeTax"/>, strips embedded home-country VAT and applies destination VAT.
+    /// </summary>
+    public bool EnableCrossBorderDynamicVat { get; init; }
+
+    /// <summary>
+    /// Optional store home tax rate percentage fallback used when stripping embedded VAT for B2B tax-exempt or cross-border orders.
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// When true, the customer/order is tax-exempt. Under gross pricing, strips embedded home VAT so the buyer pays true NET.
+    /// </summary>
+    public bool IsTaxExempt { get; init; }
 }

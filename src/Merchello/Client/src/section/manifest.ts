@@ -9,6 +9,7 @@ import {
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_FILTERS_ENTITY_TYPE,
   MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
+  MERCHELLO_MARKETS_ENTITY_TYPE,
   MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
   MERCHELLO_OUTSTANDING_ENTITY_TYPE,
@@ -278,6 +279,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Filters",
       icon: "icon-filter",
       entityType: MERCHELLO_FILTERS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Markets",
+    name: "Markets & Price Lists Menu Item",
+    weight: 450,
+    meta: {
+      label: "Markets & Price Lists",
+      icon: "icon-coins",
+      entityType: MERCHELLO_MARKETS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
     },
     conditions: [

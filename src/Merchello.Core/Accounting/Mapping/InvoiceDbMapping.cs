@@ -27,6 +27,9 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
             .HasDatabaseName("IX_merchelloInvoices_StoreId_InvoiceNumber");
         builder.Property(x => x.Channel).HasMaxLength(100);
         builder.Property(x => x.PurchaseOrder).HasMaxLength(100);
+        builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.MarketId).IsRequired(false);
+        builder.Property(x => x.Culture).HasMaxLength(20);
 
         builder.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
         builder.Property(x => x.CurrencySymbol).IsRequired().HasMaxLength(10);
