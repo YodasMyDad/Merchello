@@ -66,7 +66,10 @@ export class MerchelloEmailAiEntityAdapter implements UaiEntityAdapterApi {
       { alias: "subjectExpression", label: "Subject", editorAlias: "Umbraco.TextBox", value: email?.subjectExpression ?? "", culture: null, segment: null },
       { alias: "description", label: "Description", editorAlias: "Umbraco.TextArea", value: email?.description ?? "", culture: null, segment: null },
       { alias: "toExpression", label: "To", editorAlias: "Umbraco.TextBox", value: email?.toExpression ?? "", culture: null, segment: null },
+      { alias: "ccExpression", label: "CC", editorAlias: "Umbraco.TextBox", value: email?.ccExpression ?? "", culture: null, segment: null },
+      { alias: "bccExpression", label: "BCC", editorAlias: "Umbraco.TextBox", value: email?.bccExpression ?? "", culture: null, segment: null },
       { alias: "fromExpression", label: "From", editorAlias: "Umbraco.TextBox", value: email?.fromExpression ?? "", culture: null, segment: null },
+      { alias: "replyToExpression", label: "Reply-To", editorAlias: "Umbraco.TextBox", value: email?.replyToExpression ?? "", culture: null, segment: null },
     ];
 
     return {
@@ -81,6 +84,7 @@ export class MerchelloEmailAiEntityAdapter implements UaiEntityAdapterApi {
         topic: email?.topic ?? null,
         topicDisplayName: email?.topicDisplayName ?? null,
         templatePath: email?.templatePath ?? null,
+        attachmentAliases: email?.attachmentAliases ?? [],
         enabled: email?.enabled ?? false,
         totalSent: email?.totalSent ?? 0,
         totalFailed: email?.totalFailed ?? 0,

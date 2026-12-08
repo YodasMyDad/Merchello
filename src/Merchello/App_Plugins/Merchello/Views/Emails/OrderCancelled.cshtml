@@ -1,0 +1,46 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Invoice
+@using Merchello.Email.Extensions
+@model EmailModel<InvoiceCancelledNotification>
+@{
+    var invoice = Model.Notification.Invoice;
+    var customerName = !string.IsNullOrWhiteSpace(invoice.BillingAddress?.Name)
+        ? invoice.BillingAddress.Name
+        : "there";
+}
+
+@Html.Mjml().EmailStart(
+    $"Order #{invoice.InvoiceNumber} Cancelled",
+    $"Your order #{invoice.InvoiceNumber} has been cancelled")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Order Cancelled")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      Your order <strong>#@invoice.InvoiceNumber</strong> has been cancelled.
+      If you have already been charged, any eligible refund will be processed to your original payment method.
+    </mj-text>
+    @if (!string.IsNullOrWhiteSpace(Model.Notification.Reason))
+    {
+      <mj-text color="#666666">
+        <strong>Reason:</strong> @Model.Notification.Reason
+      </mj-text>
+    }
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().OrderSummary(invoice)
+
+<mj-section>
+  <mj-column>
+    <mj-text>
+      If you believe this was a mistake or have any questions, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

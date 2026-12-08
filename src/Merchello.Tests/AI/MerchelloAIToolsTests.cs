@@ -470,7 +470,7 @@ public class MerchelloAIToolsTests
                 CurrentPage = 1,
                 TotalPages = 1,
                 TotalItems = 1,
-                Items = [new AbandonedCheckoutListItemDto { Id = Guid.NewGuid(), CustomerEmail = "cart@example.com", BasketTotal = 85m, StatusDisplay = "Abandoned" }]
+                Items = [new AbandonedCheckoutListItemDto { Id = Guid.NewGuid(), CustomerEmail = "cart@example.com", CustomerName = "Cart Shopper", BasketTotal = 85m, StatusDisplay = "Abandoned" }]
             });
 
         var (provider, scopeFactory) = CreateScopeFactory(true, services =>
@@ -497,7 +497,12 @@ public class MerchelloAIToolsTests
 
         IAITool abandonedTool = new GetAbandonedCheckoutsTool(scopeFactory);
         var abandonedJson = SerializeResult(await abandonedTool.ExecuteAsync(new GetAbandonedCheckoutsArgs(Status: "Abandoned"), CancellationToken.None));
-        abandonedJson.GetProperty("items")[0].GetProperty("customerEmail").GetString().ShouldBe("cart@example.com");
+        var abandonedItem = abandonedJson.GetProperty("items")[0];
+        abandonedItem.GetProperty("customerEmailMasked").GetString().ShouldBe("c***@example.com");
+        abandonedItem.TryGetProperty("customerEmail", out var _rawEmail).ShouldBeFalse();
+        var wrappedCustomerName = abandonedItem.GetProperty("customerName").GetString() ?? string.Empty;
+        wrappedCustomerName.ShouldContain("<untrusted>");
+        wrappedCustomerName.ShouldContain("Cart Shopper");
     }
 
     [Fact]

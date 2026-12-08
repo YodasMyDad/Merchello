@@ -473,6 +473,8 @@ export interface CheckoutStateDto {
   expressConfig?: ExpressCheckoutConfigDto | null;
   addressLookup?: AddressLookupClientConfigDto | null;
   upsells: CheckoutUpsellsDto;
+  recoveryNotice?: string | null;
+  recoveryWarnings?: string[];
 }
 
 export interface CheckoutInitialPayload {
@@ -600,5 +602,7 @@ export interface CheckoutEngineState {
   isMobileSummaryExpanded: boolean;
   errors: Record<string, string>;
   generalError: string;
+  recoveryNotice: string;
+  recoveryWarnings: string[];
   announcement: string;
 }

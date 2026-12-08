@@ -1,8 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace Merchello.Core.Checkout.Models;
 
 /// <summary>
 /// Status of an abandoned checkout record.
 /// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum AbandonedCheckoutStatus
 {
     /// <summary>

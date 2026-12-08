@@ -1,15 +1,20 @@
+using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Routing;
 
 namespace Merchello.Routing;
 
 /// <summary>
-/// Content finder that intercepts /checkout/* URLs and creates virtual IPublishedContent for checkout steps.
+/// Content finder that intercepts /checkout/* URLs (and configured RecoveryUrlBase paths)
+/// and creates virtual IPublishedContent for checkout steps.
 /// Registered after Umbraco's default ContentFinderByUrl so Umbraco content is checked first.
 /// </summary>
-public class CheckoutContentFinder(ILogger<CheckoutContentFinder> logger) : IContentFinder
+public class CheckoutContentFinder(
+    ILogger<CheckoutContentFinder> logger,
+    IOptions<AbandonedCheckoutSettings>? abandonedCheckoutOptions = null) : IContentFinder
 {
     private const string CheckoutPrefix = "checkout";
 
@@ -24,8 +29,12 @@ public class CheckoutContentFinder(ILogger<CheckoutContentFinder> logger) : ICon
             return Task.FromResult(false);
         }
 
+        // Allow custom relative RecoveryUrlBase paths (e.g., /cart/recover/{token}) to route to MerchelloCheckoutController
+        var isCustomRecoveryPath = IsMatchingCustomRecoveryBase(path);
+
         // Check if path starts with "checkout"
-        if (!path.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) &&
+        if (!isCustomRecoveryPath &&
+            !path.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) &&
             !path.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(false);
@@ -34,7 +43,7 @@ public class CheckoutContentFinder(ILogger<CheckoutContentFinder> logger) : ICon
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         // Parse the checkout step from the URL
-        var step = ParseCheckoutStep(segments);
+        var step = isCustomRecoveryPath ? CheckoutStep.Information : ParseCheckoutStep(segments);
         Guid? invoiceId = null;
 
         // For confirmation and post-purchase steps, extract the invoice ID from the URL
@@ -53,6 +62,30 @@ public class CheckoutContentFinder(ILogger<CheckoutContentFinder> logger) : ICon
         logger.LogDebug("Resolved checkout step: {Step}, InvoiceId: {InvoiceId}", step, invoiceId);
 
         return Task.FromResult(true);
+    }
+
+    private bool IsMatchingCustomRecoveryBase(string normalizedPath)
+    {
+        var configured = abandonedCheckoutOptions?.Value.RecoveryUrlBase;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return false;
+        }
+
+        var trimmed = configured.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        {
+            trimmed = absoluteUri.AbsolutePath;
+        }
+
+        var basePrefix = trimmed.Trim('/');
+        if (string.IsNullOrEmpty(basePrefix) ||
+            basePrefix.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return normalizedPath.StartsWith($"{basePrefix}/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

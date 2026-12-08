@@ -199,7 +199,7 @@ Common notifications (`*ing` / `Modifying` variants are cancelable; `*ed` / `Can
 | Products | `ProductCreating`/`Created`, `ProductSaving`/`Saved`, `ProductDeleting`/`Deleted` |
 | Orders | `OrderCreating`/`Created`, `OrderSaving`/`Saved`, `OrderStatusChanging`/`Changed` |
 | Invoices | `InvoiceSaving`/`Saved`, `InvoiceDeleting`/`Deleted`, `InvoiceCancelling`/`Cancelled`, `InvoiceReminder`, `InvoiceOverdue`, `InvoiceAggregateChangedNotification` |
-| Payments | `PaymentCreating`/`Created`, `PaymentRefunding`/`Refunded`, `SavedPaymentMethodCreating`/`Created`/`Deleting`/`Deleted` |
+| Payments | `PaymentCreating`/`Created`, `PaymentCapturing`/`Captured`, `PaymentVoiding`/`Voided`, `PaymentRefunding`/`Refunded`, `PaymentFailed`, `PaymentDisputeOpened`/`Resolved`, `SavedPaymentMethodCreating`/`Created`/`Deleting`/`Deleted` |
 | Shipments | `ShipmentCreating`/`Created`, `ShipmentSaving`/`Saved`, `ShipmentStatusChanging`/`Changed` |
 | Basket | `BasketCreated`, `BasketClearing`/`Cleared`, `BasketItemAdding`/`Added`, `BasketItemRemoving`/`Removed`, `BasketItemQuantityChanging`/`Changed`, `BasketCurrencyChanging`/`Changed` |
 | Checkout | `CheckoutAddressesChanging`/`Changed`, `DiscountCodeApplying`/`Applied`/`Removed`, `ShippingSelectionChanging`/`Changed`, `StockValidationFailedAtCheckout`, `CheckoutAbandoned*`, `CheckoutRecovered`, `CheckoutRecoveryConverted` |

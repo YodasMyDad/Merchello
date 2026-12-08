@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
@@ -15,6 +16,7 @@ public interface IMjmlHelper
     IHtmlContent EmailEnd();
     IHtmlContent Header(EmailStoreContext store);
     IHtmlContent Footer(EmailStoreContext store);
+    IHtmlContent Footer(EmailStoreContext store, string? unsubscribeUrl);
     IHtmlContent Button(string text, string url, string? backgroundColor = null);
     IHtmlContent Text(string content, bool bold = false, string? fontSize = null);
     IHtmlContent Heading(string text, int level = 1);
@@ -23,5 +25,7 @@ public interface IMjmlHelper
     IHtmlContent OrderSummary(Invoice invoice);
     IHtmlContent AddressBlock(Address? address, string? title = null);
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null);
+    IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol);
+    IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items);
     IHtmlContent UpsellSuggestions(MerchelloNotification notification);
 }

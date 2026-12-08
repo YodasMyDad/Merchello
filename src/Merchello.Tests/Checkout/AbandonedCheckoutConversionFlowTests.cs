@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Handlers;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -60,10 +61,44 @@ public class AbandonedCheckoutConversionFlowTests : IClassFixture<ServiceTestFix
     }
 
     [Fact]
-    public async Task RecordManualPayment_ConvertsTrackedCheckoutAfterSuccessfulPayment()
+    public async Task RecordManualPayment_NeverAbandonedActiveCheckout_DeletesTrackingRecord()
     {
         var (basket, checkoutSession) = await CreateCheckoutScenarioAsync();
         await _abandonedCheckoutService.TrackCheckoutActivityAsync(basket, "john@example.com");
+
+        var createResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+        createResult.Success.ShouldBeTrue();
+        var invoice = createResult.ResultObject!;
+
+        var paymentResult = await _paymentService.RecordManualPaymentAsync(
+            new RecordManualPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                Amount = invoice.Total,
+                PaymentMethod = "Manual"
+            });
+
+        paymentResult.Success.ShouldBeTrue();
+
+        // Never-abandoned checkouts (DateAbandoned == null) are deleted on payment completion
+        // so normal orders never inflate abandonment statistics.
+        var tracked = await _abandonedCheckoutService.GetByBasketIdAsync(basket.Id);
+        tracked.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RecordManualPayment_GenuinelyAbandonedCheckout_TransitionsToConverted()
+    {
+        var (basket, checkoutSession) = await CreateCheckoutScenarioAsync();
+        await _abandonedCheckoutService.TrackCheckoutActivityAsync(basket, "john@example.com");
+
+        // Mark as genuinely abandoned before order creation & payment
+        _fixture.DbContext.ChangeTracker.Clear();
+        var trackedInDb = _fixture.DbContext.AbandonedCheckouts.First(ac => ac.BasketId == basket.Id);
+        trackedInDb.Status = AbandonedCheckoutStatus.Abandoned;
+        trackedInDb.DateAbandoned = DateTime.UtcNow.AddHours(-2);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
 
         var createResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
         createResult.Success.ShouldBeTrue();
@@ -84,6 +119,48 @@ public class AbandonedCheckoutConversionFlowTests : IClassFixture<ServiceTestFix
         tracked.Status.ShouldBe(AbandonedCheckoutStatus.Converted);
         tracked.RecoveredInvoiceId.ShouldBe(invoice.Id);
         tracked.DateConverted.ShouldNotBeNull();
+        tracked.DateAbandoned.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task PurchaseOrderInvoiceSaved_ConvertsAbandonedCheckoutAndDeletesNeverAbandoned()
+    {
+        // 1. Genuinely abandoned checkout confirmed via Purchase Order -> Converted
+        var (abandonedBasket, abandonedSession) = await CreateCheckoutScenarioAsync();
+        await _abandonedCheckoutService.TrackCheckoutActivityAsync(abandonedBasket, "po-abandoned@example.com");
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var abandonedRow = _fixture.DbContext.AbandonedCheckouts.First(ac => ac.BasketId == abandonedBasket.Id);
+        abandonedRow.Status = AbandonedCheckoutStatus.Abandoned;
+        abandonedRow.DateAbandoned = DateTime.UtcNow.AddHours(-3);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var poCreateResult = await _invoiceService.CreateOrderFromBasketAsync(abandonedBasket, abandonedSession);
+        poCreateResult.Success.ShouldBeTrue();
+        var poInvoice = poCreateResult.ResultObject!;
+        poInvoice.PurchaseOrder = "PO-2026-001";
+
+        await _conversionHandler.HandleAsync(new InvoiceSavedNotification(poInvoice), CancellationToken.None);
+
+        var converted = await _abandonedCheckoutService.GetByBasketIdAsync(abandonedBasket.Id);
+        converted.ShouldNotBeNull();
+        converted.Status.ShouldBe(AbandonedCheckoutStatus.Converted);
+        converted.RecoveredInvoiceId.ShouldBe(poInvoice.Id);
+
+        // 2. Never-abandoned Active checkout confirmed via Purchase Order -> Deleted
+        var (activeBasket, activeSession) = await CreateCheckoutScenarioAsync();
+        await _abandonedCheckoutService.TrackCheckoutActivityAsync(activeBasket, "po-active@example.com");
+
+        var activePoResult = await _invoiceService.CreateOrderFromBasketAsync(activeBasket, activeSession);
+        activePoResult.Success.ShouldBeTrue();
+        var activePoInvoice = activePoResult.ResultObject!;
+        activePoInvoice.PurchaseOrder = "PO-2026-002";
+
+        await _conversionHandler.HandleAsync(new InvoiceSavedNotification(activePoInvoice), CancellationToken.None);
+
+        var activeAfter = await _abandonedCheckoutService.GetByBasketIdAsync(activeBasket.Id);
+        activeAfter.ShouldBeNull();
     }
 
     [Fact]

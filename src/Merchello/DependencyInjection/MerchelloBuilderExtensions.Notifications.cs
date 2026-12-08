@@ -65,6 +65,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AbandonedCheckoutConversionHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, PaymentDisputeOrderHoldHandler>();
         // Products
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, WebhookNotificationHandler>();
@@ -154,6 +155,7 @@ internal static partial class MerchelloBuilderExtensions
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, EmailNotificationHandler>();
         // Customers
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();
@@ -188,6 +190,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentPostPurchaseHandler>();
         builder.AddNotificationAsyncHandler<BasketItemAddedNotification, AutoAddUpsellHandler>();

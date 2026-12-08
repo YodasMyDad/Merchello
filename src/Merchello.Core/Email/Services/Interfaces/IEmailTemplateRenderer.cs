@@ -20,6 +20,15 @@ public interface IEmailTemplateRenderer
     Task<string> RenderAsync(string viewPath, object model, CancellationToken ct = default);
 
     /// <summary>
+    /// Renders a template to an HTML string and returns any non-fatal compilation warnings (e.g., MJML warnings).
+    /// </summary>
+    async Task<(string Html, IReadOnlyList<string> Warnings)> RenderWithWarningsAsync(
+        string viewPath,
+        object model,
+        CancellationToken ct = default)
+        => (await RenderAsync(viewPath, model, ct), []);
+
+    /// <summary>
     /// Checks if a template exists at the specified path.
     /// </summary>
     /// <param name="viewPath">The relative path to the view.</param>

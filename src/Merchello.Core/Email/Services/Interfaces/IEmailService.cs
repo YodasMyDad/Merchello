@@ -1,6 +1,8 @@
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Webhooks.Models;
 
 namespace Merchello.Core.Email.Services.Interfaces;
@@ -13,13 +15,6 @@ public interface IEmailService
     /// <summary>
     /// Queues an email for delivery. Creates an OutboundDelivery record.
     /// </summary>
-    /// <typeparam name="TNotification">The notification type.</typeparam>
-    /// <param name="config">The email configuration to use.</param>
-    /// <param name="notification">The notification that triggered the email.</param>
-    /// <param name="entityId">Optional entity ID (e.g., Order ID).</param>
-    /// <param name="entityType">Optional entity type name.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The created OutboundDelivery record.</returns>
     Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
         EmailConfiguration config,
         TNotification notification,
@@ -28,14 +23,15 @@ public interface IEmailService
         CancellationToken ct = default) where TNotification : MerchelloNotification;
 
     /// <summary>
+    /// Attempts immediate delivery of a queued email within a short bounded timeout budget
+    /// (falling back gracefully to background OutboundDeliveryJob retry on failure or timeout).
+    /// </summary>
+    Task<bool> TryDeliverInlineAsync(Guid deliveryId, CancellationToken ct = default);
+
+    /// <summary>
     /// Sends an email immediately, bypassing the queue.
     /// Used for time-sensitive emails like password reset.
     /// </summary>
-    /// <typeparam name="TNotification">The notification type.</typeparam>
-    /// <param name="config">The email configuration to use.</param>
-    /// <param name="notification">The notification that triggered the email.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>True if sent successfully, false otherwise.</returns>
     Task<bool> SendImmediateAsync<TNotification>(
         EmailConfiguration config,
         TNotification notification,
@@ -44,19 +40,11 @@ public interface IEmailService
     /// <summary>
     /// Delivers a queued email (processes an OutboundDelivery record).
     /// </summary>
-    /// <param name="deliveryId">The delivery ID to process.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>True if delivered successfully, false otherwise.</returns>
     Task<bool> DeliverAsync(Guid deliveryId, CancellationToken ct = default);
 
     /// <summary>
     /// Renders an email template to HTML.
     /// </summary>
-    /// <typeparam name="TNotification">The notification type.</typeparam>
-    /// <param name="templatePath">The template path.</param>
-    /// <param name="model">The email model.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The rendered HTML string.</returns>
     Task<string> RenderTemplateAsync<TNotification>(
         string templatePath,
         EmailModel<TNotification> model,
@@ -65,32 +53,48 @@ public interface IEmailService
     /// <summary>
     /// Sends a test email to a specific recipient.
     /// </summary>
-    /// <param name="configurationId">The email configuration ID.</param>
-    /// <param name="testRecipient">The test recipient email address.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The result of the test send.</returns>
     Task<EmailSendTestResultDto> SendTestEmailAsync(
         Guid configurationId,
         string testRecipient,
         CancellationToken ct = default);
 
     /// <summary>
-    /// Previews an email without sending.
+    /// Previews a saved email configuration without sending.
     /// </summary>
-    /// <param name="configurationId">The email configuration ID.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The preview result with rendered content.</returns>
     Task<EmailPreviewDto> PreviewAsync(Guid configurationId, CancellationToken ct = default);
 
     /// <summary>
-    /// Processes pending email retries.
+    /// Previews an unsaved draft email configuration using sample notification data.
     /// </summary>
-    /// <param name="ct">Cancellation token.</param>
+    Task<EmailPreviewDto> PreviewDraftAsync(PreviewEmailDraftParameters parameters, CancellationToken ct = default);
+
+    /// <summary>
+    /// Queries paginated email outbound deliveries.
+    /// </summary>
+    Task<EmailDeliveryPageDto> GetDeliveriesAsync(EmailDeliveryQueryParameters parameters, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets detailed information for a single email outbound delivery.
+    /// </summary>
+    Task<EmailDeliveryDetailDto?> GetDeliveryDetailAsync(Guid deliveryId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Manually retries a failed or abandoned email outbound delivery.
+    /// </summary>
+    Task<CrudResult<EmailDeliveryDto>> RetryDeliveryAsync(Guid deliveryId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Processes pending email retries and recovers stale Sending rows.
+    /// </summary>
     Task ProcessPendingRetriesAsync(CancellationToken ct = default);
 
     /// <summary>
     /// Gets the store context for email templates.
     /// </summary>
-    /// <returns>The store context.</returns>
     EmailStoreContext GetStoreContext();
+
+    /// <summary>
+    /// Checks whether Umbraco SMTP or pickup directory delivery is configured.
+    /// </summary>
+    EmailSmtpStatusDto GetSmtpStatus();
 }

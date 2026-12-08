@@ -360,6 +360,7 @@ public static class Constants
 
         // Payments
         public const string PaymentCreated = "payment.created";
+        public const string PaymentFailed = "payment.failed";
         public const string PaymentRefunded = "payment.refunded";
 
         // Shipments

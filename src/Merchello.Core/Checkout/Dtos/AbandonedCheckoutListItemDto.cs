@@ -19,5 +19,9 @@ public class AbandonedCheckoutListItemDto
     public DateTime LastActivityUtc { get; set; }
     public DateTime? DateAbandoned { get; set; }
     public int RecoveryEmailsSent { get; set; }
+    public int MaxRecoveryEmails { get; set; } = 3;
+    public bool AcceptsMarketing { get; set; }
+    public bool IsUnsubscribed { get; set; }
+    public DateTime? DateUnsubscribedUtc { get; set; }
     public string? CurrencyCode { get; set; }
 }

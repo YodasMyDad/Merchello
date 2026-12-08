@@ -557,6 +557,7 @@ public class FulfilmentService(
         var result = new CrudResult<Shipment>();
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
         var isNewShipment = false;
+        ShipmentStatus? previousShipmentStatus = null;
 
         var sanitizedTrackingUrl = SanitizeTrackingUrl(update.TrackingUrl);
         if (!string.IsNullOrWhiteSpace(update.TrackingUrl) && sanitizedTrackingUrl == null)
@@ -606,6 +607,12 @@ public class FulfilmentService(
                 {
                     // Update existing shipment
                     targetShipment = existingShipment;
+                    previousShipmentStatus = existingShipment.Status;
+                    targetShipment.Order ??= foundOrder;
+                    if (string.IsNullOrWhiteSpace(targetShipment.Address?.AddressOne) && foundOrder.Invoice?.ShippingAddress != null)
+                    {
+                        targetShipment.Address = foundOrder.Invoice.ShippingAddress;
+                    }
                     targetShipment.TrackingNumber = update.TrackingNumber ?? targetShipment.TrackingNumber;
                     targetShipment.TrackingUrl = sanitizedTrackingUrl ?? targetShipment.TrackingUrl;
                     targetShipment.Carrier = update.Carrier ?? targetShipment.Carrier;
@@ -713,12 +720,26 @@ public class FulfilmentService(
                 await notificationPublisher.PublishAsync(
                     new ShipmentCreatedNotification(shipment),
                     cancellationToken);
+
+                if (shipment.Status == ShipmentStatus.Shipped)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new ShipmentStatusChangedNotification(shipment, ShipmentStatus.Preparing, ShipmentStatus.Shipped),
+                        cancellationToken);
+                }
             }
             else
             {
                 await notificationPublisher.PublishAsync(
                     new ShipmentSavedNotification(shipment),
                     cancellationToken);
+
+                if (previousShipmentStatus.HasValue && previousShipmentStatus.Value != shipment.Status)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new ShipmentStatusChangedNotification(shipment, previousShipmentStatus.Value, shipment.Status),
+                        cancellationToken);
+                }
             }
 
             if (order.Invoice != null)

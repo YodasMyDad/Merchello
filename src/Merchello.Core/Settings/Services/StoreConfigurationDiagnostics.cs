@@ -32,6 +32,8 @@ internal static class StoreConfigurationDiagnostics
         "Merchello:Checkout:RequirePhone",
         "Merchello:Checkout:ConfirmationRedirectUrl",
         "Merchello:Checkout:CustomScriptUrl",
+        "Merchello:AbandonedCheckout:Enabled",
+        "Merchello:AbandonedCheckout:RequireMarketingConsent",
         "Merchello:AbandonedCheckout:AbandonmentThresholdHours",
         "Merchello:AbandonedCheckout:RecoveryExpiryDays",
         "Merchello:AbandonedCheckout:CheckIntervalMinutes",
@@ -40,7 +42,8 @@ internal static class StoreConfigurationDiagnostics
         "Merchello:AbandonedCheckout:FinalEmailDelayHours",
         "Merchello:AbandonedCheckout:MaxRecoveryEmails",
         "Merchello:Email:DefaultFromAddress",
-        "Merchello:Email:DefaultFromName"
+        "Merchello:Email:DefaultFromName",
+        "Merchello:Email:DefaultReplyToAddress"
     ];
 
     private static readonly string[] MerchantSectionPrefixes =

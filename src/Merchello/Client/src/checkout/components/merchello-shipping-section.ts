@@ -14,13 +14,33 @@ export class MerchelloShippingSectionElement extends LightDomElement {
     if (!this.engine) return nothing;
     const s = this.engine.state;
 
-    // Digital-only orders skip shipping selection completely
+    const stockErrors = s.basket.errors.filter((e) => e.isStockError);
+    const shippingErrors = s.basket.errors.filter((e) => e.isShippingError && !e.isStockError);
+
+    // Digital-only orders skip shipping selection, but must still surface stock/availability errors
     if (s.isDigitalOnly) {
       return html`
         <section class="checkout-section" aria-labelledby="checkout-shipping-heading">
           <h2 id="checkout-shipping-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
             Delivery
           </h2>
+          ${stockErrors.length > 0
+            ? html`
+                <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-4 mb-3">
+                  <div class="flex items-start gap-2.5">
+                    <svg class="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                      <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.168 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
+                    </svg>
+                    <div>
+                      <p class="text-sm font-semibold text-amber-900">Some items are out of stock or unavailable</p>
+                      <ul class="mt-1.5 space-y-1">
+                        ${stockErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              `
+            : nothing}
           <div class="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-4">
             <svg class="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
@@ -36,7 +56,6 @@ export class MerchelloShippingSectionElement extends LightDomElement {
       `;
     }
 
-    const itemErrors = s.basket.errors.filter((e) => e.isShippingError || e.isStockError);
     const hasMissingGroupOptions = s.shippingGroups.some((g) => g.shippingOptions.length === 0);
 
     return html`
@@ -114,8 +133,27 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                 `
               : nothing}
 
-            <!-- Item unshippable / stock alerts -->
-            ${!s.isShippingLoading && itemErrors.length > 0
+            <!-- Stock / availability alerts -->
+            ${!s.isShippingLoading && stockErrors.length > 0
+              ? html`
+                  <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-4 mb-3">
+                    <div class="flex items-start gap-2.5">
+                      <svg class="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                        <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.168 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
+                      </svg>
+                      <div>
+                        <p class="text-sm font-semibold text-amber-900">Some items are out of stock or unavailable</p>
+                        <ul class="mt-1.5 space-y-1">
+                          ${stockErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                `
+              : nothing}
+
+            <!-- Item unshippable alerts -->
+            ${!s.isShippingLoading && shippingErrors.length > 0
               ? html`
                   <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-4 mb-3">
                     <div class="flex items-start gap-2.5">
@@ -125,7 +163,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                       <div>
                         <p class="text-sm font-semibold text-amber-900">Some items cannot ship to this address</p>
                         <ul class="mt-1.5 space-y-1">
-                          ${itemErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
+                          ${shippingErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
                         </ul>
                       </div>
                     </div>

@@ -6,6 +6,17 @@ namespace Merchello.Core.Checkout;
 public class AbandonedCheckoutSettings
 {
     /// <summary>
+    /// Whether abandoned checkout tracking, detection, and scheduled recovery emails are enabled.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// When true, recovery emails are only sent if the customer explicitly opted into marketing at checkout.
+    /// When false (default), recovery emails are sent unless the customer has opted out / unsubscribed.
+    /// </summary>
+    public bool RequireMarketingConsent { get; set; }
+
+    /// <summary>
     /// Hours of inactivity before a checkout is considered abandoned.
     /// </summary>
     public double AbandonmentThresholdHours { get; set; } = 1.0;

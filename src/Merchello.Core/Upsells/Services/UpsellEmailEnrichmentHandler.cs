@@ -20,7 +20,8 @@ public class UpsellEmailEnrichmentHandler(
     ILogger<UpsellEmailEnrichmentHandler> logger)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
-      INotificationAsyncHandler<PaymentCreatedNotification>
+      INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct) =>
         EnrichAsync(notification, notification.Order.InvoiceId, ct);
@@ -29,6 +30,16 @@ public class UpsellEmailEnrichmentHandler(
         EnrichAsync(notification, notification.Invoice.Id, ct);
 
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    {
+        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+        {
+            return Task.CompletedTask;
+        }
+
+        return EnrichAsync(notification, notification.Payment.InvoiceId, ct);
+    }
+
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
     {
         if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
         {

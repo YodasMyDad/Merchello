@@ -168,6 +168,7 @@ export class CheckoutEngine extends EventTarget {
   private _paymentReinitTimer: number | null = null;
   private _passwordDebounceTimer: number | null = null;
   private _announceTimer: number | null = null;
+  private _emailCaptureTimer: number | null = null;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
     billing: null,
@@ -314,8 +315,15 @@ export class CheckoutEngine extends EventTarget {
       isMobileSummaryExpanded: false,
       errors: {},
       generalError: "",
+      recoveryNotice: dto.recoveryNotice ?? "",
+      recoveryWarnings: dto.recoveryWarnings ?? [],
       announcement: "",
     };
+
+    const initialEmail = (dto.memberEmail || dto.email || "").trim();
+    if (isValidEmail(initialEmail)) {
+      this._lastCapturedEmail = initialEmail;
+    }
 
     this._paymentHost.setCallbacks({
       getVaultSettings: (): VaultSettings => ({
@@ -359,11 +367,18 @@ export class CheckoutEngine extends EventTarget {
     return this._state.savedPaymentMethods.find((m) => m.id === this._state.selectedSavedMethodId) ?? null;
   }
 
+  public get hasStockErrors(): boolean {
+    return this._state.basket.errors.some((e) => e.isStockError);
+  }
+
   public get allItemsShippable(): boolean {
+    if (this.hasStockErrors) {
+      return false;
+    }
     if (this._state.isDigitalOnly) {
       return true;
     }
-    return !this._state.basket.errors.some((e) => e.isShippingError || e.isStockError);
+    return !this._state.basket.errors.some((e) => e.isShippingError);
   }
 
   public get allShippingSelected(): boolean {
@@ -527,6 +542,10 @@ export class CheckoutEngine extends EventTarget {
       window.clearTimeout(this._announceTimer);
       this._announceTimer = null;
     }
+    if (this._emailCaptureTimer !== null) {
+      window.clearTimeout(this._emailCaptureTimer);
+      this._emailCaptureTimer = null;
+    }
     if (this._lookupDebounceTimers.shipping !== null) window.clearTimeout(this._lookupDebounceTimers.shipping);
     if (this._lookupDebounceTimers.billing !== null) window.clearTimeout(this._lookupDebounceTimers.billing);
     void this._paymentHost.teardownCurrentAdapter(true);
@@ -542,9 +561,29 @@ export class CheckoutEngine extends EventTarget {
     }
     this._clearError("email");
     this._patch({ email });
+
+    if (this._emailCaptureTimer !== null) {
+      window.clearTimeout(this._emailCaptureTimer);
+      this._emailCaptureTimer = null;
+    }
+
+    const trimmed = email.trim();
+    if (isValidEmail(trimmed) && trimmed !== this._lastCapturedEmail) {
+      this._emailCaptureTimer = window.setTimeout(() => {
+        this._emailCaptureTimer = null;
+        if (!this._isDisposed && this._state.email.trim() === trimmed && trimmed !== this._lastCapturedEmail) {
+          void this._captureEmailQuietly(trimmed);
+        }
+      }, 600);
+    }
   }
 
   public async onEmailBlur(): Promise<void> {
+    if (this._emailCaptureTimer !== null) {
+      window.clearTimeout(this._emailCaptureTimer);
+      this._emailCaptureTimer = null;
+    }
+
     const email = this._state.email.trim();
     if (!isValidEmail(email)) {
       if (email.length > 0) {
@@ -555,14 +594,7 @@ export class CheckoutEngine extends EventTarget {
     this._clearError("email");
 
     if (email !== this._lastCapturedEmail) {
-      try {
-        const res = await this._api.captureEmail(email);
-        if (res.success) {
-          this._lastCapturedEmail = email;
-        }
-      } catch (error) {
-        console.debug("[CheckoutEngine] Email capture skipped:", error);
-      }
+      await this._captureEmailQuietly(email);
     }
 
     const activeMethod = this.selectedPaymentMethod;
@@ -571,8 +603,30 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  private async _captureEmailQuietly(email: string): Promise<void> {
+    try {
+      const res = await this._api.captureEmail(email);
+      if (res.success) {
+        this._lastCapturedEmail = email;
+      }
+    } catch (error) {
+      console.debug("[CheckoutEngine] Email capture skipped:", error);
+    }
+  }
+
   public setAcceptsMarketing(acceptsMarketing: boolean): void {
     this._patch({ acceptsMarketing });
+    const trimmedEmail = this._state.email.trim();
+    if (isValidEmail(trimmedEmail)) {
+      const payload = this._buildSaveAddressesPayload(null);
+      void this._api.captureAddress(payload).catch(() => {
+        // Non-critical background persistence
+      });
+    }
+  }
+
+  public dismissRecoveryNotice(): void {
+    this._patch({ recoveryNotice: "", recoveryWarnings: [] });
   }
 
   public toggleSignInPanel(open?: boolean): void {
@@ -1777,6 +1831,13 @@ export class CheckoutEngine extends EventTarget {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
+
+      if (this._state.basket.isEmpty || this._state.basket.lineItems.length === 0) {
+        this._patch({ removingLineItemId: null });
+        window.location.href = "/";
+        return;
+      }
+
       this._invalidatePaymentSessionAndScheduleReinit();
 
       this._patch({ removingLineItemId: null });
@@ -1914,7 +1975,9 @@ export class CheckoutEngine extends EventTarget {
     }
 
     let generalError = "";
-    if (!this.allItemsShippable) {
+    if (this.hasStockErrors) {
+      generalError = "One or more items in your order are out of stock or unavailable. Please remove them to continue.";
+    } else if (!this.allItemsShippable) {
       generalError = "One or more items cannot be shipped to your selected address.";
     } else if (!this.allShippingSelected) {
       generalError = "Please select a shipping method for every shipment.";

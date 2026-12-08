@@ -87,6 +87,12 @@ export const badgeStyles = css`
     color: #fff;
   }
 
+  .badge-info,
+  .badge.info {
+    background: var(--uui-color-interactive);
+    color: #fff;
+  }
+
   .badge-default,
   .badge.default {
     background: var(--uui-color-text-alt);

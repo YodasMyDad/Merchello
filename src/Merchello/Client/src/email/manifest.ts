@@ -40,4 +40,12 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Email Preview Modal",
     js: () => import("@email/modals/email-preview-modal.element.js"),
   },
+
+  // Email delivery detail modal
+  {
+    type: "modal",
+    alias: "Merchello.Email.DeliveryDetail.Modal",
+    name: "Email Delivery Detail Modal",
+    js: () => import("@email/modals/email-delivery-detail-modal.element.js"),
+  },
 ];

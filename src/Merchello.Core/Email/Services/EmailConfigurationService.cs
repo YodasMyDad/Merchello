@@ -21,7 +21,8 @@ public class EmailConfigurationService(
     IEmailTopicRegistry topicRegistry,
     IEmailTemplateDiscoveryService templateDiscovery,
     IEmailAttachmentResolver attachmentResolver,
-    ILogger<EmailConfigurationService> logger) : IEmailConfigurationService
+    ILogger<EmailConfigurationService> logger,
+    IEmailAttachmentStorageService? attachmentStorageService = null) : IEmailConfigurationService
 {
     public async Task<EmailConfiguration?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
@@ -163,10 +164,14 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists
+        // Validate template exists and check model compatibility
         if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+        }
+        else
+        {
+            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
         }
 
         // Validate attachment aliases
@@ -198,6 +203,7 @@ public class EmailConfigurationService(
             CcExpression = parameters.CcExpression,
             BccExpression = parameters.BccExpression,
             FromExpression = parameters.FromExpression,
+            ReplyToExpression = parameters.ReplyToExpression,
             Description = parameters.Description,
             AttachmentAliases = attachmentAliases,
             DateCreated = DateTime.UtcNow,
@@ -264,10 +270,14 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists
+        // Validate template exists and check model compatibility
         if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+        }
+        else
+        {
+            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
         }
 
         // Validate attachment aliases
@@ -305,6 +315,7 @@ public class EmailConfigurationService(
             existing.CcExpression = parameters.CcExpression;
             existing.BccExpression = parameters.BccExpression;
             existing.FromExpression = parameters.FromExpression;
+            existing.ReplyToExpression = parameters.ReplyToExpression;
             existing.Description = parameters.Description;
             existing.AttachmentAliases = attachmentAliases;
             existing.DateModified = DateTime.UtcNow;
@@ -329,12 +340,32 @@ public class EmailConfigurationService(
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
+        List<Guid> abandonedDeliveryIds = [];
+
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
             var configuration = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (configuration == null)
                 return false;
+
+            // Abandon any pending or retrying email deliveries for this configuration so deleted configs stop retrying
+            var pendingDeliveries = await db.OutboundDeliveries
+                .Where(d => d.DeliveryType == OutboundDeliveryType.Email &&
+                            d.ConfigurationId == id &&
+                            (d.Status == OutboundDeliveryStatus.Pending ||
+                             d.Status == OutboundDeliveryStatus.Retrying))
+                .ToListAsync(ct);
+
+            var now = DateTime.UtcNow;
+            foreach (var delivery in pendingDeliveries)
+            {
+                delivery.Status = OutboundDeliveryStatus.Abandoned;
+                delivery.DateCompleted = now;
+                delivery.NextRetryUtc = null;
+                delivery.ErrorMessage = "Email configuration deleted";
+                abandonedDeliveryIds.Add(delivery.Id);
+            }
 
             db.EmailConfigurations.Remove(configuration);
             await db.SaveChangesAsync(ct);
@@ -343,7 +374,19 @@ public class EmailConfigurationService(
         scope.Complete();
 
         if (deleted)
-            logger.LogInformation("Deleted email configuration {ConfigurationId}", id);
+        {
+            if (attachmentStorageService != null)
+            {
+                foreach (var deliveryId in abandonedDeliveryIds)
+                {
+                    attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
+                }
+            }
+
+            logger.LogInformation(
+                "Deleted email configuration {ConfigurationId} and abandoned {AbandonedCount} pending delivery(ies)",
+                id, abandonedDeliveryIds.Count);
+        }
 
         return deleted;
     }
@@ -419,23 +462,24 @@ public class EmailConfigurationService(
 
     private async Task IncrementCountAsync(Guid id, bool isSent, CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWithContextAsync(async db =>
         {
-            var configuration = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct);
-            if (configuration != null)
+            if (isSent)
             {
-                if (isSent)
-                {
-                    configuration.TotalSent++;
-                    configuration.LastSentUtc = DateTime.UtcNow;
-                }
-                else
-                {
-                    configuration.TotalFailed++;
-                }
-
-                await db.SaveChangesAsync(ct);
+                await db.EmailConfigurations
+                    .Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.TotalSent, x => x.TotalSent + 1)
+                        .SetProperty(x => x.LastSentUtc, now), ct);
+            }
+            else
+            {
+                await db.EmailConfigurations
+                    .Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.TotalFailed, x => x.TotalFailed + 1), ct);
             }
 
             return true;
@@ -465,5 +509,23 @@ public class EmailConfigurationService(
         }
 
         return result;
+    }
+
+    private void AddTemplateCompatibilityWarningIfNeeded(
+        CrudResult<EmailConfiguration> result,
+        string templatePath,
+        string topic)
+    {
+        var templateInfo = templateDiscovery.GetTemplate(templatePath);
+        if (templateInfo?.CompatibleTopics is { Count: > 0 } &&
+            !templateInfo.CompatibleTopics.Contains(topic, StringComparer.OrdinalIgnoreCase))
+        {
+            var expectedModel = templateInfo.ModelTypeName ?? "a different notification model";
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Warning,
+                Message = $"Template '{templatePath}' expects {expectedModel}, which may not match topic '{topic}'. Preview before enabling."
+            });
+        }
     }
 }

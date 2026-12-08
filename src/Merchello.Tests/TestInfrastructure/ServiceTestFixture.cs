@@ -463,11 +463,13 @@ public class ServiceTestFixture : IDisposable
 
         // Email services (P5 tests)
         services.AddSingleton<IEmailTopicRegistry, EmailTopicRegistry>();
+        services.AddSingleton<ICompiledEmailTemplateProvider, Merchello.Email.Services.RazorCompiledEmailTemplateProvider>();
         services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
         services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         services.AddScoped<IEmailTokenResolver, EmailTokenResolver>();
         services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
+        services.AddScoped<IEmailStarterPresetsService, EmailStarterPresetsService>();
         services.AddSingleton<IEmailTemplateRenderer, StubEmailTemplateRenderer>();
         services.AddSingleton<ISampleNotificationFactory, SampleNotificationFactory>();
         services.AddScoped<IEmailService, EmailService>();
@@ -503,10 +505,17 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<IMerchelloPermissionEvaluator, MerchelloPermissionEvaluator>();
         services.AddScoped<IRefundAuthorizationService, RefundAuthorizationService>();
 
+        var abandonedCheckoutSettings = new AbandonedCheckoutSettings
+        {
+            RecoveryUrlBase = "https://example.com/checkout/recover"
+        };
+        services.AddSingleton(Options.Create(abandonedCheckoutSettings));
+
         // DataSync (Store Migration & Import Studio)
         var runtimeSettings = new MerchelloStoreRuntimeSettings
         {
             Merchello = merchelloSettings,
+            AbandonedCheckout = abandonedCheckoutSettings,
             Email = emailSettings
         };
         var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
@@ -637,12 +646,7 @@ public class ServiceTestFixture : IDisposable
         // CheckoutSessionService (uses IHttpContextAccessor)
         services.AddScoped<ICheckoutSessionService, CheckoutSessionService>();
 
-        // AbandonedCheckoutService and settings
-        var abandonedCheckoutSettings = new AbandonedCheckoutSettings
-        {
-            RecoveryUrlBase = "https://example.com/checkout/recover"
-        };
-        services.AddSingleton(Options.Create(abandonedCheckoutSettings));
+        // AbandonedCheckoutService
         services.AddScoped<IAbandonedCheckoutService, AbandonedCheckoutService>();
 
         // Mock locality catalog (returns list of shippable countries)

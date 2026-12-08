@@ -6,12 +6,13 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Email.Dtos;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
-using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -37,6 +38,8 @@ public class AbandonedCheckoutApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IOptions<MerchelloSettings>? merchelloSettings = null) : MerchelloApiControllerBase
 {
+    private readonly IMerchelloNotificationPublisher _notificationPublisher = notificationPublisher;
+
     /// <summary>
     /// Gets a paginated list of abandoned checkouts.
     /// </summary>
@@ -56,8 +59,8 @@ public class AbandonedCheckoutApiController(
     {
         var parameters = new AbandonedCheckoutQueryParameters
         {
-            Page = page,
-            PageSize = pageSize,
+            Page = Math.Max(1, page),
+            PageSize = Math.Clamp(pageSize, 1, 200),
             Search = search,
             FromDate = fromDate,
             ToDate = toDate,
@@ -65,7 +68,6 @@ public class AbandonedCheckoutApiController(
             Descending = descending
         };
 
-        // Parse status filter
         if (!string.IsNullOrEmpty(status) && Enum.TryParse<AbandonedCheckoutStatus>(status, true, out var statusEnum))
         {
             parameters.Status = statusEnum;
@@ -83,26 +85,32 @@ public class AbandonedCheckoutApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAbandonedCheckout(Guid id, CancellationToken ct)
     {
+        _ = _notificationPublisher;
         var checkout = await abandonedCheckoutService.GetDetailByIdAsync(id, ct);
         if (checkout == null)
         {
             return NotFound();
         }
 
-        // Map to detail DTO
-        var dto = MapToDetailDto(checkout);
+        var runtimeSettings = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var maxRecoveryEmails = runtimeSettings != null
+            ? Math.Clamp(runtimeSettings.AbandonedCheckout.MaxRecoveryEmails, 0, 3)
+            : 3;
 
-        // Extract addresses from ExtendedData snapshots
+        var dto = MapToDetailDto(checkout, maxRecoveryEmails);
+
         dto.BillingAddress = ExtractAddressFromExtendedData(checkout.ExtendedData, "BillingAddressJson");
         dto.ShippingAddress = ExtractAddressFromExtendedData(checkout.ExtendedData, "ShippingAddressJson");
 
-        // Map line items from basket (if basket still exists).
-        // Basket.LineItems[].Amount is always stored in store currency, so convert to checkout.CurrencyCode when multi-currency.
-        if (checkout.Basket?.LineItems != null)
+        // Map line items from live basket if it still exists, otherwise fall back to stored snapshot.
+        if (checkout.Basket?.LineItems != null &&
+            checkout.Basket.LineItems.Any(li => li.LineItemType is LineItemType.Product or LineItemType.Custom))
         {
-            var storeCurrencyCode = storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
-                : merchelloSettings?.Value.StoreCurrencyCode ?? "USD";
+            var storeCurrencyCode = runtimeSettings?.Merchello.StoreCurrencyCode
+                ?? merchelloSettings?.Value.StoreCurrencyCode
+                ?? "USD";
             var targetCurrencyCode = !string.IsNullOrWhiteSpace(checkout.CurrencyCode)
                 ? checkout.CurrencyCode.Trim().ToUpperInvariant()
                 : storeCurrencyCode;
@@ -134,7 +142,7 @@ public class AbandonedCheckoutApiController(
             }
 
             dto.LineItems = checkout.Basket.LineItems
-                .Where(li => li.LineItemType == LineItemType.Product)
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
                 .Select(li =>
                 {
                     var unitPrice = conversionRate == 1m
@@ -160,16 +168,36 @@ public class AbandonedCheckoutApiController(
                         LineTotal = lineTotal,
                         FormattedUnitPrice = currencyService.FormatAmount(unitPrice, lineItemCurrencyCode),
                         FormattedLineTotal = currencyService.FormatAmount(lineTotal, lineItemCurrencyCode),
-                        ImageUrl = imageUrl,
+                        ImageUrl = imageUrl
                     };
                 }).ToList();
         }
+        else
+        {
+            var snapshots = AbandonedCheckoutService.DeserializeLineItemSnapshots(checkout.ExtendedData);
+            dto.LineItems = snapshots.Select(s => new AbandonedCheckoutLineItemDto
+            {
+                Id = s.Id,
+                ProductId = s.ProductId,
+                Sku = s.Sku,
+                Name = s.Name,
+                ProductRootName = s.ProductRootName,
+                SelectedOptions = s.SelectedOptions,
+                Quantity = s.Quantity,
+                UnitPrice = s.UnitPrice,
+                LineTotal = s.LineTotal,
+                FormattedUnitPrice = s.FormattedUnitPrice,
+                FormattedLineTotal = s.FormattedLineTotal,
+                ImageUrl = s.ImageUrl
+            }).ToList();
+        }
 
-        // Generate recovery link if not expired
-        if (checkout.Status == AbandonedCheckoutStatus.Abandoned &&
+        // Include existing valid recovery link without rotating token
+        if (checkout.Status is AbandonedCheckoutStatus.Abandoned or AbandonedCheckoutStatus.Recovered &&
+            checkout.BasketId.HasValue &&
             (checkout.RecoveryTokenExpiresUtc == null || checkout.RecoveryTokenExpiresUtc > DateTime.UtcNow))
         {
-            dto.RecoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, ct);
+            dto.RecoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
         }
 
         return Ok(dto);
@@ -190,14 +218,14 @@ public class AbandonedCheckoutApiController(
     }
 
     /// <summary>
-    /// Manually triggers a recovery email for an abandoned checkout.
+    /// Gets the existing valid recovery link for an abandoned checkout without rotating its token.
     /// </summary>
-    [HttpPost("abandoned-checkouts/{id:guid}/resend-email")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [HttpGet("abandoned-checkouts/{id:guid}/recovery-link")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<RegenerateRecoveryLinkResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> ResendRecoveryEmail(Guid id, CancellationToken ct)
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetRecoveryLink(Guid id, CancellationToken ct)
     {
         var checkout = await abandonedCheckoutService.GetByIdAsync(id, ct);
         if (checkout == null)
@@ -205,45 +233,71 @@ public class AbandonedCheckoutApiController(
             return NotFound();
         }
 
-        if (checkout.Status != AbandonedCheckoutStatus.Abandoned)
+        if (checkout.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired)
         {
-            return BadRequest(new { message = "Can only resend emails for abandoned checkouts." });
+            return BadRequest(new { message = $"Recovery links are not available for {checkout.Status.ToString().ToLowerInvariant()} checkouts." });
         }
 
-        if (string.IsNullOrWhiteSpace(checkout.Email))
+        if (!checkout.BasketId.HasValue)
         {
-            return BadRequest(new { message = "No email address associated with this checkout." });
+            return BadRequest(new { message = "The basket for this checkout no longer exists." });
         }
 
-        // Generate recovery link
-        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, ct);
-
-        // Publish notification to trigger email
-        var notification = CreateResendNotification(checkout);
-        notification.AbandonedCheckoutId = checkout.Id;
-        notification.BasketId = checkout.BasketId;
-        notification.CustomerEmail = checkout.Email;
-        notification.CustomerName = checkout.CustomerName;
-        notification.BasketTotal = checkout.BasketTotal;
-        notification.CurrencyCode = checkout.CurrencyCode;
-        notification.CurrencySymbol = checkout.CurrencySymbol;
-        notification.ItemCount = checkout.ItemCount;
-        notification.FormattedTotal = FormatCheckoutTotal(checkout);
-        notification.RecoveryLink = recoveryLink;
-        notification.EmailSequenceNumber = Math.Min(checkout.RecoveryEmailsSent + 1, 3);
-
-        await PublishRecoveryNotificationAsync(notification, ct);
-        await abandonedCheckoutService.MarkRecoveryEmailSentAsync(checkout.Id, DateTime.UtcNow, ct);
-
-        return Ok(new { success = true, message = "Recovery email sent." });
+        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
+        return Ok(new RegenerateRecoveryLinkResultDto { RecoveryLink = recoveryLink });
     }
 
     /// <summary>
-    /// Regenerates the recovery link for an abandoned checkout.
+    /// Gets email delivery history for an abandoned checkout.
+    /// </summary>
+    [HttpGet("abandoned-checkouts/{id:guid}/deliveries")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<List<EmailDeliveryDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDeliveries(Guid id, CancellationToken ct)
+    {
+        var checkout = await abandonedCheckoutService.GetByIdAsync(id, ct);
+        if (checkout == null)
+        {
+            return NotFound();
+        }
+
+        var deliveries = await abandonedCheckoutService.GetDeliveriesForCheckoutAsync(id, ct);
+        return Ok(deliveries);
+    }
+
+    /// <summary>
+    /// Manually triggers the next recovery email for an abandoned checkout.
+    /// </summary>
+    [HttpPost("abandoned-checkouts/{id:guid}/resend-email")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<ResendRecoveryEmailResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResendRecoveryEmail(Guid id, CancellationToken ct)
+    {
+        var result = await abandonedCheckoutService.ResendRecoveryEmailAsync(id, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Unable to resend recovery email.";
+            if (message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound(new { success = false, message });
+            }
+
+            return BadRequest(new { success = false, message });
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Regenerates (rotates) the recovery link token for an abandoned checkout.
     /// </summary>
     [HttpPost("abandoned-checkouts/{id:guid}/regenerate-link")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<RegenerateRecoveryLinkResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RegenerateRecoveryLink(Guid id, CancellationToken ct)
     {
@@ -253,42 +307,54 @@ public class AbandonedCheckoutApiController(
             return NotFound();
         }
 
-        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: true, ct);
+        if (checkout.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired)
+        {
+            return BadRequest(new { message = $"Cannot regenerate recovery link for a {checkout.Status.ToString().ToLowerInvariant()} checkout." });
+        }
 
+        if (!checkout.BasketId.HasValue)
+        {
+            return BadRequest(new { message = "Cannot regenerate recovery link because the basket no longer exists." });
+        }
+
+        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: true, ct);
         return Ok(new RegenerateRecoveryLinkResultDto { RecoveryLink = recoveryLink });
+    }
+
+    /// <summary>
+    /// Manually expires/dismisses an abandoned checkout and revokes its recovery token.
+    /// </summary>
+    [HttpPost("abandoned-checkouts/{id:guid}/expire")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExpireAbandonedCheckout(Guid id, CancellationToken ct)
+    {
+        var result = await abandonedCheckoutService.ExpireAsync(id, ct);
+        if (!result.Success)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Unable to expire abandoned checkout.";
+            if (message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound(new { success = false, message });
+            }
+
+            return BadRequest(new { success = false, message });
+        }
+
+        return Ok(new { success = true, message = "Abandoned checkout marked as expired." });
     }
 
     private static AbandonedCheckoutOrderBy ParseOrderBy(string orderBy)
     {
-        return orderBy.ToLower() switch
+        return orderBy.ToLowerInvariant() switch
         {
             "dateabandoned" => AbandonedCheckoutOrderBy.DateAbandoned,
             "lastactivity" => AbandonedCheckoutOrderBy.LastActivity,
             "total" => AbandonedCheckoutOrderBy.Total,
             "email" => AbandonedCheckoutOrderBy.Email,
             _ => AbandonedCheckoutOrderBy.DateAbandoned
-        };
-    }
-
-    private static CheckoutAbandonedNotificationBase CreateResendNotification(AbandonedCheckout checkout)
-    {
-        return checkout.RecoveryEmailsSent switch
-        {
-            0 => new CheckoutAbandonedFirstNotification(),
-            1 => new CheckoutAbandonedReminderNotification(),
-            _ => new CheckoutAbandonedFinalNotification()
-        };
-    }
-
-    private Task PublishRecoveryNotificationAsync(CheckoutAbandonedNotificationBase notification, CancellationToken ct)
-    {
-        return notification switch
-        {
-            CheckoutAbandonedFirstNotification first => notificationPublisher.PublishAsync(first, ct),
-            CheckoutAbandonedReminderNotification reminder => notificationPublisher.PublishAsync(reminder, ct),
-            CheckoutAbandonedFinalNotification final => notificationPublisher.PublishAsync(final, ct),
-            _ => throw new InvalidOperationException(
-                $"Unsupported recovery notification type: {notification.GetType().Name}")
         };
     }
 
@@ -336,7 +402,7 @@ public class AbandonedCheckoutApiController(
         };
     }
 
-    private AbandonedCheckoutDetailDto MapToDetailDto(AbandonedCheckout checkout)
+    private AbandonedCheckoutDetailDto MapToDetailDto(AbandonedCheckout checkout, int maxRecoveryEmails)
     {
         return new AbandonedCheckoutDetailDto
         {
@@ -346,8 +412,8 @@ public class AbandonedCheckoutApiController(
             CustomerEmail = checkout.Email,
             CustomerName = checkout.CustomerName,
             Status = checkout.Status,
-            StatusDisplay = GetStatusDisplay(checkout.Status),
-            StatusCssClass = GetStatusCssClass(checkout.Status),
+            StatusDisplay = AbandonedCheckoutService.GetStatusDisplay(checkout.Status),
+            StatusCssClass = AbandonedCheckoutService.GetStatusCssClass(checkout.Status),
             DateCreated = checkout.DateCreated,
             LastActivityUtc = checkout.LastActivityUtc,
             DateAbandoned = checkout.DateAbandoned,
@@ -357,7 +423,11 @@ public class AbandonedCheckoutApiController(
             RecoveredInvoiceId = checkout.RecoveredInvoiceId,
             RecoveryTokenExpiresUtc = checkout.RecoveryTokenExpiresUtc,
             RecoveryEmailsSent = checkout.RecoveryEmailsSent,
+            MaxRecoveryEmails = maxRecoveryEmails,
             LastRecoveryEmailSentUtc = checkout.LastRecoveryEmailSentUtc,
+            AcceptsMarketing = checkout.AcceptsMarketing,
+            IsUnsubscribed = checkout.IsUnsubscribed,
+            DateUnsubscribedUtc = checkout.DateUnsubscribedUtc,
             BasketTotal = checkout.BasketTotal,
             FormattedTotal = FormatCheckoutTotal(checkout),
             ItemCount = checkout.ItemCount,
@@ -378,31 +448,5 @@ public class AbandonedCheckoutApiController(
         }
 
         return $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}";
-    }
-
-    private static string GetStatusDisplay(AbandonedCheckoutStatus status)
-    {
-        return status switch
-        {
-            AbandonedCheckoutStatus.Active => "Active",
-            AbandonedCheckoutStatus.Abandoned => "Abandoned",
-            AbandonedCheckoutStatus.Recovered => "Recovered",
-            AbandonedCheckoutStatus.Converted => "Converted",
-            AbandonedCheckoutStatus.Expired => "Expired",
-            _ => status.ToString()
-        };
-    }
-
-    private static string GetStatusCssClass(AbandonedCheckoutStatus status)
-    {
-        return status switch
-        {
-            AbandonedCheckoutStatus.Active => "badge-default",
-            AbandonedCheckoutStatus.Abandoned => "badge-warning",
-            AbandonedCheckoutStatus.Recovered => "badge-info",
-            AbandonedCheckoutStatus.Converted => "badge-positive",
-            AbandonedCheckoutStatus.Expired => "badge-danger",
-            _ => "badge-default"
-        };
     }
 }
