@@ -21,12 +21,15 @@ import {
 import "@shared/components/merchello-empty-state.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
+type NotificationQuickFilter = "all" | "cancelable" | "unhandled" | "shared-priority" | "external";
+
 @customElement("merchello-notifications-list")
 export class MerchelloNotificationsListElement extends UmbLitElement {
   @state() private _data?: NotificationDiscoveryResultDto;
   @state() private _loading = true;
   @state() private _loadError: string | null = null;
   @state() private _searchTerm = "";
+  @state() private _quickFilter: NotificationQuickFilter = "all";
   @state() private _expandedDomains = new Set<string>();
 
   #workspaceContext?: MerchelloNotificationsWorkspaceContext;
@@ -65,9 +68,16 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
   }
 
   #clearSearch(): void {
-    if (!this._searchTerm) return;
     this._searchTerm = "";
+    this._quickFilter = "all";
     this.#workspaceContext?.setSearchTerm("");
+  }
+
+  #setQuickFilter(filter: NotificationQuickFilter): void {
+    this._quickFilter = this._quickFilter === filter ? "all" : filter;
+    if (this._data && this._quickFilter !== "all") {
+      this._expandedDomains = new Set(this._data.domains.map((domain) => domain.domain));
+    }
   }
 
   #retryLoad(): void {
@@ -106,14 +116,30 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
     this._expandedDomains = new Set();
   }
 
+  #matchesQuickFilter(notification: NotificationInfoDto): boolean {
+    switch (this._quickFilter) {
+      case "cancelable":
+        return notification.isCancelable;
+      case "unhandled":
+        return !notification.hasHandlers;
+      case "shared-priority":
+        return notification.handlers.some((h) => h.hasDuplicatePriority);
+      case "external":
+        return notification.handlers.some((h) => Boolean(h.assemblyName));
+      default:
+        return true;
+    }
+  }
+
   #filterNotifications(group: NotificationDomainGroupDto, normalizedTerm: string): NotificationInfoDto[] {
-    if (!normalizedTerm) return group.notifications;
+    const base = group.notifications.filter((n) => this.#matchesQuickFilter(n));
+    if (!normalizedTerm) return base;
 
     if (group.domain.toLowerCase().includes(normalizedTerm)) {
-      return group.notifications;
+      return base;
     }
 
-    return group.notifications.filter((notification) => {
+    return base.filter((notification) => {
       if (notification.typeName.toLowerCase().includes(normalizedTerm)) return true;
       if (notification.fullTypeName.toLowerCase().includes(normalizedTerm)) return true;
 
@@ -121,6 +147,8 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         if (handler.typeName.toLowerCase().includes(normalizedTerm)) return true;
         if (handler.fullTypeName.toLowerCase().includes(normalizedTerm)) return true;
         if (handler.assemblyName?.toLowerCase().includes(normalizedTerm)) return true;
+        if (handler.priorityCategory.toLowerCase().includes(normalizedTerm)) return true;
+        if (String(handler.priority).includes(normalizedTerm)) return true;
         return false;
       });
     });
@@ -185,7 +213,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
 
   #renderLoadError() {
     return html`
-      <uui-box class="error-box" headline="Could not load notifications">
+      <uui-box class="error-box" headline="Could not load notifications" role="alert">
         <div class="error-content">
           <p>${this._loadError}</p>
           <uui-button look="secondary" label="Retry" @click=${this.#retryLoad}>Retry</uui-button>
@@ -239,7 +267,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       (sum, domain) => sum + this.#countUnhandledNotifications(domain.notifications),
       0
     );
-    const hasActiveSearch = this._searchTerm.trim().length > 0;
+    const hasActiveSearch = this._searchTerm.trim().length > 0 || this._quickFilter !== "all";
 
     return html`
       <uui-box>
@@ -268,7 +296,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
           <div class="filters-top">
             <div class="search-box">
               <uui-input
-                placeholder="Search notifications or handlers..."
+                placeholder="Search notifications, handlers, assemblies, or priority (e.g. 2100)..."
                 @input=${this.#handleSearch}
                 .value=${this._searchTerm}
                 label="Search notifications and handlers">
@@ -283,6 +311,10 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
               </uui-input>
             </div>
             <div class="control-buttons header-actions">
+              <uui-button look="secondary" label="Refresh notifications" @click=${this.#retryLoad}>
+                <uui-icon name="icon-refresh"></uui-icon>
+                Refresh
+              </uui-button>
               <uui-button look="secondary" label="Expand all domains" @click=${this.#expandAll}>
                 <uui-icon name="icon-navigation-down"></uui-icon>
                 Expand all
@@ -293,15 +325,52 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
               </uui-button>
             </div>
           </div>
+          <div class="quick-filters" role="group" aria-label="Quick notification filters">
+            <uui-button
+              compact
+              look=${this._quickFilter === "all" ? "primary" : "secondary"}
+              label="All notifications"
+              @click=${() => this.#setQuickFilter("all")}>
+              All
+            </uui-button>
+            <uui-button
+              compact
+              look=${this._quickFilter === "cancelable" ? "primary" : "secondary"}
+              label="Cancelable notifications"
+              @click=${() => this.#setQuickFilter("cancelable")}>
+              Cancelable
+            </uui-button>
+            <uui-button
+              compact
+              look=${this._quickFilter === "unhandled" ? "primary" : "secondary"}
+              label="Unhandled notifications"
+              @click=${() => this.#setQuickFilter("unhandled")}>
+              Unhandled
+            </uui-button>
+            <uui-button
+              compact
+              look=${this._quickFilter === "shared-priority" ? "primary" : "secondary"}
+              label="Shared priority handlers"
+              @click=${() => this.#setQuickFilter("shared-priority")}>
+              Shared priority
+            </uui-button>
+            <uui-button
+              compact
+              look=${this._quickFilter === "external" ? "primary" : "secondary"}
+              label="External assembly handlers"
+              @click=${() => this.#setQuickFilter("external")}>
+              External assemblies
+            </uui-button>
+          </div>
         </div>
         <p class="results-summary">
           ${hasActiveSearch
             ? html`
-                Showing ${visibleNotifications} notifications and ${visibleHandlers} handlers in
-                ${filteredDomains.length} matching domains.
+                Showing ${visibleNotifications} notification${visibleNotifications === 1 ? "" : "s"} and ${visibleHandlers} handler${visibleHandlers === 1 ? "" : "s"} in
+                ${filteredDomains.length} matching domain${filteredDomains.length === 1 ? "" : "s"}.
               `
             : html`
-                Showing ${this._data.totalNotifications} notifications and ${this._data.totalHandlers} handlers.
+                Showing ${this._data.totalNotifications} notification${this._data.totalNotifications === 1 ? "" : "s"} and ${this._data.totalHandlers} handler${this._data.totalHandlers === 1 ? "" : "s"}.
               `}
         </p>
       </uui-box>
@@ -499,6 +568,14 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         font-size: var(--uui-type-h3-size);
         font-weight: 700;
         color: var(--uui-color-interactive);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .quick-filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        margin-top: var(--uui-size-space-3);
       }
 
       .stat-label {

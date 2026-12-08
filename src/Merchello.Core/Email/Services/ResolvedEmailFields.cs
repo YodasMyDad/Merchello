@@ -6,5 +6,6 @@ internal sealed class ResolvedEmailFields
     public string? Cc { get; init; }
     public string? Bcc { get; init; }
     public string? From { get; init; }
+    public string? ReplyTo { get; init; }
     public required string Subject { get; init; }
 }

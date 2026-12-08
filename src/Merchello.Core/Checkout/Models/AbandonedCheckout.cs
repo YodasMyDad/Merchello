@@ -91,6 +91,23 @@ public class AbandonedCheckout
     /// </summary>
     public DateTime? LastRecoveryEmailSentUtc { get; set; }
 
+    // Consent & opt-out
+
+    /// <summary>
+    /// Whether the customer opted into marketing/promotional communications at checkout.
+    /// </summary>
+    public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Whether the customer has unsubscribed from abandoned-cart recovery emails.
+    /// </summary>
+    public bool IsUnsubscribed { get; set; }
+
+    /// <summary>
+    /// When the customer unsubscribed from recovery emails (UTC).
+    /// </summary>
+    public DateTime? DateUnsubscribedUtc { get; set; }
+
     // Basket snapshot (preserved after basket deletion)
 
     /// <summary>

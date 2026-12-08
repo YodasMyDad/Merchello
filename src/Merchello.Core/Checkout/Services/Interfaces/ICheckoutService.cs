@@ -261,4 +261,10 @@ public interface ICheckoutService
     Task<GetEstimatedShippingResult> GetEstimatedShippingAsync(
         GetEstimatedShippingParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Refreshes a recovered basket's catalog unit prices, totals, and promotional discounts,
+    /// returning any customer-facing notices (such as updated prices or removed expired discounts).
+    /// </summary>
+    Task<List<string>> RefreshRecoveredBasketAsync(Basket basket, CancellationToken cancellationToken = default);
 }

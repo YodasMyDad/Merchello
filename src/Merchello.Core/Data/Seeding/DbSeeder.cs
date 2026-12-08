@@ -9,6 +9,7 @@ using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -61,7 +62,8 @@ public class DbSeeder(
     ISupplierService supplierService,
     IUpsellService upsellService,
     ILogger<DbSeeder> logger,
-    IShippingOptionService? shippingOptionService = null)
+    IShippingOptionService? shippingOptionService = null,
+    IEmailStarterPresetsService? emailStarterPresetsService = null)
 {
     /// <summary>
     /// Tracks the UK Domestic Only shipping option ID for country-restricted products.
@@ -216,7 +218,26 @@ public class DbSeeder(
         await CreateHighSpendersSegmentAsync(cancellationToken);
         logger.LogDebug("Created High Spenders automated segment");
 
+        // 16b. Seed starter email configurations (disabled by default so seeding does not send mail without SMTP)
+        if (emailStarterPresetsService != null)
+        {
+            var emailResult = await emailStarterPresetsService.CreateStarterConfigurationsAsync(
+                enableByDefault: false,
+                topics: null,
+                ct: cancellationToken);
+            logger.LogDebug("Seeded starter email configurations: {Message}", emailResult.Message);
+        }
+
         // 17. Get counts via services for final log
+        // Seed starter email configurations (disabled by default)
+        if (emailStarterPresetsService != null)
+        {
+            await emailStarterPresetsService.CreateStarterConfigurationsAsync(
+                enableByDefault: false,
+                topics: null,
+                ct: cancellationToken);
+        }
+
         var invoiceCount = await invoiceService.GetInvoiceCountAsync(cancellationToken);
         var productCount = await productService.GetProductCountAsync(cancellationToken);
         var customerCount = await customerService.GetCountAsync(cancellationToken);
@@ -536,6 +557,15 @@ public class DbSeeder(
         {
             await SeedSimpleModeSplitShipmentInvoiceAsync(primaryWarehouse, physicalProducts, cancellationToken);
             await SeedInvoicesViaServicesAsync(products, 8, cancellationToken);
+        }
+
+        // Seed starter email configurations (disabled by default)
+        if (emailStarterPresetsService != null)
+        {
+            await emailStarterPresetsService.CreateStarterConfigurationsAsync(
+                enableByDefault: false,
+                topics: null,
+                ct: cancellationToken);
         }
 
         var invoiceCount = await invoiceService.GetInvoiceCountAsync(cancellationToken);

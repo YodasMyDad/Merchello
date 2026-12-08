@@ -380,12 +380,14 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.Baskets.AddRange(basket1, basket2, basket3);
 
         // 1 USD abandoned ($100), 1 JPY converted (¥15,000 = $100 store), 1 GBP recovered (£80 = $100 store)
+        var abandonedAt = DateTime.UtcNow.AddHours(-2);
         _fixture.DbContext.AbandonedCheckouts.AddRange(
             new AbandonedCheckout
             {
                 BasketId = basket1.Id,
                 Email = "usd@test.com",
                 Status = AbandonedCheckoutStatus.Abandoned,
+                DateAbandoned = abandonedAt,
                 CurrencyCode = "USD",
                 BasketTotal = 100m,
                 BasketTotalInStoreCurrency = 100m
@@ -395,6 +397,8 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
                 BasketId = basket2.Id,
                 Email = "jpy@test.com",
                 Status = AbandonedCheckoutStatus.Converted,
+                DateAbandoned = abandonedAt,
+                DateConverted = DateTime.UtcNow,
                 CurrencyCode = "JPY",
                 BasketTotal = 15000m,
                 BasketTotalInStoreCurrency = 100m
@@ -404,6 +408,8 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
                 BasketId = basket3.Id,
                 Email = "gbp@test.com",
                 Status = AbandonedCheckoutStatus.Recovered,
+                DateAbandoned = abandonedAt,
+                DateRecovered = DateTime.UtcNow.AddHours(-1),
                 CurrencyCode = "GBP",
                 BasketTotal = 80m,
                 BasketTotalInStoreCurrency = 100m

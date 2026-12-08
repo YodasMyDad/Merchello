@@ -1,3 +1,4 @@
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Notifications.Base;
 
 namespace Merchello.Core.Notifications.CheckoutNotifications;
@@ -48,6 +49,11 @@ public abstract class CheckoutAbandonedNotificationBase : MerchelloNotification
     public string? RecoveryLink { get; set; }
 
     /// <summary>
+    /// Signed one-click unsubscribe URL for recovery emails.
+    /// </summary>
+    public string? UnsubscribeLink { get; set; }
+
+    /// <summary>
     /// Formatted total with currency symbol.
     /// </summary>
     public string FormattedTotal { get; set; } = string.Empty;
@@ -61,4 +67,14 @@ public abstract class CheckoutAbandonedNotificationBase : MerchelloNotification
     /// Number of items in the abandoned basket.
     /// </summary>
     public int ItemCount { get; set; }
+
+    /// <summary>
+    /// Whether the customer opted into marketing communications at checkout.
+    /// </summary>
+    public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Snapshot of product/custom line items in the abandoned basket.
+    /// </summary>
+    public List<AbandonedCheckoutLineItemSnapshot> LineItems { get; set; } = [];
 }

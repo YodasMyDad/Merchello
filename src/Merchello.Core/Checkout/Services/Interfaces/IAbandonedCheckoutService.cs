@@ -1,6 +1,7 @@
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Email.Dtos;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Checkout.Services.Interfaces;
@@ -24,6 +25,15 @@ public interface IAbandonedCheckoutService
     /// Creates a new abandoned checkout record if email is provided and none exists.
     /// </summary>
     Task TrackCheckoutActivityAsync(Basket basket, string? email = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Tracks checkout activity with basket, optional email, and optional marketing consent flag.
+    /// </summary>
+    Task TrackCheckoutActivityAsync(
+        Basket basket,
+        string? email,
+        bool? acceptsMarketing,
+        CancellationToken ct = default);
 
     // =====================================================
     // Query
@@ -56,6 +66,16 @@ public interface IAbandonedCheckoutService
     /// </summary>
     Task<AbandonedCheckout?> GetByRecoveryTokenAsync(string token, CancellationToken ct = default);
 
+    /// <summary>
+    /// Checks whether the referenced basket still exists and has sellable items.
+    /// </summary>
+    Task<bool> HasValidBasketAsync(Guid basketId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the email delivery log entries associated with an abandoned checkout.
+    /// </summary>
+    Task<List<EmailDeliveryDto>> GetDeliveriesForCheckoutAsync(Guid abandonedCheckoutId, CancellationToken ct = default);
+
     // =====================================================
     // Status Management
     // =====================================================
@@ -71,12 +91,34 @@ public interface IAbandonedCheckoutService
     Task MarkAsConvertedAsync(Guid id, Guid invoiceId, CancellationToken ct = default);
 
     /// <summary>
+    /// Completes tracking for a checkout that finished payment or order confirmation:
+    /// deletes never-abandoned Active rows (so normal orders are never counted in abandonment stats),
+    /// converts genuinely abandoned/recovered rows, and suppresses other open checkouts for the same buyer.
+    /// </summary>
+    Task CompleteCheckoutForBasketAsync(
+        Guid? basketId,
+        Guid invoiceId,
+        Guid? customerId,
+        string? email,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Manually expires/dismisses an abandoned checkout and revokes its recovery token.
+    /// </summary>
+    Task<CrudResult<bool>> ExpireAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
     /// Records that a recovery email was sent (manual or scheduled).
     /// </summary>
     Task<bool> MarkRecoveryEmailSentAsync(Guid id, DateTime? sentUtc = null, CancellationToken ct = default);
 
+    /// <summary>
+    /// Manually resends the next recovery email for an abandoned checkout, validating email configuration and caps.
+    /// </summary>
+    Task<CrudResult<ResendRecoveryEmailResultDto>> ResendRecoveryEmailAsync(Guid id, CancellationToken ct = default);
+
     // =====================================================
-    // Recovery
+    // Recovery & Unsubscribe
     // =====================================================
 
     /// <summary>
@@ -93,6 +135,11 @@ public interface IAbandonedCheckoutService
     /// Restores a basket from a recovery token.
     /// </summary>
     Task<CrudResult<Basket>> RestoreBasketFromRecoveryAsync(string token, CancellationToken ct = default);
+
+    /// <summary>
+    /// Processes a signed one-click unsubscribe token for abandoned-cart recovery emails.
+    /// </summary>
+    Task<AbandonedCheckoutUnsubscribeResult> UnsubscribeAsync(string token, CancellationToken ct = default);
 
     // =====================================================
     // Analytics

@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Notifications.Order;
@@ -60,8 +61,9 @@ public class OrderLineItemsCsvAttachment(
                 "Taxable"
             };
 
-            // Build rows
-            var rows = order.LineItems.Select(item => new[]
+            // Build rows (excluding discount lines from item rows; summarize order subtotal + shipping accurately)
+            var itemLines = order.LineItems.Where(li => li.LineItemType != LineItemType.Discount).ToList();
+            var rows = itemLines.Select(item => new[]
             {
                 item.Sku ?? "",
                 item.Name ?? "Unknown Item",
@@ -73,9 +75,15 @@ public class OrderLineItemsCsvAttachment(
                 item.IsTaxable ? "Yes" : "No"
             }).ToList();
 
-            // Add summary row
+            // Add summary row reflecting this order's total (for split-warehouse multi-order invoices, use order items + shipping)
+            var isMultiOrderInvoice = invoice?.Orders is { Count: > 1 };
+            var summaryTotal = isMultiOrderInvoice
+                ? itemLines.Sum(i => i.Amount * i.Quantity) + order.ShippingCost
+                : (invoice?.Total ?? (itemLines.Sum(i => i.Amount * i.Quantity) + order.ShippingCost));
+            var summaryLabel = isMultiOrderInvoice ? "Order Subtotal + Shipping:" : "Order Total:";
+
             rows.Add([]);  // Empty row
-            rows.Add(["", "", "", "Order Total:", CsvAttachmentHelper.FormatCurrency(invoice?.Total ?? 0, currencySymbol, decimalPlaces), currencyCode, "", ""]);
+            rows.Add(["", "", "", summaryLabel, CsvAttachmentHelper.FormatCurrency(summaryTotal, currencySymbol, decimalPlaces), currencyCode, "", ""]);
 
             // Generate CSV
             var csvBytes = CsvAttachmentHelper.GenerateCsv(headers, rows);

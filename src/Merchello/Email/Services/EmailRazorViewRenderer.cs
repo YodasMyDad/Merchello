@@ -37,6 +37,15 @@ public class EmailRazorViewRenderer(
 
     public async Task<string> RenderAsync(string viewPath, object model, CancellationToken ct = default)
     {
+        var (html, _) = await RenderWithWarningsAsync(viewPath, model, ct);
+        return html;
+    }
+
+    public async Task<(string Html, IReadOnlyList<string> Warnings)> RenderWithWarningsAsync(
+        string viewPath,
+        object model,
+        CancellationToken ct = default)
+    {
         // Always render in an isolated DefaultHttpContext so live request RouteData and TempData are never mutated
         var httpContext = CreateIsolatedHttpContext();
         var razorViewEngine = httpContext.RequestServices.GetRequiredService<IRazorViewEngine>();
@@ -90,10 +99,10 @@ public class EmailRazorViewRenderer(
                 throw new InvalidOperationException($"MJML compilation failed for '{viewPath}': {errors}");
             }
 
-            return result.Html;
+            return (result.Html, result.Errors);
         }
 
-        return renderedContent;
+        return (renderedContent, []);
     }
 
     public bool ViewExists(string viewPath)

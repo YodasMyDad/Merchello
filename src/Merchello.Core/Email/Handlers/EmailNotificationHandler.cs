@@ -12,6 +12,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -39,6 +40,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<CustomerCreatedNotification>,
       INotificationAsyncHandler<CustomerSavedNotification>,
@@ -127,14 +129,14 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
     {
-        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+        try
         {
-            return;
-        }
+            if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+            {
+                return;
+            }
 
-        if (paymentService != null)
-        {
-            try
+            if (paymentService != null)
             {
                 var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
                 if (paymentStatus != InvoicePaymentStatus.Paid)
@@ -142,20 +144,33 @@ public class EmailNotificationHandler(
                     return;
                 }
             }
-            catch (Exception ex)
-            {
-                logger.LogError(
-                    ex,
-                    "Failed to verify payment status for invoice {InvoiceId} before sending invoice.paid email after capture",
-                    notification.Payment.InvoiceId);
-                return;
-            }
-        }
 
-        // Reuse PaymentCreatedNotification shape so existing invoice.paid email templates and token resolvers work unchanged
-        var paymentNotification = new PaymentCreatedNotification(notification.Payment);
-        await ProcessEmailsAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
+            // Reuse PaymentCreatedNotification shape so existing invoice.paid email templates and token resolvers work unchanged,
+            // and carry forward notification.State (e.g., UpsellSuggestions enriched at priority 2050).
+            var paymentNotification = new PaymentCreatedNotification(notification.Payment);
+            foreach (var (key, value) in notification.State)
+            {
+                paymentNotification.State[key] = value;
+            }
+
+            await ProcessEmailsAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to handle PaymentCapturedNotification for invoice {InvoiceId}",
+                notification.Payment.InvoiceId);
+        }
     }
+
+    public Task HandleAsync(PaymentFailedNotification notification, CancellationToken ct)
+        => ProcessEmailsAsync(
+            Constants.EmailTopics.PaymentFailed,
+            notification,
+            notification.InvoiceId ?? Guid.Empty,
+            "Invoice",
+            ct);
 
     public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
     {
@@ -183,9 +198,14 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
-        // Bridge shipment creation to both topics so existing templates continue to work.
         await ProcessEmailsAsync(Constants.EmailTopics.ShipmentCreated, notification, notification.Shipment.Id, "Shipment", ct);
-        await ProcessEmailsAsync(Constants.EmailTopics.ShipmentPreparing, notification, notification.Shipment.Id, "Shipment", ct);
+
+        // Only send shipment.preparing when the shipment is actually created in Preparing status
+        // (skip when created directly as Shipped via MarkAsShipped = true or a shipped 3PL webhook)
+        if (notification.Shipment.Status == ShipmentStatus.Preparing)
+        {
+            await ProcessEmailsAsync(Constants.EmailTopics.ShipmentPreparing, notification, notification.Shipment.Id, "Shipment", ct);
+        }
     }
 
     public Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
@@ -276,12 +296,27 @@ public class EmailNotificationHandler(
 
             logger.LogDebug("Found {Count} email configuration(s) for topic {Topic}", configurations.Count, topic);
 
-            // Queue an email delivery for each configuration
+            // Queue an email delivery for each configuration and attempt bounded inline dispatch
+            var queuedCount = notification.State.TryGetValue("EmailsQueued", out var existingObj) && existingObj is int existingCount
+                ? existingCount
+                : 0;
+
             foreach (var config in configurations)
             {
                 try
                 {
-                    await emailService.QueueDeliveryAsync(config, notification, entityId, entityType, ct);
+                    var delivery = await emailService.QueueDeliveryAsync(config, notification, entityId, entityType, ct);
+                    if (delivery != null)
+                    {
+                        queuedCount++;
+                        notification.State["EmailsQueued"] = queuedCount;
+                        notification.State["LastEmailDeliveryId"] = delivery.Id;
+
+                        if (delivery.Status == OutboundDeliveryStatus.Pending)
+                        {
+                            await emailService.TryDeliverInlineAsync(delivery.Id, ct);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {

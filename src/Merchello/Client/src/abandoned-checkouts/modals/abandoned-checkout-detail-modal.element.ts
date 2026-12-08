@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import type {
@@ -8,6 +9,7 @@ import type {
   AbandonedCheckoutDetailModalValue,
   AbandonedCheckoutDetailDto,
 } from "@abandoned-checkouts/types/abandoned-checkout.types.js";
+import type { EmailDeliveryDto } from "@email/types/email.types.js";
 import type { AddressDto } from "@shared/types/address.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -17,8 +19,6 @@ import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
-const MAX_RECOVERY_EMAILS = 3;
-
 @customElement("merchello-abandoned-checkout-detail-modal")
 export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseElement<
   AbandonedCheckoutDetailModalData,
@@ -26,12 +26,19 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 > {
   @state() private _isLoading = true;
   @state() private _detail: AbandonedCheckoutDetailDto | null = null;
+  @state() private _deliveries: EmailDeliveryDto[] = [];
+  @state() private _isLoadingDeliveries = false;
   @state() private _errorMessage: string | null = null;
   @state() private _isCopyBusy = false;
+  @state() private _isRegenerateBusy = false;
   @state() private _isResendBusy = false;
+  @state() private _isExpireBusy = false;
   @state() private _resent = false;
+  @state() private _expired = false;
+  @state() private _regenerated = false;
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
 
   constructor() {
@@ -39,11 +46,14 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._loadDetail();
+    void this._loadDetail();
   }
 
   private async _loadDetail(): Promise<void> {
@@ -54,18 +64,34 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       return;
     }
 
-    const { data, error } = await MerchelloApi.getAbandonedCheckoutById(checkoutId);
+    this._isLoading = true;
+    this._isLoadingDeliveries = true;
+
+    const [detailResult, deliveriesResult] = await Promise.all([
+      MerchelloApi.getAbandonedCheckoutById(checkoutId),
+      MerchelloApi.getAbandonedCheckoutDeliveries(checkoutId, 1, 20),
+    ]);
+
     if (!this.isConnected) return;
     this._isLoading = false;
+    this._isLoadingDeliveries = false;
 
-    if (error) {
-      this._errorMessage = error.message;
+    if (detailResult.error) {
+      this._errorMessage = detailResult.error.message;
       return;
     }
 
-    if (data) {
-      this._detail = data;
+    if (detailResult.data) {
+      this._detail = detailResult.data;
     }
+
+    if (deliveriesResult.data) {
+      this._deliveries = deliveriesResult.data.items;
+    }
+  }
+
+  private _getMaxEmails(): number {
+    return this._detail?.maxRecoveryEmails ?? this.data?.maxRecoveryEmails ?? 3;
   }
 
   private async _handleCopyLink(): Promise<void> {
@@ -76,15 +102,76 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       await navigator.clipboard.writeText(this._detail.recoveryLink);
       if (!this.isConnected) return;
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Recovery link copied", message: "Link copied to clipboard" },
+        data: { headline: "Recovery link copied", message: "Link copied to clipboard." },
       });
     } catch {
       if (!this.isConnected) return;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Copy failed", message: "Could not copy link to clipboard" },
+        data: { headline: "Copy failed", message: "Could not copy link to clipboard." },
+      });
+    } finally {
+      if (this.isConnected) {
+        this._isCopyBusy = false;
+      }
+    }
+  }
+
+  private async _handleRegenerateLink(): Promise<void> {
+    if (this._isRegenerateBusy || !this._detail) return;
+
+    const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Regenerate recovery link?",
+        content:
+          "Generating a new recovery link immediately invalidates any links previously emailed to this customer. Continue?",
+        confirmLabel: "Regenerate Link",
+        color: "danger",
+      },
+    });
+
+    try {
+      await confirm?.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.isConnected) return;
+
+    this._isRegenerateBusy = true;
+    const { data, error } = await MerchelloApi.regenerateRecoveryLink(this._detail.id);
+    if (!this.isConnected) return;
+    this._isRegenerateBusy = false;
+
+    if (error || !data?.recoveryLink) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: "Regeneration failed",
+          message: error?.message || "Failed to regenerate recovery link.",
+        },
+      });
+      return;
+    }
+
+    this._regenerated = true;
+    this._syncModalValue();
+
+    try {
+      await navigator.clipboard?.writeText(data.recoveryLink);
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Recovery link regenerated",
+          message: "New recovery link created and copied to your clipboard.",
+        },
+      });
+    } catch {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Recovery link regenerated",
+          message: "New recovery link created.",
+        },
       });
     }
-    this._isCopyBusy = false;
+
+    await this._loadDetail();
   }
 
   private async _handleResendEmail(): Promise<void> {
@@ -108,26 +195,106 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     }
 
     this._resent = true;
-    this.modalContext?.setValue({ resent: true });
+    this._syncModalValue();
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Email sent",
-        message: data.message || "Recovery email sent successfully",
+        message: data.message || "Recovery email sent successfully.",
       },
     });
 
     await this._loadDetail();
   }
 
+  private async _handleExpire(): Promise<void> {
+    if (this._isExpireBusy || !this._detail) return;
+
+    const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Expire abandoned checkout?",
+        content:
+          "This will stop any further automated recovery emails and invalidate the customer's recovery link. This action cannot be undone.",
+        confirmLabel: "Expire Checkout",
+        color: "danger",
+      },
+    });
+
+    try {
+      await confirm?.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.isConnected) return;
+
+    this._isExpireBusy = true;
+    const { error } = await MerchelloApi.expireAbandonedCheckout(this._detail.id);
+    if (!this.isConnected) return;
+    this._isExpireBusy = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: "Expire failed",
+          message: error.message || "Could not expire this checkout.",
+        },
+      });
+      return;
+    }
+
+    this._expired = true;
+    this._syncModalValue();
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: "Checkout expired",
+        message: "Recovery emails stopped and recovery link invalidated.",
+      },
+    });
+
+    await this._loadDetail();
+  }
+
+  private _syncModalValue(): void {
+    const val: AbandonedCheckoutDetailModalValue = {
+      resent: this._resent,
+      expired: this._expired,
+      regenerated: this._regenerated,
+    };
+    this.value = val;
+    this.modalContext?.setValue(val);
+  }
+
   private _handleClose(): void {
-    this.value = { resent: this._resent };
+    this._syncModalValue();
     this.modalContext?.submit();
   }
 
   private _formatDate(dateStr: string | null): string {
     if (!dateStr) return "N/A";
     const date = new Date(dateStr);
-    return date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? dateStr : date.toLocaleString();
+  }
+
+  private _formatExpiryDate(dateStr: string): string {
+    const target = new Date(dateStr);
+    if (Number.isNaN(target.getTime())) return dateStr;
+
+    const diffMs = target.getTime() - Date.now();
+    if (diffMs <= 0) {
+      return `Expired ${formatRelativeDate(dateStr)}`;
+    }
+
+    const diffMinutes = Math.round(diffMs / 60000);
+    if (diffMinutes < 60) {
+      return `Expires in ${diffMinutes} min`;
+    }
+
+    const diffHours = Math.round(diffMinutes / 60);
+    if (diffHours < 48) {
+      return `Expires in ${diffHours} hour${diffHours === 1 ? "" : "s"}`;
+    }
+
+    const diffDays = Math.round(diffHours / 24);
+    return `Expires in ${diffDays} day${diffDays === 1 ? "" : "s"}`;
   }
 
   private _formatAddress(address: AddressDto | null): string[] {
@@ -147,10 +314,30 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
   private _canResend(): boolean {
     if (!this._detail) return false;
+    const maxEmails = this._getMaxEmails();
     return (
       this._detail.status === "Abandoned" &&
       !!this._detail.customerEmail &&
-      this._detail.recoveryEmailsSent < MAX_RECOVERY_EMAILS
+      !this._detail.isUnsubscribed &&
+      maxEmails > 0 &&
+      this._detail.recoveryEmailsSent < maxEmails
+    );
+  }
+
+  private _canRegenerateLink(): boolean {
+    if (!this._detail) return false;
+    return (
+      (this._detail.status === "Abandoned" || this._detail.status === "Recovered") &&
+      !!this._detail.basketId
+    );
+  }
+
+  private _canExpire(): boolean {
+    if (!this._detail) return false;
+    return (
+      this._detail.status === "Active" ||
+      this._detail.status === "Abandoned" ||
+      this._detail.status === "Recovered"
     );
   }
 
@@ -175,6 +362,11 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ></merchello-status-badge>
           <span class="header-total">${this._detail.formattedTotal}</span>
           <span class="header-items">${this._detail.itemCount} item${this._detail.itemCount !== 1 ? "s" : ""}</span>
+          ${this._detail.isUnsubscribed
+            ? html`<uui-tag color="danger" look="secondary">Unsubscribed</uui-tag>`
+            : this._detail.acceptsMarketing
+              ? html`<uui-tag color="positive" look="secondary">Marketing Opt-in</uui-tag>`
+              : nothing}
         </div>
       </div>
     `;
@@ -185,13 +377,12 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (!this._detail.customerEmail && !this._detail.customerName) return nothing;
 
     return html`
-      <div class="info-section">
-        <h4>Customer</h4>
+      <uui-box headline="Customer">
         <div class="info-grid">
           ${this._detail.customerName
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Name:</span>
+                  <span class="info-label">Name</span>
                   <span class="info-value">${this._detail.customerName}</span>
                 </div>
               `
@@ -199,15 +390,31 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.customerEmail
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Email:</span>
+                  <span class="info-label">Email</span>
                   <span class="info-value">
                     <a href="mailto:${this._detail.customerEmail}">${this._detail.customerEmail}</a>
                   </span>
                 </div>
               `
             : nothing}
+          <div class="info-row">
+            <span class="info-label">Marketing Consent</span>
+            <span class="info-value">${this._detail.acceptsMarketing ? "Opted in" : "Not opted in"}</span>
+          </div>
+          ${this._detail.isUnsubscribed
+            ? html`
+                <div class="info-row">
+                  <span class="info-label">Recovery Emails</span>
+                  <span class="info-value unsubscribed-note">
+                    Unsubscribed${this._detail.dateUnsubscribedUtc
+                      ? ` (${this._formatDate(this._detail.dateUnsubscribedUtc)})`
+                      : ""}
+                  </span>
+                </div>
+              `
+            : nothing}
         </div>
-      </div>
+      </uui-box>
     `;
   }
 
@@ -224,15 +431,14 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     ];
 
     return html`
-      <div class="info-section">
-        <h4>Timeline</h4>
+      <uui-box headline="Timeline">
         <div class="info-grid">
           ${dates
             .filter((d) => d.value)
             .map(
               (d) => html`
                 <div class="info-row">
-                  <span class="info-label">${d.label}:</span>
+                  <span class="info-label">${d.label}</span>
                   <span class="info-value" title=${this._formatDate(d.value)}>
                     ${formatRelativeDate(d.value!)}
                   </span>
@@ -240,21 +446,35 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
               `,
             )}
         </div>
-      </div>
+      </uui-box>
     `;
   }
 
-  private _renderAddress(title: string, address: AddressDto | null): unknown {
-    if (!address) return nothing;
-    const lines = this._formatAddress(address);
-    if (lines.length === 0) return nothing;
+  private _renderAddresses(): unknown {
+    const billingLines = this._formatAddress(this._detail?.billingAddress ?? null);
+    const shippingLines = this._formatAddress(this._detail?.shippingAddress ?? null);
+    if (billingLines.length === 0 && shippingLines.length === 0) return nothing;
 
     return html`
-      <div class="info-section">
-        <h4>${title}</h4>
-        <div class="address-lines">
-          ${lines.map((line) => html`<div>${line}</div>`)}
-        </div>
+      <div class="addresses-grid">
+        ${billingLines.length > 0
+          ? html`
+              <uui-box headline="Billing Address">
+                <div class="address-lines">
+                  ${billingLines.map((line) => html`<div>${line}</div>`)}
+                </div>
+              </uui-box>
+            `
+          : nothing}
+        ${shippingLines.length > 0
+          ? html`
+              <uui-box headline="Shipping Address">
+                <div class="address-lines">
+                  ${shippingLines.map((line) => html`<div>${line}</div>`)}
+                </div>
+              </uui-box>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -264,24 +484,22 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
     if (this._detail.lineItems.length === 0) {
       return html`
-        <div class="info-section">
-          <h4>Basket Items</h4>
+        <uui-box headline="Basket Items">
           <div class="empty-items">
             ${this._detail.basketId ? "No items found" : "Basket no longer available"}
           </div>
-        </div>
+        </uui-box>
       `;
     }
 
     return html`
-      <div class="info-section">
-        <h4>Basket Items</h4>
+      <uui-box headline="Basket Items">
         <uui-table>
           <uui-table-head>
             <uui-table-head-cell>Product</uui-table-head-cell>
-            <uui-table-head-cell style="width:60px;text-align:right">Qty</uui-table-head-cell>
-            <uui-table-head-cell style="width:100px;text-align:right">Price</uui-table-head-cell>
-            <uui-table-head-cell style="width:100px;text-align:right">Total</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">Qty</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">Price</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">Total</uui-table-head-cell>
           </uui-table-head>
           ${this._detail.lineItems.map(
             (item) => html`
@@ -302,38 +520,39 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                     </div>
                   </div>
                 </uui-table-cell>
-                <uui-table-cell style="text-align:right">${item.quantity}</uui-table-cell>
-                <uui-table-cell style="text-align:right">${item.formattedUnitPrice}</uui-table-cell>
-                <uui-table-cell style="text-align:right">${item.formattedLineTotal}</uui-table-cell>
+                <uui-table-cell class="num-col">${item.quantity}</uui-table-cell>
+                <uui-table-cell class="num-col">${item.formattedUnitPrice}</uui-table-cell>
+                <uui-table-cell class="num-col">${item.formattedLineTotal}</uui-table-cell>
               </uui-table-row>
             `,
           )}
           <uui-table-row class="total-row">
             <uui-table-cell></uui-table-cell>
             <uui-table-cell></uui-table-cell>
-            <uui-table-cell style="text-align:right;font-weight:600">Total:</uui-table-cell>
-            <uui-table-cell style="text-align:right;font-weight:600">${this._detail.formattedTotal}</uui-table-cell>
+            <uui-table-cell class="num-col total-label">Total</uui-table-cell>
+            <uui-table-cell class="num-col total-value">${this._detail.formattedTotal}</uui-table-cell>
           </uui-table-row>
         </uui-table>
-      </div>
+      </uui-box>
     `;
   }
 
   private _renderRecoveryInfo(): unknown {
     if (!this._detail) return nothing;
+    const maxEmails = this._getMaxEmails();
+    const canWriteOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
 
     return html`
-      <div class="info-section">
-        <h4>Recovery</h4>
+      <uui-box headline="Recovery">
         <div class="info-grid">
           <div class="info-row">
-            <span class="info-label">Emails Sent:</span>
-            <span class="info-value">${this._detail.recoveryEmailsSent} / ${MAX_RECOVERY_EMAILS}</span>
+            <span class="info-label">Emails Sent</span>
+            <span class="info-value tabular">${this._detail.recoveryEmailsSent} / ${maxEmails}</span>
           </div>
           ${this._detail.lastRecoveryEmailSentUtc
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Last Email:</span>
+                  <span class="info-label">Last Email</span>
                   <span class="info-value" title=${this._formatDate(this._detail.lastRecoveryEmailSentUtc)}>
                     ${formatRelativeDate(this._detail.lastRecoveryEmailSentUtc)}
                   </span>
@@ -343,9 +562,9 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.recoveryTokenExpiresUtc
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Link Expires:</span>
+                  <span class="info-label">Link Expiry</span>
                   <span class="info-value" title=${this._formatDate(this._detail.recoveryTokenExpiresUtc)}>
-                    ${formatRelativeDate(this._detail.recoveryTokenExpiresUtc)}
+                    ${this._formatExpiryDate(this._detail.recoveryTokenExpiresUtc)}
                   </span>
                 </div>
               `
@@ -353,7 +572,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.recoveredInvoiceId
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Order:</span>
+                  <span class="info-label">Converted Order</span>
                   <span class="info-value">
                     <a
                       href=${getOrderDetailHref(this._detail.recoveredInvoiceId)}
@@ -367,11 +586,95 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
               `
             : nothing}
         </div>
-      </div>
+
+        ${canWriteOrders && (this._canRegenerateLink() || this._canExpire())
+          ? html`
+              <div class="recovery-actions">
+                ${this._canRegenerateLink()
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label="Regenerate Recovery Link"
+                        ?disabled=${this._isRegenerateBusy}
+                        @click=${this._handleRegenerateLink}>
+                        <uui-icon name="icon-refresh"></uui-icon>
+                        ${this._isRegenerateBusy ? "Regenerating..." : "Regenerate Link"}
+                      </uui-button>
+                    `
+                  : nothing}
+                ${this._canExpire()
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        color="danger"
+                        compact
+                        label="Expire Checkout"
+                        ?disabled=${this._isExpireBusy}
+                        @click=${this._handleExpire}>
+                        <uui-icon name="icon-block"></uui-icon>
+                        ${this._isExpireBusy ? "Expiring..." : "Expire / Dismiss"}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+            `
+          : nothing}
+      </uui-box>
+    `;
+  }
+
+  private _renderDeliveryHistory(): unknown {
+    if (!this._detail) return nothing;
+
+    return html`
+      <uui-box headline="Recovery Email History">
+        ${this._isLoadingDeliveries
+          ? html`<uui-loader-bar></uui-loader-bar>`
+          : this._deliveries.length === 0
+            ? html`<div class="empty-items">No recovery email deliveries recorded for this checkout.</div>`
+            : html`
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>Topic / Subject</uui-table-head-cell>
+                    <uui-table-head-cell>Status</uui-table-head-cell>
+                    <uui-table-head-cell>Sent</uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._deliveries.map(
+                    (delivery) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <div class="delivery-subject">
+                            <strong>${delivery.emailSubject || delivery.configurationName || delivery.topic}</strong>
+                            <span class="delivery-meta">${delivery.topic}</span>
+                            ${delivery.errorMessage
+                              ? html`<span class="delivery-error">${delivery.errorMessage}</span>`
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          <merchello-status-badge
+                            .cssClass=${delivery.statusCssClass}
+                            .label=${delivery.statusDisplay}
+                          ></merchello-status-badge>
+                        </uui-table-cell>
+                        <uui-table-cell title=${this._formatDate(delivery.dateSent ?? delivery.dateCreated)}>
+                          ${formatRelativeDate(delivery.dateSent ?? delivery.dateCreated)}
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              `}
+      </uui-box>
     `;
   }
 
   override render() {
+    const canCopy =
+      !!this._detail?.recoveryLink &&
+      (this._detail.status === "Abandoned" || this._detail.status === "Recovered");
+
     return html`
       <umb-body-layout headline="Abandoned Checkout">
         <div id="main">
@@ -390,17 +693,17 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                 ${this._renderHeader()}
                 ${this._renderCustomer()}
                 ${this._renderTimeline()}
-                ${this._renderAddress("Billing Address", this._detail?.billingAddress ?? null)}
-                ${this._renderAddress("Shipping Address", this._detail?.shippingAddress ?? null)}
+                ${this._renderAddresses()}
                 ${this._renderLineItems()}
                 ${this._renderRecoveryInfo()}
+                ${this._renderDeliveryHistory()}
               `}
         </div>
 
         <uui-button slot="actions" type="button" label="Close" look="secondary" @click=${this._handleClose}>
           Close
         </uui-button>
-        ${this._detail?.recoveryLink && this._detail.status === "Abandoned"
+        ${canCopy
           ? html`
               <uui-button
                 slot="actions"
@@ -443,7 +746,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       #main {
         display: flex;
         flex-direction: column;
-        gap: var(--uui-size-space-5);
+        gap: var(--uui-size-space-4);
       }
 
       .loading-container {
@@ -466,37 +769,30 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       }
 
       .header-section {
-        padding: var(--uui-size-space-3) 0;
+        padding: var(--uui-size-space-2) 0;
       }
 
       .header-row {
         display: flex;
         align-items: center;
-        gap: var(--uui-size-space-4);
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-3);
       }
 
       .header-total {
         font-size: 1.25rem;
         font-weight: 700;
+        font-variant-numeric: tabular-nums;
       }
 
       .header-items {
         color: var(--uui-color-text-alt);
       }
 
-      .info-section {
-        background: var(--uui-color-surface-alt);
-        border-radius: var(--uui-border-radius);
-        padding: var(--uui-size-space-4);
-      }
-
-      h4 {
-        margin: 0 0 var(--uui-size-space-3) 0;
-        font-size: 0.875rem;
-        font-weight: 700;
-        color: var(--uui-color-text);
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
+      .addresses-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: var(--uui-size-space-4);
       }
 
       .info-grid {
@@ -513,13 +809,27 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
       .info-label {
         font-weight: 600;
-        min-width: 120px;
+        min-width: 130px;
         color: var(--uui-color-text-alt);
         flex-shrink: 0;
       }
 
       .info-value {
         color: var(--uui-color-text);
+      }
+
+      .info-value.tabular,
+      .num-col {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .num-col {
+        text-align: right;
+      }
+
+      .unsubscribed-note {
+        color: var(--uui-color-danger);
+        font-weight: 500;
       }
 
       .info-value a {
@@ -585,6 +895,41 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
       .total-row {
         border-top: 1px solid var(--uui-color-border);
+      }
+
+      .total-label,
+      .total-value {
+        font-weight: 600;
+      }
+
+      .recovery-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        margin-top: var(--uui-size-space-4);
+        padding-top: var(--uui-size-space-3);
+        border-top: 1px solid var(--uui-color-border);
+      }
+
+      .recovery-actions uui-button uui-icon {
+        margin-right: var(--uui-size-space-1);
+      }
+
+      .delivery-subject {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .delivery-meta {
+        font-size: 0.75rem;
+        color: var(--uui-color-text-alt);
+        font-family: monospace;
+      }
+
+      .delivery-error {
+        font-size: 0.75rem;
+        color: var(--uui-color-danger);
       }
     `,
   ];

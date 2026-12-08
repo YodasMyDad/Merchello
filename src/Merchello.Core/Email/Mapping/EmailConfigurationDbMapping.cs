@@ -38,6 +38,9 @@ public class EmailConfigurationDbMapping : IEntityTypeConfiguration<EmailConfigu
         builder.Property(x => x.FromExpression)
             .HasMaxLength(500);
 
+        builder.Property(x => x.ReplyToExpression)
+            .HasMaxLength(1000);
+
         builder.Property(x => x.SubjectExpression)
             .IsRequired()
             .HasMaxLength(500);

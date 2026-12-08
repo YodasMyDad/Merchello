@@ -44,6 +44,9 @@ public class InvoiceReminderService(
                 await db.Invoices
                     .AsNoTracking()
                     .Include(i => i.Payments)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .AsSplitQuery()
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff)
                     .ToListAsync(cancellationToken));
             scope.Complete();

@@ -128,13 +128,13 @@ Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`
 | **Fulfilment, Digital & FX** | `FulfilmentSubmitting*`/`Submitted`, `FulfilmentSubmissionAttemptFailed`, `FulfilmentSubmissionFailed`, `FulfilmentInventoryUpdated`, `FulfilmentProductSynced`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` |
 | **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` |
 
-Browse all discovered notifications and registered handlers live in the backoffice under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`).
+Browse all discovered notifications (including custom `MerchelloNotification` subclasses defined in host and plugin assemblies) and registered handlers live in the backoffice under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`), complete with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority-number search.
 
 ## Built-In Handlers
 
 | Handler | Priority | Responsibility |
 | --- | ---: | --- |
-| [`AbandonedCheckoutConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Handlers/AbandonedCheckoutConversionHandler.cs) | `1500` | Marks abandoned checkouts converted on `PaymentCreatedNotification` |
+| [`AbandonedCheckoutConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Handlers/AbandonedCheckoutConversionHandler.cs) | `1500` | Completes abandoned checkout tracking on `PaymentCreatedNotification` and Purchase Order `InvoiceSavedNotification` (deletes never-abandoned rows, converts genuinely abandoned carts) |
 | [`DigitalProductPaymentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DigitalProducts/Handlers/DigitalProductPaymentHandler.cs) | `1500` | Creates download links and auto-completes digital-only orders |
 | [`PaymentDisputeOrderHoldHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Handlers/PaymentDisputeOrderHoldHandler.cs) | `1600` | Automatically places unshipped orders `OnHold` on `PaymentDisputeOpenedNotification` |
 | [`FulfilmentOrderSubmissionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentOrderSubmissionHandler.cs) | `1800` | Submits paid orders to 3PL providers (Supplier Direct respects trigger policy) |
@@ -144,7 +144,7 @@ Browse all discovered notifications and registered handlers live in the backoffi
 | [`InvoiceTimelineHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/Handlers/InvoiceTimelineHandler.cs) | `2000` | Logs order/shipment/payment events to invoice timeline |
 | [`FulfilmentTimelineHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentTimelineHandler.cs) | `2000` | Logs fulfilment submission/failure events to timeline |
 | [`UpsellEmailEnrichmentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellEmailEnrichmentHandler.cs) | `2050` | Attaches upsell recommendations to `OrderCreatedNotification.State` |
-| [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) | `2100` | Queues email deliveries (24 notifications) |
+| [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) | `2100` | Queues and attempts bounded inline dispatch for email deliveries (26 notifications across 30 topics) |
 | [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) | `2200` | Queues outbound webhooks (42 notifications across 39 topics) |
 | [`UpsellConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellConversionHandler.cs) | `2200` | Attributes upsell conversions on `OrderCreatedNotification` |
 | [`AutoAddUpsellHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/AutoAddUpsellHandler.cs) | `2300` | Auto-adds configured upsell items on `BasketItemAddedNotification` |

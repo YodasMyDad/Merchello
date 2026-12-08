@@ -26,6 +26,8 @@ export class MerchelloNotificationsWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState("notifications");
+  readonly unique = this.#unique.asObservable();
 
   // State
   #data = new UmbObjectState<NotificationDiscoveryResultDto | undefined>(undefined);
@@ -69,7 +71,7 @@ export class MerchelloNotificationsWorkspaceContext
   }
 
   getUnique(): string {
-    return "notifications";
+    return this.#unique.getValue();
   }
 
   async loadData(force = false): Promise<void> {

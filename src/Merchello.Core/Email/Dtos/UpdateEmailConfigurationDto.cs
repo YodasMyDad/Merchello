@@ -14,6 +14,7 @@ public class UpdateEmailConfigurationDto
     public string? CcExpression { get; set; }
     public string? BccExpression { get; set; }
     public string? FromExpression { get; set; }
+    public string? ReplyToExpression { get; set; }
     public string? Description { get; set; }
 
     /// <summary>
