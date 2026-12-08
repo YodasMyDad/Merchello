@@ -302,6 +302,10 @@ export interface OrderListItemDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** General-purpose extended data properties bound to Backoffice order property extensions */
+  extendedData?: Record<string, unknown>;
+  /** Server-only protected extended data keys rendered read-only in Backoffice */
+  protectedExtendedData?: Record<string, string>;
 }
 
 /** Invoice source tracking for analytics and auditing */
@@ -423,6 +427,10 @@ export interface OrderDetailDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** General-purpose extended data properties bound to Backoffice order property extensions */
+  extendedData?: Record<string, unknown>;
+  /** Server-only protected extended data keys rendered read-only in Backoffice */
+  protectedExtendedData?: Record<string, string>;
 }
 
 export interface FulfillmentOrderDto {
@@ -473,6 +481,10 @@ export interface FulfillmentOrderDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** General-purpose extended data properties bound to Backoffice order property extensions */
+  extendedData?: Record<string, unknown>;
+  /** Server-only protected extended data keys rendered read-only in Backoffice */
+  protectedExtendedData?: Record<string, string>;
 }
 
 export interface CustomOrderStatusDto {

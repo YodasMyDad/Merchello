@@ -4,6 +4,7 @@ using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -30,7 +31,9 @@ public class EmailConfigurationService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct));
+            await db.EmailConfigurations
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .FirstOrDefaultAsync(x => x.Id == id, ct));
         scope.Complete();
         return result;
     }
@@ -66,18 +69,9 @@ public class EmailConfigurationService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.EmailConfigurations.AsNoTracking().AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(x => x.StoreId == null || x.StoreId == sf.StoreId)
-                        : query.Where(x => x.StoreId == sf.StoreId);
-                }
-            }
+            var query = db.EmailConfigurations
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId);
 
             // Apply filters
             if (!string.IsNullOrWhiteSpace(parameters.Topic))
@@ -314,7 +308,9 @@ public class EmailConfigurationService(
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWithContextAsync(async db =>
         {
-            var existing = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == parameters.Id, ct);
+            var existing = await db.EmailConfigurations
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .FirstOrDefaultAsync(x => x.Id == parameters.Id, ct);
             if (existing == null)
             {
                 return null;
@@ -359,7 +355,9 @@ public class EmailConfigurationService(
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            var configuration = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct);
+            var configuration = await db.EmailConfigurations
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .FirstOrDefaultAsync(x => x.Id == id, ct);
             if (configuration == null)
                 return false;
 
@@ -412,7 +410,9 @@ public class EmailConfigurationService(
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWithContextAsync(async db =>
         {
-            var existing = await db.EmailConfigurations.FirstOrDefaultAsync(x => x.Id == id, ct);
+            var existing = await db.EmailConfigurations
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .FirstOrDefaultAsync(x => x.Id == id, ct);
             if (existing == null)
             {
                 return null;
@@ -460,7 +460,9 @@ public class EmailConfigurationService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.EmailConfigurations.Where(x => x.Topic == topic);
+            var query = db.EmailConfigurations
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .Where(x => x.Topic == topic);
             if (enabled.HasValue)
             {
                 query = query.Where(x => x.Enabled == enabled.Value);
@@ -506,7 +508,11 @@ public class EmailConfigurationService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var allConfigurations = await scope.ExecuteWithContextAsync(async db =>
-            await db.EmailConfigurations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct));
+            await db.EmailConfigurations
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .OrderBy(x => x.Name)
+                .ToListAsync(ct));
         scope.Complete();
 
         var result = new Dictionary<string, IReadOnlyList<EmailConfiguration>>();

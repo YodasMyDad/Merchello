@@ -105,26 +105,30 @@ var result = await productService.CreateProductRoot(createDto, cancellationToken
 if (!result.Success) { /* inspect result.Messages */ }
 ```
 
-### 12 Pluggable Extension Points
+### 17 Pluggable Extension Points
 
-`ExtensionManager` discovers **12 plugin interfaces** automatically across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass external assemblies to `builder.AddMerchello(pluginAssemblies)` if they are not loaded at startup):
+`ExtensionManager` discovers **17 plugin interfaces** automatically across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass external assemblies to `builder.AddMerchello(pluginAssemblies)` if they are not loaded at startup):
 
 | Interface | Built-in Implementations |
 | --- | --- |
-| `IPaymentProvider` | **10:** Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Manual |
+| `IPaymentProvider` | **17:** 14 gateways (Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna) + 3 built-in (Manual, Gift Card, Zero) |
 | `IShippingProvider` | **6:** Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo |
 | `ITaxProvider` | **4:** Manual, Avalara AvaTax, Stripe Tax, TaxJar |
 | `IFulfilmentProvider` | **2:** ShipBob, Supplier Direct |
+| `ISearchProvider` | **2:** Database, Lucene (BM25) |
 | `IExchangeRateProvider` | **1:** Frankfurter (ECB) |
 | `IAddressLookupProvider` | **1:** getAddress.io |
 | `IOrderGroupingStrategy` | `DefaultOrderGroupingStrategy` (warehouse-based; custom strategies pluggable) |
 | `ICommerceProtocolAdapter` | `UCPProtocolAdapter` (Universal Commerce Protocol `v2026-08-25`) |
-| `IProductFeedValueResolver` | **6** built-in Google Shopping feed resolvers |
+| `IProductFeedValueResolver` | Built-in Google Shopping & OpenAI Shopping feed resolvers |
+| `IDiscountRuleProvider` | **5** built-in composable discount rule providers (`ALL`/`ANY`/`FUNNEL`) |
+| `IPriceAdjuster` / `IAmountAdjuster` | Pluggable line-item & order-level adjusters (`IPriceAdjusterPipeline`) |
+| `IImportSourceAdapter` | Pluggable DataSync & store migration adapters |
 | `IEmailAttachment` | Custom dynamic email attachments |
-| `IHealthCheck` | **5** built-in go-live configuration & catalog diagnostics |
+| `IHealthCheck` | Built-in go-live configuration & catalog diagnostics |
 | `IMerchelloAction` | Custom backoffice contextual admin actions |
 
-In addition, installing the optional **`Umbraco.Community.Merchello.AI`** companion package auto-registers 6 backend `IAIEntityAdapter`s, 11 permission-gated read-only Copilot tools (`AIToolBase`), and the `MerchelloKnowledgeSet` via `MerchelloAIComposer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)).
+In addition, installing the optional **`Umbraco.Community.Merchello.AI`** companion package auto-registers 6 backend `IAIEntityAdapter`s, 25 permission-gated Copilot tools (`AIToolBase`, 22 read + 3 guarded staging) across 7 scopes, and `MerchelloKnowledgeSet` via `MerchelloAIComposer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)), and **`Umbraco.Community.Merchello.Automate`** auto-registers 36 store-aware triggers and 30 actions (see [Automation](../automation/index.md)).
 
 ## Where Your Code Goes
 
@@ -133,7 +137,7 @@ You never need to fork or edit `Merchello.Core` or `Merchello` to customize a st
 - **Storefront pages & controllers:** Create Umbraco Document Types and controllers inheriting `RenderController` / `SurfaceController`, injecting Merchello services (`IProductService`, `IStorefrontContextService`, `ICheckoutService`).
 - **Product templates:** Drop `.cshtml` files under `~/Views/Products/` (default `Default.cshtml`, or assign a custom `ViewAlias` per product).
 - **Checkout customization:** Configure branding in **Merchello > Settings**, inject Razor snippets via `data-checkout-slot` in `~/Views/Checkout/SinglePage.cshtml`, or override individual checkout views (see [Customizing Checkout Views](../checkout/checkout-razor.md)).
-- **Business extensions:** Implement any of the 12 plugin interfaces or register [Notification Handlers](../extending/notification-handlers.md) in your site or plugin assembly.
+- **Business extensions:** Implement any of the 17 plugin interfaces or register [Notification Handlers](../extending/notification-handlers.md) in your site or plugin assembly.
 
 ??? info "Source repository layout (for contributors)"
 

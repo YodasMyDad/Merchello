@@ -41,8 +41,8 @@ Every tool invocation is authorized at runtime by `IMerchelloAIToolAuthorizer` a
 | `merchello-setup-read` | `Merchello.Providers.Manage` | `merchello_get_providers_overview` | Configured payment, shipping, tax, and fulfilment providers *(secrets masked)* |
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_list_stores` | List active stores, currencies, default flags, and domain bindings (Multi-Store) |
 | `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_list_markets` | List regional Markets, country assignments, currencies, and rounding rules |
-| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_get_gift_card` | Look up a Gift Card's balance, status, and transaction ledger |
-| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_gift_cards` | Search Gift Cards by code, status, type, or customer |
+| `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_gift_card` | Look up a Gift Card's balance, status, and transaction ledger |
+| `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_search_gift_cards` | Search Gift Cards by code, status, type, or customer |
 | `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_get_draft_order` | Inspect a B2B Draft Order / Quote with line items, expiration, and payment link status |
 | `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_draft_orders` | Search Draft Orders by status, customer, or reference number |
 | `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_subscriptions` | Search recurring Subscriptions by status, provider, plan, or customer |

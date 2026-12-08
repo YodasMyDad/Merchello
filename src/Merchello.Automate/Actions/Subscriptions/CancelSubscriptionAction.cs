@@ -56,6 +56,6 @@ public sealed class CancelSubscriptionAction(
                 Status = sub.Status.ToString(),
                 CancelAtPeriodEnd = sub.CancelAtPeriodEnd
             });
-        }, cancellationToken);
+        }, cancellationToken, context);
     }
 }

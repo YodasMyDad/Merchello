@@ -35,6 +35,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHostedService<FulfilmentPollingJob>();
         builder.Services.AddHostedService<FulfilmentCleanupJob>();
         builder.Services.AddHostedService<EmailAttachmentCleanupJob>();
+        builder.Services.AddHostedService<CustomUploadCleanupJob>();
         builder.Services.AddHostedService<ProductFeedRefreshJob>();
         builder.Services.AddHostedService<ProductSyncWorkerJob>();
         builder.Services.AddHostedService<ProductSyncCleanupJob>();

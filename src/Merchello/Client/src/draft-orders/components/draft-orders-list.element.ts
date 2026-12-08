@@ -1,9 +1,12 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import type {
   CreateDraftOrderLineItemDto,
   DraftOrderDetailDto,
@@ -21,8 +24,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _search = "";
   @state() private _statusFilter = "";
   @state() private _showCreateForm = false;
+  @state() private _editingDraftId: string | null = null;
 
-  // Create Draft Order state
+  // Create / Edit Draft Order state
   @state() private _customerEmail = "";
   @state() private _customerName = "";
   @state() private _countryCode = "US";
@@ -32,6 +36,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _notes = "";
   @state() private _taxExempt = false;
   @state() private _reserveInventory = false;
+  @state() private _reserveInventoryMinutes = "60";
   @state() private _lineItems: CreateDraftOrderLineItemDto[] = [
     { name: "", sku: "", quantity: 1, unitPrice: 0, isTaxable: true },
   ];
@@ -40,18 +45,32 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _linkExpiryHours = "168";
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  private readonly _onStoreChanged = () => {
+    this._selected = null;
+    void this._loadDrafts();
+  };
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("merchello:store-changed", this._onStoreChanged);
     void this._loadDrafts();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("merchello:store-changed", this._onStoreChanged);
   }
 
   private get _canWrite(): boolean {
@@ -59,7 +78,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private get _canExport(): boolean {
-    return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead);
+    return (
+      this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead) &&
+      this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)
+    );
   }
 
   private async _loadDrafts(): Promise<void> {
@@ -93,11 +115,57 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._selected = data;
   }
 
+  private _openCreateForm(): void {
+    this._editingDraftId = null;
+    this._customerEmail = "";
+    this._customerName = "";
+    this._countryCode = "US";
+    this._shippingAmount = "0";
+    this._discountAmount = "0";
+    this._purchaseOrder = "";
+    this._notes = "";
+    this._taxExempt = false;
+    this._reserveInventory = false;
+    this._reserveInventoryMinutes = "60";
+    this._lineItems = [{ name: "", sku: "", quantity: 1, unitPrice: 0, isTaxable: true }];
+    this._showCreateForm = true;
+  }
+
+  private _openEditForm(draft: DraftOrderDetailDto): void {
+    this._editingDraftId = draft.id;
+    this._customerEmail = draft.customerEmail ?? draft.billingAddress?.email ?? "";
+    this._customerName = draft.customerName ?? draft.billingAddress?.name ?? "";
+    this._countryCode = draft.billingAddress?.countryCode ?? "US";
+    this._shippingAmount = String(draft.shippingAmount ?? 0);
+    this._discountAmount = String(draft.discountAmount ?? 0);
+    this._purchaseOrder = draft.purchaseOrder ?? "";
+    this._notes = draft.notes ?? "";
+    this._taxExempt = draft.taxExempt;
+    this._reserveInventory = draft.reserveInventory;
+    this._reserveInventoryMinutes = "60";
+    this._lineItems =
+      draft.lineItems.length > 0
+        ? draft.lineItems.map((li) => ({
+            productId: li.productId ?? null,
+            warehouseId: li.warehouseId ?? null,
+            sku: li.sku ?? "",
+            name: li.name,
+            quantity: li.quantity,
+            unitPrice: li.unitPrice,
+            cost: li.cost,
+            isTaxable: li.isTaxable,
+            taxGroupId: li.taxGroupId ?? null,
+            taxRate: li.taxRate,
+          }))
+        : [{ name: "", sku: "", quantity: 1, unitPrice: 0, isTaxable: true }];
+    this._showCreateForm = true;
+  }
+
   private _updateLineItem(index: number, patch: Partial<CreateDraftOrderLineItemDto>): void {
     this._lineItems = this._lineItems.map((item, i) => (i === index ? { ...item, ...patch } : item));
   }
 
-  private async _handleCreateDraft(): Promise<void> {
+  private async _handleSaveDraft(): Promise<void> {
     const validItems = this._lineItems.filter((li) => li.name.trim() && li.quantity > 0);
     if (validItems.length === 0) {
       this.#notificationContext?.peek("warning", {
@@ -106,7 +174,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       return;
     }
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.createDraftOrder({
+    const reserveMins = Number.parseInt(this._reserveInventoryMinutes, 10);
+    const payload = {
       customerEmail: this._customerEmail.trim() || null,
       billingAddress: {
         name: this._customerName.trim() || undefined,
@@ -120,20 +189,26 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       notes: this._notes.trim() || null,
       taxExempt: this._taxExempt,
       reserveInventory: this._reserveInventory,
+      reserveInventoryMinutes: this._reserveInventory && Number.isFinite(reserveMins) && reserveMins > 0 ? reserveMins : null,
       lineItems: validItems,
-    });
+    };
+
+    const { data, error } = this._editingDraftId
+      ? await MerchelloApi.updateDraftOrder(this._editingDraftId, payload)
+      : await MerchelloApi.createDraftOrder(payload);
     if (!this.isConnected) return;
     this._isBusy = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Create failed", message: error?.message ?? "Unknown error" },
+        data: { headline: this._editingDraftId ? "Update failed" : "Create failed", message: error?.message ?? "Unknown error" },
       });
       return;
     }
     this._showCreateForm = false;
+    this._editingDraftId = null;
     this._selected = data;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Draft created", message: `Draft ${data.draftNumber} saved.` },
+      data: { headline: "Draft saved", message: `Draft ${data.draftNumber} saved.` },
     });
     await this._loadDrafts();
   }
@@ -165,7 +240,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._isBusy = true;
     const { data, error } = await MerchelloApi.convertDraftOrder(this._selected.id, {
       markAsPaid,
-      paymentReference: markAsPaid ? "Backoffice manual settlement" : null,
+      paymentProviderAlias: markAsPaid ? "manual" : null,
     });
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -202,8 +277,24 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     URL.revokeObjectURL(url);
   }
 
+  private async _confirm(headline: string, content: string, confirmLabel: string): Promise<boolean> {
+    if (!this.#modalManager) return true;
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: { headline, content, confirmLabel, color: "danger" },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async _handleCancel(): Promise<void> {
     if (!this._selected) return;
+    if (!(await this._confirm("Cancel Draft Order", `Cancel draft ${this._selected.draftNumber}? Any held inventory will be released.`, "Cancel Draft"))) {
+      return;
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.cancelDraftOrder(this._selected.id);
     if (!this.isConnected) return;
@@ -214,6 +305,24 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
     this.#notificationContext?.peek("positive", { data: { headline: "Draft cancelled", message: "The draft order has been cancelled." } });
     await this._selectDraft(this._selected.id);
+    await this._loadDrafts();
+  }
+
+  private async _handleDelete(): Promise<void> {
+    if (!this._selected) return;
+    if (!(await this._confirm("Delete Draft Order", `Permanently delete draft ${this._selected.draftNumber}? This cannot be undone.`, "Delete Draft"))) {
+      return;
+    }
+    this._isBusy = true;
+    const { error } = await MerchelloApi.deleteDraftOrder(this._selected.id);
+    if (!this.isConnected) return;
+    this._isBusy = false;
+    if (error) {
+      this.#notificationContext?.peek("danger", { data: { headline: "Delete failed", message: error.message } });
+      return;
+    }
+    this._selected = null;
+    this.#notificationContext?.peek("positive", { data: { headline: "Draft deleted", message: "The draft order was deleted." } });
     await this._loadDrafts();
   }
 
@@ -253,7 +362,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                   look="primary"
                   color="positive"
                   label="Create Draft Order"
-                  @click=${() => (this._showCreateForm = !this._showCreateForm)}
+                  @click=${() => (this._showCreateForm ? (this._showCreateForm = false) : this._openCreateForm())}
                 ></uui-button>
               `
             : nothing}
@@ -299,7 +408,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private _renderCreateForm() {
     return html`
-      <uui-box headline="New Draft Order / B2B Quote" class="form-box">
+      <uui-box headline=${this._editingDraftId ? "Edit Draft Order / Quote" : "New Draft Order / B2B Quote"} class="form-box">
         <div class="grid">
           <label>
             Customer Name
@@ -327,6 +436,16 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           </label>
         </div>
 
+        <label class="notes-field">
+          Notes / Terms
+          <uui-textarea
+            label="Draft order notes"
+            rows="2"
+            .value=${this._notes}
+            @input=${(e: Event) => (this._notes = (e.target as HTMLTextAreaElement).value)}
+          ></uui-textarea>
+        </label>
+
         <h4>Line Items</h4>
         ${this._lineItems.map(
           (li, idx) => html`
@@ -350,11 +469,30 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         <div class="checkbox-row">
           <uui-checkbox label="Tax exempt (B2B)" .checked=${this._taxExempt} @change=${(e: Event) => (this._taxExempt = (e.target as HTMLInputElement).checked)}></uui-checkbox>
           <uui-checkbox label="Hold inventory temporarily" .checked=${this._reserveInventory} @change=${(e: Event) => (this._reserveInventory = (e.target as HTMLInputElement).checked)}></uui-checkbox>
+          ${this._reserveInventory
+            ? html`
+                <uui-input
+                  type="number"
+                  min="5"
+                  label="Hold duration (minutes)"
+                  placeholder="Minutes (e.g. 60)"
+                  .value=${this._reserveInventoryMinutes}
+                  @input=${(e: Event) => (this._reserveInventoryMinutes = (e.target as HTMLInputElement).value)}
+                ></uui-input>
+              `
+            : nothing}
         </div>
 
         <div class="form-actions">
-          <uui-button look="secondary" label="Cancel" @click=${() => (this._showCreateForm = false)}></uui-button>
-          <uui-button look="primary" color="positive" label="Save Draft Order" ?disabled=${this._isBusy} @click=${() => void this._handleCreateDraft()}></uui-button>
+          <uui-button
+            look="secondary"
+            label="Cancel"
+            @click=${() => {
+              this._showCreateForm = false;
+              this._editingDraftId = null;
+            }}
+          ></uui-button>
+          <uui-button look="primary" color="positive" label="Save Draft Order" ?disabled=${this._isBusy} @click=${() => void this._handleSaveDraft()}></uui-button>
         </div>
       </uui-box>
     `;
@@ -368,7 +506,12 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           <div><strong>Status:</strong> <uui-tag>${draft.statusLabel}</uui-tag></div>
           <div><strong>Customer:</strong> ${draft.customerName || draft.customerEmail || "Guest"}</div>
           ${draft.purchaseOrder ? html`<div><strong>PO #:</strong> ${draft.purchaseOrder}</div>` : nothing}
-          <div><strong>Subtotal:</strong> ${draft.currencySymbol}${draft.subTotal.toFixed(2)} | <strong>Tax:</strong> ${draft.currencySymbol}${draft.tax.toFixed(2)} | <strong>Total:</strong> ${draft.formattedTotal}</div>
+          ${draft.notes ? html`<div><strong>Notes:</strong> ${draft.notes}</div>` : nothing}
+          <div>
+            <strong>Subtotal:</strong> ${formatCurrency(draft.subTotal, draft.currencyCode, draft.currencySymbol)}
+            | <strong>Tax:</strong> ${formatCurrency(draft.tax, draft.currencyCode, draft.currencySymbol)}
+            | <strong>Total:</strong> ${draft.formattedTotal}
+          </div>
           ${draft.paymentLinkUrl
             ? html`
                 <div class="link-box">
@@ -383,7 +526,12 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         <h4>Line Items</h4>
         <ul class="items">
           ${draft.lineItems.map(
-            (li) => html`<li>${li.quantity} × ${li.name} ${li.sku ? `(${li.sku})` : ""} — ${draft.currencySymbol}${(li.unitPrice * li.quantity).toFixed(2)}</li>`,
+            (li) => html`
+              <li>
+                ${li.quantity} × ${li.name} ${li.sku ? `(${li.sku})` : ""} —
+                ${formatCurrency(li.lineTotal ?? li.unitPrice * li.quantity, draft.currencyCode, draft.currencySymbol)}
+              </li>
+            `,
           )}
         </ul>
 
@@ -393,6 +541,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             : nothing}
           ${this._canWrite && isActionable
             ? html`
+                <uui-button look="secondary" label="Edit Draft" ?disabled=${this._isBusy} @click=${() => this._openEditForm(draft)}></uui-button>
                 <div class="row">
                   <uui-input type="number" min="1" label="Expiry (hours)" .value=${this._linkExpiryHours} @input=${(e: Event) => (this._linkExpiryHours = (e.target as HTMLInputElement).value)}></uui-input>
                   <uui-button look="secondary" label="Generate Payment Link" ?disabled=${this._isBusy} @click=${() => void this._handleGeneratePaymentLink()}></uui-button>
@@ -401,6 +550,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                 <uui-button look="primary" color="positive" label="Convert & Mark Paid" ?disabled=${this._isBusy} @click=${() => void this._handleConvert(true)}></uui-button>
                 <uui-button look="secondary" color="danger" label="Cancel Draft" ?disabled=${this._isBusy} @click=${() => void this._handleCancel()}></uui-button>
               `
+            : nothing}
+          ${this._canWrite && draft.status !== "Completed"
+            ? html`<uui-button look="outline" color="danger" label="Delete Draft" ?disabled=${this._isBusy} @click=${() => void this._handleDelete()}></uui-button>`
             : nothing}
         </div>
       </uui-box>
@@ -415,9 +567,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .filters select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
       .form-box { margin-bottom: 16px; }
       .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px; }
-      .grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; }
+      .grid label, .notes-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; }
+      .notes-field { margin-bottom: 12px; }
       .line-row { display: grid; grid-template-columns: 2fr 1fr 0.7fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
-      .checkbox-row { display: flex; gap: 16px; margin-top: 12px; }
+      .checkbox-row { display: flex; gap: 16px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
       .form-actions, .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
       .layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
       @media (min-width: 1100px) { .layout { grid-template-columns: 1.4fr 1fr; align-items: start; } }

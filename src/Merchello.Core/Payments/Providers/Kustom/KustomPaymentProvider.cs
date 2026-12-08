@@ -198,7 +198,9 @@ public class KustomPaymentProvider(
 
         _config = new KustomConfig(
             BasicAuth: basicAuth,
-            WebhookSecret: string.IsNullOrWhiteSpace(webhookSecret) ? password : webhookSecret,
+            WebhookSecret: !string.IsNullOrWhiteSpace(webhookSecret)
+                ? webhookSecret
+                : (IsTestMode ? password : string.Empty),
             TermsUrl: termsUrl,
             BaseUrl: baseUrl);
     }
@@ -319,15 +321,34 @@ public class KustomPaymentProvider(
 
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
+            if (root.TryGetProperty("merchant_reference1", out var refEl))
+            {
+                var returnedRef = refEl.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(returnedRef) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Kustom order merchant_reference1 does not match the requested invoice.");
+                }
+            }
+
             var status = root.TryGetProperty("status", out var s) ? s.GetString() ?? string.Empty : string.Empty;
             var currency = root.TryGetProperty("purchase_currency", out var cur) ? cur.GetString() ?? "SEK" : "SEK";
-            var amount = root.TryGetProperty("order_amount", out var amt) && amt.TryGetInt64(out var minor)
-                ? currencyService.FromMinorUnits(minor, currency)
-                : request.Amount ?? 0m;
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
+                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed($"Kustom order currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+            }
+
+            long minor = 0;
+            var hasGatewayAmount = root.TryGetProperty("order_amount", out var amt) && amt.TryGetInt64(out minor);
+            var amount = hasGatewayAmount ? currencyService.FromMinorUnits(minor, currency) : 0m;
 
             return status.ToUpperInvariant() switch
             {
+                "CAPTURED" or "PART_CAPTURED" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Kustom captured order did not report a valid amount."),
                 "CAPTURED" or "PART_CAPTURED" => PaymentResult.Completed(orderId, amount),
+                "AUTHORIZED" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Kustom authorized order did not report a valid amount."),
                 "AUTHORIZED" => PaymentResult.Authorized(orderId, amount),
                 _ => PaymentResult.Failed($"Kustom order status: {status}", status)
             };
@@ -433,13 +454,14 @@ public class KustomPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        if (TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+        if (IsTestMode &&
+            TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(true);
         }
 
-        if (_config is not { } config || string.IsNullOrWhiteSpace(payload))
+        if (_config is not { } config || string.IsNullOrWhiteSpace(config.WebhookSecret) || string.IsNullOrWhiteSpace(payload))
         {
             return Task.FromResult(false);
         }
@@ -484,12 +506,17 @@ public class KustomPaymentProvider(
                 _ => WebhookEventType.Unknown
             };
 
+            var refundId = root.TryGetProperty("refund_id", out var rid) ? rid.GetString() : null;
+
             return Task.FromResult(new WebhookProcessingResult
             {
                 Success = true,
                 EventType = eventType,
                 EventId = $"{orderId}:{eventName}",
-                TransactionId = orderId,
+                TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
+                    ? refundId
+                    : orderId,
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? orderId : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = currency,

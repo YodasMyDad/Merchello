@@ -18,7 +18,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
       <section class="checkout-section" aria-labelledby="checkout-contact-heading">
         <div class="flex items-center justify-between gap-2 mb-3">
           <h2 id="checkout-contact-heading" class="font-heading text-lg font-semibold text-gray-900">
-            Contact
+            ${this.engine.t("checkout.contact", "Contact")}
           </h2>
 
           ${s.isLoggedIn
@@ -147,14 +147,19 @@ export class MerchelloContactSectionElement extends LightDomElement {
 
   private _renderCreateAccountBox(passwordError?: string): TemplateResult {
     const s = this.engine.state;
-    const isDigitalRequired = s.hasDigitalProducts && !s.isLoggedIn;
+    const isSubscriptionRequired = this.engine.hasSubscriptionItems && !s.isLoggedIn;
+    const isAccountRequired = (s.hasDigitalProducts || this.engine.hasSubscriptionItems) && !s.isLoggedIn;
 
     return html`
       <div class="mb-3">
-        ${isDigitalRequired
+        ${isAccountRequired
           ? html`
               <div class="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 mb-3 text-xs text-blue-900">
-                <strong class="font-semibold">Account required for digital downloads.</strong>
+                <strong class="font-semibold">
+                  ${isSubscriptionRequired
+                    ? "Account required for recurring subscriptions."
+                    : "Account required for digital downloads."}
+                </strong>
                 Create a password below or
                 <button
                   type="button"
@@ -163,7 +168,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
                 >
                   sign in to an existing account
                 </button>
-                so you can access your files anytime.
+                ${isSubscriptionRequired
+                  ? "so you can manage or cancel your subscription anytime."
+                  : "so you can access your files anytime."}
               </div>
             `
           : html`
@@ -178,11 +185,11 @@ export class MerchelloContactSectionElement extends LightDomElement {
               </label>
             `}
 
-        ${s.createAccount || isDigitalRequired
+        ${s.createAccount || isAccountRequired
           ? html`
               <div class="rounded-lg border border-gray-200 bg-gray-50 p-3.5 space-y-2 mt-1">
                 <label for="checkout-new-password" class="checkout-label-compact">
-                  Create a password ${isDigitalRequired ? html`<span class="text-red-500" aria-hidden="true">*</span>` : nothing}
+                  Create a password ${isAccountRequired ? html`<span class="text-red-500" aria-hidden="true">*</span>` : nothing}
                 </label>
                 <input
                   id="checkout-new-password"

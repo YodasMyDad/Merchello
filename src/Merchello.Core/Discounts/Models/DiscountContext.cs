@@ -92,4 +92,22 @@ public class DiscountContext
     /// Optional order/basket extended data for order-property discount rules.
     /// </summary>
     public Dictionary<string, object>? OrderExtendedData { get; set; }
+
+    /// <summary>
+    /// When true, line item unit prices already include tax (gross pricing, P4.1),
+    /// so ApplyAfterTax discounts apply directly to line amounts without re-multiplying/dividing by tax.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Optional shopper presentment currency code (e.g., "EUR" on a "USD" store) for resolving
+    /// per-currency fixed amount overrides (<see cref="Discount.CurrencyValues"/>).
+    /// </summary>
+    public string? PresentmentCurrencyCode { get; set; }
+
+    /// <summary>
+    /// Presentment-to-store exchange rate (1 presentment unit = Rate store units) used to convert
+    /// matched <see cref="Discount.CurrencyValues"/> back into store currency during basket evaluation.
+    /// </summary>
+    public decimal PresentmentToStoreRate { get; set; } = 1m;
 }

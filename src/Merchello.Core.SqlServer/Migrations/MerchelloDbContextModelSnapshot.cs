@@ -47,7 +47,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -130,7 +129,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<bool>("IsEnabled")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -2086,7 +2084,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<int>("MaxRedemptions")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(1);
 
@@ -2939,8 +2936,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("RootUrl")
-                        .HasMaxLength(850)
-                        .HasColumnType("nvarchar(850)");
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
 
                     b.HasKey("Id");
 
@@ -3011,7 +3008,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -3113,7 +3109,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -3126,7 +3121,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit");
 
                     b.Property<int>("Priority")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(1000);
 
@@ -3214,7 +3208,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(3)");
 
                     b.Property<int>("MinQuantity")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(1);
 
@@ -4322,7 +4315,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("decimal(18,4)");
 
                     b.Property<int>("Quantity")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(1);
 
@@ -5165,7 +5157,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnName("InvoiceRemindersJson");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -5175,7 +5166,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<int>("LowStockThreshold")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(5);
 
@@ -5200,7 +5190,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnName("PoliciesJson");
 
                     b.Property<int>("PriceFreezeDurationMinutes")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(1440);
 

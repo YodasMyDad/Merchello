@@ -33,6 +33,8 @@ import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
 
@@ -81,9 +83,17 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._selectedOrders = new Set();
+    this._page = 1;
+    void this._initializeAndLoad();
+    void this._loadDocumentTemplates();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._readStateFromUrl();
     this._initializeAndLoad();
     void this._loadDocumentTemplates();
@@ -207,6 +217,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
       this._searchDebounceTimer = null;
@@ -732,6 +743,15 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                     </div>
                   `
                 : nothing}
+              <merchello-bulk-actions-slot
+                target="orders"
+                .selectedIds=${Array.from(this._selectedOrders)}
+                .storeId=${getActiveStoreId() ?? null}
+                @merchello-bulk-action=${() => {
+                  this._selectedOrders = new Set();
+                  void this._loadOrders();
+                }}
+              ></merchello-bulk-actions-slot>
               ${this._selectedOrders.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete)
                 ? html`
                     <uui-button

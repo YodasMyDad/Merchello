@@ -121,6 +121,12 @@ public class Basket
     public decimal? PaymentFee { get; set; }
 
     /// <summary>
+    /// Transient tax amount applied to <see cref="PaymentFee"/> in store currency. Not persisted to DB.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public decimal PaymentFeeTax { get; set; }
+
+    /// <summary>
     /// Portion of <see cref="Shipping"/> that is subject to tax calculation
     /// (excludes shipping providers whose rates already include tax). Not persisted to DB.
     /// </summary>

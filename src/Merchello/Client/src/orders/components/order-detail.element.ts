@@ -1155,7 +1155,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               lineItemRow.item,
               lineItemRow.isChild,
               currencyCode,
-              currencySymbol
+              currencySymbol,
+              fulfillmentOrder.id
             ))}
         </div>
         <div class="fulfillment-footer">
@@ -1276,7 +1277,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     lineItem: LineItemDto,
     isChild: boolean,
     currencyCode: string | undefined,
-    currencySymbol: string | undefined
+    currencySymbol: string | undefined,
+    orderId?: string
   ): unknown {
     const isAddon = isChild || this._isAddonLineItem(lineItem);
     const mediaKey = this._resolveFulfillmentMediaKey(lineItem, isChild);
@@ -1312,6 +1314,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         <div class="fulfillment-item-total">${amountPrefix}${formatCurrency(lineItem.calculatedTotal, currencyCode, currencySymbol)}</div>
         <merchello-order-line-actions-slot
           invoiceId=${this._order?.id ?? ""}
+          orderId=${orderId ?? ""}
           lineItemId=${lineItem.id}
           sku=${lineItem.sku || ""}
           name=${lineItemName}
@@ -1319,6 +1322,36 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         </merchello-order-line-actions-slot>
       </div>
     `;
+  }
+
+  private async _handleOrderPropertyChange(
+    e: CustomEvent<{ invoiceId: string; alias: string; value: string }>,
+  ): Promise<void> {
+    if (!this._order) return;
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Permission denied", message: "You do not have permission to edit order properties." },
+      });
+      return;
+    }
+
+    const { invoiceId, alias, value } = e.detail;
+    const { data, error } = await MerchelloApi.updateOrderExtendedDataProperty(invoiceId, alias, value);
+    if (!this.#isConnected) return;
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to save property", message: error.message },
+      });
+      return;
+    }
+
+    this._order = {
+      ...this._order,
+      extendedData: data ?? { ...(this._order.extendedData ?? {}), [alias]: value },
+    };
+    this.#notificationContext?.peek("positive", {
+      data: { headline: "Saved", message: `Updated ${alias}.` },
+    });
   }
 
   private _getDateGroupLabel(date: Date): string {
@@ -2176,7 +2209,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </div>
 
             <merchello-order-properties-slot
-              invoiceId=${order.id}>
+              invoiceId=${order.id}
+              .extendedData=${order.extendedData ?? {}}
+              .protectedExtendedData=${order.protectedExtendedData ?? {}}
+              @merchello-order-property-change=${(e: CustomEvent<{ invoiceId: string; alias: string; value: string }>) =>
+                void this._handleOrderPropertyChange(e)}>
             </merchello-order-properties-slot>
           </div>
         </div>

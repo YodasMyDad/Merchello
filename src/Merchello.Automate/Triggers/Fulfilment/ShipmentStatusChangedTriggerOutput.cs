@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Fulfilment;
 
-public sealed class ShipmentStatusChangedTriggerOutput
+public sealed class ShipmentStatusChangedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid ShipmentId { get; init; }
     public Guid OrderId { get; init; }

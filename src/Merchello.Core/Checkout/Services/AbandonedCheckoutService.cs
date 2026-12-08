@@ -12,6 +12,7 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -34,7 +35,8 @@ public class AbandonedCheckoutService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICurrencyService? currencyService = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IDataProtectionProvider? dataProtectionProvider = null) : IAbandonedCheckoutService
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IStoreContext? storeContext = null) : IAbandonedCheckoutService
 {
     public const string LineItemsSnapshotExtendedDataKey = "LineItemsSnapshotJson";
     private const string UnsubscribeProtectorPurpose = "Merchello.AbandonedCheckout.Unsubscribe.v1";
@@ -209,7 +211,9 @@ public class AbandonedCheckoutService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.AbandonedCheckouts.AsNoTracking().AsQueryable();
+            var query = db.AbandonedCheckouts
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, ac => ac.StoreId);
             var isSqlite = db.Database.IsSqlite();
 
             // Apply filters
@@ -304,6 +308,7 @@ public class AbandonedCheckoutService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.AbandonedCheckouts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
                 .FirstOrDefaultAsync(ac => ac.Id == id, ct));
         scope.Complete();
         return result;
@@ -316,6 +321,7 @@ public class AbandonedCheckoutService(
             await db.AbandonedCheckouts
                 .Include(ac => ac.Basket)
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
                 .FirstOrDefaultAsync(ac => ac.Id == id, ct));
         scope.Complete();
         return result;
@@ -589,7 +595,9 @@ public class AbandonedCheckoutService(
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
+            var record = await db.AbandonedCheckouts
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                .FirstOrDefaultAsync(ac => ac.Id == id, ct);
             if (record == null)
             {
                 result.AddErrorMessage("Abandoned checkout not found.");
@@ -695,6 +703,7 @@ public class AbandonedCheckoutService(
             hasEnabledConfig = await configScope.ExecuteWithContextAsync(async db =>
                 await db.EmailConfigurations
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, c => c.StoreId)
                     .AnyAsync(c => c.Enabled && c.Topic == stageTopic, ct));
             configScope.Complete();
         }
@@ -1007,7 +1016,9 @@ public class AbandonedCheckoutService(
         {
             await scope.ExecuteWithContextAsync(async db =>
             {
-                var query = db.AbandonedCheckouts.AsNoTracking().AsQueryable();
+                var query = db.AbandonedCheckouts
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId);
 
                 if (from.HasValue)
                 {
@@ -1043,6 +1054,7 @@ public class AbandonedCheckoutService(
 
                 hasEnabledRecoveryEmails = await db.EmailConfigurations
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, c => c.StoreId)
                     .AnyAsync(c => c.Enabled && AllRecoveryEmailTopics.Contains(c.Topic), ct);
 
                 return true;
@@ -1153,6 +1165,7 @@ public class AbandonedCheckoutService(
             {
                 var candidates = await db.AbandonedCheckouts
                     .Include(ac => ac.Basket)
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
                     .Where(ac => ac.Status == AbandonedCheckoutStatus.Active)
                     .Where(ac => ac.LastActivityUtc < cutoffTime)
                     .ToListAsync(ct);
@@ -1244,18 +1257,21 @@ public class AbandonedCheckoutService(
                     var candidateCheckouts = await db.AbandonedCheckouts
                         .AsNoTracking()
                         .Include(ac => ac.Basket)
+                        .ApplyStoreScope(storeContext, ac => ac.StoreId)
                         .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
                         .Where(ac => ac.RecoveryEmailsSent < maxRecoveryEmails)
                         .ToListAsync(ct);
 
                     var enabledEmailTopics = await db.EmailConfigurations
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, c => c.StoreId)
                         .Where(c => c.Enabled && RecoveryEmailStageTopics.Contains(c.Topic))
                         .Select(c => c.Topic)
                         .ToListAsync(ct);
 
                     var enabledWebhookTopics = await db.WebhookSubscriptions
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
                         .Where(s => s.IsActive && RecoveryEmailStageTopics.Contains(s.Topic))
                         .Select(s => s.Topic)
                         .ToListAsync(ct);
@@ -1438,6 +1454,7 @@ public class AbandonedCheckoutService(
         var count = await scope.ExecuteWithContextAsync(async db =>
         {
             var checkoutsToExpire = await db.AbandonedCheckouts
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
                 .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
                              ac.Status == AbandonedCheckoutStatus.Recovered)
                 .Where(ac =>
@@ -1825,6 +1842,7 @@ public class AbandonedCheckoutService(
     {
         var snapshot = new AbandonedCheckout
         {
+            StoreId = basket.StoreId ?? storeContext?.GetStampStoreId(),
             BasketId = basket.Id,
             CustomerId = basket.CustomerId,
             Email = email,

@@ -19,7 +19,8 @@ namespace Merchello.Automate.Actions.Payments;
 [MerchelloRequiredPermission(MerchelloPermissions.Orders.Write, RequiresFinancialMutation = true)]
 public sealed class VoidAuthorizationAction(
     ActionInfrastructure infrastructure,
-    IServiceScopeFactory serviceScopeFactory)
+    IServiceScopeFactory serviceScopeFactory,
+    IMerchelloAutomateAuthorizer? authorizer = null)
     : MerchelloActionBase<VoidAuthorizationActionSettings, VoidAuthorizationActionOutput>(infrastructure, serviceScopeFactory)
 {
     public override async Task<ActionResult> ExecuteAsync(
@@ -33,31 +34,34 @@ public sealed class VoidAuthorizationAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+        return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
+        {
+            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
-        var result = await paymentService.VoidAuthorizationAsync(
-            new VoidPaymentParameters
+            var result = await paymentService.VoidAuthorizationAsync(
+                new VoidPaymentParameters
+                {
+                    PaymentId = paymentId,
+                    Reason = settings.Reason?.Trim(),
+                    IsManualVoid = settings.IsManualVoid
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
             {
-                PaymentId = paymentId,
+                return FailFromCrudResult(context, result, $"Failed to void authorization for payment {paymentId}.");
+            }
+
+            var payment = result.ResultObject;
+            context.LogInfo($"Voided authorization for payment {payment.Id}.");
+            return Success(new VoidAuthorizationActionOutput
+            {
+                PaymentId = payment.Id,
+                InvoiceId = payment.InvoiceId,
+                TransactionId = payment.TransactionId,
                 Reason = settings.Reason?.Trim(),
-                IsManualVoid = settings.IsManualVoid
-            },
-            cancellationToken);
-
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to void authorization for payment {paymentId}.");
-        }
-
-        var payment = result.ResultObject;
-        context.LogInfo($"Voided authorization for payment {payment.Id}.");
-        return Success(new VoidAuthorizationActionOutput
-        {
-            PaymentId = payment.Id,
-            InvoiceId = payment.InvoiceId,
-            TransactionId = payment.TransactionId,
-            Reason = settings.Reason?.Trim(),
-            VoidedAtUtc = DateTime.UtcNow
-        });
+                VoidedAtUtc = DateTime.UtcNow
+            });
+        }, cancellationToken, authorizer);
     }
 }

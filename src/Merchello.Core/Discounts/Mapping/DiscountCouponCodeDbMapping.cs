@@ -26,7 +26,7 @@ public class DiscountCouponCodeDbMapping : IEntityTypeConfiguration<DiscountCoup
             .HasDatabaseName("IX_merchelloDiscountCouponCodes_StoreId_Code");
 
         builder.Property(x => x.BatchName).HasMaxLength(100);
-        builder.Property(x => x.MaxRedemptions).HasDefaultValue(1);
+        builder.Property(x => x.MaxRedemptions).HasDefaultValue(1).ValueGeneratedNever();
         builder.Property(x => x.RedemptionCount).HasDefaultValue(0);
         builder.Property(x => x.IsRevoked).HasDefaultValue(false);
 

@@ -9,7 +9,7 @@
     <PackageId>Umbraco.Community.Merchello.Testing</PackageId>
     <Title>Merchello Testing Utilities</Title>
     <Description>Fluent test builders (StoreBuilder, CustomerBuilder, ProductBuilder, BasketBuilder, InvoiceBuilder) and an isolated SQLite InMemoryMerchelloTestHost for unit-testing custom Merchello checkout rules, discount providers, price adjusters, tax calculators, and notification handlers.</Description>
-    <PackageTags>umbraco;umbraco-marketplace;ecommerce;commerce;merchello;testing;xunit;builders</PackageTags>
+    <PackageTags>umbraco;ecommerce;commerce;merchello;testing;xunit;builders</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>
   </PropertyGroup>

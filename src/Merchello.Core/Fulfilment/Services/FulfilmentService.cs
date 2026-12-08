@@ -864,25 +864,122 @@ public class FulfilmentService(
                 .ToListAsync(cancellationToken);
         }
 
-        var fulfilmentLineItems = lineItems
-            .Where(IsShippableLineItem)
-            .Select(li => new FulfilmentLineItem
+        var shippableLines = lineItems.Where(IsShippableLineItem).ToList();
+        var shippableProductIds = shippableLines
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        // Preload ExplodeComponents bundles so 3PL fulfilment payloads contain exact pickable component SKUs
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle)>> explodedBundles = [];
+        if (shippableProductIds.Count > 0)
         {
-            LineItemId = li.Id,
-            Sku = li.Sku ?? "",
-            Name = li.Name ?? "",
-            Quantity = li.Quantity,
-            UnitPrice = li.Amount,
-            UnitPriceInStoreCurrency = li.AmountInStoreCurrency ?? (
-                invoice != null &&
-                !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
-                !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
-                !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                invoice.PricingExchangeRate is > 0m
-                    ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
-                    : li.Amount),
-            ExtendedData = li.ExtendedData
-        }).ToList();
+            var bundleProducts = await db.Products
+                .AsNoTracking()
+                .Where(p => shippableProductIds.Contains(p.Id) &&
+                            p.IsBundle &&
+                            p.BundleFulfilmentMode == Products.Models.BundleFulfilmentMode.ExplodeComponents)
+                .Select(p => p.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var bundleId in bundleProducts)
+            {
+                var leafQuantities = new Dictionary<Guid, int>();
+                var queue = new Queue<(Guid ProdId, int Mult, HashSet<Guid> Path)>();
+                queue.Enqueue((bundleId, 1, [bundleId]));
+                var visited = 0;
+                while (queue.Count > 0 && visited < 256)
+                {
+                    var (curr, mult, path) = queue.Dequeue();
+                    visited++;
+                    var comps = await db.ProductBundleComponents
+                        .AsNoTracking()
+                        .Include(c => c.ComponentProduct)
+                        .Where(c => c.BundleProductId == curr && !c.IsOptional && c.Quantity > 0)
+                        .OrderBy(c => c.SortOrder)
+                        .ToListAsync(cancellationToken);
+                    foreach (var comp in comps)
+                    {
+                        var nextQty = Math.Max(1, comp.Quantity) * mult;
+                        if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: Products.Models.BundleFulfilmentMode.ExplodeComponents } &&
+                            !path.Contains(comp.ComponentProductId))
+                        {
+                            var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
+                            queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                        }
+                        else
+                        {
+                            leafQuantities[comp.ComponentProductId] = leafQuantities.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                        }
+                    }
+                }
+
+                if (leafQuantities.Count > 0)
+                {
+                    var leafIds = leafQuantities.Keys.ToList();
+                    var leafMeta = await db.Products
+                        .AsNoTracking()
+                        .Where(p => leafIds.Contains(p.Id))
+                        .Select(p => new { p.Id, p.Sku, p.Name })
+                        .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                    explodedBundles[bundleId] = leafQuantities
+                        .Where(kvp => leafMeta.ContainsKey(kvp.Key))
+                        .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value))
+                        .ToList();
+                }
+            }
+        }
+
+        var fulfilmentLineItems = new List<FulfilmentLineItem>();
+        foreach (var li in shippableLines)
+        {
+            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0)
+            {
+                foreach (var comp in comps)
+                {
+                    var compExt = new Dictionary<string, object>(li.ExtendedData)
+                    {
+                        ["ParentBundleLineItemId"] = li.Id.ToString(),
+                        ["ParentBundleSku"] = li.Sku ?? "",
+                        ["ParentBundleName"] = li.Name ?? "",
+                        ["BundleComponentProductId"] = comp.ComponentId.ToString()
+                    };
+
+                    fulfilmentLineItems.Add(new FulfilmentLineItem
+                    {
+                        LineItemId = li.Id,
+                        Sku = comp.Sku,
+                        Name = comp.Name,
+                        Quantity = comp.QtyPerBundle * Math.Max(1, li.Quantity),
+                        UnitPrice = 0m,
+                        UnitPriceInStoreCurrency = 0m,
+                        ExtendedData = compExt
+                    });
+                }
+
+                continue;
+            }
+
+            fulfilmentLineItems.Add(new FulfilmentLineItem
+            {
+                LineItemId = li.Id,
+                Sku = li.Sku ?? "",
+                Name = li.Name ?? "",
+                Quantity = li.Quantity,
+                UnitPrice = li.Amount,
+                UnitPriceInStoreCurrency = li.AmountInStoreCurrency ?? (
+                    invoice != null &&
+                    !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                    !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                    !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                    invoice.PricingExchangeRate is > 0m
+                        ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
+                        : li.Amount),
+                ExtendedData = li.ExtendedData
+            });
+        }
 
         var shippingAddress = MapToFulfilmentAddress(invoice?.ShippingAddress);
 

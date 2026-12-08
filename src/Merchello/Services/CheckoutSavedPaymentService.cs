@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -31,7 +32,8 @@ public class CheckoutSavedPaymentService(
     ICheckoutPaymentGuardService guardService,
     ILogger<CheckoutSavedPaymentService> logger,
     ICheckoutSessionService? checkoutSessionService = null,
-    IStorefrontContextService? storefrontContextService = null) : ICheckoutSavedPaymentService
+    IStorefrontContextService? storefrontContextService = null,
+    IGiftCardService? giftCardService = null) : ICheckoutSavedPaymentService
 {
     private static readonly SemaphoreSlim[] SavedCheckoutInvoiceLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -306,6 +308,23 @@ public class CheckoutSavedPaymentService(
 
         var invoiceId = invoice.Id;
 
+        var savedConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+            currentBasket,
+            invoice,
+            request.AcceptedTerms,
+            request.AcceptedRecurringBilling,
+            requireConsent: true,
+            cancellationToken);
+        if (savedConsentError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                ErrorMessage = savedConsentError
+            });
+        }
+
         var savedPayableError = guardService.ValidateInvoicePayable(invoice);
         if (savedPayableError != null)
         {
@@ -338,14 +357,63 @@ public class CheckoutSavedPaymentService(
             }
         }
 
-        var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        var redeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+        var savedChargeAmount = invoice.Total;
+        if (giftCardService != null && session != null && session.AppliedGiftCards.Count > 0)
         {
-            Payments = invoice.Payments ?? [],
-            InvoiceTotal = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode,
-            StoreCurrencyCode = invoice.StoreCurrencyCode
-        });
-        var savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
+            var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                giftCardService,
+                paymentService,
+                invoice,
+                session,
+                redeemedGiftCards,
+                cancellationToken);
+            if (!gcOutcome.Success)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    cancellationToken);
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                });
+            }
+
+            savedChargeAmount = gcOutcome.RemainingBalanceDue;
+            if (savedChargeAmount <= 0m)
+            {
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+                guardService.SetConfirmationToken(invoiceId);
+                guardService.ClearBasketCookieAndSession();
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = true,
+                    InvoiceId = invoiceId,
+                    PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
+                    TransactionId = $"gc-full-{invoiceId:N}",
+                    RedirectUrl = $"/checkout/confirmation/{invoiceId}",
+                    HasPostPurchaseOffers = false
+                });
+            }
+        }
+        else
+        {
+            var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+            savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
+        }
 
         var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
         await savedInvoiceLock.WaitAsync(cancellationToken);
@@ -369,6 +437,17 @@ public class CheckoutSavedPaymentService(
                 !chargeResult.ResultObject.Success ||
                 chargeResult.ResultObject.Status != PaymentResultStatus.Completed)
             {
+                if (giftCardService != null && redeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoiceId,
+                        redeemedGiftCards,
+                        cancellationToken);
+                }
+
                 var errorMessage = chargeResult.ResultObject?.ErrorMessage
                     ?? chargeResult.Messages
                         .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
@@ -404,7 +483,7 @@ public class CheckoutSavedPaymentService(
 
             var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
                 ? paymentResult.Amount.Value
-                : invoice.Total;
+                : savedChargeAmount;
             var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
                                     paymentResult.SettlementExchangeRate.HasValue ||
                                     paymentResult.SettlementAmount.HasValue;
@@ -427,6 +506,21 @@ public class CheckoutSavedPaymentService(
                     RiskScoreSource = paymentResult.RiskScoreSource
                 },
                 cancellationToken);
+        }
+        catch
+        {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    cancellationToken);
+            }
+
+            throw;
         }
         finally
         {

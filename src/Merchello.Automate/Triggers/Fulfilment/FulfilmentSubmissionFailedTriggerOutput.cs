@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Fulfilment;
 
-public sealed class FulfilmentSubmissionFailedTriggerOutput
+public sealed class FulfilmentSubmissionFailedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid OrderId { get; init; }
     public Guid InvoiceId { get; init; }

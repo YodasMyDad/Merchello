@@ -33,7 +33,10 @@ public class WarehouseService(
     ILogger<WarehouseService> logger,
     ICacheService? cacheService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    InventoryMovementFactory? inventoryMovementFactory = null) : IWarehouseService
+    InventoryMovementFactory? inventoryMovementFactory = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null,
+    IProductBundleService? productBundleService = null) : IWarehouseService
 {
     private const int MaxConcurrencyRetries = 3;
     private const int MaxInClauseBatchSize = 500;
@@ -92,6 +95,20 @@ public class WarehouseService(
             .Select(prw => prw.Warehouse)
             .Where(w => w != null)
             .ToList() ?? [];
+
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedWarehouseIds != null)
+            {
+                eligibleWarehouses = eligibleWarehouses
+                    .Where(w => w != null && allowedWarehouseIds.Contains(w.Id))
+                    .ToList();
+            }
+        }
 
         if (eligibleWarehouses.Count == 0)
         {
@@ -177,9 +194,56 @@ public class WarehouseService(
         // Collect eligible warehouses with stock info for potential multi-warehouse allocation
         List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
 
+        var isExplodedBundle = product.IsBundle &&
+            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+            productBundleService != null;
+
         // PHASE 1: Try to find a single warehouse that can fulfill the full quantity
         foreach (var warehouse in candidateWarehouses)
         {
+            if (isExplodedBundle)
+            {
+                var bundleFloorStock = await productBundleService!.CalculateBundleAvailableStockAsync(
+                    product.Id,
+                    warehouse.Id,
+                    cancellationToken);
+
+                if (bundleFloorStock == int.MaxValue)
+                {
+                    return new WarehouseSelectionResult
+                    {
+                        Warehouse = warehouse,
+                        AvailableStock = int.MaxValue
+                    };
+                }
+
+                var bundleAlreadyAllocated = parameters.AlreadyAllocatedStock != null &&
+                    parameters.AlreadyAllocatedStock.TryGetValue((product.Id, warehouse.Id), out var bAlloc)
+                    ? Math.Max(0, bAlloc)
+                    : 0;
+                var bundleReleasable = parameters.ReleasableReservations != null &&
+                    parameters.ReleasableReservations.TryGetValue((product.Id, warehouse.Id), out var bRel)
+                    ? Math.Max(0, bRel)
+                    : 0;
+                var effectiveBundleAvail = Math.Max(0, bundleFloorStock + bundleReleasable - bundleAlreadyAllocated);
+
+                if (effectiveBundleAvail > 0)
+                {
+                    warehousesWithStock.Add((warehouse, effectiveBundleAvail, true));
+                }
+
+                if (effectiveBundleAvail >= quantity)
+                {
+                    return new WarehouseSelectionResult
+                    {
+                        Warehouse = warehouse,
+                        AvailableStock = effectiveBundleAvail
+                    };
+                }
+
+                continue;
+            }
+
             // Check stock availability
             var productWarehouse = product.ProductWarehouses?
                 .FirstOrDefault(pw => pw.WarehouseId == warehouse.Id);
@@ -1737,12 +1801,30 @@ public class WarehouseService(
     /// </summary>
     public async Task<List<Warehouse>> GetWarehouses(CancellationToken cancellationToken = default)
     {
+        HashSet<Guid>? allowedWarehouseIds = null;
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedWarehouseIds != null && allowedWarehouseIds.Count == 0)
+            {
+                return [];
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
-                .AsNoTracking()
-                .OrderBy(w => w.Name)
-                .ToListAsync(cancellationToken));
+        {
+            var query = db.Warehouses.AsNoTracking().AsQueryable();
+            if (allowedWarehouseIds != null)
+            {
+                query = query.Where(w => allowedWarehouseIds.Contains(w.Id));
+            }
+
+            return await query.OrderBy(w => w.Name).ToListAsync(cancellationToken);
+        });
         scope.Complete();
         return result;
     }

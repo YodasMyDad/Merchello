@@ -1,10 +1,11 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Customers;
 
 /// <summary>
 /// Strictly zero-PII output emitted by <see cref="CustomerErasedTrigger"/>.
 /// Contains only non-personal audit identifiers so erased personal data never leaks into Automate run history.
 /// </summary>
-public sealed class CustomerErasedTriggerOutput
+public sealed class CustomerErasedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid CustomerId { get; init; }
     public DateTime AnonymizedAtUtc { get; init; }

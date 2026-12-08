@@ -434,9 +434,12 @@ public class CheckoutDtoMapper(
             li.FormattedDisplayLineTotalWithAddons = currencyService.FormatWithSymbol(displayLineTotalWithAddons, symbol, decimalPlaces);
         }
 
-        // Calculate tax-inclusive subtotal from line items
+        // Calculate tax-inclusive subtotal from line items (never double-tax when invoice prices already include tax)
+        var shouldAddTaxToItems = displayContext.DisplayPricesIncTax && !confirmation.PricesIncludeTax;
+        var shouldAddTaxToShipping = displayContext.DisplayPricesIncTax && !confirmation.ShippingPricesIncludeTax && !displayContext.ShippingPricesIncludeTax;
+
         var (rawTaxInclusiveSubTotal, productItemCount) = confirmation.LineItems
-            .GetRawTaxInclusiveSubTotal(displayContext.DisplayPricesIncTax, currencyService, currency);
+            .GetRawTaxInclusiveSubTotal(shouldAddTaxToItems, currencyService, currency);
 
         // Calculate tax-inclusive shipping and discount for reconciliation
         var taxInclusiveShipping = confirmation.DisplayShipping;
@@ -448,7 +451,7 @@ public class CheckoutDtoMapper(
             var shippingTaxRate = confirmation.EffectiveShippingTaxRate
                 ?? (displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : null);
 
-            if (confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
+            if (shouldAddTaxToShipping && confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
             {
                 taxInclusiveShipping = currencyService.Round(
                     confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
@@ -458,13 +461,16 @@ public class CheckoutDtoMapper(
                 confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(taxInclusiveShipping, symbol, decimalPlaces);
             }
 
-            taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
-                confirmation.LineItems,
-                confirmation.DisplayDiscount,
-                currencyService,
-                currency,
-                isShippingTaxable: shippingTaxRate.HasValue && shippingTaxRate.Value > 0,
-                shippingTaxRate: shippingTaxRate);
+            if (shouldAddTaxToItems)
+            {
+                taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
+                    confirmation.LineItems,
+                    confirmation.DisplayDiscount,
+                    currencyService,
+                    currency,
+                    isShippingTaxable: shouldAddTaxToShipping && shippingTaxRate.HasValue && shippingTaxRate.Value > 0,
+                    shippingTaxRate: shippingTaxRate);
+            }
         }
 
         // Use centralized reconciliation method

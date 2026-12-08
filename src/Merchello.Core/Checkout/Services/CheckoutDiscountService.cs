@@ -768,6 +768,31 @@ public class CheckoutDiscountService(
             : basket.ShippingAddress?.Email;
 
         var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+        var presentmentCurrency = string.IsNullOrWhiteSpace(basket.Currency) ? storeCurrencyCode : basket.Currency;
+        var presentmentToStoreRate = 1m;
+        if (exchangeRateCache != null &&
+            !string.Equals(presentmentCurrency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            var fetchedRate = await exchangeRateCache.GetRateAsync(presentmentCurrency, storeCurrencyCode, cancellationToken);
+            if (fetchedRate is > 0m)
+            {
+                presentmentToStoreRate = fetchedRate.Value;
+            }
+        }
+
+        Dictionary<string, object>? orderExtendedData = null;
+        if (!string.IsNullOrWhiteSpace(basket.CustomPropertiesJson))
+        {
+            var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(basket.CustomPropertiesJson);
+            if (customProps.Count > 0)
+            {
+                orderExtendedData = customProps.ToDictionary(
+                    kvp => kvp.Key,
+                    kvp => (object)kvp.Value,
+                    StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
@@ -778,6 +803,10 @@ public class CheckoutDiscountService(
             ShippingTotal = basket.Shipping,
             PaymentFeeTotal = basket.PaymentFee ?? 0m,
             CurrencyCode = storeCurrencyCode,
+            PresentmentCurrencyCode = presentmentCurrency,
+            PresentmentToStoreRate = presentmentToStoreRate,
+            PricesIncludeTax = basket.PricesIncludeTax,
+            OrderExtendedData = orderExtendedData,
             ShippingAddress = basket.ShippingAddress,
             BillingAddress = basket.BillingAddress,
             SelectedShippingOptionId = selectedShippingOptionsList.Count > 0
@@ -957,6 +986,11 @@ public class CheckoutDiscountService(
             ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
             ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture)
         };
+
+        if (calculationResult.PaymentFeeDiscountAmount > 0m || discount.RewardType == DiscountRewardType.PaymentFee)
+        {
+            metadata["DiscountRewardType"] = nameof(DiscountRewardType.PaymentFee);
+        }
 
         if (!string.IsNullOrWhiteSpace(discountCode))
         {

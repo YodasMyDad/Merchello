@@ -17,7 +17,7 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
    - Provides `en` localization labels and descriptions (`uaiToolScope_*`) for Merchello's AI tool scopes.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
    - Registers 6 backend `IAIEntityAdapter` implementations (including Product Type subtypes for Prompt scoping).
-   - Auto-registers **7 `AIToolScopeBase` scopes** and **18 permission-gated `AIToolBase` commerce tools** (15 read-only + 3 guarded Backoffice staging tools sharing Merchello's MCP proposal & DataSync guardrails).
+   - Auto-registers **7 `AIToolScopeBase` scopes** and **25 permission-gated `AIToolBase` commerce tools** (22 read-only + 3 guarded Backoffice staging tools sharing Merchello's MCP proposal & DataSync guardrails).
    - Auto-registers **`MerchelloKnowledgeSet`** (`id: "merchello"`), supplying Merchello's domain model, pricing/multi-currency rules, SEO conventions, and zero-secret setup rules to LLMs on demand.
 
 ## Version Compatibility
@@ -61,12 +61,12 @@ Install `Umbraco.Community.Merchello.AI` matching your Merchello major version a
 No manual `Program.cs` registration is required:
 
 - `MerchelloAIComposer` automatically invokes `builder.AddMerchelloAI()` during Umbraco startup to register the 6 backend entity adapters and `IMerchelloAIToolAuthorizer`.
-- Umbraco.AI discovers all 18 tools, 7 scopes, and `MerchelloKnowledgeSet` automatically via `IDiscoverable`.
+- Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` automatically via `IDiscoverable`.
 - Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello AI adapter and tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per invocation—preventing captive scoped DbContext bugs.
 
 ## Deep-Dive Guides
 
 - **[Entity Adapters & Prompts](umbraco-ai-entity-adapters.md):** Supported entities, editable vs read-only properties, Product Type subtypes, TipTap & Element Type editing, and workspace context mechanics.
-- **[Copilot Tools, Scopes & Knowledge Set](umbraco-ai-copilot-tools.md):** Complete reference for all 18 tools, 7 permission scopes, RBAC enforcement, guarded setup staging, and `MerchelloKnowledgeSet`.
+- **[Copilot Tools, Scopes & Knowledge Set](umbraco-ai-copilot-tools.md):** Complete reference for all 25 tools, 7 permission scopes, RBAC enforcement, guarded setup staging, and `MerchelloKnowledgeSet`.
 - **[Built-In MCP Server](mcp-server.md):** Connecting external clients (Claude, ChatGPT, Cursor) over OAuth 2.1 + PKCE.
 - **[Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md):** Configuring Umbraco User Group permissions consumed by `IMerchelloAIToolAuthorizer`.

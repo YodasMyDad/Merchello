@@ -4,6 +4,8 @@ namespace Merchello.Core.Mcp.Factories;
 
 public class CreateMcpActionProposalParameters
 {
+    public Guid? StoreId { get; init; }
+
     public required McpActionKind ActionKind { get; init; }
 
     public McpProposalMode Mode { get; init; } = McpProposalMode.DirectExecute;

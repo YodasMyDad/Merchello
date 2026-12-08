@@ -59,7 +59,8 @@ public class DocumentTemplateDbMapping : IEntityTypeConfiguration<DocumentTempla
 
         builder.Property(x => x.IsEnabled)
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
 
         builder.Property(x => x.SortOrder)
             .IsRequired()

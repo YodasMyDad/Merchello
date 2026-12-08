@@ -63,4 +63,11 @@ public interface IStoreContext
     /// Returns the store ID to stamp on newly created entities (null when unpersisted default store).
     /// </summary>
     Guid? GetStampStoreId();
+
+    /// <summary>
+    /// Restricts an <see cref="IsAllStoresScope"/> view to a specific subset of accessible stores for non-admin users.
+    /// </summary>
+    void SetAllowedStores(IReadOnlyCollection<Guid>? allowedStoreIds, bool includesDefaultStore = false)
+    {
+    }
 }

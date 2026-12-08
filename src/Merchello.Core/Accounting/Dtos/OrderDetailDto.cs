@@ -183,4 +183,14 @@ public class OrderDetailDto
     /// Computed at mapping time.
     /// </summary>
     public int? DaysUntilDue { get; set; }
+
+    /// <summary>
+    /// General-purpose extended data properties bound to Backoffice order property extensions.
+    /// </summary>
+    public Dictionary<string, object> ExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Server-only protected extended data keys rendered read-only in Backoffice (never exposed on storefront DTOs).
+    /// </summary>
+    public Dictionary<string, string> ProtectedExtendedData { get; set; } = [];
 }

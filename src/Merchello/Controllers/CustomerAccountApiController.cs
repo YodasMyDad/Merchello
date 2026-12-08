@@ -6,10 +6,13 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Security;
 
@@ -30,7 +33,8 @@ public class CustomerAccountApiController(
     ICustomerAddressService customerAddressService,
     ISavedPaymentMethodService? savedPaymentMethodService = null,
     IDigitalProductService? digitalProductService = null,
-    ISubscriptionService? subscriptionService = null) : ControllerBase
+    ISubscriptionService? subscriptionService = null,
+    IOptions<MerchelloSettings>? settings = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -118,6 +122,18 @@ public class CustomerAccountApiController(
         if (!result.Success && string.Equals(result.Message, "Order not found.", StringComparison.OrdinalIgnoreCase))
         {
             return NotFound();
+        }
+
+        if (result.Success && result.BasketId.HasValue && result.BasketId.Value != Guid.Empty)
+        {
+            Response.Cookies.Append(
+                Core.Constants.Cookies.BasketId,
+                result.BasketId.Value.ToString(),
+                StorefrontCookieHelper.BuildAppendOptions(
+                    settings?.Value.Cookies,
+                    HttpContext,
+                    expires: DateTimeOffset.UtcNow.AddDays(30),
+                    httpOnly: true));
         }
 
         return Ok(result);
@@ -435,12 +451,39 @@ public class CustomerAccountApiController(
         var existing = await subscriptionService.GetByIdAsync(id, ct);
         if (existing == null || existing.CustomerId != customer.Id) return NotFound();
 
-        var returnUrl = string.IsNullOrWhiteSpace(dto?.ReturnUrl)
-            ? $"{Request.Scheme}://{Request.Host}/account"
-            : dto.ReturnUrl.Trim();
+        var defaultReturnUrl = $"{Request.Scheme}://{Request.Host}/account";
+        var returnUrl = ResolveSafeSameOriginReturnUrl(dto?.ReturnUrl, defaultReturnUrl);
         var res = await subscriptionService.CreateCustomerPortalUrlAsync(id, returnUrl, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to open billing portal." });
         return Ok(new { url = res.ResultObject });
+    }
+
+    private string ResolveSafeSameOriginReturnUrl(string? candidate, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return fallback;
+        }
+
+        var trimmed = candidate.Trim();
+        if (trimmed.StartsWith("/", StringComparison.Ordinal) &&
+            !trimmed.StartsWith("//", StringComparison.Ordinal) &&
+            !trimmed.StartsWith("/\\", StringComparison.Ordinal) &&
+            (Url == null || Url.IsLocalUrl(trimmed)))
+        {
+            return $"{Request.Scheme}://{Request.Host}{trimmed}";
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)) &&
+            string.Equals(uri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
+            (!Request.Host.Port.HasValue || uri.Port == Request.Host.Port.Value))
+        {
+            return uri.ToString();
+        }
+
+        return fallback;
     }
 
     private async Task<Customer?> GetCurrentCustomerAsync(CancellationToken ct)
@@ -451,6 +494,7 @@ public class CustomerAccountApiController(
             return null;
         }
 
-        return await customerService.GetByMemberKeyAsync(member.Key, ct);
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        return customer is { IsAnonymized: false } ? customer : null;
     }
 }

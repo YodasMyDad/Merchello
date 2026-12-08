@@ -155,7 +155,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 
 ### Customers & Orders
 
-- **Customer lifecycle & GDPR compliance:** manual customer creation, zero-history deletion, atomic customer merging (with `DownloadLink` HMAC re-signing), GDPR Art. 15/20 DSAR JSON exports (`IDsarExportContributor`), and GDPR Art. 17 Right-to-Erasure PII anonymization across 24 tables while preserving immutable financial & tax ledger totals
+- **Customer lifecycle & GDPR compliance:** manual customer creation, zero-history deletion, atomic customer merging (with `DownloadLink` HMAC re-signing), GDPR Art. 15/20 DSAR JSON exports (`IDsarExportContributor`), and GDPR Art. 17 Right-to-Erasure PII anonymization across all customer-touching tables (including addresses, gift cards, draft orders, and subscriptions) while preserving immutable financial & tax ledger totals
 - **Customer segments:** manual and automated (spend, order count, location, tags)
 - **Discount engine:** percentage, fixed amount, buy X get Y, free shipping, segment targeting, usage limits
 - **Supplier / vendor management:** supplier records with vendor-based order grouping
@@ -180,7 +180,7 @@ Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude 
 
 ### Umbraco.AI Integration
 
-Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) companion package for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support, including entity adapters, **18 permission-gated Copilot tools across 7 scopes** (15 read-only inspection/analytics/setup tools + 3 guarded Backoffice staging tools for store setup, DataSync catalog import, and zero-secret provider handoff), and the `MerchelloKnowledgeSet`. Core Merchello has zero runtime dependency on `Umbraco.AI`.
+Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) companion package for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support, including 6 entity adapters, **25 permission-gated Copilot tools across 7 scopes** (22 read-only inspection/analytics/setup/multi-store/gift-card/draft-order/subscription tools + 3 guarded Backoffice staging tools for store setup, DataSync catalog import, and zero-secret provider handoff), and the `MerchelloKnowledgeSet`. Core Merchello has zero runtime dependency on `Umbraco.AI`.
 
 ### Backoffice & Operations
 
@@ -188,7 +188,7 @@ Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/pa
 - **Reporting:** sales breakdown, best sellers, gross profit, dashboard KPIs, CSV export
 - **Email system:** MJML templates, token replacement, configurable per notification topic
 - **Granular RBAC & refund caps:** 18 native Umbraco User Group permission verbs (`Merchello.*`), store-currency Refund Caps (`MerchelloRefundCap`, per-refund or cumulative per-invoice), zero-breaking-change upgrade backfill, and non-admin privilege escalation guard
-- **Webhooks:** outbound webhooks with HMAC signing, retry queue, 39 event topics (including `customer.merged` and zero-PII `customer.erased`)
+- **Webhooks:** outbound webhooks with HMAC signing, retry queue, 56 event topics (including multi-store, gift cards, draft orders, subscriptions, custom order statuses, `customer.merged`, and zero-PII `customer.erased`)
 - **Invoice reminders:** automated overdue invoice reminder sequences
 - **Health checks:** 6 built-in health checks for go-live configuration readiness, v1-to-v2 upgrade audits, and catalog diagnostics
 - **Rate limiting, clustering & security:** built-in endpoint rate limiting, Umbraco scheduling-node guards for clustered background jobs, automatic stale anonymous basket cleanup, Data Protection encryption at rest for provider and webhook secrets, and SSRF protection
@@ -198,16 +198,12 @@ Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/pa
 
 Build your own providers for payments, shipping, tax, fulfilment, exchange rates, address lookup, order grouping, email attachments, product feeds, health checks, and backoffice actions.
 
-### Coming Soon
+### Roadmap
 
-Database tables are in place for these features, and implementation is in progress.
+Database schema is reserved for these upcoming features:
 
-- **Gift cards:** purchasable and redeemable gift card support
-- **Subscriptions:** recurring billing and subscription management
 - **Returns / RMA:** return requests and returns management
-- **Audit trail:** activity logging and timeline tracking
-- **Customer account portal:** self-service order history, saved addresses, profile management
-- **Product search:** pluggable search with faceted filtering and autocomplete
+- **General audit trail:** cross-entity administrative activity logging and timeline tracking
 
 ## License
 

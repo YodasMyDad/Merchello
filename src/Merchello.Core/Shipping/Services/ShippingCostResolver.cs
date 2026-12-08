@@ -209,7 +209,7 @@ public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IS
         return matchingTier.RateMode switch
         {
             ShippingPriceTierRateMode.PercentageOfSubtotal =>
-                Math.Max(0m, clampedSubTotal * (Math.Max(0m, matchingTier.Rate) / 100m)),
+                Math.Round(Math.Max(0m, clampedSubTotal * (Math.Max(0m, matchingTier.Rate) / 100m)), 2, MidpointRounding.AwayFromZero),
             _ => Math.Max(0m, matchingTier.Rate)
         };
     }

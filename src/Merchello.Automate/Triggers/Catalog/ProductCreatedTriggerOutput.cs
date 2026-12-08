@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Catalog;
 
-public sealed class ProductCreatedTriggerOutput
+public sealed class ProductCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid ProductRootId { get; init; }
     public string? RootName { get; init; }

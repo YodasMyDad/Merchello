@@ -77,6 +77,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             DependantLineItemSku = source.DependantLineItemSku,
             FrozenUnitPrice = source.FrozenUnitPrice,
             PriceFrozenAtUtc = source.PriceFrozenAtUtc,
+            PresentmentUnitPriceOverride = source.PresentmentUnitPriceOverride,
+            PriceListId = source.PriceListId,
             CustomPropertiesJson = source.CustomPropertiesJson,
             ProtectedExtendedDataJson = source.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)

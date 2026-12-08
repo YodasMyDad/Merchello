@@ -271,6 +271,8 @@ public class OrderConfirmationService(
             FormattedDisplayTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             DisplayTotal = invoice.Total,
             FormattedDisplayTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            ShippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax,
 
             Shipments = shipments,
             PaymentMethod = paymentMethod,

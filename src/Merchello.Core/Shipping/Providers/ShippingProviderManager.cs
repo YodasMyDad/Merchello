@@ -71,11 +71,9 @@ public class ShippingProviderManager(
                     scope.Complete();
                 }
 
-                var hasStoreOverrides = cacheKey != Guid.Empty && configurations.Any(c => c.StoreId == cacheKey);
-
                 var providerInstances = extensionManager.GetInstances<IShippingProvider>(
                         predicate: null,
-                        useCaching: !hasStoreOverrides,
+                        useCaching: true,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IShippingProvider>()
@@ -254,6 +252,7 @@ public class ShippingProviderManager(
 
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
     {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -263,13 +262,46 @@ public class ShippingProviderManager(
                     .OfType<ShippingProviderConfiguration>()
                     .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
 
-                if (config == null)
+                if (config == null ||
+                    (config.StoreId.HasValue && config.StoreId != targetStoreId))
                 {
                     return false;
                 }
 
-                config.IsEnabled = enabled;
-                config.UpdateDate = DateTime.UtcNow;
+                if (targetStoreId.HasValue && !config.StoreId.HasValue)
+                {
+                    var existingOverride = await db.ProviderConfigurations
+                        .OfType<ShippingProviderConfiguration>()
+                        .FirstOrDefaultAsync(
+                            c => c.StoreId == targetStoreId && c.ProviderKey == config.ProviderKey,
+                            cancellationToken);
+                    if (existingOverride != null)
+                    {
+                        existingOverride.IsEnabled = enabled;
+                        existingOverride.UpdateDate = DateTime.UtcNow;
+                    }
+                    else
+                    {
+                        db.ProviderConfigurations.Add(new ShippingProviderConfiguration
+                        {
+                            Id = GuidExtensions.NewSequentialGuid,
+                            StoreId = targetStoreId,
+                            ProviderKey = config.ProviderKey,
+                            DisplayName = config.DisplayName,
+                            IsEnabled = enabled,
+                            SettingsJson = config.SettingsJson,
+                            SortOrder = config.SortOrder,
+                            CreateDate = DateTime.UtcNow,
+                            UpdateDate = DateTime.UtcNow
+                        });
+                    }
+                }
+                else
+                {
+                    config.IsEnabled = enabled;
+                    config.UpdateDate = DateTime.UtcNow;
+                }
+
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
             });
@@ -289,6 +321,7 @@ public class ShippingProviderManager(
     public async Task<CrudResult<bool>> UpdateSortOrderAsync(IEnumerable<Guid> orderedIds, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var idList = orderedIds.Distinct().ToList();
 
         if (idList.Count == 0)
@@ -306,7 +339,7 @@ public class ShippingProviderManager(
                 {
                     var configurations = await db.ProviderConfigurations
                         .OfType<ShippingProviderConfiguration>()
-                        .Where(c => idList.Contains(c.Id))
+                        .Where(c => idList.Contains(c.Id) && c.StoreId == targetStoreId)
                         .ToListAsync(cancellationToken);
 
                     if (configurations.Count == 0)
@@ -358,6 +391,7 @@ public class ShippingProviderManager(
 
     public async Task<bool> DeleteConfigurationAsync(Guid configurationId, CancellationToken cancellationToken = default)
     {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -365,7 +399,7 @@ public class ShippingProviderManager(
             {
                 var config = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()
-                    .FirstOrDefaultAsync(c => c.Id == configurationId, cancellationToken);
+                    .FirstOrDefaultAsync(c => c.Id == configurationId && c.StoreId == targetStoreId, cancellationToken);
 
                 if (config == null)
                 {

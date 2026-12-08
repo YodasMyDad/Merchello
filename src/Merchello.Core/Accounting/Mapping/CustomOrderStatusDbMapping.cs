@@ -49,7 +49,8 @@ public class CustomOrderStatusDbMapping : IEntityTypeConfiguration<CustomOrderSt
 
         builder.Property(x => x.IsActive)
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
 
         builder.Property(x => x.TriggerEmailTopic)
             .HasMaxLength(100);

@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Orders;
 
-public sealed class OrderCustomStatusChangedTriggerOutput
+public sealed class OrderCustomStatusChangedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid OrderId { get; init; }
     public Guid InvoiceId { get; init; }

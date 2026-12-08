@@ -9,6 +9,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
@@ -43,7 +44,8 @@ public class CheckoutPaymentGuardService(
     ILogger<CheckoutPaymentGuardService> logger,
     IDataProtectionProvider? dataProtectionProvider = null,
     ICurrencyService? currencyService = null,
-    IOptions<MerchelloSettings>? merchelloSettings = null) : ICheckoutPaymentGuardService
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -85,12 +87,23 @@ public class CheckoutPaymentGuardService(
             return (null, $"Payment method '{requestedMethodAlias ?? provider.Metadata.Alias}' is not available for provider '{provider.Metadata.Alias}'.");
         }
 
-        // Defense in depth: the built-in backoffice "manual" DirectForm method is strictly forbidden on storefront checkout.
+        // Defense in depth: internal-only providers ("manual", "zero", "giftcard") cannot be submitted directly
+        // via raw storefront payment endpoints even if a setting flag is manually flipped.
         if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(methodDef.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
             methodDef.IntegrationType == PaymentIntegrationType.DirectForm)
         {
             return (null, "Manual offline payments cannot be submitted from storefront checkout.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Zero, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, "Zero-value orders must be completed via the zero-total checkout flow.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, "Gift cards must be applied via the gift card checkout endpoint.");
         }
 
         if (!IsMethodEnabledForStorefront(provider, methodDef, requireExpress, requireDirectForm))
@@ -326,6 +339,63 @@ public class CheckoutPaymentGuardService(
         var unwrapped = value.UnwrapJsonElement();
         return unwrapped is true ||
                (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
+    }
+
+    /// <inheritdoc />
+    public bool IsSubscriptionLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
+    }
+
+    /// <inheritdoc />
+    public bool BasketHasSubscriptionProducts(Basket? basket) =>
+        basket?.LineItems.Any(IsSubscriptionLineItem) == true;
+
+    /// <inheritdoc />
+    public bool InvoiceHasSubscriptionProducts(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
+
+    /// <inheritdoc />
+    public async Task<string?> ValidateSubscriptionAndConsentRequirementsAsync(
+        Basket? basket,
+        Invoice? invoice,
+        bool? acceptedTerms,
+        bool? acceptedRecurringBilling,
+        bool requireConsent = true,
+        CancellationToken cancellationToken = default)
+    {
+        var hasSubscriptions = BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice);
+        if (hasSubscriptions)
+        {
+            if (!await IsAuthenticatedCustomerAsync(cancellationToken))
+            {
+                return "An account is required to purchase subscription products. Please sign in or create an account.";
+            }
+
+            if (requireConsent && acceptedRecurringBilling != true)
+            {
+                return "You must authorize recurring subscription billing to place this order.";
+            }
+        }
+
+        if (requireConsent && storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            var orderTerms = runtime.Checkout.OrderTerms;
+            if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+            {
+                return "You must agree to the terms and conditions to place your order.";
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />

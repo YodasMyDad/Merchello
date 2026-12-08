@@ -39,6 +39,11 @@ public sealed class SearchDraftOrdersTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         DraftOrderStatus? statusFilter = null;
         if (!string.IsNullOrWhiteSpace(args.Status))
         {

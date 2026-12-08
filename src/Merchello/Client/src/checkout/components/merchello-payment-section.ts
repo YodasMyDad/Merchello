@@ -57,14 +57,21 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
     const isZeroTotal = this.engine.isZeroTotalOrder;
     const totalLabel =
-      s.basket.formattedDisplayTotal ||
-      formatCurrency(s.basket.displayTotal, s.basket.displayCurrencySymbol || s.basket.currencySymbol, s.currencyDecimalPlaces);
+      s.appliedGiftCards.length > 0
+        ? s.formattedRemainingBalanceDue ||
+          formatCurrency(
+            s.remainingBalanceDue,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+          )
+        : s.basket.formattedDisplayTotal ||
+          formatCurrency(s.basket.displayTotal, s.basket.displayCurrencySymbol || s.basket.currencySymbol, s.currencyDecimalPlaces);
 
     return html`
       <section class="checkout-section border-b-0 pb-0" aria-labelledby="checkout-payment-heading">
         <div class="mb-3">
           <h2 id="checkout-payment-heading" class="font-heading text-lg font-semibold text-gray-900">
-            Payment
+            ${this.engine.t("checkout.payment", "Payment")}
           </h2>
           <p class="text-xs text-gray-500 mt-0.5">
             ${isZeroTotal
@@ -280,8 +287,8 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                         </span>
                       `
                     : isZeroTotal
-                      ? html`<span>Complete Order</span>`
-                      : html`<span>Pay ${totalLabel}</span>`}
+                      ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
+                      : html`<span>${this.engine.t("checkout.pay", "Pay")} ${totalLabel}</span>`}
                 </button>
               </div>
             `
@@ -382,13 +389,48 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     `;
   }
 
+  private _renderBillingSavedAddressPicker(): TemplateResult | typeof nothing {
+    const s = this.engine.state;
+    if (!s.isLoggedIn || s.savedAddresses.length === 0) {
+      return nothing;
+    }
+
+    return html`
+      <div class="mb-3">
+        <label for="checkout-saved-billing-address" class="block text-xs font-medium text-gray-600 mb-1">
+          Use a saved billing address
+        </label>
+        <select
+          id="checkout-saved-billing-address"
+          class="checkout-input-compact bg-white w-full"
+          @change=${(e: Event) => {
+            const val = (e.target as HTMLSelectElement).value;
+            if (val) void this.engine.applySavedAddress("billing", val);
+          }}
+        >
+          <option value="">Select a saved address...</option>
+          ${s.savedAddresses.map(
+            (addr) => html`
+              <option value=${addr.id}>
+                ${addr.label || addr.name || addr.addressOne || "Saved address"} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+              </option>
+            `,
+          )}
+        </select>
+      </div>
+    `;
+  }
+
   private _renderBillingAddressSubSection(): TemplateResult {
     const s = this.engine.state;
 
     if (s.isDigitalOnly) {
       return html`
         <div class="mt-6 pt-5 border-t border-gray-200">
-          <h3 class="text-sm font-semibold text-gray-900 mb-3">Billing address</h3>
+          <h3 class="text-sm font-semibold text-gray-900 mb-3">
+            ${this.engine.t("checkout.billingAddress", "Billing address")}
+          </h3>
+          ${this._renderBillingSavedAddressPicker()}
           <merchello-address-form
             .engine=${this.engine}
             addressType="billing"
@@ -400,7 +442,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
     return html`
       <div class="mt-6 pt-5 border-t border-gray-200">
-        <h3 class="text-sm font-semibold text-gray-900 mb-2.5">Billing address</h3>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2.5">
+          ${this.engine.t("checkout.billingAddress", "Billing address")}
+        </h3>
         <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
           <input
             type="checkbox"
@@ -414,6 +458,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         ${!s.billingSameAsShipping
           ? html`
               <div class="mt-4 rounded-xl border border-gray-200 bg-gray-50/70 p-4 checkout-animate-fade-in">
+                ${this._renderBillingSavedAddressPicker()}
                 <merchello-address-form
                   .engine=${this.engine}
                   addressType="billing"

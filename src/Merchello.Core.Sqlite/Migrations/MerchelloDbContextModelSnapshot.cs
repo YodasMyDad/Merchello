@@ -42,7 +42,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -125,7 +124,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<bool>("IsEnabled")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -2081,7 +2079,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<int>("MaxRedemptions")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1);
 
@@ -2934,7 +2931,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RootUrl")
-                        .HasMaxLength(850)
+                        .HasMaxLength(450)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -3006,7 +3003,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -3108,7 +3104,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -3121,7 +3116,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Priority")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1000);
 
@@ -3209,7 +3203,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("MinQuantity")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1);
 
@@ -4317,7 +4310,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Quantity")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1);
 
@@ -5160,7 +5152,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnName("InvoiceRemindersJson");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -5170,7 +5161,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<int>("LowStockThreshold")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(5);
 
@@ -5195,7 +5185,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnName("PoliciesJson");
 
                     b.Property<int>("PriceFreezeDurationMinutes")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1440);
 

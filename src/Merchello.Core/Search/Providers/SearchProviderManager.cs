@@ -4,7 +4,10 @@ using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Providers.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,8 +24,11 @@ public class SearchProviderManager(
     ExtensionManager extensionManager,
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<SearchProviderManager> logger) : ISearchProviderManager, IDisposable
+    ILogger<SearchProviderManager> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : ISearchProviderManager, IDisposable
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _lock = new(1, 1);
     private List<ISearchProvider>? _providers;
     private IServiceScope? _providerScope;
@@ -36,9 +42,23 @@ public class SearchProviderManager(
         return _providers!
             .Select(p =>
             {
-                var config = _settingsByKey.TryGetValue(p.Metadata.Key, out var c)
-                    ? new Dictionary<string, string?>(c, StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                var fields = p.GetConfigurationFields().ToList();
+                var sensitiveKeys = fields
+                    .Where(f => f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+                    .Select(f => f.Key)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var config = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                if (_settingsByKey.TryGetValue(p.Metadata.Key, out var stored))
+                {
+                    foreach (var kvp in stored)
+                    {
+                        config[kvp.Key] = sensitiveKeys.Contains(kvp.Key) && !string.IsNullOrEmpty(kvp.Value)
+                            ? ProviderSettingsMaskingHelper.SensitiveMask
+                            : kvp.Value;
+                    }
+                }
+
                 return new SearchProviderInfoDto
                 {
                     Key = p.Metadata.Key,
@@ -49,7 +69,7 @@ public class SearchProviderManager(
                     SupportsFacets = p.Metadata.SupportsFacets,
                     SupportsSuggestions = p.Metadata.SupportsSuggestions,
                     SupportsIncrementalIndexing = p.Metadata.SupportsIncrementalIndexing,
-                    ConfigurationFields = p.GetConfigurationFields().ToList(),
+                    ConfigurationFields = fields,
                     Configuration = config
                 };
             })
@@ -137,7 +157,41 @@ public class SearchProviderManager(
             return false;
         }
 
-        var json = JsonSerializer.Serialize(configuration);
+        var sensitiveKeys = match.GetConfigurationFields()
+            .Where(f => f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+            .Select(f => f.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (configuration != null)
+        {
+            foreach (var kvp in configuration)
+            {
+                merged[kvp.Key] = kvp.Value;
+            }
+        }
+
+        _settingsByKey.TryGetValue(match.Metadata.Key, out var existingConfig);
+        foreach (var sensitiveKey in sensitiveKeys)
+        {
+            var submitted = merged.GetValueOrDefault(sensitiveKey);
+            if (string.IsNullOrWhiteSpace(submitted) || ProviderSettingsMaskingHelper.IsMaskedValue(submitted))
+            {
+                if (existingConfig != null &&
+                    existingConfig.TryGetValue(sensitiveKey, out var existingSecret) &&
+                    !string.IsNullOrEmpty(existingSecret))
+                {
+                    merged[sensitiveKey] = existingSecret;
+                }
+                else
+                {
+                    merged.Remove(sensitiveKey);
+                }
+            }
+        }
+
+        var json = JsonSerializer.Serialize(merged);
+        var protectedJson = _settingsProtector.Protect(json);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -147,7 +201,7 @@ public class SearchProviderManager(
                     .FirstOrDefaultAsync(s => s.ProviderKey == match.Metadata.Key, ct);
                 if (existing != null)
                 {
-                    existing.SettingsJson = json;
+                    existing.SettingsJson = protectedJson;
                     existing.DateUpdated = DateTime.UtcNow;
                 }
                 else
@@ -156,7 +210,7 @@ public class SearchProviderManager(
                     {
                         ProviderKey = match.Metadata.Key,
                         IsActive = string.Equals(_activeKey, match.Metadata.Key, StringComparison.OrdinalIgnoreCase),
-                        SettingsJson = json
+                        SettingsJson = protectedJson
                     });
                 }
 
@@ -166,8 +220,8 @@ public class SearchProviderManager(
             scope.Complete();
         }
 
-        _settingsByKey[match.Metadata.Key] = new Dictionary<string, string?>(configuration, StringComparer.OrdinalIgnoreCase);
-        await match.ConfigureAsync(configuration, ct);
+        _settingsByKey[match.Metadata.Key] = new Dictionary<string, string?>(merged, StringComparer.OrdinalIgnoreCase);
+        await match.ConfigureAsync(merged, ct);
         return true;
     }
 
@@ -212,7 +266,7 @@ public class SearchProviderManager(
             var newScope = serviceScopeFactory.CreateScope();
             var instances = extensionManager.GetInstances<ISearchProvider>(
                     predicate: null,
-                    useCaching: false,
+                    useCaching: true,
                     serviceProvider: newScope.ServiceProvider)
                 .Where(p => p != null)
                 .Cast<ISearchProvider>()
@@ -236,7 +290,10 @@ public class SearchProviderManager(
                 {
                     try
                     {
-                        var parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(row.SettingsJson);
+                        var plaintext = _settingsProtector.IsProtected(row.SettingsJson)
+                            ? _settingsProtector.Unprotect(row.SettingsJson)
+                            : row.SettingsJson;
+                        var parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(plaintext);
                         if (parsed != null)
                         {
                             settingsMap[row.ProviderKey] = new Dictionary<string, string?>(parsed, StringComparer.OrdinalIgnoreCase);

@@ -128,7 +128,8 @@ public class OpayoPaymentProvider(
                 Key = "integrationKey",
                 Label = "Integration Key",
                 Description = "Your Opayo Pi API Integration Key",
-                FieldType = ConfigurationFieldType.Text,
+                FieldType = ConfigurationFieldType.Password,
+                IsSensitive = true,
                 IsRequired = true,
                 Placeholder = "Your Integration Key"
             },
@@ -178,7 +179,9 @@ public class OpayoPaymentProvider(
         _config = new OpayoConfig(
             VendorName: vendorName,
             BasicAuth: basicAuth,
-            WebhookSecret: string.IsNullOrWhiteSpace(webhookSecret) ? integrationPassword : webhookSecret,
+            WebhookSecret: !string.IsNullOrWhiteSpace(webhookSecret)
+                ? webhookSecret
+                : (IsTestMode ? integrationPassword : string.Empty),
             BaseUrl: IsTestMode ? TestBaseUrl : LiveBaseUrl);
     }
 
@@ -226,11 +229,21 @@ public class OpayoPaymentProvider(
                 return PaymentSessionResult.Failed("Opayo did not return a merchantSessionKey.");
             }
 
-            var targetUrl = !string.IsNullOrWhiteSpace(redirectUrl)
-                ? redirectUrl
-                : $"{request.ReturnUrl}{(request.ReturnUrl.Contains('?') ? '&' : '?')}opayoSessionKey={Uri.EscapeDataString(sessionKey)}";
+            if (!string.IsNullOrWhiteSpace(redirectUrl))
+            {
+                return PaymentSessionResult.Redirect(redirectUrl, sessionKey);
+            }
 
-            return PaymentSessionResult.Redirect(targetUrl, sessionKey);
+            // Opayo Pi merchantSessionKey is used by the client Drop-in / Hosted Fields flow to tokenize card data
+            return new PaymentSessionResult
+            {
+                Success = true,
+                IntegrationType = PaymentIntegrationType.HostedFields,
+                SessionId = sessionKey,
+                ClientToken = sessionKey,
+                ProviderAlias = ProviderAlias,
+                MethodAlias = request.MethodAlias
+            };
         }
         catch (Exception ex)
         {
@@ -276,18 +289,37 @@ public class OpayoPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
+            if (root.TryGetProperty("vendorTxCode", out var vtxEl))
+            {
+                var returnedRef = vtxEl.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(returnedRef) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Opayo transaction vendorTxCode does not match the requested invoice.");
+                }
+            }
+
             var status = root.TryGetProperty("status", out var s) ? s.GetString() ?? string.Empty : string.Empty;
             var currency = root.TryGetProperty("currency", out var cur) ? cur.GetString() ?? "GBP" : "GBP";
-            var amount = root.TryGetProperty("amount", out var amtObj) && amtObj.ValueKind == JsonValueKind.Object &&
-                         amtObj.TryGetProperty("totalAmount", out var total) && total.TryGetInt64(out var minor)
-                ? currencyService.FromMinorUnits(minor, currency)
-                : request.Amount ?? 0m;
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
+                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed($"Opayo transaction currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+            }
+
+            long minor = 0;
+            var hasGatewayAmount = root.TryGetProperty("amount", out var amtObj) && amtObj.ValueKind == JsonValueKind.Object &&
+                                   amtObj.TryGetProperty("totalAmount", out var total) && total.TryGetInt64(out minor);
+            var amount = hasGatewayAmount ? currencyService.FromMinorUnits(minor, currency) : 0m;
 
             return status.ToUpperInvariant() switch
             {
+                "OK" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Opayo completed transaction did not report a valid amount."),
                 "OK" => PaymentResult.Completed(transactionId, amount),
+                "DEFERRED" or "AUTHENTICATED" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Opayo authorized transaction did not report a valid amount."),
                 "DEFERRED" or "AUTHENTICATED" => PaymentResult.Authorized(transactionId, amount),
-                "3DAUTH" or "PENDING" => PaymentResult.Pending(transactionId, amount),
+                "3DAUTH" or "PENDING" => PaymentResult.Pending(transactionId, hasGatewayAmount ? amount : (request.Amount ?? 0m)),
                 _ => PaymentResult.Failed($"Opayo transaction status: {status}", status)
             };
         }
@@ -396,13 +428,14 @@ public class OpayoPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        if (TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+        if (IsTestMode &&
+            TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(true);
         }
 
-        if (_config is not { } config || string.IsNullOrWhiteSpace(payload))
+        if (_config is not { } config || string.IsNullOrWhiteSpace(config.WebhookSecret) || string.IsNullOrWhiteSpace(payload))
         {
             return Task.FromResult(false);
         }
@@ -449,12 +482,15 @@ public class OpayoPaymentProvider(
                     _ => WebhookEventType.Unknown
                 };
 
+            var originalTxId = root.TryGetProperty("referenceTransactionId", out var rtid) ? rtid.GetString() : null;
+
             return Task.FromResult(new WebhookProcessingResult
             {
                 Success = true,
                 EventType = eventType,
                 EventId = $"{txId}:{status}",
                 TransactionId = txId,
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? originalTxId : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = currency

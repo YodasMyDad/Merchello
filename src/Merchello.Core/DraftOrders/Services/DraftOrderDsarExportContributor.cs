@@ -24,7 +24,9 @@ public class DraftOrderDsarExportContributor(
                 .AsSplitQuery()
                 .Where(d =>
                     d.CustomerId == customerId ||
-                    (d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
+                    (d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail) ||
+                    (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                    (d.ShippingAddress.Email != null && d.ShippingAddress.Email.ToLower() == normalizedEmail))
                 .OrderByDescending(d => d.DateCreated)
                 .ToListAsync(ct));
         scope.Complete();
@@ -40,6 +42,38 @@ public class DraftOrderDsarExportContributor(
             draftNumber = d.DraftNumber,
             status = d.Status.ToString(),
             customerEmail = d.CustomerEmail,
+            purchaseOrder = d.PurchaseOrder,
+            notes = d.Notes,
+            billingAddress = new
+            {
+                d.BillingAddress.Name,
+                d.BillingAddress.Company,
+                d.BillingAddress.AddressOne,
+                d.BillingAddress.AddressTwo,
+                d.BillingAddress.TownCity,
+                countyState = d.BillingAddress.CountyState?.Name,
+                regionCode = d.BillingAddress.CountyState?.RegionCode,
+                d.BillingAddress.PostalCode,
+                d.BillingAddress.Country,
+                d.BillingAddress.CountryCode,
+                d.BillingAddress.Email,
+                d.BillingAddress.Phone
+            },
+            shippingAddress = new
+            {
+                d.ShippingAddress.Name,
+                d.ShippingAddress.Company,
+                d.ShippingAddress.AddressOne,
+                d.ShippingAddress.AddressTwo,
+                d.ShippingAddress.TownCity,
+                countyState = d.ShippingAddress.CountyState?.Name,
+                regionCode = d.ShippingAddress.CountyState?.RegionCode,
+                d.ShippingAddress.PostalCode,
+                d.ShippingAddress.Country,
+                d.ShippingAddress.CountryCode,
+                d.ShippingAddress.Email,
+                d.ShippingAddress.Phone
+            },
             currencyCode = d.CurrencyCode,
             subTotal = d.SubTotal,
             tax = d.Tax,

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Models;
@@ -41,8 +42,19 @@ public class ExchangeRateCache(
         return _settings.StoreCurrencyCode.Trim().ToUpperInvariant();
     }
 
-    private static string BuildCacheKey(string storeCurrencyCode) =>
-        $"{Constants.CacheKeys.ExchangeRatesPrefix}{storeCurrencyCode.ToUpperInvariant()}";
+    private static readonly string ExchangeRatesDomainSegment =
+        Constants.CacheKeys.ExchangeRatesPrefix.StartsWith("merchello:", StringComparison.OrdinalIgnoreCase)
+            ? Constants.CacheKeys.ExchangeRatesPrefix["merchello:".Length..].TrimEnd(':')
+            : "exchange-rates";
+
+    private string BuildCacheKey(string storeCurrencyCode)
+    {
+        var storeKey = Shared.Providers.ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        var normalizedCurrency = storeCurrencyCode.ToUpperInvariant();
+        return storeKey == Guid.Empty
+            ? $"{Constants.CacheKeys.ExchangeRatesPrefix}{normalizedCurrency}"
+            : StoreCacheKeyHelper.BuildKey(storeKey, ExchangeRatesDomainSegment, normalizedCurrency);
+    }
 
     public async Task<decimal?> GetRateAsync(
         string fromCurrency,
@@ -92,7 +104,7 @@ public class ExchangeRateCache(
             cacheKey,
             async ct =>
             {
-                var fromDb = await TryLoadSnapshotFromDatabaseAsync(ct);
+                var fromDb = await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct);
                 if (fromDb != null)
                 {
                     if (!string.Equals(fromDb.BaseCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
@@ -100,7 +112,7 @@ public class ExchangeRateCache(
                         var refreshed = await RefreshAsync(ct);
                         if (refreshed)
                         {
-                            var updated = await TryLoadSnapshotFromDatabaseAsync(ct);
+                            var updated = await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct);
                             if (updated != null)
                             {
                                 return updated;
@@ -112,7 +124,7 @@ public class ExchangeRateCache(
                 }
 
                 await RefreshAsync(ct);
-                return await TryLoadSnapshotFromDatabaseAsync(ct)
+                return await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct)
                        ?? new ExchangeRateSnapshot(
                            "none",
                            storeCurrency,
@@ -144,7 +156,9 @@ public class ExchangeRateCache(
         }
 
         await PersistSnapshotToDatabaseAsync(normalized, cancellationToken);
-        await InvalidateAsync(cancellationToken);
+        // Only evict the affected store + base-currency cache key so multi-currency stores do not
+        // repeatedly evict each other's cached exchange-rate snapshots.
+        await cache.RemoveAsync(BuildCacheKey(normalized.BaseCurrency), cancellationToken);
     }
 
     public async Task<bool> RefreshAsync(CancellationToken cancellationToken = default)
@@ -235,7 +249,66 @@ public class ExchangeRateCache(
             snapshot.TimestampUtc);
     }
 
-    private async Task<ExchangeRateSnapshot?> TryLoadSnapshotFromDatabaseAsync(CancellationToken cancellationToken)
+    private sealed class MultiCurrencySnapshotEnvelope
+    {
+        public Dictionary<string, ExchangeRateSnapshot> SnapshotsByBaseCurrency { get; set; } =
+            new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Dictionary<string, ExchangeRateSnapshot> ParseSnapshotsMap(string? json)
+    {
+        var map = new Dictionary<string, ExchangeRateSnapshot>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return map;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty(nameof(MultiCurrencySnapshotEnvelope.SnapshotsByBaseCurrency), out _))
+            {
+                var envelope = JsonSerializer.Deserialize<MultiCurrencySnapshotEnvelope>(json);
+                if (envelope?.SnapshotsByBaseCurrency != null)
+                {
+                    foreach (var kvp in envelope.SnapshotsByBaseCurrency)
+                    {
+                        if (kvp.Value != null && kvp.Value.Rates.Count > 0)
+                        {
+                            var normalized = NormalizeSnapshot(kvp.Value);
+                            if (normalized.Rates.Count > 0)
+                            {
+                                map[normalized.BaseCurrency] = normalized;
+                            }
+                        }
+                    }
+                }
+
+                return map;
+            }
+
+            var legacy = JsonSerializer.Deserialize<ExchangeRateSnapshot>(json);
+            if (legacy != null && legacy.Rates.Count > 0)
+            {
+                var normalized = NormalizeSnapshot(legacy);
+                if (normalized.Rates.Count > 0)
+                {
+                    map[normalized.BaseCurrency] = normalized;
+                }
+            }
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Failed to deserialize exchange rate snapshot from database.");
+        }
+
+        return map;
+    }
+
+    private async Task<ExchangeRateSnapshot?> TryLoadSnapshotFromDatabaseAsync(
+        string? preferredBaseCurrency,
+        CancellationToken cancellationToken)
     {
         var cacheKey = Shared.Providers.ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
         using var scope = efCoreScopeProvider.CreateScope();
@@ -255,29 +328,24 @@ public class ExchangeRateCache(
             return null;
         }
 
-        try
+        var map = ParseSnapshotsMap(setting.LastRatesJson);
+        if (map.Count == 0)
         {
-            var parsed = JsonSerializer.Deserialize<ExchangeRateSnapshot>(setting.LastRatesJson);
-            if (parsed == null || parsed.Rates.Count == 0)
-            {
-                return null;
-            }
-
-            var normalized = NormalizeSnapshot(parsed);
-            return normalized.Rates.Count > 0 ? normalized : null;
-        }
-        catch (JsonException ex)
-        {
-            logger.LogWarning(ex, "Failed to deserialize exchange rate snapshot from database.");
             return null;
         }
+
+        if (!string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
+            map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact))
+        {
+            return exact;
+        }
+
+        return map.Values.OrderByDescending(s => s.TimestampUtc).FirstOrDefault();
     }
 
     private async Task PersistSnapshotToDatabaseAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken)
     {
         var normalizedProviderKey = snapshot.ProviderAlias.Trim().ToLowerInvariant();
-        var serializedSnapshot = JsonSerializer.Serialize(snapshot);
-
         var targetStoreId = Shared.Providers.ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
 
         async Task PersistAsync()
@@ -315,7 +383,16 @@ public class ExchangeRateCache(
                     targetSetting.IsEnabled = true;
                 }
 
-                targetSetting.LastRatesJson = serializedSnapshot;
+                // Merge by base currency so stores sharing a global exchange-rate provider with different
+                // store currencies (e.g. USD + EUR) do not overwrite each other's snapshot.
+                var existingMap = ParseSnapshotsMap(targetSetting.LastRatesJson);
+                existingMap[snapshot.BaseCurrency] = snapshot;
+
+                var serialized = existingMap.Count == 1
+                    ? JsonSerializer.Serialize(snapshot)
+                    : JsonSerializer.Serialize(new MultiCurrencySnapshotEnvelope { SnapshotsByBaseCurrency = existingMap });
+
+                targetSetting.LastRatesJson = serialized;
                 targetSetting.LastFetchedAt = DateTime.UtcNow;
                 targetSetting.UpdateDate = DateTime.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);

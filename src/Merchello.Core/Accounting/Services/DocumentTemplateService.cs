@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -45,17 +46,9 @@ public partial class DocumentTemplateService(
         {
             dbTemplates = await scope.ExecuteWithContextAsync(async db =>
             {
-                var query = db.DocumentTemplates.AsNoTracking().AsQueryable();
-                if (storeContext != null)
-                {
-                    var sf = storeContext.GetScopeFilter();
-                    if (!sf.IsAllStores)
-                    {
-                        query = sf.IsDefaultStore
-                            ? query.Where(t => t.StoreId == null || t.StoreId == sf.StoreId)
-                            : query.Where(t => t.StoreId == sf.StoreId);
-                    }
-                }
+                var query = db.DocumentTemplates
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, t => t.StoreId);
 
                 return await query
                     .OrderBy(t => t.SortOrder)
@@ -92,6 +85,7 @@ public partial class DocumentTemplateService(
             var persisted = await scope.ExecuteWithContextAsync(async db =>
                 await db.DocumentTemplates
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, t => t.StoreId)
                     .FirstOrDefaultAsync(t => t.Id == id, ct));
             scope.Complete();
             if (persisted != null)
@@ -117,6 +111,7 @@ public partial class DocumentTemplateService(
             var persisted = await scope.ExecuteWithContextAsync(async db =>
                 await db.DocumentTemplates
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, t => t.StoreId)
                     .FirstOrDefaultAsync(t => t.Alias == normalized, ct));
             scope.Complete();
             if (persisted != null)
@@ -170,7 +165,7 @@ public partial class DocumentTemplateService(
             if (entity.IsDefault)
             {
                 var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == entity.TemplateType && t.IsDefault)
+                    .Where(t => t.TemplateType == entity.TemplateType && t.IsDefault && t.StoreId == entity.StoreId)
                     .ToListAsync(ct);
                 foreach (var sibling in siblingDefaults)
                 {
@@ -209,7 +204,9 @@ public partial class DocumentTemplateService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
         {
-            var entity = await db.DocumentTemplates.FirstOrDefaultAsync(t => t.Id == parameters.Id, ct);
+            var entity = await db.DocumentTemplates
+                .ApplyStoreScope(storeContext, t => t.StoreId)
+                .FirstOrDefaultAsync(t => t.Id == parameters.Id, ct);
             if (entity == null)
             {
                 result.AddErrorMessage("Document template not found.");
@@ -217,7 +214,7 @@ public partial class DocumentTemplateService(
             }
 
             var duplicate = await db.DocumentTemplates
-                .AnyAsync(t => t.Alias == normalizedAlias && t.Id != parameters.Id, ct);
+                .AnyAsync(t => t.Alias == normalizedAlias && t.StoreId == entity.StoreId && t.Id != parameters.Id, ct);
             if (duplicate)
             {
                 result.AddErrorMessage($"A document template with alias '{normalizedAlias}' already exists.");
@@ -227,7 +224,7 @@ public partial class DocumentTemplateService(
             if (parameters.IsDefault && !entity.IsDefault)
             {
                 var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == parameters.TemplateType && t.IsDefault && t.Id != parameters.Id)
+                    .Where(t => t.TemplateType == parameters.TemplateType && t.IsDefault && t.StoreId == entity.StoreId && t.Id != parameters.Id)
                     .ToListAsync(ct);
                 foreach (var sibling in siblingDefaults)
                 {
@@ -276,7 +273,9 @@ public partial class DocumentTemplateService(
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            var entity = await db.DocumentTemplates.FirstOrDefaultAsync(t => t.Id == id, ct);
+            var entity = await db.DocumentTemplates
+                .ApplyStoreScope(storeContext, t => t.StoreId)
+                .FirstOrDefaultAsync(t => t.Id == id, ct);
             if (entity == null)
             {
                 result.AddErrorMessage("Document template not found.");

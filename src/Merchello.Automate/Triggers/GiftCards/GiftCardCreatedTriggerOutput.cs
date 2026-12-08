@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.GiftCards;
 
-public sealed class GiftCardCreatedTriggerOutput
+public sealed class GiftCardCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid GiftCardId { get; init; }
     public string MaskedCode { get; init; } = string.Empty;

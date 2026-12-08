@@ -12,16 +12,39 @@ namespace Merchello.Automate.Triggers.Base;
 /// </summary>
 public abstract class MerchelloNotificationTriggerBase<TSettings, TOutput, TBridgeNotification>(
     TriggerInfrastructure infrastructure)
-    : NotificationTriggerBase<TSettings, TOutput, TBridgeNotification>(infrastructure)
+    : NotificationTriggerBase<TSettings, TOutput, TBridgeNotification>(infrastructure), ITrigger
     where TSettings : class, new()
     where TOutput : class
     where TBridgeNotification : MerchelloAutomateBridgeNotificationBase
 {
+    bool ITrigger.CanHandle(object output, object? settings)
+    {
+        if (output is not TOutput typedOutput)
+        {
+            return false;
+        }
+
+        if (settings is MerchelloTriggerSettingsBase merchelloSettings &&
+            output is MerchelloTriggerOutputBase storeOutput &&
+            !MatchesOptionalStore(merchelloSettings.StoreId, storeOutput.StoreId))
+        {
+            return false;
+        }
+
+        return CanHandle(typedOutput, settings as TSettings);
+    }
+
     protected TriggerEvent<TOutput> CreateTriggerEvent(
         TBridgeNotification notification,
         TOutput output,
         params object?[] idempotencyParts)
     {
+        if (output is MerchelloTriggerOutputBase storeOutput)
+        {
+            storeOutput.StoreId ??= notification.StoreId;
+            storeOutput.StoreKey ??= notification.StoreKey;
+        }
+
         return new TriggerEvent<TOutput>
         {
             TriggerAlias = Alias,

@@ -19,10 +19,10 @@ public abstract class MerchelloAutomateBridgeNotificationBase : INotification
     /// <summary>
     /// Optional Merchello Store ID associated with the originating event (Multi-Store P3).
     /// </summary>
-    public Guid? StoreId { get; init; }
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// Optional Merchello StoreKey associated with the originating event (Multi-Store P3).
     /// </summary>
-    public string? StoreKey { get; init; }
+    public string? StoreKey { get; set; }
 }

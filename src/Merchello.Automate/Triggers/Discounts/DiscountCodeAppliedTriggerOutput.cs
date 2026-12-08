@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Discounts;
 
-public sealed class DiscountCodeAppliedTriggerOutput
+public sealed class DiscountCodeAppliedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid BasketId { get; init; }
     public Guid DiscountId { get; init; }

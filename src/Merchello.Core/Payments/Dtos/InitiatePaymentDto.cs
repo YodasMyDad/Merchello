@@ -34,4 +34,14 @@ public class InitiatePaymentDto
     /// Whether to request vaulting during session creation (provider-specific).
     /// </summary>
     public bool SavePaymentMethod { get; set; }
+
+    /// <summary>
+    /// Whether the customer accepted store order terms (enforced server-side when required).
+    /// </summary>
+    public bool? AcceptedTerms { get; set; }
+
+    /// <summary>
+    /// Whether the customer authorized recurring billing (enforced server-side when basket contains subscriptions).
+    /// </summary>
+    public bool? AcceptedRecurringBilling { get; set; }
 }

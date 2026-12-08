@@ -1,6 +1,6 @@
 # Custom Provider Templates & Assembly Registration
 
-Merchello discovers 12 plugin interfaces automatically via `ExtensionManager`. If your custom providers live in a separate class library not yet loaded at startup, pass that assembly in `Program.cs`:
+Merchello discovers 17 plugin interfaces automatically via `ExtensionManager`. If your custom providers live in a separate class library not yet loaded at startup, pass that assembly in `Program.cs`:
 
 ```csharp
 builder.CreateUmbracoBuilder()

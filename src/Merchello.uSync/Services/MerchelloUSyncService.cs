@@ -89,6 +89,27 @@ public class MerchelloUSyncService(
         foreach (var file in files)
         {
             var json = await File.ReadAllTextAsync(file, ct);
+
+            // Verify SHA-256 integrity against the paired .config manifest if present
+            var configPath = Path.ChangeExtension(file, ".config");
+            if (File.Exists(configPath))
+            {
+                var xmlText = await File.ReadAllTextAsync(configPath, ct);
+                var doc = XDocument.Parse(xmlText);
+                var expectedHash = doc.Root?.Element("Info")?.Element("Sha256")?.Value?.Trim();
+                if (!string.IsNullOrWhiteSpace(expectedHash))
+                {
+                    var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+                    if (!CryptographicOperations.FixedTimeEquals(
+                            Encoding.ASCII.GetBytes(actualHash),
+                            Encoding.ASCII.GetBytes(expectedHash.ToLowerInvariant())))
+                    {
+                        throw new InvalidOperationException(
+                            $"SHA-256 integrity check failed for uSync store config '{Path.GetFileName(file)}'.");
+                    }
+                }
+            }
+
             var snapshot = JsonSerializer.Deserialize<StoreConfigSnapshotDto>(json, JsonOptions);
             if (snapshot == null)
             {
@@ -161,17 +182,41 @@ public class MerchelloUSyncService(
 
     private string ResolveFolderPath(string? folderOverride)
     {
-        if (!string.IsNullOrWhiteSpace(folderOverride))
+        var rawPath = !string.IsNullOrWhiteSpace(folderOverride)
+            ? folderOverride.Trim()
+            : options.Value.FolderPath;
+
+        if (string.IsNullOrWhiteSpace(rawPath) || rawPath.Contains('\0'))
         {
-            return Path.IsPathRooted(folderOverride)
-                ? folderOverride
-                : Path.Combine(environment.ContentRootPath, folderOverride);
+            throw new ArgumentException("Invalid uSync folder path.", nameof(folderOverride));
         }
 
-        var configured = options.Value.FolderPath;
-        return Path.IsPathRooted(configured)
-            ? configured
-            : Path.Combine(environment.ContentRootPath, configured);
+        var rootFull = Path.GetFullPath(environment.ContentRootPath);
+        if (!rootFull.EndsWith(Path.DirectorySeparatorChar))
+        {
+            rootFull += Path.DirectorySeparatorChar;
+        }
+
+        var combined = Path.IsPathRooted(rawPath)
+            ? Path.GetFullPath(rawPath)
+            : Path.GetFullPath(Path.Combine(rootFull, rawPath));
+
+        // When a caller-supplied folderOverride is passed, enforce strict containment inside ContentRootPath
+        // so path traversal (e.g. "../../etc") cannot read or overwrite arbitrary host directories.
+        if (!string.IsNullOrWhiteSpace(folderOverride))
+        {
+            var normalizedCompare = combined.EndsWith(Path.DirectorySeparatorChar)
+                ? combined
+                : combined + Path.DirectorySeparatorChar;
+            if (!normalizedCompare.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    "uSync folder override must stay within the application content root.",
+                    nameof(folderOverride));
+            }
+        }
+
+        return combined;
     }
 
     private static string SanitizeFileName(string input)

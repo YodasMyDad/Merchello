@@ -99,4 +99,10 @@ public class ProductQueryParameters
     /// Defaults to false so Backoffice queries continue returning all products.
     /// </summary>
     public bool PublishedOnly { get; set; }
+
+    /// <summary>
+    /// When true, bypasses the active store's RestrictCatalogToAssignedProducts allow-list filter
+    /// (used by Backoffice pickers that need to assign products from the shared catalog).
+    /// </summary>
+    public bool IgnoreStoreCatalogFilter { get; set; }
 }

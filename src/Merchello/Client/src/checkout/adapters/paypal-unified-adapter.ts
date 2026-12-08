@@ -16,6 +16,7 @@ import {
   fetchWithTimeout,
   formatFixedSdkAmount,
   getPayPalDecimalPlaces,
+  getCustomerContext,
   getVaultSettings,
   parseJsonResponse,
   renderAdapterError,
@@ -167,6 +168,7 @@ async function handleStandardApproval(
   const vault = getVaultSettings();
 
   try {
+    const consentCtx = getCustomerContext();
     const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -176,6 +178,8 @@ async function handleStandardApproval(
         invoiceId: session.invoiceId,
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
+        acceptedTerms: consentCtx?.acceptedTerms,
+        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
       }),
     });
 

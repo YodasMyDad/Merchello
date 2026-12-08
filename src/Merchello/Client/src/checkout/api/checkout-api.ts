@@ -136,6 +136,8 @@ export interface ExpressProcessPayload {
   paymentToken: string;
   customerData: ExpressCustomerData;
   providerData?: Record<string, unknown>;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface ExpressProcessResponse {
@@ -493,7 +495,12 @@ export class CheckoutApiClient {
   }
 
   public async completeFreeOrder(
-    payload?: { purchaseOrder?: string | null },
+    payload?: {
+      purchaseOrder?: string | null;
+      idempotencyKey?: string | null;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
     return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/complete-free-order`, {
@@ -510,6 +517,8 @@ export class CheckoutApiClient {
       returnUrl: string;
       cancelUrl: string;
       savePaymentMethod?: boolean;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -521,7 +530,13 @@ export class CheckoutApiClient {
   }
 
   public async processSavedPayment(
-    payload: { invoiceId?: string | null; savedPaymentMethodId: string; idempotencyKey: string },
+    payload: {
+      invoiceId?: string | null;
+      savedPaymentMethodId: string;
+      idempotencyKey: string;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
     return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
@@ -538,6 +553,8 @@ export class CheckoutApiClient {
       methodAlias?: string | null;
       formData: Record<string, string>;
       idempotencyKey?: string;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
@@ -647,6 +664,10 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async getAppliedGiftCards(signal?: AbortSignal): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards`, { signal });
   }
 
   public async applyGiftCard(

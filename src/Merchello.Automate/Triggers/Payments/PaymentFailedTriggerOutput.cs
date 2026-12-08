@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Payments;
 
-public sealed class PaymentFailedTriggerOutput
+public sealed class PaymentFailedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid? InvoiceId { get; init; }
     public string? InvoiceNumber { get; init; }

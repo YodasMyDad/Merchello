@@ -82,4 +82,16 @@ public class TaxCalculationRequest
     /// When true, shipping amount already includes tax (P4.1).
     /// </summary>
     public bool ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Optional store home tax rate percentage fallback for backing out embedded tax before calling
+    /// tax-exclusive external providers (e.g. TaxJar).
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Optional per-TaxGroupId home tax rate percentages for backing out embedded tax before calling
+    /// tax-exclusive external providers.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
 }

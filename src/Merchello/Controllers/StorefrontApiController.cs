@@ -1,5 +1,6 @@
 using System.Globalization;
 using Merchello.Core;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Localization.Services.Interfaces;
@@ -9,7 +10,9 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Dtos;
 using Merchello.Core.Storefront.Models;
@@ -47,7 +50,8 @@ public class StorefrontApiController(
     IMemberManager? memberManager = null,
     IMarketService? marketService = null,
     ICheckoutLocalizationService? checkoutLocalizationService = null,
-    ICustomLineItemFileService? customLineItemFileService = null) : ControllerBase
+    ICustomLineItemFileService? customLineItemFileService = null,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -63,12 +67,31 @@ public class StorefrontApiController(
         return runtime.Merchello.CurrencySymbol;
     }
 
+    private async Task<bool> IsActiveBasketDraftLockedAsync(CancellationToken ct)
+    {
+        var existingBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        return existingBasket != null &&
+               existingBasket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+               !string.IsNullOrWhiteSpace(draftVal);
+    }
+
     /// <summary>
     /// Add item to basket
     /// </summary>
     [HttpPost("basket/add")]
     public async Task<IActionResult> AddToBasket([FromBody] AddToBasketDto request, CancellationToken ct)
     {
+        if (await IsActiveBasketDraftLockedAsync(ct))
+        {
+            var lockedCtx = await storefrontContext.GetDisplayContextAsync(ct);
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                "This checkout session is locked to a quoted draft order. Clear the basket to start a new cart.",
+                null,
+                await GetStoreCurrencySymbolAsync(ct),
+                lockedCtx));
+        }
+
         // Use centralized service for adding products with addons
         var result = await checkoutService.AddProductWithAddonsAsync(new AddProductWithAddonsParameters
         {
@@ -178,6 +201,17 @@ public class StorefrontApiController(
     [HttpPost("basket/update")]
     public async Task<IActionResult> UpdateQuantity([FromBody] UpdateQuantityDto request, CancellationToken ct)
     {
+        if (await IsActiveBasketDraftLockedAsync(ct))
+        {
+            var lockedCtx = await storefrontContext.GetDisplayContextAsync(ct);
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                "Quantities on a quoted draft order cannot be modified.",
+                null,
+                await GetStoreCurrencySymbolAsync(ct),
+                lockedCtx));
+        }
+
         await checkoutService.UpdateLineItemQuantity(request.LineItemId, request.Quantity, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -197,6 +231,17 @@ public class StorefrontApiController(
     [HttpDelete("basket/{lineItemId:guid}")]
     public async Task<IActionResult> RemoveItem(Guid lineItemId, CancellationToken ct)
     {
+        if (await IsActiveBasketDraftLockedAsync(ct))
+        {
+            var lockedCtx = await storefrontContext.GetDisplayContextAsync(ct);
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                "Items on a quoted draft order cannot be removed.",
+                null,
+                await GetStoreCurrencySymbolAsync(ct),
+                lockedCtx));
+        }
+
         await checkoutService.RemoveLineItem(lineItemId, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -539,8 +584,11 @@ public class StorefrontApiController(
     [RequestSizeLimit(10_485_760)]
     [ProducesResponseType<Merchello.Core.Checkout.Models.CustomFileUploadResult>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> UploadCustomLineItemFile(
         IFormFile file,
+        [FromQuery] Guid? productId = null,
+        [FromQuery] Guid? optionId = null,
         CancellationToken ct = default)
     {
         if (customLineItemFileService == null)
@@ -548,17 +596,53 @@ public class StorefrontApiController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Custom file upload service is not registered.");
         }
 
+        if (rateLimiter != null)
+        {
+            var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var minLimit = rateLimiter.TryAcquire($"custom-upload:min:{ip}", 10, TimeSpan.FromMinutes(1));
+            var hourLimit = rateLimiter.TryAcquire($"custom-upload:hr:{ip}", 50, TimeSpan.FromHours(1));
+            if (!minLimit.IsAllowed || !hourLimit.IsAllowed)
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Upload rate limit exceeded. Please try again later." });
+            }
+        }
+
         if (file == null || file.Length == 0)
         {
             return BadRequest("A non-empty file is required.");
+        }
+
+        IReadOnlyList<string>? allowedExtensions = null;
+        long? maxFileSizeBytes = null;
+        if (productId.HasValue)
+        {
+            var product = await productService.GetProduct(new GetProductParameters
+            {
+                ProductId = productId.Value,
+                IncludeProductRoot = true,
+                NoTracking = true
+            }, ct);
+            var matchingOption = product?.ProductRoot?.ProductOptions?
+                .FirstOrDefault(o =>
+                    o.InputType == Core.Products.Models.OptionInputType.FileUpload &&
+                    (!optionId.HasValue || o.Id == optionId.Value));
+            if (matchingOption != null)
+            {
+                if (matchingOption.AllowedFileExtensions is { Count: > 0 })
+                {
+                    allowedExtensions = matchingOption.AllowedFileExtensions;
+                }
+
+                maxFileSizeBytes = matchingOption.MaxFileSizeBytes;
+            }
         }
 
         await using var stream = file.OpenReadStream();
         var result = await customLineItemFileService.SaveUploadAsync(
             stream,
             file.FileName,
-            allowedExtensions: null,
-            maxFileSizeBytes: null,
+            allowedExtensions: allowedExtensions,
+            maxFileSizeBytes: maxFileSizeBytes,
             ct);
 
         if (!result.Success)

@@ -710,7 +710,7 @@ public class DiscountEngine(
 
             decimal discountPerUnit;
             decimal totalDiscount;
-            if (discount.ApplyAfterTax)
+            if (discount.ApplyAfterTax && !context.PricesIncludeTax)
             {
                 var taxMultiplier = GetTaxMultiplier(item);
                 var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, context.CurrencyCode);
@@ -793,7 +793,7 @@ public class DiscountEngine(
         }
 
         decimal orderDiscount;
-        if (discount.ApplyAfterTax)
+        if (discount.ApplyAfterTax && !context.PricesIncludeTax)
         {
             var eligibleItems = context.LineItems.Where(i => i.Quantity > 0).ToList();
             if (eligibleItems.Count == 0)
@@ -896,16 +896,35 @@ public class DiscountEngine(
         }
 
         // 2. Per-currency fixed amount override when ValueType is FixedAmount
-        if (discount.ValueType == DiscountValueType.FixedAmount && !string.IsNullOrWhiteSpace(context.CurrencyCode))
+        if (discount.ValueType == DiscountValueType.FixedAmount)
         {
             var currencyValues = discount.CurrencyValues;
             if (currencyValues.Count > 0)
             {
-                var match = currencyValues.FirstOrDefault(kvp =>
-                    string.Equals(kvp.Key, context.CurrencyCode, StringComparison.OrdinalIgnoreCase));
-                if (!string.IsNullOrEmpty(match.Key))
+                // Prefer presentment currency match when basket/checkout is displaying a non-store currency
+                if (!string.IsNullOrWhiteSpace(context.PresentmentCurrencyCode))
                 {
-                    return (DiscountValueType.FixedAmount, match.Value);
+                    var presentmentMatch = currencyValues.FirstOrDefault(kvp =>
+                        string.Equals(kvp.Key, context.PresentmentCurrencyCode, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(presentmentMatch.Key))
+                    {
+                        var val = !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
+                                  !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                  context.PresentmentToStoreRate > 0m
+                            ? Math.Round(presentmentMatch.Value * context.PresentmentToStoreRate, 2, MidpointRounding.AwayFromZero)
+                            : presentmentMatch.Value;
+                        return (DiscountValueType.FixedAmount, val);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(context.CurrencyCode))
+                {
+                    var match = currencyValues.FirstOrDefault(kvp =>
+                        string.Equals(kvp.Key, context.CurrencyCode, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(match.Key))
+                    {
+                        return (DiscountValueType.FixedAmount, match.Value);
+                    }
                 }
             }
         }

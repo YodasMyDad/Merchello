@@ -55,9 +55,21 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._showForm = false;
+    this._editingId = null;
+    void this._loadStatuses();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
     void this._loadStatuses();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
   }
 
   private get _canWrite(): boolean {

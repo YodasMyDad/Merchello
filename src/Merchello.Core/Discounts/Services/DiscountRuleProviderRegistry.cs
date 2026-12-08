@@ -91,9 +91,23 @@ public class DiscountRuleProviderRegistry(
             return raw;
         }
 
-        return raw.IsMatch
-            ? DiscountRuleEvaluationResult.Fail("Negated rule matched.")
-            : DiscountRuleEvaluationResult.Match(currentItems);
+        if (!raw.IsMatch)
+        {
+            return DiscountRuleEvaluationResult.Match(currentItems);
+        }
+
+        // For negated line-item rules that matched only a subset of candidate items, return the unmatched items
+        // rather than failing the entire basket.
+        if (raw.MatchedLineItems != null && raw.MatchedLineItems.Count < currentItems.Count)
+        {
+            var matchedIds = raw.MatchedLineItems.Select(i => i.LineItemId).ToHashSet();
+            var remaining = currentItems.Where(i => !matchedIds.Contains(i.LineItemId)).ToList();
+            return remaining.Count > 0
+                ? DiscountRuleEvaluationResult.Match(remaining)
+                : DiscountRuleEvaluationResult.Fail("Negated rule matched all candidate items.");
+        }
+
+        return DiscountRuleEvaluationResult.Fail("Negated rule matched.");
     }
 
     private DiscountRuleEvaluationResult EvaluateGroup(

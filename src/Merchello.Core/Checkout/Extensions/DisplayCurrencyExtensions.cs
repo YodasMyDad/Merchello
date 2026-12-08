@@ -284,10 +284,21 @@ public static class DisplayCurrencyExtensions
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
+        if (lineItem.PresentmentUnitPriceOverride.HasValue)
+        {
+            var overrideTotal = lineItem.PresentmentUnitPriceOverride.Value * lineItem.Quantity;
+            if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
+            {
+                overrideTotal *= TaxMultiplier(lineItem.TaxRate);
+            }
+
+            return currencyService.Round(overrideTotal, displayContext.CurrencyCode);
+        }
+
         var amount = lineItem.Amount * lineItem.Quantity;
 
-        // Apply tax if enabled and item is taxable
-        if (displayContext.DisplayPricesIncTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
+        // Apply tax if enabled and item is taxable (never double-tax when catalog prices already include tax)
+        if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
         {
             amount *= TaxMultiplier(lineItem.TaxRate);
         }
@@ -304,10 +315,21 @@ public static class DisplayCurrencyExtensions
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
+        if (lineItem.PresentmentUnitPriceOverride.HasValue)
+        {
+            var overrideUnit = lineItem.PresentmentUnitPriceOverride.Value;
+            if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
+            {
+                overrideUnit *= TaxMultiplier(lineItem.TaxRate);
+            }
+
+            return currencyService.Round(overrideUnit, displayContext.CurrencyCode);
+        }
+
         var amount = lineItem.Amount;
 
-        // Apply tax if enabled and item is taxable
-        if (displayContext.DisplayPricesIncTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
+        // Apply tax if enabled and item is taxable (never double-tax when catalog prices already include tax)
+        if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && lineItem.IsTaxable && lineItem.TaxRate > 0)
         {
             amount *= TaxMultiplier(lineItem.TaxRate);
         }

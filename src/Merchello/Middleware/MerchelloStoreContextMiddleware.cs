@@ -3,7 +3,9 @@ using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Extensions;
 
@@ -11,7 +13,7 @@ namespace Merchello.Middleware;
 
 /// <summary>
 /// Resolves the ambient <see cref="IStoreContext"/> for each HTTP request in strict priority order:
-/// 1) Explicit <c>X-Merchello-Store</c> header or <c>?storeId=</c> query param (RBAC-checked on Backoffice APIs),
+/// 1) Explicit <c>X-Merchello-Store</c> header or <c>?storeId=</c> query param (RBAC-checked on Backoffice APIs &amp; hubs),
 /// 2) Umbraco published site root <c>merchelloStorePicker</c> property or <c>merchelloStoreDomains.UmbracoRootKey</c>,
 /// 3) Request <c>Host</c> + longest matching path prefix in <c>merchelloStoreDomains</c>,
 /// 4) Default store (<c>IsDefault = true</c> / <c>"default"</c>).
@@ -26,7 +28,8 @@ public class MerchelloStoreContextMiddleware(
         IMerchelloMultiStoreService multiStoreService,
         IMerchelloPermissionEvaluator permissionEvaluator,
         IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-        IUmbracoContextAccessor? umbracoContextAccessor = null)
+        IUmbracoContextAccessor? umbracoContextAccessor = null,
+        IAuthorizationHelper? authorizationHelper = null)
     {
         var path = context.Request.Path.Value ?? string.Empty;
         if (ShouldSkipPath(path))
@@ -41,7 +44,10 @@ public class MerchelloStoreContextMiddleware(
             var explicitQuery = context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
 
-            var isBackofficeApi = path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase);
+            var isBackofficeApi =
+                path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("/umbraco/merchello/presenceHub", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("/umbraco/merchello/dataSyncHub", StringComparison.OrdinalIgnoreCase);
             var isAllRequested = isBackofficeApi &&
                 string.Equals(explicitToken, Constants.MultiStore.AllStoresScopeToken, StringComparison.OrdinalIgnoreCase);
 
@@ -72,14 +78,15 @@ public class MerchelloStoreContextMiddleware(
 
             if (isBackofficeApi && resolvedStore != null)
             {
-                var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+                var currentUser = ResolveBackOfficeUser(context, backOfficeSecurityAccessor, authorizationHelper);
                 if (currentUser != null)
                 {
                     if (isAllRequested)
                     {
                         var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, context.RequestAborted);
                         var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
-                        if (accessible.Count >= 2 || permissionEvaluator.IsAdministrator(currentUser))
+                        if (permissionEvaluator.IsAdministrator(currentUser) ||
+                            (accessible.Count >= 2 && accessible.Count >= allStores.Count))
                         {
                             storeContext.SetStore(
                                 resolvedStore.Id,
@@ -87,29 +94,58 @@ public class MerchelloStoreContextMiddleware(
                                 resolvedStore.IsDefault,
                                 isMultiStoreActive,
                                 isAllStoresScope: true);
+                            storeContext.SetAllowedStores(null);
                             await next(context);
+                            return;
+                        }
+
+                        if (accessible.Count >= 2)
+                        {
+                            var anchor = accessible.FirstOrDefault(s => s.IsDefault) ?? accessible[0];
+                            storeContext.SetStore(
+                                anchor.Id,
+                                anchor.StoreKey,
+                                anchor.IsDefault,
+                                isMultiStoreActive,
+                                isAllStoresScope: true);
+                            storeContext.SetAllowedStores(
+                                accessible.Select(s => s.Id).ToList(),
+                                includesDefaultStore: accessible.Any(s => s.IsDefault));
+                            await next(context);
+                            return;
+                        }
+
+                        if (accessible.Count == 1)
+                        {
+                            resolvedStore = accessible[0];
+                        }
+                        else
+                        {
+                            await WriteForbiddenAsync(context);
                             return;
                         }
                     }
 
                     if (!permissionEvaluator.HasStoreAccess(currentUser, resolvedStore))
                     {
-                        if (!string.IsNullOrWhiteSpace(explicitToken))
+                        if (!string.IsNullOrWhiteSpace(explicitToken) && !isAllRequested)
                         {
-                            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                            context.Response.ContentType = "application/json";
-                            await context.Response.WriteAsync(
-                                """{"error":"You do not have permission to access the requested store."}""",
-                                context.RequestAborted);
+                            await WriteForbiddenAsync(context);
                             return;
                         }
 
-                        // Implicit default store was restricted; transparently switch to the user's first accessible store.
+                        // Implicit default store was restricted; transparently switch to the user's first accessible store,
+                        // or fail closed with 403 if the user has zero accessible stores.
                         var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, context.RequestAborted);
                         var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
                         if (accessible.Count > 0)
                         {
                             resolvedStore = accessible[0];
+                        }
+                        else
+                        {
+                            await WriteForbiddenAsync(context);
+                            return;
                         }
                     }
                 }
@@ -123,6 +159,7 @@ public class MerchelloStoreContextMiddleware(
                     resolvedStore.IsDefault,
                     isMultiStoreActive,
                     isAllStoresScope: false);
+                storeContext.SetAllowedStores(null);
             }
         }
         catch (Exception ex)
@@ -132,6 +169,35 @@ public class MerchelloStoreContextMiddleware(
         }
 
         await next(context);
+    }
+
+    private static IUser? ResolveBackOfficeUser(
+        HttpContext context,
+        IBackOfficeSecurityAccessor? backOfficeSecurityAccessor,
+        IAuthorizationHelper? authorizationHelper)
+    {
+        if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser is { } securityUser)
+        {
+            return securityUser;
+        }
+
+        if (authorizationHelper != null &&
+            context.User?.Identity?.IsAuthenticated == true &&
+            authorizationHelper.TryGetUmbracoUser(context.User, out var authUser))
+        {
+            return authUser;
+        }
+
+        return null;
+    }
+
+    private static async Task WriteForbiddenAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(
+            """{"error":"You do not have permission to access the requested store."}""",
+            context.RequestAborted);
     }
 
     private static bool ShouldSkipPath(string path)

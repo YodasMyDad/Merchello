@@ -66,6 +66,7 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
 
         string lookupPrefix;
         string lookupSuffix = string.Empty;
+        string? seqFormat = null;
 
         if (!hasCustomTemplate)
         {
@@ -79,6 +80,7 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
             {
                 lookupPrefix = renderedStatic[..seqMatch.Index];
                 lookupSuffix = renderedStatic[(seqMatch.Index + seqMatch.Length)..];
+                seqFormat = seqMatch.Groups["fmt"].Value;
             }
             else
             {
@@ -86,7 +88,7 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
             }
         }
 
-        var maxNumber = await FindMaxSequenceNumberAsync(db, lookupPrefix, lookupSuffix, cancellationToken);
+        var maxNumber = await FindMaxSequenceNumberAsync(db, lookupPrefix, lookupSuffix, seqFormat, cancellationToken);
         var nextContext = new InvoiceNumberGenerationContext
         {
             Prefix = prefix,
@@ -118,8 +120,12 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
         MerchelloDbContext db,
         string lookupPrefix,
         string lookupSuffix,
+        string? seqFormat,
         CancellationToken cancellationToken)
     {
+        var parseStyle = !string.IsNullOrEmpty(seqFormat) && (seqFormat[0] == 'X' || seqFormat[0] == 'x')
+            ? NumberStyles.HexNumber
+            : NumberStyles.None;
         long maxNumber = 0;
         int? cursorLength = null;
         string? cursorInvoiceNumber = null;
@@ -167,7 +173,7 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
                     lookupPrefix.Length,
                     existingNumber.Length - lookupPrefix.Length - lookupSuffix.Length);
 
-                if (long.TryParse(numericSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) &&
+                if (long.TryParse(numericSpan, parseStyle, CultureInfo.InvariantCulture, out var parsed) &&
                     parsed > maxNumber)
                 {
                     maxNumber = parsed;

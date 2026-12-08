@@ -49,4 +49,16 @@ public class TaxOrchestrationRequest
     /// When true, shipping amount already includes tax (P4.1).
     /// </summary>
     public bool ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Optional store home tax rate percentage fallback for tax-exclusive external providers (e.g. TaxJar)
+    /// when catalog/shipping prices include embedded home tax.
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Optional per-TaxGroupId home tax rate percentages for stripping embedded home tax before calling
+    /// tax-exclusive external providers.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
 }

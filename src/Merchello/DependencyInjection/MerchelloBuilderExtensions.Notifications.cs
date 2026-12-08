@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Checkout.Handlers;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Handlers;
+using Merchello.Core.DraftOrders.Handlers;
 using Merchello.Core.Email.Handlers;
 using Merchello.Core.Fulfilment.Handlers;
 using Merchello.Core.GiftCards.Handlers;
@@ -142,10 +143,14 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ProductDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
 
         // =====================================================
-        // Gift Card Purchase Fulfilment Handlers
+        // Gift Card Purchase & Draft Order Checkout Completion Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, DraftOrderCheckoutCompletionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, DraftOrderCheckoutCompletionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
 
         // =====================================================
         // Payment Link Lifecycle Handlers

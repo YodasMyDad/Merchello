@@ -84,6 +84,7 @@ internal sealed class ProductFeedCatalogPipeline(
         public required Dictionary<string, bool> UsesLiveRatesLookup { get; init; }
         public required Dictionary<string, string> ProviderDisplayNames { get; init; }
         public required Dictionary<Guid, int> VariantCountByRoot { get; init; }
+        public HashSet<Guid>? AllowedProductRootIds { get; init; }
         public required ProductFeedRunContext RunContext { get; init; }
         public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
         public Dictionary<string, string?> MediaUrlCache { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -188,14 +189,38 @@ internal sealed class ProductFeedCatalogPipeline(
         }
 
         Dictionary<Guid, int> variantCountByRoot;
+        HashSet<Guid>? allowedProductRootIds = null;
         using (var countScope = efCoreScopeProvider.CreateScope())
         {
-            variantCountByRoot = await countScope.ExecuteWithContextAsync(async db =>
-                await db.Products
+            (variantCountByRoot, allowedProductRootIds) = await countScope.ExecuteWithContextAsync(async db =>
+            {
+                var counts = await db.Products
                     .AsNoTracking()
                     .GroupBy(p => p.ProductRootId)
                     .Select(g => new { RootId = g.Key, Count = g.Count() })
-                    .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken));
+                    .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken);
+
+                HashSet<Guid>? allowed = null;
+                if (feed.StoreId.HasValue && feed.StoreId.Value != Guid.Empty)
+                {
+                    var restrict = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == feed.StoreId.Value)
+                        .Select(s => s.RestrictCatalogToAssignedProducts)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    if (restrict)
+                    {
+                        allowed = (await db.MerchelloStoreProducts
+                            .AsNoTracking()
+                            .Where(sp => sp.StoreId == feed.StoreId.Value)
+                            .Select(sp => sp.ProductRootId)
+                            .ToListAsync(cancellationToken)).ToHashSet();
+                    }
+                }
+
+                return (counts, allowed);
+            });
             countScope.Complete();
         }
 
@@ -246,6 +271,7 @@ internal sealed class ProductFeedCatalogPipeline(
             UsesLiveRatesLookup = usesLiveRatesLookup,
             ProviderDisplayNames = providerDisplayNames,
             VariantCountByRoot = variantCountByRoot,
+            AllowedProductRootIds = allowedProductRootIds,
             RunContext = runContext
         };
     }
@@ -254,8 +280,14 @@ internal sealed class ProductFeedCatalogPipeline(
         ProductFeedFilterConfig filterConfig,
         Guid? lastProductId,
         int batchSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HashSet<Guid>? allowedProductRootIds = null)
     {
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var batchScope = efCoreScopeProvider.CreateScope();
         var batch = await batchScope.ExecuteWithContextAsync(async db =>
         {
@@ -266,6 +298,12 @@ internal sealed class ProductFeedCatalogPipeline(
                             p.ProductRoot.Status == ProductStatus.Active &&
                             (p.ProductRoot.PublishAtUtc == null || p.ProductRoot.PublishAtUtc <= nowUtc) &&
                             (p.ProductRoot.UnpublishAtUtc == null || p.ProductRoot.UnpublishAtUtc > nowUtc));
+
+            if (allowedProductRootIds != null)
+            {
+                var allowedList = allowedProductRootIds.ToList();
+                query = query.Where(p => allowedList.Contains(p.ProductRootId));
+            }
 
             if (filterConfig.ProductTypeIds.Count > 0)
             {

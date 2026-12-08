@@ -127,22 +127,20 @@ Invoice (financial record, rate locked)
 - One order supports **multiple shipments** for partial fulfilment.
 - Line items are **copied** (never shared) across basket, order, and shipment via `LineItemFactory`; discounts scale proportionally across split orders as `LineItemType.Discount` rows.
 
-## Planned Feature Entities
+## Roadmap Entities (Schema Reserved)
 
-These tables and models exist in `MerchelloDbContext` without a service layer yet (see [Planned Features](../planned/planned-features.md)):
+These tables and models exist in `MerchelloDbContext` for upcoming workflows (see [Roadmap & Shipped Features](../planned/planned-features.md)):
 
 | Entity | Purpose |
 | --- | --- |
-| `AuditTrailEntry` | Audit log entries tracking administrative changes. |
-| `CustomerAddress` | Saved customer address book entries. |
-| `GiftCard` / `GiftCardTransaction` | Gift card balances and transaction history. |
-| `Subscription` / `SubscriptionInvoice` | Recurring billing subscriptions. |
-| `Return` / `ReturnLineItem` / `ReturnReason` | Returns/RMA workflow. |
-| `SearchProviderSetting` | Pluggable product search provider configuration. |
+| `AuditTrailEntry` | General administrative audit trail entries. |
+| `Return` / `ReturnLineItem` / `ReturnReason` | Returns / RMA workflow. |
+
+> **Shipped in v2:** `CustomerAddress`, `GiftCard`, `GiftCardTransaction`, `DraftOrder`, `Subscription`, `SubscriptionInvoice`, `StoreDomain`, `Market`, `PriceList`, `PriceListEntry`, `ProductBundleComponent`, `SearchProviderSetting`, `CustomOrderStatus`, `DocumentTemplate`, and all localization translation tables have full services, factories, Backoffice UIs, and APIs.
 
 ## Key File
 
-`src/Merchello.Core/Data/Context/MerchelloDbContext.cs` registers all 53 `DbSet<T>` properties and applies `IEntityTypeConfiguration<T>` mappings via `modelBuilder.ApplyConfigurationsFromAssembly()` from each feature's `Mapping/` folder.
+`src/Merchello.Core/Data/Context/MerchelloDbContext.cs` registers all 86 `DbSet<T>` properties and applies `IEntityTypeConfiguration<T>` mappings via `modelBuilder.ApplyConfigurationsFromAssembly()` from each feature's `Mapping/` folder.
 
 ## Related Guides
 

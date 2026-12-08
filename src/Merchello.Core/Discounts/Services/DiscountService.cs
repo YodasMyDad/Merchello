@@ -10,6 +10,7 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.DiscountNotifications;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -44,18 +45,7 @@ public class DiscountService(
         {
             var query = db.Discounts
                 .AsNoTracking()
-                .AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
-                        : query.Where(d => d.StoreId == sf.StoreId);
-                }
-            }
+                .ApplyStoreScope(storeContext, d => d.StoreId);
 
             // Apply filters
             if (parameters.Status.HasValue)
@@ -151,22 +141,13 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var discountQuery = db.Discounts.AsNoTracking().AsQueryable();
-            var poolQuery = db.DiscountCouponCodes.AsNoTracking().Include(c => c.Discount).AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    discountQuery = sf.IsDefaultStore
-                        ? discountQuery.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
-                        : discountQuery.Where(d => d.StoreId == sf.StoreId);
-                    poolQuery = sf.IsDefaultStore
-                        ? poolQuery.Where(c => c.StoreId == null || c.StoreId == sf.StoreId)
-                        : poolQuery.Where(c => c.StoreId == sf.StoreId);
-                }
-            }
+            var discountQuery = db.Discounts
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId);
+            var poolQuery = db.DiscountCouponCodes
+                .AsNoTracking()
+                .Include(c => c.Discount)
+                .ApplyStoreScope(storeContext, c => c.StoreId);
 
             var direct = await discountQuery
                 .FirstOrDefaultAsync(d => d.Code == normalizedCode, ct);
@@ -855,22 +836,12 @@ public class DiscountService(
         {
             var query = db.Discounts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Where(d =>
                     d.Method == DiscountMethod.Automatic &&
                     d.Status == DiscountStatus.Active &&
                     d.StartsAt <= now &&
                     (d.EndsAt == null || d.EndsAt >= now));
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(d => d.StoreId == null || d.StoreId == sf.StoreId)
-                        : query.Where(d => d.StoreId == sf.StoreId);
-                }
-            }
 
             return await query
                 .OrderBy(d => d.Priority)
@@ -894,6 +865,7 @@ public class DiscountService(
             {
                 var rows = await db.Discounts
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d =>
                         d.Method == DiscountMethod.Code &&
                         d.Status == DiscountStatus.Active &&
@@ -1078,6 +1050,7 @@ public class DiscountService(
             {
                 var expired = await db.Discounts
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d =>
                         d.Status == DiscountStatus.Active &&
                         d.EndsAt.HasValue &&
@@ -1086,6 +1059,7 @@ public class DiscountService(
 
                 var scheduled = await db.Discounts
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d =>
                         d.Status == DiscountStatus.Scheduled &&
                         d.StartsAt <= now)

@@ -14,7 +14,8 @@ namespace Merchello.AI.Security;
 public sealed class MerchelloAIToolAuthorizer(
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
-    IMerchelloMultiStoreService? multiStoreService = null)
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null)
     : IMerchelloAIToolAuthorizer
 {
     public bool CanAccessMerchello()
@@ -71,12 +72,19 @@ public sealed class MerchelloAIToolAuthorizer(
             return false;
         }
 
-        if (storeId == Guid.Empty || multiStoreService is null || permissionEvaluator is null)
+        if (multiStoreService is null || permissionEvaluator is null)
         {
             return CanAccessMerchello();
         }
 
-        var store = await multiStoreService.GetStoreByIdAsync(storeId, cancellationToken);
+        var effectiveStoreId = storeId != Guid.Empty
+            ? storeId
+            : (storeContext?.CurrentStoreId ?? Guid.Empty);
+
+        var store = effectiveStoreId != Guid.Empty
+            ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId, cancellationToken)
+            : await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+
         if (store is null)
         {
             return false;

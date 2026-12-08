@@ -1,12 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Factories;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -84,17 +86,9 @@ public class ProductFeedService(
         using var scope = efCoreScopeProvider.CreateScope();
         var feeds = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.Set<ProductFeed>().AsNoTracking().AsQueryable();
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(x => x.StoreId == null || x.StoreId == sf.StoreId)
-                        : query.Where(x => x.StoreId == sf.StoreId);
-                }
-            }
+            var query = db.Set<ProductFeed>()
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId);
 
             return await query
                 .OrderBy(x => x.Name)
@@ -331,7 +325,6 @@ public class ProductFeedService(
 
                 entity.Name = request.Name.Trim();
                 entity.Slug = slug;
-                entity.StoreId = storeContext?.GetStampStoreId();
                 entity.IsEnabled = request.IsEnabled;
                 entity.Channel = channel;
                 entity.Format = format;
@@ -1181,6 +1174,7 @@ public class ProductFeedService(
         var feed = await scope.ExecuteWithContextAsync(async db =>
             await db.Set<ProductFeed>()
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId)
                 .FirstOrDefaultAsync(x => x.Slug == normalizedSlug, cancellationToken));
         scope.Complete();
 
@@ -1785,14 +1779,19 @@ public class ProductFeedService(
 
     public async Task<List<string>> GetAutoDiscountMerchantIdsAsync(CancellationToken cancellationToken = default)
     {
+        var filter = storeContext?.GetScopeFilter();
+        var cacheKey = filter is { IsAllStores: false } && filter.Value.StoreId != Guid.Empty
+            ? StoreCacheKeyHelper.BuildKey(filter.Value.StoreId, "product-feeds", "auto-discount-merchant-ids")
+            : AutoDiscountMerchantIdsCacheKey;
         var cached = await cacheService.GetOrCreateAsync(
-            AutoDiscountMerchantIdsCacheKey,
+            cacheKey,
             async ct =>
             {
                 using var scope = efCoreScopeProvider.CreateScope();
                 var feeds = await scope.ExecuteWithContextAsync(async db =>
                     await db.Set<ProductFeed>()
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, f => f.StoreId)
                         .Where(f => f.IsEnabled &&
                                     f.Channel == Constants.ProductFeedChannels.GoogleShopping &&
                                     f.AutoDiscountConfigJson != null)

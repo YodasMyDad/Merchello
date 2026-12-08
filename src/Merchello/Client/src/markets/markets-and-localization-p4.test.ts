@@ -48,9 +48,12 @@ describe("Milestone P4 — Gross VAT preview, Markets & Multi-Language frontend"
   describe("markets formatting helpers & manifests", () => {
     it("formats rounding rules and price list assignment types", () => {
       expect(formatRoundingRuleLabel("Dot99")).toContain(".99");
-      expect(formatRoundingRuleLabel(3)).toContain(".95");
+      expect(formatRoundingRuleLabel(10)).toContain("Whole");
+      expect(formatRoundingRuleLabel(20)).toContain(".99");
+      expect(formatRoundingRuleLabel(30)).toContain(".95");
       expect(formatAssignmentTypeLabel("CustomerSegment")).toBe("Customer Segment");
-      expect(formatAssignmentTypeLabel(2)).toBe("Member Group");
+      expect(formatAssignmentTypeLabel(10)).toBe("Customer Segment");
+      expect(formatAssignmentTypeLabel(20)).toBe("Member Group");
     });
 
     it("registers Markets & Price Lists workspace and view manifests", () => {

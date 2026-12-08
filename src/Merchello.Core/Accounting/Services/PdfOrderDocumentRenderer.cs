@@ -484,20 +484,42 @@ public class PdfOrderDocumentRenderer(
                     new("Total", 100, PdfTextAlignment.Right)
                 };
 
-                var rows = itemList.Select(item => new[]
+                var rows = new List<string[]>();
+                foreach (var item in itemList)
                 {
-                    "[ ]",
-                    Truncate(item.Sku ?? string.Empty, 20),
-                    Truncate(item.Name ?? "Item", 45),
-                    item.Quantity.ToString(CultureInfo.InvariantCulture),
-                    FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode)
-                }).ToList();
+                    rows.Add([
+                        "[ ]",
+                        Truncate(item.Sku ?? string.Empty, 20),
+                        Truncate(item.Name ?? "Item", 45),
+                        item.Quantity.ToString(CultureInfo.InvariantCulture),
+                        FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode)
+                    ]);
+
+                    if (item.ProductId.HasValue &&
+                        bundleLookup != null &&
+                        bundleLookup.TryGetValue(item.ProductId.Value, out var comps))
+                    {
+                        foreach (var comp in comps)
+                        {
+                            rows.Add([
+                                "[ ]",
+                                Truncate($"  > {comp.ComponentSku}", 20),
+                                Truncate($"  Component: {comp.ComponentName}", 45),
+                                (comp.ComponentQuantityPerBundle * item.Quantity).ToString(CultureInfo.InvariantCulture),
+                                "-"
+                            ]);
+                        }
+                    }
+                }
 
                 y = pdfService.DrawTable(graphics, y, columns, rows, leftX);
             }
 
             y += 18;
-            var totalUnits = itemList.Sum(li => li.Quantity);
+            var totalUnits = itemList.Sum(li =>
+                li.ProductId.HasValue && bundleLookup != null && bundleLookup.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0
+                    ? comps.Sum(c => c.ComponentQuantityPerBundle * li.Quantity)
+                    : li.Quantity);
             pdfService.DrawText(graphics, $"Total Units to Pack: {totalUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
             pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow);

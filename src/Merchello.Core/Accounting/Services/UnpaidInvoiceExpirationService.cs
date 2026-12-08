@@ -3,6 +3,8 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -17,7 +19,8 @@ public class UnpaidInvoiceExpirationService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IInventoryService inventoryService,
     IOrderStatusHandler statusHandler,
-    ILogger<UnpaidInvoiceExpirationService> logger) : IUnpaidInvoiceExpirationService
+    ILogger<UnpaidInvoiceExpirationService> logger,
+    IStoreContext? storeContext = null) : IUnpaidInvoiceExpirationService
 {
     private const int BatchSize = 100;
     private const string NotificationsPublishedKey = "NotificationsPublished";
@@ -52,6 +55,7 @@ public class UnpaidInvoiceExpirationService(
                 while (cancelledCount < BatchSize)
                 {
                     var query = db.Invoices
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Include(i => i.Payments)
                         .Include(i => i.Orders!)
                             .ThenInclude(o => o.LineItems)
@@ -165,6 +169,12 @@ public class UnpaidInvoiceExpirationService(
                             VisibleToCustomer = false,
                             Description = $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
                         });
+
+                        await db.DiscountCouponCodes
+                            .Where(c => c.RedeemedInvoiceId == invoice.Id && c.RedemptionCount > 0)
+                            .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount - 1)
+                                .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null), cancellationToken);
 
                         cancelledCount++;
                     }

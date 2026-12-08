@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Orders;
 
-public sealed class InvoiceCreatedTriggerOutput
+public sealed class InvoiceCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid InvoiceId { get; init; }
     public string InvoiceNumber { get; init; } = string.Empty;

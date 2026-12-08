@@ -14,7 +14,7 @@ public class PriceListEntryDbMapping : IEntityTypeConfiguration<PriceListEntry>
         builder.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
         builder.Property(x => x.Price).HasPrecision(18, 4);
         builder.Property(x => x.CompareAtPrice).HasPrecision(18, 4);
-        builder.Property(x => x.MinQuantity).HasDefaultValue(1);
+        builder.Property(x => x.MinQuantity).HasDefaultValue(1).ValueGeneratedNever();
 
         builder.HasIndex(x => new { x.PriceListId, x.ProductId, x.CurrencyCode, x.MinQuantity })
             .IsUnique()

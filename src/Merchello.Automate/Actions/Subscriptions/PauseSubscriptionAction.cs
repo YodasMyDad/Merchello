@@ -52,6 +52,6 @@ public sealed class PauseSubscriptionAction(
                 Status = sub.Status.ToString(),
                 IsPaused = sub.IsPaused
             });
-        }, cancellationToken);
+        }, cancellationToken, context);
     }
 }

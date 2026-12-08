@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Orders;
 
-public sealed class DraftOrderConvertedTriggerOutput
+public sealed class DraftOrderConvertedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid DraftOrderId { get; init; }
     public string DraftNumber { get; init; } = string.Empty;

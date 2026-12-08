@@ -22,11 +22,24 @@ import {
   type DataSyncRunDto,
   type DataSyncSessionDto,
 } from "@product-import-export/types/data-sync.types.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
 
 export const MERCHELLO_PRODUCT_IMPORT_EXPORT_WORKSPACE_ALIAS =
   "Merchello.ProductImportExport.Workspace";
 
 const DATA_SYNC_HUB_PATH = "/umbraco/merchello/dataSyncHub";
+
+function buildDataSyncHubUrl(): string {
+  const storeId = getActiveStoreId();
+  if (storeId && storeId.toLowerCase() !== ALL_STORES_TOKEN) {
+    return `${DATA_SYNC_HUB_PATH}?storeId=${encodeURIComponent(storeId)}`;
+  }
+  return DATA_SYNC_HUB_PATH;
+}
 
 export class MerchelloProductImportExportWorkspaceContext
   extends UmbContextBase
@@ -54,9 +67,29 @@ export class MerchelloProductImportExportWorkspaceContext
   #connection?: HubConnection;
   #destroyed = false;
 
+  #handleStoreChanged = (): void => {
+    if (this.#destroyed) return;
+    this.#activeSession.setValue(null);
+    this.#activeRun.setValue(null);
+    this.#liveProgress.setValue(null);
+    if (this.#connection) {
+      const old = this.#connection;
+      this.#connection = undefined;
+      old.stop().catch(() => {}).finally(() => {
+        if (!this.#destroyed) {
+          void this.#connectProgressHub();
+        }
+      });
+    }
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
     this.provideContext(MERCHELLO_DATA_SYNC_STUDIO_CONTEXT, this);
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
 
     this.#entityContext.setEntityType(MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE);
     this.#entityContext.setUnique("import-export");
@@ -130,6 +163,9 @@ export class MerchelloProductImportExportWorkspaceContext
 
   override destroy(): void {
     this.#destroyed = true;
+    if (typeof window !== "undefined") {
+      window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
     if (this.#connection) {
       this.#connection.stop().catch(() => {});
       this.#connection = undefined;
@@ -147,7 +183,7 @@ export class MerchelloProductImportExportWorkspaceContext
 
       const tokenFn = authContext?.getOpenApiConfiguration()?.token;
       const connection = new HubConnectionBuilder()
-        .withUrl(DATA_SYNC_HUB_PATH, {
+        .withUrl(buildDataSyncHubUrl(), {
           withCredentials: true,
           accessTokenFactory: async () => {
             const token = tokenFn ? await tokenFn() : undefined;

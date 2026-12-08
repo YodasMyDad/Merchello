@@ -689,26 +689,30 @@ var result = await productService.CreateProductRoot(createDto, cancellationToken
 if (!result.Success) { /* inspect result.Messages */ }
 ```
 
-### 12 Pluggable Extension Points
+### 17 Pluggable Extension Points
 
-`ExtensionManager` discovers **12 plugin interfaces** automatically across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass external assemblies to `builder.AddMerchello(pluginAssemblies)` if they are not loaded at startup):
+`ExtensionManager` discovers **17 plugin interfaces** automatically across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass external assemblies to `builder.AddMerchello(pluginAssemblies)` if they are not loaded at startup):
 
 | Interface | Built-in Implementations |
 | --- | --- |
-| `IPaymentProvider` | **10:** Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Manual |
+| `IPaymentProvider` | **17:** 14 gateways (Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna) + 3 built-in (Manual, Gift Card, Zero) |
 | `IShippingProvider` | **6:** Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo |
 | `ITaxProvider` | **4:** Manual, Avalara AvaTax, Stripe Tax, TaxJar |
 | `IFulfilmentProvider` | **2:** ShipBob, Supplier Direct |
+| `ISearchProvider` | **2:** Database, Lucene (BM25) |
 | `IExchangeRateProvider` | **1:** Frankfurter (ECB) |
 | `IAddressLookupProvider` | **1:** getAddress.io |
 | `IOrderGroupingStrategy` | `DefaultOrderGroupingStrategy` (warehouse-based; custom strategies pluggable) |
 | `ICommerceProtocolAdapter` | `UCPProtocolAdapter` (Universal Commerce Protocol `v2026-08-25`) |
-| `IProductFeedValueResolver` | **6** built-in Google Shopping feed resolvers |
+| `IProductFeedValueResolver` | Built-in Google Shopping & OpenAI Shopping feed resolvers |
+| `IDiscountRuleProvider` | **5** built-in composable discount rule providers (`ALL`/`ANY`/`FUNNEL`) |
+| `IPriceAdjuster` / `IAmountAdjuster` | Pluggable line-item & order-level adjusters (`IPriceAdjusterPipeline`) |
+| `IImportSourceAdapter` | Pluggable DataSync & store migration adapters |
 | `IEmailAttachment` | Custom dynamic email attachments |
-| `IHealthCheck` | **5** built-in go-live configuration & catalog diagnostics |
+| `IHealthCheck` | Built-in go-live configuration & catalog diagnostics |
 | `IMerchelloAction` | Custom backoffice contextual admin actions |
 
-In addition, installing the optional **`Umbraco.Community.Merchello.AI`** companion package auto-registers 6 backend `IAIEntityAdapter`s, 11 permission-gated read-only Copilot tools (`AIToolBase`), and the `MerchelloKnowledgeSet` via `MerchelloAIComposer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)).
+In addition, installing the optional **`Umbraco.Community.Merchello.AI`** companion package auto-registers 6 backend `IAIEntityAdapter`s, 25 permission-gated Copilot tools (`AIToolBase`, 22 read + 3 guarded staging) across 7 scopes, and `MerchelloKnowledgeSet` via `MerchelloAIComposer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)), and **`Umbraco.Community.Merchello.Automate`** auto-registers 36 store-aware triggers and 30 actions (see [Automation](../automation/index.md)).
 
 ## Where Your Code Goes
 
@@ -717,7 +721,7 @@ You never need to fork or edit `Merchello.Core` or `Merchello` to customize a st
 - **Storefront pages & controllers:** Create Umbraco Document Types and controllers inheriting `RenderController` / `SurfaceController`, injecting Merchello services (`IProductService`, `IStorefrontContextService`, `ICheckoutService`).
 - **Product templates:** Drop `.cshtml` files under `~/Views/Products/` (default `Default.cshtml`, or assign a custom `ViewAlias` per product).
 - **Checkout customization:** Configure branding in **Merchello > Settings**, inject Razor snippets via `data-checkout-slot` in `~/Views/Checkout/SinglePage.cshtml`, or override individual checkout views (see [Customizing Checkout Views](../checkout/checkout-razor.md)).
-- **Business extensions:** Implement any of the 12 plugin interfaces or register [Notification Handlers](../extending/notification-handlers.md) in your site or plugin assembly.
+- **Business extensions:** Implement any of the 17 plugin interfaces or register [Notification Handlers](../extending/notification-handlers.md) in your site or plugin assembly.
 
 ??? info "Source repository layout (for contributors)"
 
@@ -2015,6 +2019,89 @@ const receipt = await apiFetch<OrderConfirmationDto>(
 - [Downloads API Reference](../api/downloads-api.md): authenticated digital file downloads
 
 ================================================================================
+TITLE: Switching from Umbraco Commerce
+SECTION: Start Here - Evaluate & Switch
+URL: https://YodasMyDad.github.io/Merchello/getting-started/migrating-from-umbraco-commerce/
+SOURCE: docs/documentation/getting-started/migrating-from-umbraco-commerce.md
+================================================================================
+
+# Switching from Umbraco Commerce
+
+If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an existing client—or starting your next Umbraco 17/18 project—on **Merchello** takes hours, not weeks. Every core mental model you rely on exists in Merchello under clean, idiomatic `.NET 10` services with **zero commercial licensing fees**.
+
+## Migration Journey at a Glance
+
+```mermaid
+flowchart LR
+    A["1. Map Store &amp; Markets\nStore Key, Currency, Gross VAT, Price Lists"] --> B["2. Configure Providers\n17 Gateways, 6 Carriers, 4 Tax Engines"]
+    B --> C["3. Import Catalog &amp; Customers\nDataSync CSV / API / IProductAdapter"]
+    C --> D["4. Wire Storefront\nRazor / Headless API + Drop-In Widgets"]
+    D --> E["5. Automate DevOps\nuSync / Deploy / Testing Builders"]
+```
+
+## Concept-by-Concept Mapping
+
+| Umbraco Commerce Concept | Merchello Equivalent | Notes &amp; Improvements |
+| --- | --- | --- |
+| **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar Store Switcher (auto-hidden on single-store installs), hostname/path domain bindings, Global vs. Store Override providers, per-store RBAC. |
+| **Tax-Inclusive Prices (`PricesIncludeTax`)** | `MerchelloStore.PricesIncludeTax` &amp; `Market.PricesIncludeTax` | Penny-accurate VAT back-out, automatic B2B `TaxExempt` VAT stripping, optional EU OSS/IOSS cross-border dynamic VAT. |
+| **Per-Currency Product Prices** | **Markets &amp; Fixed Price Lists** (`IPriceResolutionService`) | Exact fixed prices (`£19.99` / `$24.99` / `€22.99`) preserved to checkout with zero reverse-FX rounding drift, plus Member Group &amp; Segment tiers. |
+| **Content-Node Products / `IProductAdapter`** | Dedicated `ProductRoot`/`Product` tables OR external `IProductAdapter` | Zero CMS tree bloat by default, plus pluggable `IProductAdapter` &amp; `IProductPricingResolver` if you keep products in Umbraco nodes or an ERP. |
+| **Order Statuses** | Core `OrderStatus` + **Custom Order Sub-Statuses** | Map merchant-defined sub-statuses (e.g. *Awaiting Engraving*) to core states and fire emails, webhooks, or Automate workflows. |
+| **Composable Discount Rules (`ALL`/`ANY`)** | **Composable Discount Rule Engine** (`ALL`/`ANY`/`FUNNEL`) | 5 built-in rules + custom `IDiscountRuleProvider`, bulk coupon code pools, tiered volume brackets, and `IPriceAdjusterPipeline`. |
+| **Gift Cards** | Built-in `IGiftCardService` &amp; `GiftCardPaymentProvider` | Digital/physical/store-credit cards, split-tender checkout, GDPR/Merge, AI &amp; Automate integration. |
+| **Subscriptions (Stripe)** | Multi-Gateway `ISubscriptionPaymentProvider` | Works across **Stripe, PayPal, and Braintree** including mixed recurring + one-off carts. |
+| **Product Bundles** | `Product.IsBundle` (`PrePacked` or `ExplodeComponents`) | Real warehouse component floor-stock (`min(floor(available / qty))`) + atomic component reservation &amp; Packing Slip explosion. |
+| **Order Properties &amp; Secure Properties** | `ExtendedData` + server-only `ProtectedExtendedData` | `ProtectedExtendedData` is stripped from all public storefront DTOs and rendered read-only in Backoffice. |
+| **Print &amp; Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
+| **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + `<merchello-mini-cart>` + `<merchello-account-portal>` | Self-hosted Lit web components with Razor slot injection and localization—no extra checkout add-on needed. |
+| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice `Settings > Config Sync` dry-run diff UI. |
+| **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
+| **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
+| **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal TypeScript Umbraco extension manifests exported from `@merchello/backoffice`. |
+
+## Merchant Setup Checklist
+
+1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Settings**.
+2. **Create Additional Stores (if multi-store):** Open **Settings &gt; Stores** to add regional stores, bind domains/Umbraco roots, and configure per-store currencies and gross/net tax flags.
+3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets**, define country groups, exact fixed per-currency prices, and B2B member-group price lists.
+4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Settings &gt; Providers**.
+5. **Import Catalog &amp; Customers:** Use **Catalog &amp; Marketing &gt; Import / Export (DataSync)** to bulk-import products, variants, and customers cleanly via CSV or custom `IImportSourceAdapter`.
+
+!!! tip "Keep CMS-Node Products If You Want"
+    If your existing site stores products on Umbraco Document Types and you want to migrate gradually, implement `IProductAdapter` and `IProductPricingResolver` to resolve live catalog snapshots directly from Umbraco content without moving your catalog on day one.
+
+## Developer Quick Comparison (C#)
+
+```csharp
+// Custom composable discount rule in Merchello (auto-discovered via ExtensionManager)
+public sealed class VipDomainRuleProvider : IDiscountRuleProvider
+{
+    public string Alias => "vip-email-domain";
+    public string DisplayName => "VIP Email Domain";
+
+    public Task<DiscountRuleEvaluationResult> EvaluateAsync(
+        DiscountRuleEvaluationContext context,
+        CancellationToken ct = default)
+    {
+        var domain = context.Config.TryGetValue("domain", out var v) ? v?.ToString() : null;
+        var matched = !string.IsNullOrWhiteSpace(domain) &&
+            (context.CustomerEmail?.EndsWith($"@{domain}", StringComparison.OrdinalIgnoreCase) ?? false);
+        return Task.FromResult(matched
+            ? DiscountRuleEvaluationResult.Pass()
+            : DiscountRuleEvaluationResult.Fail($"Requires @{domain} email."));
+    }
+}
+```
+
+## Related Guides
+
+- [Multi-Store Guide](../global-commerce/multi-store.md)
+- [Markets &amp; Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
+- [Config Sync, uSync &amp; Deploy](../extending/config-sync-and-devops.md)
+- [Automated Testing with Merchello.Testing](../extending/automated-testing.md)
+
+================================================================================
 TITLE: Go-Live Checklist
 SECTION: Start Here - Getting Started
 URL: https://YodasMyDad.github.io/Merchello/getting-started/go-live-checklist/
@@ -2405,6 +2492,434 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 - [Upgrading Guide](../getting-started/upgrading.md)
 
 ================================================================================
+TITLE: Drop-In Widgets & Account Portal
+SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
+URL: https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/
+SOURCE: docs/documentation/storefront/drop-in-widgets.md
+================================================================================
+
+# Drop-In Storefront Widgets &amp; Account Portal
+
+Building a slide-out cart drawer and a full self-service customer portal (order history, one-click reorder, address book CRUD, saved payment methods, digital downloads, gift card balances, and subscription management) typically burns weeks of frontend work on every project.
+
+Merchello ships **self-hosted, zero-CDN web components** at stable unhashed URLs—so whether your storefront runs on Umbraco Razor views, Next.js, Vue, Astro, or plain HTML, you can drop in a fully themed shopping experience with two tags.
+
+## How Drop-In Widgets Talk to Merchello
+
+```mermaid
+flowchart LR
+    MC["&lt;merchello-mini-cart&gt;\n/App_Plugins/Merchello/js/storefront/mini-cart.js"] --> BasketAPI["/api/merchello/storefront/basket/*"]
+    AP["&lt;merchello-account-portal&gt;\n/App_Plugins/Merchello/js/storefront/account-portal.js"] --> AccountAPI["/api/merchello/account/*\n(Umbraco Member Auth)"]
+    CHK["&lt;merchello-checkout&gt;\n/checkout"] --> CheckoutAPI["/api/merchello/checkout/*"]
+    BasketAPI --> StoreCtx["IStoreContext\n(Store, Market, Currency, Culture)"]
+    AccountAPI --> StoreCtx
+    CheckoutAPI --> StoreCtx
+```
+
+## Stable Bundle URLs
+
+All storefront widget assets are built cleanly without content hashes so you never have to update `<script>` tags after upgrading Merchello:
+
+| Component | Script URL | Purpose |
+| --- | --- | --- |
+| **`<merchello-mini-cart>`** | `/App_Plugins/Merchello/js/storefront/mini-cart.js` | Header cart badge + slide-over drawer with live quantity updates, line removal, free-shipping progress, and checkout link |
+| **`<merchello-account-portal>`** | `/App_Plugins/Merchello/js/storefront/account-portal.js` | Member-authenticated self-service portal: Orders + Reorder, Subscriptions (pause/resume/cancel), Address Book CRUD, Profile, Saved Cards, Digital Downloads, Gift Card Balance |
+| **Built-In `/checkout`** | `/App_Plugins/Merchello/js/checkout/checkout-app.js` | Single-page checkout with `$0` free orders, split-tender gift cards, payment fees, mixed subscriptions, express wallets, and Razor slots |
+
+## Merchant Setup (Backoffice First)
+
+1. Open **Merchello &gt; Settings &gt; Checkout** to configure your brand colors, fonts, logo, and checkout terms—these visual tokens flow seamlessly into `/checkout`.
+2. Ensure **Umbraco Member Login** is configured on your site if customers will use `<merchello-account-portal>`, digital downloads, or recurring subscriptions.
+3. For cross-origin headless frontends (e.g., Next.js on `shop.example.com` calling Umbraco on `api.example.com`), configure `Merchello:Cookies` (`SameSite`, `Secure`, `Domain`) and CORS in `appsettings.json`.
+
+!!! tip "Localized Automatically"
+    All checkout and storefront widget strings resolve through `ICheckoutLocalizationService` (backed by Umbraco Dictionary keys with built-in English defaults), automatically matching the visitor's active culture.
+
+## Developer Customization (HTML / Razor / SPA)
+
+### 1. Drop In `<merchello-mini-cart>`
+
+```html
+<script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
+
+<merchello-mini-cart
+  api-base="/api/merchello/storefront"
+  checkout-url="/checkout">
+</merchello-mini-cart>
+```
+
+Notify the mini-cart whenever your custom "Add to Bag" button updates the basket:
+
+```javascript
+window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+```
+
+### 2. Drop In `<merchello-account-portal>`
+
+```html
+<script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+
+<merchello-account-portal
+  api-base="/api/merchello/account"
+  login-url="/login"
+  checkout-url="/checkout">
+</merchello-account-portal>
+```
+
+### 3. Customer Account Portal REST Endpoints
+
+All endpoints under `/api/merchello/account/*` enforce authenticated Umbraco Member identity and strict customer-ownership checks:
+
+- `GET /api/merchello/account/profile` &amp; `PUT /api/merchello/account/profile`
+- `GET /api/merchello/account/orders`, `GET /api/merchello/account/orders/{id}`, `POST /api/merchello/account/orders/{id}/reorder`
+- `GET /api/merchello/account/addresses`, `POST /api/merchello/account/addresses`, `PUT /api/merchello/account/addresses/{id}`, `POST /api/merchello/account/addresses/{id}/set-default`, `DELETE /api/merchello/account/addresses/{id}`
+- `GET /api/merchello/account/downloads`
+- `GET /api/merchello/account/payment-methods`
+- `GET /api/merchello/account/gift-cards` *(and anonymous checkout balance lookup via `POST /api/merchello/checkout/gift-cards/check-balance`)*
+- `GET /api/merchello/account/subscriptions`, `POST .../pause`, `POST .../resume`, `POST .../cancel`, `POST .../portal`
+
+## Related Guides
+
+- [Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)
+- [Checkout Flow](../checkout/checkout-flow.md)
+- [Subscriptions](../products/subscriptions.md)
+- [Gift Cards](../products/gift-cards.md)
+
+================================================================================
+TITLE: Storefront Context
+SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
+URL: https://YodasMyDad.github.io/Merchello/storefront/storefront-context/
+SOURCE: docs/documentation/storefront/storefront-context.md
+================================================================================
+
+# Storefront Context
+
+## Why Storefront Context Exists
+
+Every storefront page needs to answer the same three questions for the current shopper:
+
+1. **What price should they see?** (Currency conversion + tax-inclusive vs. net display for their country/state.)
+2. **Can we ship this item to them?** (Warehouse service regions + eligible shipping options.)
+3. **Is it in stock for their region?** (Available stock at warehouses that can actually reach them.)
+
+Instead of querying cookies, warehouses, tax providers, and exchange rates separately on every page, [`IStorefrontContextService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Storefront/Services/Interfaces/IStorefrontContextService.cs) turns one shopper preference (shipping destination and currency) into a per-request cached context used across product pages, baskets, and checkout.
+
+!!! warning "Display vs. charging invariant"
+    `GetDisplayContextAsync()` is the single source of truth for storefront price display. Basket amounts always stay in **store currency**; display prices multiply on the fly by `StorefrontDisplayContext.ExchangeRate` (store → customer). Never charge a customer from display amounts. Invoice creation locks the presentment-to-store `PricingExchangeRate` and divides. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+
+## Building a Country & Currency Switcher (JavaScript)
+
+Most storefronts put a country/currency picker in the site header. Three Storefront API calls power the whole widget:
+
+```javascript
+// 1. Populate the switcher on page load
+const data = await fetch('/api/merchello/storefront/shipping/countries', {
+    credentials: 'include'
+}).then(r => r.json());
+// data.countries -> [{ code: "GB", name: "United Kingdom" }, ...]
+// data.current   -> { code: "GB", name: "United Kingdom" }
+// data.currency  -> { currencyCode: "GBP", currencySymbol: "£", decimalPlaces: 2 }
+
+// 2. When the shopper picks a country (also auto-maps currency & updates basket preference)
+async function selectCountry(countryCode, regionCode = null) {
+    const res = await fetch('/api/merchello/storefront/shipping/country', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ countryCode, regionCode })
+    });
+    if (res.ok) {
+        location.reload(); // Refresh SSR prices and availability (or re-fetch in an SPA)
+    }
+}
+
+// 3. Optional: let shoppers override currency independently of their shipping country
+async function selectCurrency(currencyCode) {
+    const res = await fetch('/api/merchello/storefront/currency', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currencyCode })
+    });
+    if (res.ok) {
+        location.reload();
+    }
+}
+```
+
+!!! tip "Single-request header & SPA bootstrap"
+    Need the shopper's country, currency, tax display flag, member auth status, and mini-cart summary all at once? Call `GET /api/merchello/storefront/context` (with `credentials: 'include'`). It returns `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, basket }` (including `basket.displayTotal`, `basket.formattedDisplayTotal`, `basket.displayCurrencyCode`, and `basket.displayCurrencySymbol`) in one round-trip.
+
+## Using `IStorefrontContextService` in C# and Razor
+
+Inject `IStorefrontContextService` into controllers, services, or Razor views:
+
+```csharp
+public class ProductController(IStorefrontContextService storefrontContext) { }
+```
+
+```razor
+@inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
+```
+
+### Display Context (`GetDisplayContextAsync`)
+
+Call `GetDisplayContextAsync(ct)` once per request to get currency, tax-inclusive display, and shipping tax settings together:
+
+```csharp
+var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+```
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `CurrencyCode` | `string` | Customer's selected currency (e.g., `"USD"`) |
+| `CurrencySymbol` | `string` | Currency symbol (e.g., `"$"`) |
+| `DecimalPlaces` | `int` | Currency decimal precision (`2` for GBP/USD, `0` for JPY, `3` for BHD) |
+| `ExchangeRate` | `decimal` | Store-to-customer display rate (`1.0m` when same currency) |
+| `StoreCurrencyCode` | `string` | Store's base currency (e.g., `"GBP"`) |
+| `DisplayPricesIncTax` | `bool` | Whether storefront prices include tax (from runtime store settings) |
+| `TaxCountryCode` | `string` | Country code used for tax lookups |
+| `TaxRegionCode` | `string?` | Optional state/region code used for tax lookups |
+| `IsShippingTaxable` | `bool` | `true` when `ShippingTaxMode != ShippingTaxMode.NotTaxed` |
+| `ShippingTaxRate` | `decimal?` | Fixed shipping tax percentage when `ShippingTaxMode == FixedRate`; otherwise `null` |
+| `ShippingTaxMode` | `ShippingTaxMode` | Resolved via `ITaxProviderManager.GetShippingTaxConfigurationAsync()` (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`) |
+
+### Shipping Location
+
+```csharp
+var location = await storefrontContext.GetShippingLocationAsync(ct);
+// location.CountryCode  e.g. "GB"
+// location.CountryName  e.g. "United Kingdom"
+// location.RegionCode   e.g. "CA" (optional)
+// location.RegionName   e.g. "California" (optional)
+
+// Update programmatically (writes cookies, clears per-request cache, and maps currency)
+storefrontContext.SetShippingCountry("US", "CA");
+```
+
+Resolution priority (cached per request in `HttpContext.Items`):
+
+1. Same-request `SetShippingCountry` override or the `Merchello.ShippingCountry` / `Merchello.ShippingRegion` cookies (validated against available shipping countries and regions).
+2. Runtime Backoffice Store Settings `DefaultShippingCountry` (`IMerchelloStoreSettingsService`, if available for shipping).
+3. Fallback to `"US"` (`Constants.FallbackCountryCode`) if available, otherwise the first available shipping country.
+
+### Currency & Exchange Rates
+
+| Method | Return Type | Purpose |
+|--------|-------------|---------|
+| `GetCurrencyAsync(ct)` | `StorefrontCurrency` | Current `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces` (override → `Merchello.Currency` cookie → `StoreCurrencyCode`) |
+| `SetCurrency(currencyCode)` | `void` | Override currency independently of country (writes cookie and invalidates per-request display cache) |
+| `GetExchangeRateAsync(ct)` | `decimal` | Store-to-customer exchange rate (`1.0m` if same currency or unavailable) |
+| `ConvertToCustomerCurrencyAsync(amount, ct)` | `decimal` | Converts a store amount (`amount * rate`) and rounds via `ICurrencyService.Round()` |
+| `GetCurrencyContextAsync(ct)` | `StorefrontCurrencyContext` | `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces`, `ExchangeRate`, `StoreCurrencyCode` |
+
+### Product and Basket Availability
+
+```csharp
+// Current customer location
+var availability = await storefrontContext.GetProductAvailabilityAsync(product, quantity: 1, ct);
+bool canShip = await storefrontContext.CanShipToCustomerAsync(product, ct);
+
+// Explicit destination
+var deAvailability = await storefrontContext.GetProductAvailabilityForLocationAsync(
+    new ProductAvailabilityParameters
+    {
+        Product = product,
+        CountryCode = "DE",
+        RegionCode = null,
+        Quantity = 2
+    }, ct);
+
+// Entire basket (pass basket.LineItems if already loaded to avoid a duplicate query)
+var basketAvailability = await storefrontContext.GetBasketAvailabilityAsync(
+    basket.LineItems, countryCode: "GB", regionCode: null, ct);
+```
+
+## Storefront API Summary
+
+[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) serves context, location, currency, and availability endpoints under `/api/merchello/storefront`:
+
+- **Bootstrap:** `GET /context`
+- **Countries & regions:** `GET /shipping/countries`, `GET /shipping/country`, `POST /shipping/country`, `GET /shipping/countries/{countryCode}/regions`
+- **Currency:** `GET /currency`, `POST /currency`
+- **Availability:** `GET /products/{productId}/availability`, `GET /basket/availability`
+
+For complete request and response JSON schemas, see the [Storefront API Reference](../api/storefront-api.md).
+
+## Cookies Reference
+
+| Cookie (`Constants.Cookies`) | Purpose | Default Flags (30-day expiry) |
+|------------------------------|---------|-------------------------------|
+| `Merchello.ShippingCountry` | Selected ISO country code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.Currency` | Selected ISO 4217 currency code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `MerchBasketId` | Links anonymous visitor to a persisted basket | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+
+For split-origin headless SPAs, `SameSite`, `Domain`, and `Path` can be overridden globally via `Merchello:Cookies` in `appsettings.json` (setting `"SameSite": "None"` automatically enforces `Secure = true` and aligns ASP.NET Core `SessionOptions.Cookie`). See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
+
+## Next Steps
+
+- [Price Display](./price-display.md): render tax-inclusive and multi-currency prices cleanly
+- [Product Availability](./product-availability.md): location-aware stock badges and pitfalls to avoid
+- [Basket Service (C#)](../shopping/basket-service.md): manage server-side baskets with `ICheckoutService`
+
+================================================================================
+TITLE: Price Display
+SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
+URL: https://YodasMyDad.github.io/Merchello/storefront/price-display/
+SOURCE: docs/documentation/storefront/price-display.md
+================================================================================
+
+# Price Display and Tax-Inclusive Pricing
+
+Product prices in Merchello's database are always stored as **net amounts in your store currency**. When rendering a storefront page, `StorefrontDisplayContext` handles two layers on top of that net price:
+
+1. **Tax-inclusive display** (for regions like the UK, EU, AU, and NZ where shoppers expect VAT/GST included).
+2. **Multi-currency display** (converting store currency to the shopper's selected currency on the fly).
+
+## The Display Pipeline
+
+```mermaid
+flowchart LR
+    Net["Net Price<br/>(Store Currency)"] --> Tax["Apply Tax Rate<br/>(if DisplayPricesIncTax)"]
+    Tax --> FX["Multiply by ExchangeRate<br/>(Store → Customer)"]
+    FX --> Round["ICurrencyService.Round()"]
+    Round --> Fmt["Format with Symbol<br/>&amp; DecimalPlaces"]
+```
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Tax-Inclusive Multi-Currency Product Cards](../assets/screenshots/storefront-home.png){ loading=lazy }
+
+<figcaption><strong>Storefront Price Display:</strong> Header country/currency switcher paired with real-time tax-inclusive pricing (<code>$23.99 inc. 20.0% VAT</code>) computed via <code>StorefrontDisplayContext</code>.</figcaption>
+</figure>
+
+!!! note "Configuring tax-inclusive display"
+    `DisplayPricesIncTax` defaults to `false` (net pricing) and is configured automatically during the first-run Setup Wizard based on your store's country preset (for example, `true` for UK/EU/AU/NZ and `false` for US/CA). You can toggle it anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
+
+## Rendering Prices in Razor
+
+Combine `IStorefrontContextService`, `ITaxService`, and `ICurrencyService` to calculate and format customer-facing prices (based on the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23-L79)):
+
+```csharp
+var displayContext = await StorefrontContext.GetDisplayContextAsync();
+
+decimal taxRate = 0m;
+if (displayContext.DisplayPricesIncTax && productRoot.TaxGroupId != Guid.Empty)
+{
+    taxRate = await TaxService.GetApplicableRateAsync(
+        productRoot.TaxGroupId,
+        displayContext.TaxCountryCode,
+        displayContext.TaxRegionCode);
+}
+
+var taxMultiplier = displayContext.DisplayPricesIncTax ? 1m + (taxRate / 100m) : 1m;
+var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
+
+decimal CalculateDisplayPrice(decimal netPrice)
+{
+    var priceWithTax = netPrice * taxMultiplier;
+    return CurrencyService.Round(
+        priceWithTax * displayContext.ExchangeRate,
+        displayContext.CurrencyCode);
+}
+
+var displayPrice = CalculateDisplayPrice(product.Price);
+var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N{displayContext.DecimalPlaces}")}";
+```
+
+`ICurrencyService.Round()` applies the currency's decimal precision (`0` for JPY, `3` for BHD, `2` by default) using `MerchelloSettings.DefaultRounding`.
+
+!!! tip "Avoid copy-pasting pricing logic across views"
+    If you render prices in product cards, search results, quick-view modals, and product detail pages, extract the snippet above into a shared Razor `@helper` / static extension or an ASP.NET Core `ViewComponent` (for example, `<vc:product-price product="product" />`). `GetDisplayContextAsync()` is already cached per HTTP request, so calling it inside a ViewComponent adds zero extra database queries.
+
+## Tax-Inclusive vs. Net Display
+
+| Setting | Price Shown | Typical Use |
+|---------|-------------|-------------|
+| `DisplayPricesIncTax = true` | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts (auto-selected by Setup Wizard) |
+| `DisplayPricesIncTax = false` *(default)* | Net price (tax added at checkout) | B2B, US/Canada storefronts |
+
+Show a clear tax cue next to the price when VAT/GST is included:
+
+```razor
+<span class="price">@formattedPrice</span>
+@if (includesTax)
+{
+    <span class="text-sm text-gray-500">inc. VAT</span>
+}
+```
+
+## Multi-Currency Display
+
+Display conversion multiplies by `StorefrontDisplayContext.ExchangeRate` (**store → customer** direction):
+
+```text
+Store currency: GBP   | Customer currency: USD
+Display rate (GBP → USD): 1.25  →  20.00 GBP * 1.25 = $25.00 USD
+Invoice rate (USD → GBP): 0.80  →  20.00 GBP / 0.80 = $25.00 USD
+```
+
+!!! warning "Never charge from display amounts"
+    Display conversion is for presentation only. When checkout creates an invoice, Merchello locks the presentment-to-store `PricingExchangeRate` and divides (`storeAmount / PricingExchangeRate`). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+
+## Pre-Calculating Variant Prices for JavaScript
+
+When building an interactive variant picker, pre-calculate display prices and formatted strings for every variant server-side so your browser JavaScript simply swaps strings instead of re-implementing tax and currency math:
+
+```csharp
+var variantData = viewModel.AllVariants.Select(v =>
+{
+    var price = CalculateDisplayPrice(v.Price);
+    var prev = v.PreviousPrice.HasValue ? CalculateDisplayPrice(v.PreviousPrice.Value) : (decimal?)null;
+    return new
+    {
+        v.Id,
+        DisplayPrice = price,
+        FormattedDisplayPrice = $"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}",
+        DisplayPreviousPrice = prev,
+        FormattedDisplayPreviousPrice = prev.HasValue
+            ? $"{displayContext.CurrencySymbol}{prev.Value.ToString($"N{displayContext.DecimalPlaces}")}"
+            : null
+    };
+});
+```
+
+## Formatting Currencies
+
+- **Server-side (C#/Razor):** Use `ICurrencyService.FormatAmount(amount, displayContext.CurrencyCode)` or `$"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}"`.
+- **Storefront & Headless JavaScript:** Prefer the pre-formatted strings already returned on Merchello API DTOs (`formattedDisplayPrice`, `formattedDisplayTotal`, `formattedDisplayLineTotal`). When you must format a dynamic client-side total (for example, base price + add-on price), use the browser's built-in `Intl.NumberFormat`:
+
+```javascript
+function formatPrice(amount, currencyCode, locale = navigator.language) {
+    return new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency: currencyCode
+    }).format(amount);
+}
+```
+
+- **Umbraco Backoffice UI TypeScript extensions only:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` (not available on the public storefront).
+
+!!! warning "Avoid JavaScript `.toFixed()`"
+    Never use `.toFixed(2)` for currency formatting. It breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
+
+## Stock Count Display
+
+Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (defaults to **`false`** across Backoffice Store Settings and code) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
+
+## Next Steps
+
+- [Product Availability](./product-availability.md): show accurate, region-aware stock badges
+- [Basket Service (C#)](../shopping/basket-service.md): calculate cart totals and discounts server-side
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange rate providers and invoice rate locking
+
+================================================================================
 TITLE: Products Overview
 SECTION: Storefront & Merchandising - Catalog & Products
 URL: https://YodasMyDad.github.io/Merchello/products/products-overview/
@@ -2777,6 +3292,309 @@ if (!string.IsNullOrEmpty(viewModel.SelectedVariant.VariantOptionsKey))
 - [Products Overview](./products-overview.md) -- product root and variant data model
 - [Building Product Views](./product-views.md) -- rendering prices, images, and availability
 - [Product Page Routing](./product-routing.md) -- variant URL resolution
+
+================================================================================
+TITLE: Product Bundles & Kits
+SECTION: Storefront & Merchandising - Catalog & Products
+URL: https://YodasMyDad.github.io/Merchello/products/bundles/
+SOURCE: docs/documentation/products/bundles.md
+================================================================================
+
+# Product Bundles &amp; Composite Kits
+
+Selling gift sets, starter kits, or multi-SKU furniture sets usually breaks inventory accuracy: either you manually pre-allocate stock into a separate SKU or risk overselling a component that just ran out individually.
+
+Merchello supports both **`PrePacked`** and **`ExplodeComponents`** bundles—calculating real-time warehouse availability dynamically from component stock (`min(floor(componentAvailable / qty))`), atomically reserving and allocating every component SKU through `IInventoryService`, rolling up component COGS, and exploding component pick lines onto PDF Packing Slips and Pick Lists.
+
+## Dynamic Floor-Stock &amp; Fulfilment Flow
+
+```mermaid
+flowchart LR
+    B["Bundle SKU: Starter Kit\n(2x Coffee Bag + 1x Mug)"] --> Stock["Dynamic Stock Calculator\nCoffee: 11 avail -> floor(11/2) = 5\nMug: 8 avail -> floor(8/1) = 8\nBundle Available = min(5, 8) = 5"]
+    Stock --> Inv["IInventoryService (ExplodeComponents)\nAtomically reserves 2x Coffee + 1x Mug\nEmits linked InventoryMovements"]
+    Inv --> Doc["PDF Packing Slip &amp; Pick List\nRenders component SKUs + quantities\nfor warehouse pickers"]
+```
+
+## Two Fulfilment Modes
+
+| Mode | When to Use | Inventory Behavior |
+| --- | --- | --- |
+| **`PrePacked`** | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
+| **`ExplodeComponents`** | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips &amp; 3PL payloads. |
+
+## Merchant Setup (Backoffice First)
+
+1. Open any product variant under **Catalog &amp; Marketing &gt; Products** and select the **Bundle** tab.
+2. Enable **This product is a bundle** and choose **Pre-Packed** or **Explode Components**.
+3. Pick component SKUs, set the required **Quantity** per bundle, optional **Is Optional** flag (for configurable kits), and optional **Price Adjustment**.
+4. Review the live **Computed Warehouse Availability** table and save.
+
+!!! tip "Automatic COGS Rollup"
+    When `ExplodeComponents` is active, Merchello can compute the bundle's total component cost of goods automatically so margin reports stay accurate even when component costs change.
+
+## Developer Customization (C#)
+
+```csharp
+// Calculate live bundle availability for a specific warehouse
+var availableUnits = await productBundleService.CalculateBundleAvailableStockAsync(
+    bundleProductId,
+    warehouseId,
+    cancellationToken);
+
+// Explode an order's bundle line items for custom 3PL / warehouse integrations
+var pickLines = await productBundleService.ExplodeBundleComponentsAsync(
+    bundleProductId,
+    orderedQuantity: 3,
+    cancellationToken);
+```
+
+## Related Guides
+
+- [Inventory and Stock](inventory-and-stock.md)
+- [Custom Order Statuses &amp; Print/Export Documents](../orders/custom-statuses-and-documents.md)
+- [Variants, Options, and Add-ons](variants-and-options.md)
+
+================================================================================
+TITLE: Multi-Gateway Subscriptions
+SECTION: Storefront & Merchandising - Catalog & Products
+URL: https://YodasMyDad.github.io/Merchello/products/subscriptions/
+SOURCE: docs/documentation/products/subscriptions.md
+================================================================================
+
+# Multi-Gateway Subscriptions
+
+Most Umbraco ecommerce plugins lock recurring billing to Stripe alone—forcing merchants who rely on PayPal or Braintree to choose between switching gateways or giving up recurring revenue.
+
+Merchello implements a clean companion capability interface (`ISubscriptionPaymentProvider`) across **Stripe Billing**, **PayPal Subscriptions**, and **Braintree Recurring Billing**, supporting **mixed carts** (recurring plans + one-off items in one checkout), free trials, seat quantities, pause/resume, cancel-at-period-end, webhook-driven renewal invoices, Customer Account Portal self-service, GDPR compliance, and `Umbraco.AI` / `Umbraco.Automate` workflows.
+
+## Recurring Billing &amp; Renewal Lifecycle
+
+```mermaid
+flowchart LR
+    Cart["Mixed or Subscription Cart\n(Member Auth + Recurring Consent)"] --> Initial["Checkout Creates Initial Invoice\n+ Provider Subscription\n(Stripe / PayPal / Braintree)"]
+    Initial --> Active["Subscription: Active / Trialing\nTracked in Merchello &gt; Subscriptions"]
+    Active --> Webhook["Provider Renewal Webhook\n(Idempotent Event Deduplication)"]
+    Webhook --> Renewal["New Renewal Invoice Created\n+ SubscriptionInvoice Link\n+ SubscriptionRenewedNotification"]
+    Active --> Self["Customer Portal &amp; Backoffice\nPause / Resume / Cancel / Seat Qty"]
+```
+
+## Merchant Setup (Backoffice First)
+
+1. Configure **Stripe**, **PayPal**, or **Braintree** under **Merchello &gt; Settings &gt; Providers &gt; Payments** (with webhook signing configured so renewal invoices sync automatically).
+2. Open any product under **Catalog &amp; Marketing &gt; Products**, switch to the **Subscription** settings panel, enable **Subscription Product**, and configure:
+   - **Billing Interval:** `Daily`, `Weekly`, `Monthly`, or `Yearly`
+   - **Interval Count:** e.g., `3` + `Monthly` for quarterly billing
+   - **Trial Days:** optional free trial window
+   - Optional external plan/price IDs (`Stripe:PriceId`, `PayPal:PlanId`, `Braintree:PlanId` in `ExtendedData` if you map to pre-created gateway plans)
+3. Manage live subscribers under **Sales &gt; Subscriptions** (MRR, Active, Trialing, Past Due KPIs, pause/resume/cancel, seat quantity changes, and linked renewal invoices).
+
+!!! warning "Member Login &amp; Recurring Consent Required"
+    Just like digital downloads, baskets containing subscription items require a signed-in Umbraco Member account and explicit recurring-billing consent at checkout (showing *"Due Today"* separately from *"Recurring Schedule"*).
+
+## Developer Customization (C#)
+
+### Implementing Subscriptions on a Custom Payment Provider
+
+Because `ISubscriptionPaymentProvider` is a companion interface (zero breaking changes to `IPaymentProvider`), any custom gateway can opt into subscriptions cleanly:
+
+```csharp
+public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymentProvider
+{
+    public Task<SubscriptionProviderResult> CreateSubscriptionAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct = default) { /* ... */ }
+
+    public Task<SubscriptionProviderResult> CancelSubscriptionAsync(
+        string providerSubscriptionId,
+        bool cancelAtPeriodEnd,
+        CancellationToken ct = default) { /* ... */ }
+
+    public Task<SubscriptionProviderResult> PauseSubscriptionAsync(
+        string providerSubscriptionId,
+        DateTime? resumeAtUtc,
+        CancellationToken ct = default) { /* ... */ }
+
+    public Task<SubscriptionProviderResult> ResumeSubscriptionAsync(
+        string providerSubscriptionId,
+        CancellationToken ct = default) { /* ... */ }
+
+    public Task<SubscriptionProviderResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default) { /* ... */ }
+}
+```
+
+### Automating Subscription Lifecycle Events
+
+- **Triggers (`Umbraco.Automate`):** `Subscription Created`, `Subscription Renewed`, `Subscription Cancelled`.
+- **Actions (`Umbraco.Automate`):** `Pause Subscription`, `Cancel Subscription`.
+- **Umbraco.AI Copilot:** `SearchSubscriptionsTool` lets staff query active, past-due, and cancelled subscriptions directly in Copilot.
+
+## Related Guides
+
+- [Drop-In Widgets &amp; Customer Account Portal](../storefront/drop-in-widgets.md)
+- [Payment Providers](../payments/payment-providers.md)
+- [GDPR, Privacy &amp; Merging](../customers/gdpr-and-privacy.md)
+- [Automation Triggers](../automation/triggers.md)
+
+================================================================================
+TITLE: Gift Cards & Store Credit
+SECTION: Storefront & Merchandising - Catalog & Products
+URL: https://YodasMyDad.github.io/Merchello/products/gift-cards/
+SOURCE: docs/documentation/products/gift-cards.md
+================================================================================
+
+# Gift Cards &amp; Store Credit
+
+Gift cards drive upfront cash flow, holiday revenue, and frictionless customer-service credits—without forcing customers to pay only with a single voucher when their order exceeds the card balance.
+
+Merchello ships a complete **Gift Card &amp; Store Credit ledger** (`IGiftCardService` + `GiftCardPaymentProvider`) supporting digital, physical, and store-credit cards, **split-tender checkout** (gift card balance + remaining amount on Stripe/PayPal/etc., or `$0` completion when the gift card covers 100%), Backoffice management, Customer Account Portal balance checks, GDPR anonymization, and `Umbraco.AI` / `Umbraco.Automate` integrations.
+
+## Gift Card Issuance &amp; Split-Tender Redemption Flow
+
+```mermaid
+flowchart LR
+    Issue["Issue Gift Card\n(Backoffice, Checkout Purchase,\nor Automate Action)"] --> Active["Active Gift Card\nSecure Code + Immutable Ledger\n(merchelloGiftCards + Transactions)"]
+    Active --> Apply["Shopper Applies Code at /checkout"]
+    Apply --> Check{"Covers 100%\nof Order Total?"}
+    Check -- Yes --> Zero["Complete via Gift Card\n($0 Remaining Due)"]
+    Check -- No --> Split["Split-Tender Checkout\nRedeem Gift Card Balance +\nCharge Remainder on Selected Gateway"]
+    Split --> Refund["Order Refund / Cancel\nRestores Gift Card Balance Atomically"]
+```
+
+## Merchant Setup (Backoffice First)
+
+1. Navigate to **Merchello &gt; Sales &gt; Gift Cards** to view issued cards, active balances, statuses (`Inactive`, `Active`, `Depleted`, `Expired`, `Suspended`, `Cancelled`), and immutable ledger transactions.
+2. Click **Create Gift Card** to issue a Digital, Physical, or Store Credit card directly (setting currency, initial balance, optional recipient email/name, personal message, and optional expiration date).
+3. Use **Reload**, **Adjust Balance**, or **Suspend / Reactivate** inside any Gift Card detail drawer—every mutation records an audited `GiftCardTransaction`.
+4. To let shoppers buy gift cards on your storefront, mark a product as a Gift Card product; once paid, Merchello activates the card and sends the recipient email automatically.
+
+!!! warning "GDPR &amp; Zero-Secret Safety"
+    When a customer requests GDPR Right-to-Erasure (`ICustomerPrivacyService.EraseCustomerAsync`), Merchello scrubs recipient names, emails, and personal messages from gift cards while preserving accounting ledger balances and transaction amounts.
+
+## Developer Customization (C#)
+
+```csharp
+var created = await giftCardService.CreateAsync(new CreateGiftCardParameters
+{
+    CardType = GiftCardType.StoreCredit,
+    InitialBalance = 50.00m,
+    CurrencyCode = "GBP",
+    IssuedToCustomerId = customer.Id,
+    RecipientEmail = customer.Email,
+    RecipientName = customer.FirstName,
+    ActivateImmediately = true,
+    ExpirationDate = DateTime.UtcNow.AddYears(1)
+}, cancellationToken);
+```
+
+### AI &amp; Automation Integration
+
+- **`Umbraco.Automate`:** Trigger workflows on `Gift Card Created` and `Gift Card Redeemed`, or automatically reward VIP customers with the **`Issue Gift Card`** action!
+- **`Umbraco.AI`:** Query card balances and history via `GetGiftCardTool` and `SearchGiftCardsTool`.
+
+## Related Guides
+
+- [Drop-In Widgets &amp; Customer Account Portal](../storefront/drop-in-widgets.md)
+- [Checkout Flow](../checkout/checkout-flow.md)
+- [Automation Actions](../automation/actions.md)
+- [GDPR, Privacy &amp; Merging](../customers/gdpr-and-privacy.md)
+
+================================================================================
+TITLE: Headless Catalog & Product Search
+SECTION: Storefront & Merchandising - Catalog & Products
+URL: https://YodasMyDad.github.io/Merchello/products/product-search/
+SOURCE: docs/documentation/products/product-search.md
+================================================================================
+
+# Headless Catalog API &amp; Product Search
+
+Modern storefronts—whether server-rendered Razor or headless React/Next.js/Vue SPAs—need fast, relevance-ranked product search, faceted filtering, and market/language-aware catalog JSON without hand-coding custom controllers.
+
+Merchello provides both a **cached Public Headless Catalog API** (`/api/merchello/storefront/catalog/*`) and a **pluggable `ISearchProvider` architecture** shipping with built-in **Database** and **Lucene (BM25)** search providers—while letting agencies swap in Algolia, Meilisearch, or Elasticsearch cleanly through `ExtensionManager`.
+
+## Catalog &amp; Search Architecture
+
+```mermaid
+flowchart LR
+    Client["Razor Storefront / Next.js / Mobile App\n(X-Merchello-Store + Accept-Language)"] --> API["StorefrontCatalogApiController\n/api/merchello/storefront/catalog/*"]
+    API --> Cache["ICacheService\nStore &amp; Culture Partitioned Cache"]
+    Cache --> Svc["IProductSearchService &amp; IStorefrontCatalogService"]
+    Svc --> Active{"Active ISearchProvider"}
+    Active --> Lucene["Built-In LuceneSearchProvider\n(BM25 Relevance + Fuzzy + Facets)"]
+    Active --> Db["Built-In DatabaseSearchProvider\n(Zero-Index SQL Fallback)"]
+    Active --> Custom["Custom Provider\n(Algolia / Meilisearch / Elasticsearch)"]
+    Events["ProductCreated / Saved / Deleted\nNotifications"] --> Indexer["SearchIndexNotificationHandler\nIncremental Real-Time Sync"]
+```
+
+## Public Headless Catalog Endpoints
+
+Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market / Fixed Price List** display pricing, and **Product Publishing Lifecycle** (`Status == Active` within optional `PublishAtUtc`/`UnpublishAtUtc` windows):
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/merchello/storefront/catalog/products` | Paginated catalog listing with collection, product type, filter, price range, and sort parameters |
+| `GET /api/merchello/storefront/catalog/products/{slugOrId}` | Full product detail with localized copy, variants, add-ons, personalization inputs, bundles, and subscriptions |
+| `GET /api/merchello/storefront/catalog/search?q=...` | Relevance-ranked search via the active `ISearchProvider` with facet counts |
+| `GET /api/merchello/storefront/catalog/search/suggest?q=...` | Autocomplete typeahead suggestions from the active `ISearchProvider` |
+| `GET /api/merchello/storefront/catalog/collections` | Localized product collections |
+| `GET /api/merchello/storefront/catalog/collections/{slug}/products` | Paginated products belonging to a collection |
+| `GET /api/merchello/storefront/catalog/product-types` | Available product types |
+| `GET /api/merchello/storefront/catalog/filters` | Filter groups and localized filter values |
+
+## Merchant Setup (Backoffice First)
+
+1. Navigate to **Merchello &gt; Settings &gt; Search Providers**.
+2. Activate either **`lucene`** (fast in-process BM25 relevance scoring) or **`database`** (zero-index SQL search), or select your custom external search provider.
+3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, configure `Merchello:HeadlessCatalog:RequireApiKey = true` and `ApiKey` in `appsettings.json` and send `X-Merchello-Api-Key`.
+
+## Developer Customization (C#)
+
+Implement `ISearchProvider` in your project—`ExtensionManager` discovers it automatically:
+
+```csharp
+using Merchello.Core.Search.Models;
+using Merchello.Core.Search.Providers.Interfaces;
+
+public sealed class MeilisearchProductProvider : ISearchProvider
+{
+    public SearchProviderMetadata Metadata => new()
+    {
+        Key = "meilisearch",
+        DisplayName = "Meilisearch",
+        Description = "Typo-tolerant external search powered by Meilisearch.",
+        SupportsFacets = true,
+        SupportsSuggestions = true,
+        SupportsIncrementalIndexing = true
+    };
+
+    public Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
+        => Task.FromResult(new SearchResult());
+
+    public Task<IReadOnlyList<string>> SuggestAsync(
+        string prefix,
+        int maxResults = 8,
+        Guid? storeId = null,
+        string? culture = null,
+        CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<string>>([]);
+
+    public Task IndexProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RebuildIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)
+        => Task.FromResult(new SearchIndexStats { ProviderKey = Metadata.Key, IsHealthy = true });
+}
+```
+
+## Related Guides
+
+- [Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)
+- [Drop-In Storefront Widgets](../storefront/drop-in-widgets.md)
+- [Multi-Language &amp; Localization](../global-commerce/multi-language.md)
+- [Extension Manager](../extending/extension-manager.md)
 
 ================================================================================
 TITLE: Building Product Views
@@ -3177,338 +3995,232 @@ When Merchello's [Built-In MCP Server](../ai/mcp-server.md) is enabled with **Al
 - [Backoffice UI Development](../backoffice/backoffice-overview.md): extending the Merchello backoffice workspace
 
 ================================================================================
-TITLE: Storefront Context
-SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
-URL: https://YodasMyDad.github.io/Merchello/storefront/storefront-context/
-SOURCE: docs/documentation/storefront/storefront-context.md
+TITLE: Multi-Store Guide
+SECTION: Storefront & Merchandising - Global & Multi-Store
+URL: https://YodasMyDad.github.io/Merchello/global-commerce/multi-store/
+SOURCE: docs/documentation/global-commerce/multi-store.md
 ================================================================================
 
-# Storefront Context
+# Multi-Store Guide
 
-## Why Storefront Context Exists
+Scaling from one brand to regional storefronts (UK, EU, US) or separate B2C and B2B portals shouldn't mean maintaining separate Umbraco databases—or paying per-domain license fees.
 
-Every storefront page needs to answer the same three questions for the current shopper:
+Merchello's **Multi-Store architecture** lets you manage unlimited stores inside one Umbraco installation while staying completely invisible on single-store sites (the Backoffice Store Switcher only appears once you have 2 or more active stores).
 
-1. **What price should they see?** (Currency conversion + tax-inclusive vs. net display for their country/state.)
-2. **Can we ship this item to them?** (Warehouse service regions + eligible shipping options.)
-3. **Is it in stock for their region?** (Available stock at warehouses that can actually reach them.)
+## Request Resolution &amp; Isolation Flow
 
-Instead of querying cookies, warehouses, tax providers, and exchange rates separately on every page, [`IStorefrontContextService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Storefront/Services/Interfaces/IStorefrontContextService.cs) turns one shopper preference (shipping destination and currency) into a per-request cached context used across product pages, baskets, and checkout.
-
-!!! warning "Display vs. charging invariant"
-    `GetDisplayContextAsync()` is the single source of truth for storefront price display. Basket amounts always stay in **store currency**; display prices multiply on the fly by `StorefrontDisplayContext.ExchangeRate` (store → customer). Never charge a customer from display amounts. Invoice creation locks the presentment-to-store `PricingExchangeRate` and divides. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
-
-## Building a Country & Currency Switcher (JavaScript)
-
-Most storefronts put a country/currency picker in the site header. Three Storefront API calls power the whole widget:
-
-```javascript
-// 1. Populate the switcher on page load
-const data = await fetch('/api/merchello/storefront/shipping/countries', {
-    credentials: 'include'
-}).then(r => r.json());
-// data.countries -> [{ code: "GB", name: "United Kingdom" }, ...]
-// data.current   -> { code: "GB", name: "United Kingdom" }
-// data.currency  -> { currencyCode: "GBP", currencySymbol: "£", decimalPlaces: 2 }
-
-// 2. When the shopper picks a country (also auto-maps currency & updates basket preference)
-async function selectCountry(countryCode, regionCode = null) {
-    const res = await fetch('/api/merchello/storefront/shipping/country', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ countryCode, regionCode })
-    });
-    if (res.ok) {
-        location.reload(); // Refresh SSR prices and availability (or re-fetch in an SPA)
-    }
-}
-
-// 3. Optional: let shoppers override currency independently of their shipping country
-async function selectCurrency(currencyCode) {
-    const res = await fetch('/api/merchello/storefront/currency', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currencyCode })
-    });
-    if (res.ok) {
-        location.reload();
-    }
-}
+```mermaid
+flowchart TD
+    Req["Incoming HTTP Request / API Call / Background Job"] --> H1{"1. Explicit Header/Query?\nX-Merchello-Store or ?storeId="}
+    H1 -- Yes --> Scoped["IStoreContext\nActive StoreId &amp; StoreKey"]
+    H1 -- No --> H2{"2. Umbraco Root / Store Picker\nMerchello.PropertyEditorUi.StorePicker"}
+    H2 -- Yes --> Scoped
+    H2 -- No --> H3{"3. Domain + Path Prefix\nuk.brand.com or brand.com/de"}
+    H3 -- Yes --> Scoped
+    H3 -- No --> Def["4. Default Store (storeKey: 'default')"]
+    Def --> Scoped
+    Scoped --> Iso["Store-Isolated Services:\nSettings, Markets, Providers, Webhooks,\nCache Keys (merchello:s:{id}:...), RBAC"]
 ```
 
-!!! tip "Single-request header & SPA bootstrap"
-    Need the shopper's country, currency, tax display flag, member auth status, and mini-cart summary all at once? Call `GET /api/merchello/storefront/context` (with `credentials: 'include'`). It returns `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, basket }` (including `basket.displayTotal`, `basket.formattedDisplayTotal`, `basket.displayCurrencyCode`, and `basket.displayCurrencySymbol`) in one round-trip.
+## Shared vs. Store-Scoped Mental Model
 
-## Using `IStorefrontContextService` in C# and Razor
+| Scope | What Belongs Here | Why |
+| --- | --- | --- |
+| **Shared (with optional Store restrictions)** | Products (`ProductRoot`/`Product`), Warehouses, Customers, Tax Groups | Share one master catalog and inventory pool across brands, or restrict specific stores to assigned products/warehouses (`RestrictCatalogToAssignedProducts`, `RestrictWarehousesToAssigned`). |
+| **Store-Scoped** | Store Settings (currency, gross/net tax, branding, invoice prefix), Domains, Markets &amp; Price Lists, Baskets, Invoices, Orders, Draft Orders, Gift Cards, Subscriptions, Discounts, Upsells, Email Templates, Webhooks, Custom Order Statuses, Document Templates | Each brand/region keeps clean financial separation, its own numbering (`UK-0001` vs `US-0001`), its own emails, and isolated analytics. |
+| **Global + Store Override** | Payment, Shipping, Tax, Fulfilment, and Exchange Rate Providers | Configure credentials once globally and share them across stores, or override any provider per store (for example, distinct Stripe accounts for UK Ltd vs. US Inc). |
 
-Inject `IStorefrontContextService` into controllers, services, or Razor views:
+## Merchant Setup (Backoffice First)
+
+1. Open **Merchello &gt; Settings &gt; Stores** and click **Add Store**.
+2. Enter a unique **Store Key** (e.g., `uk`, `eu`, `b2b`), **Display Name**, **Base Currency**, and **Default Shipping Country**—optionally cloning non-secret settings and templates from an existing store.
+3. Bind **Hostnames / Path Prefixes** (e.g., `uk.example.com` or `example.com/uk`) or attach a **Merchello Store Picker** property (`Merchello.PropertyEditorUi.StorePicker`) to your Umbraco site root Document Type.
+4. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized.
+5. Configure **Per-Store Staff Access** by assigning allowed **Umbraco User Groups** on each store (`AllowedUserGroupKeys`). Empty = all Merchello-authorized staff can access that store.
+
+!!! warning "Store-Scoped Inbound Webhooks"
+    When using a **Store Override** payment or fulfilment provider (e.g., a separate Stripe account for your EU store), register the store-scoped webhook URL with the gateway:
+    `/umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}`
+    so Merchello validates signatures against that exact store's isolated webhook secret.
+
+## Developer Customization (C#)
+
+### Scoping Background Work or Custom Services to a Store
 
 ```csharp
-public class ProductController(IStorefrontContextService storefrontContext) { }
-```
-
-```razor
-@inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
-```
-
-### Display Context (`GetDisplayContextAsync`)
-
-Call `GetDisplayContextAsync(ct)` once per request to get currency, tax-inclusive display, and shipping tax settings together:
-
-```csharp
-var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-```
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `CurrencyCode` | `string` | Customer's selected currency (e.g., `"USD"`) |
-| `CurrencySymbol` | `string` | Currency symbol (e.g., `"$"`) |
-| `DecimalPlaces` | `int` | Currency decimal precision (`2` for GBP/USD, `0` for JPY, `3` for BHD) |
-| `ExchangeRate` | `decimal` | Store-to-customer display rate (`1.0m` when same currency) |
-| `StoreCurrencyCode` | `string` | Store's base currency (e.g., `"GBP"`) |
-| `DisplayPricesIncTax` | `bool` | Whether storefront prices include tax (from runtime store settings) |
-| `TaxCountryCode` | `string` | Country code used for tax lookups |
-| `TaxRegionCode` | `string?` | Optional state/region code used for tax lookups |
-| `IsShippingTaxable` | `bool` | `true` when `ShippingTaxMode != ShippingTaxMode.NotTaxed` |
-| `ShippingTaxRate` | `decimal?` | Fixed shipping tax percentage when `ShippingTaxMode == FixedRate`; otherwise `null` |
-| `ShippingTaxMode` | `ShippingTaxMode` | Resolved via `ITaxProviderManager.GetShippingTaxConfigurationAsync()` (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`) |
-
-### Shipping Location
-
-```csharp
-var location = await storefrontContext.GetShippingLocationAsync(ct);
-// location.CountryCode  e.g. "GB"
-// location.CountryName  e.g. "United Kingdom"
-// location.RegionCode   e.g. "CA" (optional)
-// location.RegionName   e.g. "California" (optional)
-
-// Update programmatically (writes cookies, clears per-request cache, and maps currency)
-storefrontContext.SetShippingCountry("US", "CA");
-```
-
-Resolution priority (cached per request in `HttpContext.Items`):
-
-1. Same-request `SetShippingCountry` override or the `Merchello.ShippingCountry` / `Merchello.ShippingRegion` cookies (validated against available shipping countries and regions).
-2. Runtime Backoffice Store Settings `DefaultShippingCountry` (`IMerchelloStoreSettingsService`, if available for shipping).
-3. Fallback to `"US"` (`Constants.FallbackCountryCode`) if available, otherwise the first available shipping country.
-
-### Currency & Exchange Rates
-
-| Method | Return Type | Purpose |
-|--------|-------------|---------|
-| `GetCurrencyAsync(ct)` | `StorefrontCurrency` | Current `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces` (override → `Merchello.Currency` cookie → `StoreCurrencyCode`) |
-| `SetCurrency(currencyCode)` | `void` | Override currency independently of country (writes cookie and invalidates per-request display cache) |
-| `GetExchangeRateAsync(ct)` | `decimal` | Store-to-customer exchange rate (`1.0m` if same currency or unavailable) |
-| `ConvertToCustomerCurrencyAsync(amount, ct)` | `decimal` | Converts a store amount (`amount * rate`) and rounds via `ICurrencyService.Round()` |
-| `GetCurrencyContextAsync(ct)` | `StorefrontCurrencyContext` | `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces`, `ExchangeRate`, `StoreCurrencyCode` |
-
-### Product and Basket Availability
-
-```csharp
-// Current customer location
-var availability = await storefrontContext.GetProductAvailabilityAsync(product, quantity: 1, ct);
-bool canShip = await storefrontContext.CanShipToCustomerAsync(product, ct);
-
-// Explicit destination
-var deAvailability = await storefrontContext.GetProductAvailabilityForLocationAsync(
-    new ProductAvailabilityParameters
+public class CustomStoreReportJob(
+    IMerchelloMultiStoreService multiStoreService,
+    IStoreContext storeContext,
+    IMerchelloStoreSettingsService storeSettingsService)
+{
+    public async Task RunForAllStoresAsync(CancellationToken ct)
     {
-        Product = product,
-        CountryCode = "DE",
-        RegionCode = null,
-        Quantity = 2
-    }, ct);
-
-// Entire basket (pass basket.LineItems if already loaded to avoid a duplicate query)
-var basketAvailability = await storefrontContext.GetBasketAvailabilityAsync(
-    basket.LineItems, countryCode: "GB", regionCode: null, ct);
+        var stores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        foreach (var store in stores)
+        {
+            using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+            {
+                var settings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                // Runs completely isolated to `store` (settings, providers, cache keys)
+            }
+        }
+    }
+}
 ```
 
-## Storefront API Summary
+### Multi-Store AI &amp; Automation
 
-[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) serves context, location, currency, and availability endpoints under `/api/merchello/storefront`:
+- **`Umbraco.AI`:** Every Merchello Copilot tool accepts optional `storeKey` / `storeId` filtering and enforces per-store User Group access via `IMerchelloAIToolAuthorizer`.
+- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), and all 30 actions accept an optional `StoreId` setting using the built-in **Store Picker**!
 
-- **Bootstrap:** `GET /context`
-- **Countries & regions:** `GET /shipping/countries`, `GET /shipping/country`, `POST /shipping/country`, `GET /shipping/countries/{countryCode}/regions`
-- **Currency:** `GET /currency`, `POST /currency`
-- **Availability:** `GET /products/{productId}/availability`, `GET /basket/availability`
+## Related Guides
 
-For complete request and response JSON schemas, see the [Storefront API Reference](../api/storefront-api.md).
-
-## Cookies Reference
-
-| Cookie (`Constants.Cookies`) | Purpose | Default Flags (30-day expiry) |
-|------------------------------|---------|-------------------------------|
-| `Merchello.ShippingCountry` | Selected ISO country code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.Currency` | Selected ISO 4217 currency code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `MerchBasketId` | Links anonymous visitor to a persisted basket | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
-
-For split-origin headless SPAs, `SameSite`, `Domain`, and `Path` can be overridden globally via `Merchello:Cookies` in `appsettings.json` (setting `"SameSite": "None"` automatically enforces `Secure = true` and aligns ASP.NET Core `SessionOptions.Cookie`). See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
-
-## Next Steps
-
-- [Price Display](./price-display.md): render tax-inclusive and multi-currency prices cleanly
-- [Product Availability](./product-availability.md): location-aware stock badges and pitfalls to avoid
-- [Basket Service (C#)](../shopping/basket-service.md): manage server-side baskets with `ICheckoutService`
+- [Markets &amp; Fixed Price Lists](markets-and-price-lists.md)
+- [Multi-Language &amp; Localization](multi-language.md)
+- [Config Sync, uSync &amp; Deploy](../extending/config-sync-and-devops.md)
+- [Permissions &amp; Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
 
 ================================================================================
-TITLE: Price Display
-SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
-URL: https://YodasMyDad.github.io/Merchello/storefront/price-display/
-SOURCE: docs/documentation/storefront/price-display.md
+TITLE: Markets & Fixed Price Lists
+SECTION: Storefront & Merchandising - Global & Multi-Store
+URL: https://YodasMyDad.github.io/Merchello/global-commerce/markets-and-price-lists/
+SOURCE: docs/documentation/global-commerce/markets-and-price-lists.md
 ================================================================================
 
-# Price Display and Tax-Inclusive Pricing
+# Markets &amp; Fixed Price Lists
 
-Product prices in Merchello's database are always stored as **net amounts in your store currency**. When rendering a storefront page, `StorefrontDisplayContext` handles two layers on top of that net price:
+Live FX conversion turns a clean `£19.99` product into an awkward `$25.43` or `€23.17`—and B2B wholesale buyers often expect dedicated negotiated contract pricing when signed in.
 
-1. **Tax-inclusive display** (for regions like the UK, EU, AU, and NZ where shoppers expect VAT/GST included).
-2. **Multi-currency display** (converting store currency to the shopper's selected currency on the fly).
+Merchello's **Markets &amp; Fixed Price Lists** engine gives merchants exact control over regional pricing, psychological rounding, gross/net tax overrides, and B2B member-tier pricing—while preserving Merchello's strict multi-currency accounting invariants (`*InStoreCurrency` reporting and zero reverse-FX rounding drift at checkout).
 
-## The Display Pipeline
+## Price Resolution Priority Pipeline
+
+```mermaid
+flowchart TD
+    Start["IPriceResolutionService.ResolvePriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
+    S1 -- Found --> Exact["Return Exact Fixed Price\n(PresentmentUnitPriceOverride locked to checkout)"]
+    S1 -- None --> S2{"2. Active Market Fixed\nPriceListEntry for (Product, Currency)?"}
+    S2 -- Found --> Exact
+    S2 -- None --> S3{"3. Active Market % Adjustment\n+ FX Rate + Rounding Rule?"}
+    S3 -- Found --> MarketCalc["basePrice * (1 + pct%) * fxRate\n-> Apply Dot99 / Dot95 / NearestWhole"]
+    S3 -- None --> Fallback["4. Standard Live FX Conversion\n(ICurrencyConversionService)"]
+```
+
+## Exact Presentment Charging + Locked Store Reporting
+
+When a shopper matches a **Fixed Price List** (for example, Store base currency `GBP`, US Market fixed price `$29.99`):
+
+1. Merchello stores `PresentmentUnitPriceOverride = 29.99` and `PriceListId` on the basket line item.
+2. The customer is charged **exactly `$29.99`**—never drifting to `$29.98` or `$30.00` from reverse FX division.
+3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(29.99 / fxRate)`) for accurate single-currency accounting and analytics.
+
+## Merchant Setup (Backoffice First)
+
+1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets**.
+2. Click **Create Market**, choose a **Name** &amp; **Alias** (e.g., `European Union`, `eu`), select covered **Countries** (`DE`, `FR`, `NL`, `BE`, etc.), pick the **Currency** (`EUR`), optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
+3. Switch to the **Price Lists** tab to create fixed per-currency or B2B price lists:
+   - Assign a Price List to a **Market**, a **Customer Segment**, or an **Umbraco Member Group** (B2B/VIP tiers).
+   - Enter exact SKU prices directly in the inline grid, including optional `CompareAtPrice` and `MinQuantity` bulk breaks.
+
+!!! tip "Zero Impact on Existing Single-Currency Stores"
+    If no Markets or Price Lists are created, Merchello falls back automatically to your store's base prices and live `ICurrencyConversionService` FX rates with zero configuration overhead.
+
+## Developer Customization (C#)
+
+```csharp
+var resolved = await priceResolutionService.ResolvePriceAsync(
+    new PriceResolutionRequest
+    {
+        ProductId = product.Id,
+        BaseStorePrice = product.Price,
+        CurrencyCode = "EUR",
+        CountryCode = "DE",
+        CustomerId = currentCustomerId,
+        Quantity = 5
+    },
+    cancellationToken);
+
+// resolved.Price -> exact Price List override or rounded Market price
+// resolved.IsFixedOverride -> true when backed by a PriceListEntry
+// resolved.PriceListId / resolved.MarketId -> provenance for checkout & analytics
+```
+
+## Related Guides
+
+- [Multi-Store Guide](multi-store.md)
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)
+- [Tax Overview (Gross &amp; Net)](../tax/tax-overview.md)
+- [Price Display](../storefront/price-display.md)
+
+================================================================================
+TITLE: Multi-Language & Localization
+SECTION: Storefront & Merchandising - Global & Multi-Store
+URL: https://YodasMyDad.github.io/Merchello/global-commerce/multi-language/
+SOURCE: docs/documentation/global-commerce/multi-language.md
+================================================================================
+
+# Multi-Language &amp; Localization
+
+Selling across borders means speaking your customer's language from Google search results all the way through checkout and order confirmation emails.
+
+Merchello's localization system integrates directly with **Umbraco's configured Languages (`ILocalizationService`)**—staying completely out of the way on single-language sites and revealing a clean **Culture Switcher pill** across Backoffice workspaces the moment you configure 2 or more languages in Umbraco.
+
+## End-to-End Localized Request Flow
 
 ```mermaid
 flowchart LR
-    Net["Net Price<br/>(Store Currency)"] --> Tax["Apply Tax Rate<br/>(if DisplayPricesIncTax)"]
-    Tax --> FX["Multiply by ExchangeRate<br/>(Store → Customer)"]
-    FX --> Round["ICurrencyService.Round()"]
-    Round --> Fmt["Format with Symbol<br/>&amp; DecimalPlaces"]
+    URL["/de/produkte/baumwoll-tshirt\nor Accept-Language: de-DE"] --> CF["ProductContentFinder\nMatches ProductRootTranslation.RootUrl"]
+    CF --> VM["MerchelloProductViewModel\nLocalized Name, Copy, SEO + hreflang Links"]
+    VM --> CHK["/checkout &amp; Drop-In Widgets\nICheckoutLocalizationService (Umbraco Dictionary)"]
+    CHK --> INV["Invoice.Culture = 'de-DE'\nCustomer.PreferredCulture"]
+    INV --> MAIL["IEmailService\nRenders EmailConfigurationTranslation"]
 ```
 
-<figure class="merch-shot" markdown="1">
-<div class="merch-shot__chrome">
-  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/</span>
-  <span class="merch-shot__zoom-hint">Click to zoom</span>
-</div>
+## What Can Be Localized
 
-![Tax-Inclusive Multi-Currency Product Cards](../assets/screenshots/storefront-home.png){ loading=lazy }
+- **Catalog Entities:** Product Roots (`RootName`, `RootUrl`, `PageTitle`, `MetaDescription`, `Description`, `ElementPropertyDataJson`), Product Options &amp; Option Values, Collections, and Filter Values.
+- **Shipping &amp; Fulfillment:** Shipping Option display names shown at checkout.
+- **Transactional Emails:** Localized email subjects and body templates automatically matched to `Invoice.Culture` or `Customer.PreferredCulture` (with clean fallback to the store default).
+- **Checkout &amp; Drop-In Widgets:** All labels, validation errors, and buttons resolve via `ICheckoutLocalizationService` (checking Umbraco Dictionary keys first, then built-in localized defaults).
+- **Backoffice UI:** Starter community Backoffice translation files ship for **English (`en`)**, **Danish (`da`)**, **German (`de`)**, **Dutch (`nl`)**, **French (`fr`)**, and **Spanish (`es`)**.
 
-<figcaption><strong>Storefront Price Display:</strong> Header country/currency switcher paired with real-time tax-inclusive pricing (<code>$23.99 inc. 20.0% VAT</code>) computed via <code>StorefrontDisplayContext</code>.</figcaption>
-</figure>
+## Merchant Setup (Backoffice First)
 
-!!! note "Configuring tax-inclusive display"
-    `DisplayPricesIncTax` defaults to `false` (net pricing) and is configured automatically during the first-run Setup Wizard based on your store's country preset (for example, `true` for UK/EU/AU/NZ and `false` for US/CA). You can toggle it anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
+1. In Umbraco **Settings &gt; Languages**, add your target store languages (e.g., `da-DK`, `de-DE`, `fr-FR`).
+2. Open any **Product**, **Collection**, **Filter**, **Shipping Option**, or **Email Template** inside Merchello.
+3. Click the **Culture Switcher pill** at the top of the workspace (`en-US (Default)` | `da-DK` | `de-DE`):
+   - **Green dot:** Translation saved for this culture.
+   - **Neutral dot:** Inheriting the default language value (shown as a muted reference hint below each field).
+4. Enter localized names, descriptions, and localized URL slugs (`RootUrl`), then save.
 
-## Rendering Prices in Razor
+!!! tip "Automatic SEO `hreflang` Links"
+    `MerchelloProductViewModel` automatically exposes localized alternate URLs so your Razor `<head>` can output valid `<link rel="alternate" hreflang="..." href="..." />` tags for every translated culture.
 
-Combine `IStorefrontContextService`, `ITaxService`, and `ICurrencyService` to calculate and format customer-facing prices (based on the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23-L79)):
+## Developer Customization (Razor &amp; C#)
 
-```csharp
-var displayContext = await StorefrontContext.GetDisplayContextAsync();
+### Rendering `hreflang` Tags in Your Product Layout
 
-decimal taxRate = 0m;
-if (displayContext.DisplayPricesIncTax && productRoot.TaxGroupId != Guid.Empty)
+```html
+@foreach (var alt in Model.AlternateLanguageUrls)
 {
-    taxRate = await TaxService.GetApplicableRateAsync(
-        productRoot.TaxGroupId,
-        displayContext.TaxCountryCode,
-        displayContext.TaxRegionCode);
-}
-
-var taxMultiplier = displayContext.DisplayPricesIncTax ? 1m + (taxRate / 100m) : 1m;
-var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
-
-decimal CalculateDisplayPrice(decimal netPrice)
-{
-    var priceWithTax = netPrice * taxMultiplier;
-    return CurrencyService.Round(
-        priceWithTax * displayContext.ExchangeRate,
-        displayContext.CurrencyCode);
-}
-
-var displayPrice = CalculateDisplayPrice(product.Price);
-var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N{displayContext.DecimalPlaces}")}";
-```
-
-`ICurrencyService.Round()` applies the currency's decimal precision (`0` for JPY, `3` for BHD, `2` by default) using `MerchelloSettings.DefaultRounding`.
-
-!!! tip "Avoid copy-pasting pricing logic across views"
-    If you render prices in product cards, search results, quick-view modals, and product detail pages, extract the snippet above into a shared Razor `@helper` / static extension or an ASP.NET Core `ViewComponent` (for example, `<vc:product-price product="product" />`). `GetDisplayContextAsync()` is already cached per HTTP request, so calling it inside a ViewComponent adds zero extra database queries.
-
-## Tax-Inclusive vs. Net Display
-
-| Setting | Price Shown | Typical Use |
-|---------|-------------|-------------|
-| `DisplayPricesIncTax = true` | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts (auto-selected by Setup Wizard) |
-| `DisplayPricesIncTax = false` *(default)* | Net price (tax added at checkout) | B2B, US/Canada storefronts |
-
-Show a clear tax cue next to the price when VAT/GST is included:
-
-```razor
-<span class="price">@formattedPrice</span>
-@if (includesTax)
-{
-    <span class="text-sm text-gray-500">inc. VAT</span>
+    <link rel="alternate" hreflang="@alt.Culture" href="@alt.AbsoluteUrl" />
 }
 ```
 
-## Multi-Currency Display
+### Passing `Accept-Language` to Headless APIs
 
-Display conversion multiplies by `StorefrontDisplayContext.ExchangeRate` (**store → customer** direction):
-
-```text
-Store currency: GBP   | Customer currency: USD
-Display rate (GBP → USD): 1.25  →  20.00 GBP * 1.25 = $25.00 USD
-Invoice rate (USD → GBP): 0.80  →  20.00 GBP / 0.80 = $25.00 USD
+```http
+GET /api/merchello/storefront/catalog/products?page=1&pageSize=24
+Accept-Language: de-DE
+X-Merchello-Store: eu
 ```
 
-!!! warning "Never charge from display amounts"
-    Display conversion is for presentation only. When checkout creates an invoice, Merchello locks the presentment-to-store `PricingExchangeRate` and divides (`storeAmount / PricingExchangeRate`). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+## Related Guides
 
-## Pre-Calculating Variant Prices for JavaScript
-
-When building an interactive variant picker, pre-calculate display prices and formatted strings for every variant server-side so your browser JavaScript simply swaps strings instead of re-implementing tax and currency math:
-
-```csharp
-var variantData = viewModel.AllVariants.Select(v =>
-{
-    var price = CalculateDisplayPrice(v.Price);
-    var prev = v.PreviousPrice.HasValue ? CalculateDisplayPrice(v.PreviousPrice.Value) : (decimal?)null;
-    return new
-    {
-        v.Id,
-        DisplayPrice = price,
-        FormattedDisplayPrice = $"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}",
-        DisplayPreviousPrice = prev,
-        FormattedDisplayPreviousPrice = prev.HasValue
-            ? $"{displayContext.CurrencySymbol}{prev.Value.ToString($"N{displayContext.DecimalPlaces}")}"
-            : null
-    };
-});
-```
-
-## Formatting Currencies
-
-- **Server-side (C#/Razor):** Use `ICurrencyService.FormatAmount(amount, displayContext.CurrencyCode)` or `$"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}"`.
-- **Storefront & Headless JavaScript:** Prefer the pre-formatted strings already returned on Merchello API DTOs (`formattedDisplayPrice`, `formattedDisplayTotal`, `formattedDisplayLineTotal`). When you must format a dynamic client-side total (for example, base price + add-on price), use the browser's built-in `Intl.NumberFormat`:
-
-```javascript
-function formatPrice(amount, currencyCode, locale = navigator.language) {
-    return new Intl.NumberFormat(locale, {
-        style: 'currency',
-        currency: currencyCode
-    }).format(amount);
-}
-```
-
-- **Umbraco Backoffice UI TypeScript extensions only:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` (not available on the public storefront).
-
-!!! warning "Avoid JavaScript `.toFixed()`"
-    Never use `.toFixed(2)` for currency formatting. It breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
-
-## Stock Count Display
-
-Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (defaults to **`false`** across Backoffice Store Settings and code) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
-
-## Next Steps
-
-- [Product Availability](./product-availability.md): show accurate, region-aware stock badges
-- [Basket Service (C#)](../shopping/basket-service.md): calculate cart totals and discounts server-side
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange rate providers and invoice rate locking
+- [Product Page Routing](../products/product-routing.md)
+- [Markets &amp; Fixed Price Lists](markets-and-price-lists.md)
+- [Drop-In Storefront Widgets](../storefront/drop-in-widgets.md)
+- [Email System](../email/email-overview.md)
 
 ================================================================================
 TITLE: Basket Service (C#)
@@ -4102,6 +4814,298 @@ Plan your client error handling around these built-in rate limits (see [Rate Lim
 - [Express Checkout](./express-checkout.md): Apple Pay, Google Pay, PayPal, and adapter scripts
 
 ================================================================================
+TITLE: Draft Orders & B2B Quotes
+SECTION: Operations & Growth - Orders & Fulfilment
+URL: https://YodasMyDad.github.io/Merchello/orders/draft-orders-and-quotes/
+SOURCE: docs/documentation/orders/draft-orders-and-quotes.md
+================================================================================
+
+# Draft Orders &amp; B2B Quotes
+
+Phone orders, wholesale quotes, and custom-engineered B2B requests shouldn't clog your live invoice ledger or reserve warehouse stock before the customer approves the price.
+
+Merchello's **Draft Orders** workspace lets sales staff assemble editable quotes with catalog items, custom line items, negotiated discounts, shipping quotes, and optional expiration windows—then email a hosted **Payment Link** or convert the approved draft into a live Invoice with one click.
+
+## Draft-to-Invoice Lifecycle
+
+```mermaid
+flowchart LR
+    Draft["1. Draft Created\n(Backoffice or API)\nZero stock reserved"] --> Sent["2. Quote / Payment Link Sent\nOptional ExpiresAtUtc"]
+    Sent --> Expired["DraftOrderExpiryJob\nMarks Expired if past window"]
+    Sent --> Approved["3. Customer Approves or Pays"]
+    Approved --> Converted["4. Converted to Live Invoice\nDraftOrderConvertedNotification\nInventory Reserved + Payment Recorded"]
+```
+
+## Merchant Setup (Backoffice First)
+
+1. Open **Merchello &gt; Sales &gt; Draft Orders** and click **New Draft Order**.
+2. Select an existing **Customer** (or enter billing/shipping details), add catalog products or custom quote lines, apply manual discounts, and set an optional **Expiration Date**.
+3. Click **Generate Payment Link** to send a secure checkout/payment URL to the customer—or click **Convert to Invoice** directly when the customer approves on Net-30 account terms.
+4. Expired drafts are automatically transitioned by the cluster-safe `DraftOrderExpiryJob` background worker without manual cleanup.
+
+## Developer Customization (C#)
+
+```csharp
+var draft = await draftOrderService.CreateAsync(new CreateDraftOrderParameters
+{
+    CustomerId = customer.Id,
+    CurrencyCode = "GBP",
+    ExpiresAtUtc = DateTime.UtcNow.AddDays(14),
+    Notes = "Q3 Wholesale Quote",
+    LineItems =
+    [
+        new DraftOrderLineItemInput { ProductId = product.Id, Quantity = 25, UnitPriceOverride = 18.50m }
+    ]
+}, cancellationToken);
+
+// Convert approved draft to a live Merchello Invoice
+var converted = await draftOrderService.ConvertToInvoiceAsync(
+    new ConvertDraftOrderParameters { DraftOrderId = draft.ResultObject!.Id },
+    cancellationToken);
+```
+
+### AI &amp; Automation Integration
+
+- **`Umbraco.Automate`:** Trigger workflows on `Draft Order Created` and `Draft Order Converted`, or automate quote follow-ups with the **`Create Draft Order Payment Link`** action.
+- **`Umbraco.AI`:** Inspect quotes in Copilot using `GetDraftOrderTool` and `SearchDraftOrdersTool`.
+
+## Related Guides
+
+- [Orders Overview](orders-overview.md)
+- [Manual Orders](manual-orders.md)
+- [Payment Links](../payments/payment-links.md)
+- [Customer Statements](statements.md)
+
+================================================================================
+TITLE: Custom Statuses & Print/Export PDFs
+SECTION: Operations & Growth - Orders & Fulfilment
+URL: https://YodasMyDad.github.io/Merchello/orders/custom-statuses-and-documents/
+SOURCE: docs/documentation/orders/custom-statuses-and-documents.md
+================================================================================
+
+# Custom Order Statuses &amp; Print/Export Templates
+
+Every warehouse and workshop has its own workflow stages—*Awaiting Engraving*, *Customs Inspection*, *Quality Check*, or *Ready for Courier Collection*—and needs branded **PDF Invoices, Packing Slips, Pick Lists**, and **CSV/XML exports** for ERP/accounting teams.
+
+Merchello adds **Custom Order Sub-Statuses** cleanly alongside core `OrderStatus` values (zero breaking changes to existing order enums) and ships a built-in **Document &amp; Export Template Engine** powered by PDFsharp (MIT) with full **Product Bundle component explosion**.
+
+## Status &amp; Document Generation Flow
+
+```mermaid
+flowchart LR
+    Order["Order in Backoffice\nCore Status: Processing"] --> Sub["Assign Custom Sub-Status\n(e.g., 'awaiting-engraving')"]
+    Sub --> Notify["OrderCustomStatusChangedNotification\nOptional Email Topic + Webhook Topic\n+ Umbraco Automate Trigger"]
+    Order --> Docs["Document Templates\nSettings &gt; Document Templates"]
+    Docs --> Print["IOrderDocumentRenderer\nPDF Invoice, Packing Slip (with Bundle Components), Pick List"]
+    Docs --> Export["IOrderExportRenderer\nCSV &amp; XML Batch Order Exports"]
+```
+
+## Merchant Setup (Backoffice First)
+
+### Custom Order Sub-Statuses
+1. Navigate to **Merchello &gt; Settings &gt; Order Statuses**.
+2. Click **Add Custom Status**, set a **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (`Pending`, `Processing`, `ReadyToShip`, `Shipped`, `Completed`, etc.).
+3. Optionally link a **Trigger Email Topic** or **Trigger Webhook Topic** so moving an order to that sub-status notifies the customer or external system automatically.
+4. Change an order's sub-status inline on any Order detail screen—or automatically via the `Set Order Custom Status` action in **Umbraco Automate**.
+
+### Print &amp; Export Templates
+1. Navigate to **Merchello &gt; Settings &gt; Document Templates**.
+2. Edit built-in templates or create custom **Print** (`PDF` / `HTML`) or **Export** (`CSV` / `XML`) templates bound to `Invoice` or `Order` entities.
+3. Download single documents directly from the **Order Detail** action menu, or batch-print/export selected orders from the Orders list.
+
+!!! tip "Automatic Bundle Explosion on Packing Slips"
+    For orders containing `ExplodeComponents` Product Bundles, built-in Packing Slip and Pick List templates automatically display each underlying component SKU and total pick quantity so warehouse staff never miss an item.
+
+## Developer Customization (C#)
+
+### Custom PDF Renderer (`IOrderDocumentRenderer`)
+
+```csharp
+// Inject IOrderDocumentRenderer to render any saved template for an Invoice or Order
+var pdf = await orderDocumentRenderer.RenderAsync(
+    new RenderOrderDocumentParameters
+    {
+        TemplateAlias = "uk-vat-invoice",
+        InvoiceId = invoiceId
+    },
+    cancellationToken);
+// pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
+```
+
+### Custom Invoice Number Formatting (`IInvoiceNumberGenerator`)
+
+Configure invoice prefixes and token templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) directly in **Settings &gt; Store**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering sequences.
+
+## Related Guides
+
+- [Orders Overview](orders-overview.md)
+- [Product Bundles](../products/bundles.md)
+- [PDF Generation](../advanced/pdf-generation.md)
+- [Automation Triggers](../automation/triggers.md)
+
+================================================================================
+TITLE: Discount Engine
+SECTION: Operations & Growth - Customers & Promotions
+URL: https://YodasMyDad.github.io/Merchello/discounts/discounts-overview/
+SOURCE: docs/documentation/discounts/discounts-overview.md
+================================================================================
+
+# Discount Engine
+
+Merchello supports code-based and automatic discounts across four categories: product discounts, order discounts, Buy-X-Get-Y (BOGO), and free shipping. Rules are configured in the backoffice and evaluated server-side whenever a basket changes. For C# basket integration (`ICheckoutDiscountService`), see [Checkout Discounts](../checkout/checkout-discounts.md).
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/discounts</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Discounts Engine](../assets/screenshots/backoffice-discounts.png){ loading=lazy }
+
+<figcaption><strong>Discount Engine:</strong> Manage automatic and code-based promotions with live status tabs, segment targeting, stacking priorities, and usage counters.</figcaption>
+</figure>
+
+## Categories, Methods, and Value Types
+
+| Enum | Values | Source |
+| --- | --- | --- |
+| `DiscountCategory` | `AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping` | [`DiscountCategory.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountCategory.cs) |
+| `DiscountMethod` | `Code` (shopper enters at checkout), `Automatic` (evaluated automatically) | [`DiscountMethod.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountMethod.cs) |
+| `DiscountValueType` | `FixedAmount`, `Percentage`, `Free` (100% off, used by `BuyXGetY`) | [`DiscountValueType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/DiscountValueType.cs) |
+| `DiscountRequirementType` | `None`, `MinimumPurchaseAmount`, `MinimumQuantity` | [`DiscountRequirementType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountRequirementType.cs) |
+
+!!! note "Tax-aware math (`ApplyAfterTax`)"
+    Setting `ApplyAfterTax = true` on a discount calculates the saving against the tax-inclusive total and reverse-calculates the pre-tax discount amount (e.g., 10% off £120 inc. tax = £12 saved). The default is `false` (applied to the pre-tax subtotal).
+
+### Category Rules & Stacking
+
+- **`AmountOffProducts`:** applied line by line to matching items via `DiscountTargetRule` (`IsExclusion` supported). Valid [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs) values: `AllProducts`, `SpecificProducts` (matches `ProductId` or `ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, and `Warehouses`.
+- **`AmountOffOrder`:** applied to the running order subtotal (fixed amount or percentage).
+- **`BuyXGetY`:** evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) using `DiscountBuyXGetYConfig`: trigger (`BuyXTriggerType`: `MinimumQuantity` or `MinimumPurchaseAmount`), buy/get target rules (`DiscountTargetType` + target GUIDs), reward value (`DiscountValueType`), selection (`BuyXGetYSelectionMethod`: `Cheapest` or `MostExpensive`), and `PerOrderUsageLimit`.
+- **`FreeShipping`:** uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`, `SelectedCountries`, `ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). When a basket has multiple shipping groups, **every** entry in `DiscountContext.SelectedShippingOptionIds` must be allowed; partial matches do not qualify.
+- **Priority & stacking:** combinable discounts sort by `Priority` (lower runs first, default `1000`) and apply sequentially against a running subtotal. Two discounts stack only when **both** allow combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **Composable Rule Trees (`ALL` / `ANY` / `FUNNEL`):** Combine arbitrarily nested conditions using 5 built-in `IDiscountRuleProvider`s (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) or register custom C# rule providers via `ExtensionManager` (see [Discount Rules &amp; External Product Adapters](../extending/discount-rules-and-adapters.md)).
+- **Bulk Coupon Code Pools &amp; Tiered Volume Discounts:** Generate thousands of single-use campaign codes (`DiscountCouponCode`) under one promotion with CSV export, configure multi-bracket volume/spend tiers (`DiscountTierConfig`), and hook custom surcharges or rebates via `IPriceAdjuster` / `IAmountAdjuster`.
+
+## Applying & Removing Discount Codes via API
+
+Endpoints live on [`CheckoutApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs):
+
+| Method | Route | Behavior & Status Codes |
+| --- | --- | --- |
+| `POST` | `/api/merchello/checkout/discount/apply` | Validates and applies `{ "code": "SAVE10" }` and refreshes automatic discounts. Returns `200`, `400` (invalid/unmet rule), or **`429 Too Many Requests`** (rate-limited at **5 attempts/min per basket**). |
+| `DELETE` | `/api/merchello/checkout/discount/{discountId}` | Removes a promotional discount by `discountId` and refreshes automatic discounts. |
+
+Both endpoints return `ApplyDiscountResponseDto`:
+
+```json
+{
+    "success": true,
+    "message": "Discount applied successfully.",
+    "basket": { "...": "..." },
+    "discountDelta": 5.00,
+    "warnings": []
+}
+```
+
+On `400` or `429`, `success` is `false` and `message` explains why (expired, minimum requirement not met, usage limit reached, customer ineligible, or too many attempts). `discountDelta` reports the absolute change in `displayDiscount` (display currency).
+
+### Storefront JavaScript Example
+
+```javascript
+async function applyDiscountCode(code) {
+    const response = await fetch('/api/merchello/checkout/discount/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+    });
+    const result = await response.json();
+
+    if (response.status === 429) {
+        // Rate limit exceeded (5 attempts/min per basket)
+        return { error: result.message };
+    }
+    if (!response.ok || !result.success) {
+        return { error: result.message };
+    }
+    // result.basket has updated totals; result.discountDelta has display-currency delta
+    return { basket: result.basket, delta: result.discountDelta };
+}
+
+async function removeDiscount(discountId) {
+    const response = await fetch(`/api/merchello/checkout/discount/${discountId}`, {
+        method: 'DELETE'
+    });
+    return response.json();
+}
+```
+
+## Automatic Discounts & Checkout Lifecycle
+
+Automatic discounts require no storefront API call. `ICheckoutDiscountService` and `IDiscountEngine` re-evaluate them automatically on every basket-affecting action:
+
+1. **Basket changes** (add/remove/quantity): evaluates automatic discounts and applies any active [Google Auto Discount](../advanced/google-auto-discount.md).
+2. **Addresses saved:** refreshes location-dependent discounts.
+3. **Shipping selected:** refreshes shipping-dependent discounts (e.g., `FreeShipping`).
+4. **Code applied/removed:** validates the code and refreshes automatic discounts.
+5. **Invoice creation:** freezes discounts as negative-amount line items on the invoice and records usage atomically via `IDiscountService.TryRecordUsageAsync()` (enforcing `TotalUsageLimit` and `PerCustomerUsageLimit`).
+
+If a basket change invalidates an applied discount (for example, dropping below `MinimumPurchaseAmount`), it is removed automatically with a warning message. `DiscountStatusJob` transitions scheduled discounts (`Scheduled` → `Active` → `Expired`).
+
+## Basket & Confirmation Display
+
+Discounts are stored on the basket as negative-amount line items and surfaced on `CheckoutBasketDto` (with matching fields on `OrderConfirmationDto`):
+
+```json
+{
+    "subTotal": 120.00,
+    "discount": 12.00,
+    "tax": 21.60,
+    "shipping": 5.99,
+    "total": 135.59,
+    "formattedDiscount": "$12.00",
+    "formattedDisplayDiscount": "$12.00",
+    "appliedDiscounts": [
+        {
+            "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            "name": "Summer Sale",
+            "code": null,
+            "amount": 12.00,
+            "formattedAmount": "$12.00",
+            "isAutomatic": true
+        }
+    ]
+}
+```
+
+| Field | Use Case |
+| --- | --- |
+| `discount` / `formattedDiscount` | Store-currency total (calculations/reporting) |
+| `displayDiscount` / `formattedDisplayDiscount` | Customer display currency (tax-exclusive) |
+| `taxInclusiveDisplayDiscount` / `formattedTaxInclusiveDisplayDiscount` | Customer display currency when `DisplayPricesIncTax` is enabled |
+| `appliedDiscounts` | Individual discount rows (`code` is `null` and `isAutomatic: true` for automatic discounts) |
+
+## Segment Targeting
+
+Each rule in `Discount.EligibilityRules` uses [`DiscountEligibilityType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountEligibilityType.cs):
+
+- `AllCustomers`: no restriction
+- `CustomerSegments`: members of specified [customer segments](../customers/customer-segments.md) (manual or automated), evaluated internally via `ICustomerSegmentService.IsCustomerInSegmentAsync()`
+- `SpecificCustomers`: explicit customer ID allow-list
+
+## Multi-Currency Invariants
+
+Basket amounts (including discounts) stay in **store currency** regardless of display currency. Display fields calculate on the fly (`amount * rate`); invoice creation converts to presentment currency (`amount / rate`), locks the exchange rate, and stores `DiscountInStoreCurrency` for reporting. Always render DTO-provided display fields rather than hand-converting. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+
+## Related Topics
+
+- [Checkout Discounts](../checkout/checkout-discounts.md): `ICheckoutDiscountService` usage and lifecycle
+- [Customer Segments](../customers/customer-segments.md): segment-gated eligibility
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange-rate invariants
+- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md): internal discount service catalog
+
+================================================================================
 TITLE: Payment System Overview
 SECTION: Operations & Growth - Payments
 URL: https://YodasMyDad.github.io/Merchello/payments/payment-system-overview/
@@ -4306,6 +5310,420 @@ Providers implement [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello
 2. **Handle post-order payments:** Read [Refunds](refunds.md) for gateway and manual refunds, [Payment Links and Invoice Reminders](payment-links.md) for shareable pay URLs, and [Saved Payment Methods](saved-payment-methods.md) for card vaulting.
 3. **Wire custom storefront flows:** See [Checkout Flow](../checkout/checkout-flow.md), [Express Checkout](../checkout/express-checkout.md), and [Checkout API](../checkout/checkout-api.md).
 4. **Build a custom gateway:** Follow the step-by-step guide in [Creating Payment Providers](../extending/creating-payment-providers.md).
+
+================================================================================
+TITLE: 17 Built-in Providers
+SECTION: Operations & Growth - Payments
+URL: https://YodasMyDad.github.io/Merchello/payments/payment-providers/
+SOURCE: docs/documentation/payments/payment-providers.md
+================================================================================
+
+# Built-in Payment Providers
+
+Merchello ships with **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side—for example, Stripe for cards/wallets alongside PayPal, Buckaroo/Nets Easy/Opayo/Kustom/Klarna for regional EU methods, Gift Card split-tender, Zero-Value (`$0`) free checkout, and Manual Purchase Orders—and optionally configure fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Built-In Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
+
+<figcaption><strong>Built-In Gateways:</strong> Install and configure WorldPay, Stripe, Shop Pay, Revolut, PayPal, Braintree, Mollie, Quickpay, Amazon Pay, and Manual Payment from one unified workspace.</figcaption>
+</figure>
+
+!!! warning "Alias stability"
+    A provider's `Alias` is immutable. It is used in webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`), stored settings, and `Payment.PaymentProviderAlias`. Never rename it after deployment.
+
+## Choosing a Payment Provider
+
+Not sure where to start? Pick the provider that matches your target regions and checkout features:
+
+| Provider | Best For | Key Strengths |
+|----------|----------|---------------|
+| **[Stripe](#stripe)** | Best all-rounder for most stores | Embedded cards, Apple Pay, Google Pay, Link, Klarna, payment links, card vaulting, and effortless local testing with the Stripe CLI. |
+| **[PayPal](#paypal)** | Global consumer wallet & Pay Later | High buyer trust worldwide; pairs cleanly alongside Stripe or another card gateway. Supports refunds, payment links, and vaulting. |
+| **[Braintree](#braintree)** | Unified PayPal + Venmo + cards | Single gateway for cards (3DS), PayPal, Venmo (US), Apple/Google Pay, EU local methods (iDEAL, Bancontact, SEPA, eps, P24), and vaulting. |
+| **[WorldPay](#worldpay)** | UK & European enterprise acquiring | Access Worldpay hosted card fields with 3DS, Apple Pay, Google Pay, and auth/capture backed by a dedicated Implementation Manager. |
+| **[Mollie](#mollie)** | Benelux & European local methods | Quick onboarding for iDEAL, Bancontact, Klarna, SEPA Bank Transfer, EPS, Przelewy24, cards, payment links, and simple `test_*` sandbox keys. |
+| **[Quickpay](#quickpay)** | Nordics & Northern Europe | Popular Nordic acquirer hub with MobilePay, ViaBill, Klarna, cards, and payment links. |
+| **[Revolut](#revolut)** | Revolut Pay + cards/wallets | Hosted checkout with Revolut Pay, cards, Apple Pay, and Google Pay, plus refunds and payment links. |
+| **[Shop Pay](#shop-pay-shopify-commerce-components)** | Stores using Shopify Commerce Components | Fast Shop Pay wallet widget backed by your Shopify conduit store. |
+| **[Amazon Pay](#amazon-pay)** | Buyers who prefer their Amazon account | Familiar redirect checkout using the buyer's Amazon account (no gateway refunds or webhooks). |
+| **[Manual Payment](#manual-payment)** | B2B Purchase Orders & offline payments | Auto-enabled on install; lets B2B buyers submit a PO number at checkout and staff record cash, check, or bank transfers. |
+| **Buckaroo (`buckaroo`)** | Netherlands &amp; Belgium | iDEAL, Bancontact, SEPA Direct Debit, Riverty/AfterPay, and Cards with HMAC-SHA256 request signing and push webhook validation. |
+| **Nets Easy / Nexi (`nets-easy`)** | Nordics (DK, NO, SE, FI) | Hosted Checkout with Cards, Dankort, Vipps, MobilePay, Swish, auth/capture, refunds, and webhook authorization verification. |
+| **Opayo / Elavon (`opayo`)** | UK &amp; Ireland | Opayo Pi API v1 cards, Apple Pay, PayPal, deferred capture release instructions, refunds, and HMAC-SHA256 webhooks. |
+| **Kustom (`kustom`)** | Nordics &amp; EU (formerly Klarna Checkout) | Kustom Checkout v3 + Order Management v1 (`kustom-checkout`, `pay-now`, `pay-later`, `slice-it`) across EU &amp; NA regions. |
+| **Standalone Klarna (`klarna`)** | Direct Klarna API (EU, NA, OC) | Direct Klarna Payments v1 + Order Management (`klarna-pay-later`, `klarna-pay-now`, `klarna-pay-in-3`, `klarna-financing`). |
+| **Gift Card (`gift-card`)** | Split-tender gift card &amp; store credit | Automatic redemption of [Gift Cards](../products/gift-cards.md) alongside any gateway or as 100% tender. |
+| **Zero-Value Checkout (`zero`)** | `$0` free orders &amp; 100%-discounted carts | Server-verified tamper-guarded completion when basket total equals `0` (zero external gateway call required). |
+
+## Feature Comparison
+
+Capabilities declared by each provider's `PaymentProviderMetadata` and `GetAvailablePaymentMethods()`:
+
+| Feature | Stripe | PayPal | Amazon Pay | Braintree | WorldPay | Mollie | Quickpay | Revolut | Shop Pay | Manual |
+|---------|--------|--------|------------|-----------|----------|--------|----------|---------|----------|--------|
+| Credit/Debit Cards | Yes | No | No | Yes | Yes | Yes | Yes | Yes | No | No |
+| PayPal | Yes (Express) | Yes | No | Yes | No | Via Hosted | No | No | No | No |
+| Apple Pay | Yes | No | No | Yes | Yes | Via Hosted | No | Via Hosted | No | No |
+| Google Pay | Yes | No | No | Yes | Yes | No | No | Via Hosted | No | No |
+| Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes* | Yes (recording) |
+| Partial Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes* | Yes (recording) |
+| Auth & Capture | Yes | Yes | No | Yes | Yes | Yes | Yes | Yes | No | No |
+| Webhooks | Required | Required | No | Required | Required | Required | Required | Required | Required | No |
+| Payment Links | Yes | Yes | No | No | No | Yes | Yes | Yes | No | No |
+| Saved Methods (Vaulting) | Yes | Yes | No | Yes | **No** | No | No | No | No | No |
+| Purchase Orders | No | No | No | No | No | No | No | No | No | Yes |
+
+*\*Shop Pay gateway refunds require an `adminAccessToken` with `read_orders` and `write_orders` scopes.*
+
+## Step-by-Step Setup, Sandbox Testing & Going Live
+
+Follow this sequence for any payment provider so you never test against real cards or miss a webhook:
+
+1. **Open the provider and read its built-in guide:** Go to **Merchello > Providers > Payments**, locate the provider, and click the **Setup Instructions** (`?`) button for provider-specific portal steps and test card numbers.
+2. **Configure in Test Mode first:** Click **Configure**, keep **Test Mode** (`IsTestMode`) enabled, and paste your sandbox/test credentials (such as Stripe `sk_test_*`/`pk_test_*` or Mollie `test_*`). Credentials marked sensitive are encrypted at rest and masked in the UI. For **Stripe** and **Mollie**, Merchello validates key prefixes against **Test Mode** on save and rejects live/test mismatches automatically.
+3. **Choose payment methods and preview checkout:** Toggle the provider on (**In Checkout**), click **Methods** to enable, rename, or reorder individual methods (cards, Apple Pay, PayPal, local redirects), and inspect the live **Checkout Preview** panel at the bottom of the Payments view.
+4. **Verify in the built-in Test modal & wire local webhooks:** Click **Test** on the provider card to run safe backoffice tests across its tabs:
+   - **Session / Payment / Express:** verifies API authentication and lets you run a test checkout session or card/wallet tokenization without leaving Umbraco.
+   - **Webhooks:** uses **Simulate Webhook** templates to verify your local signature and order reconciliation flow.
+   - **Payment Links / Vault:** tests link generation and saved-method setup on supported providers.
+   - To receive *real* sandbox webhooks on `localhost`, forward events using the provider's CLI (e.g., `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or a temporary HTTPS tunnel (Visual Studio Dev Tunnels, Cloudflare Tunnel, or ngrok).
+5. **Confirm Return and Cancel URLs:** Redirect-based providers send customers back to `/checkout/return` (success/completion) and `/checkout/cancel` (abandoned payment). If your gateway portal requires allowlisting return URLs (such as Amazon Pay), register your storefront's full HTTPS `/checkout/return` URL.
+
+!!! tip "Going Live Checklist"
+    Before turning off **Test Mode** on production (see also the full [Go-Live Checklist](../getting-started/go-live-checklist.md)):
+
+    - **Swap credentials:** Replace sandbox keys with production keys and verify the store currency matches your merchant account.
+    - **Register production webhooks:** Create a live webhook endpoint pointing to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` and paste the **production** signing secret into Merchello.
+    - **Uncheck Test Mode:** Open **Configure**, uncheck **Test Mode**, and save (Merchello blocks saving Stripe `*_test_*` or Mollie `test_*` keys when Test Mode is off, and vice versa).
+    - **Run a real end-to-end penny test:** Complete one low-value live order, confirm the webhook marks the invoice **Paid**, and issue a full refund from **Merchello > Orders** to verify refunds work too.
+
+---
+
+## Stripe
+
+**Alias:** `stripe`
+
+- **Best for:** Most ecommerce stores needing embedded cards, Apple Pay, Google Pay, Klarna, payment links, and card vaulting in one gateway.
+- **Sandbox notes:** Toggle **Test mode** in the Stripe Dashboard, use `pk_test_*` / `sk_test_*`, and test cards like `4242 4242 4242 4242`. Merchello enforces key consistency on save; `sk_live_`/`rk_live_`/`pk_live_` keys are rejected while **Test Mode** is on, and `sk_test_`/`rk_test_`/`pk_test_` keys are rejected while **Test Mode** is off. Use `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe` for local webhooks.
+
+Supports cards (`HostedFields` or `Redirect`), express wallets (`Widget`), full/partial refunds, auth & capture, payment links (Stripe Payment Links API), and vaulting (`RequiresProviderCustomerId = true`).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `secretKey` | Yes | Stripe Secret Key (`sk_test_*` or `sk_live_*`) |
+| `publishableKey` | Yes | Stripe Publishable Key (`pk_test_*` or `pk_live_*`) |
+| `webhookSecret` | Yes | Webhook Signing Secret (`whsec_*`) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/stripe` (Stripe Dashboard → **Developers > Webhooks**)
+- **Events:** `checkout.session.completed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`
+
+### Payment Methods
+
+| Alias | Integration | Notes |
+|-------|-------------|-------|
+| `cards-elements` | `HostedFields` | Unified Payment Element (default when `methodAlias` is omitted) |
+| `cards-hosted` | `HostedFields` | Individual card number/expiry/CVC fields with per-field styling |
+| `cards` | `Redirect` | Stripe Checkout hosted page |
+| `applepay` | `Widget` | Express checkout (requires Stripe domain verification) |
+| `googlepay` | `Widget` | Express checkout (Chrome/Android) |
+| `link` | `Widget` | Express checkout: Link by Stripe |
+| `amazonpay` | `Widget` | Express checkout: Amazon Pay via Stripe |
+| `paypal` | `Widget` | Express checkout: PayPal via Stripe |
+| `klarna` | `Widget` | Express checkout: Klarna Buy Now, Pay Later |
+
+## PayPal
+
+**Alias:** `paypal`
+
+- **Best for:** Global stores wanting trusted PayPal Checkout and Pay Later installment buttons alongside a card gateway.
+- **Sandbox notes:** Create a **Merchant** app under **Sandbox** at [developer.paypal.com](https://developer.paypal.com) and sign into checkout using a Sandbox Buyer account from **Sandbox > Accounts**.
+
+Uses the PayPal Server SDK (Orders V2 / Payments V2) with `Widget` buttons, full/partial refunds, auth & capture, payment links (PayPal Invoicing V2 API), and vaulting (`RequiresProviderCustomerId = false`).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `clientId` | Yes | PayPal REST API Client ID |
+| `clientSecret` | Yes | PayPal REST API Client Secret |
+| `webhookId` | Yes | PayPal Webhook ID (signature verification) |
+| `brandName` | No | Brand name displayed on PayPal checkout (max 127 chars) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/paypal` (PayPal Developer Dashboard → **My Apps & Credentials > Webhooks**)
+- **Events:** `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`
+
+### Payment Methods
+
+| Alias | Integration | Express | Notes |
+|-------|-------------|---------|-------|
+| `paypal` | `Widget` | Yes | Standard PayPal Buttons |
+| `paylater` | `Widget` | No | PayPal Pay Later installments |
+
+## Amazon Pay
+
+**Alias:** `amazonpay`
+
+- **Best for:** Stores with high Amazon Prime customer overlap wanting a quick redirect wallet option.
+- **Sandbox notes:** Generate Sandbox keys in the Amazon Pay developer portal, keep **Test Mode** enabled, and allowlist `https://your-site.com/checkout/return`.
+
+Uses Amazon Pay API v2 Checkout Sessions with `Redirect` integration (`amazonpay` method).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `publicKeyId` | Yes | Amazon Pay Public Key ID |
+| `privateKey` | Yes | Amazon Pay Private Key (PEM format) |
+| `storeId` | Yes | Amazon Pay Store ID |
+| `region` | Yes | `NA` (North America), `EU` (Europe), or `JP` (Japan) |
+
+Configure `https://your-site.com/checkout/return` as an allowed return URL in the Amazon Pay developer portal.
+
+!!! note "No gateway refunds, webhooks, or vaulting"
+    Process Amazon Pay refunds in the Amazon Pay dashboard, then record them in Merchello via [Recording a Manual Refund](refunds.md#recording-a-manual-refund).
+
+## Braintree
+
+**Alias:** `braintree`
+
+- **Best for:** Merchants consolidating cards, PayPal, Venmo (US), Apple/Google Pay, and EU local payment methods under one PayPal-owned account with card vaulting.
+- **Sandbox notes:** Create a free sandbox at [sandbox.braintreegateway.com](https://sandbox.braintreegateway.com), copy keys from **Settings > API**, and test with card `4111 1111 1111 1111`. Link a PayPal sandbox account in Braintree before enabling PayPal via Braintree.
+
+Supports cards (`HostedFields` with 3D Secure), express wallets and EU local payment methods (`Widget`), full/partial refunds, auth & capture, and vaulting (`RequiresProviderCustomerId = true`).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `merchantId` | Yes | Braintree Merchant ID |
+| `publicKey` | Yes | Braintree Public Key |
+| `privateKey` | Yes | Braintree Private Key |
+| `merchantAccountId` | No | Specific Merchant Account ID for multi-currency |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/braintree` (Braintree Control Panel → **Settings > Webhooks**)
+- **Events:** `TransactionSettled`, `TransactionSettlementDeclined`, `DisputeOpened`, `DisputeLost`, `DisputeWon`, plus `LocalPaymentCompleted`, `LocalPaymentReversed`, `LocalPaymentExpired` when using EU local methods
+
+### Payment Methods
+
+| Alias | Integration | Region / Notes |
+|-------|-------------|----------------|
+| `cards` | `HostedFields` | Credit/debit cards with 3D Secure |
+| `paypal` | `Widget` | Express: PayPal via Braintree |
+| `applepay` | `Widget` | Express: Apple Pay (requires Apple developer setup) |
+| `googlepay` | `Widget` | Express: Google Pay |
+| `venmo` | `Widget` | Express: Venmo (`US` only) |
+| `ideal` | `Widget` | iDEAL (`NL`) |
+| `bancontact` | `Widget` | Bancontact (`BE`) |
+| `sepa` | `Widget` | SEPA Direct Debit (`EU`) |
+| `eps` | `Widget` | eps (`AT`) |
+| `p24` | `Widget` | Przelewy24 (`PL`) |
+
+## WorldPay
+
+**Alias:** `worldpay`
+
+- **Best for:** UK and European enterprises with an existing Access Worldpay acquiring contract requiring embedded 3D Secure cards plus Apple Pay and Google Pay.
+- **Sandbox notes:** Request Access Worldpay try-environment credentials (`https://try.access.worldpay.com/`) from your Implementation Manager and test with `4444 3333 2222 1111` (standard) or `4000 0000 0000 1091` (3DS challenge).
+
+Access Worldpay REST API supporting cards (`HostedFields` via Access Checkout SDK with 3D Secure), Apple Pay and Google Pay (`Widget`), full/partial refunds, and auth & capture. Does not support payment links or vaulting.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `serviceKey` | Yes | Basic Auth username (from WorldPay Implementation Manager) |
+| `clientKey` | Yes | Basic Auth password (from WorldPay Implementation Manager) |
+| `merchantEntity` | Yes | Entity for billing/reporting (e.g., `default`) |
+| `merchantId` | Yes | `AccessCheckoutIdentity` for the Checkout SDK |
+| `webhookSecret` | Yes (for webhooks) | Shared secret or HMAC signing key for authenticating incoming webhooks (**required**; webhooks fail closed if omitted) |
+| `narrativeLine1` | No | Statement descriptor (max 25 chars) |
+| `appleMerchantId` | No | Apple Pay Merchant ID |
+| `appleMerchantDomain` | No | Verified storefront domain for Apple Pay (defaults to your Store `WebsiteUrl` host) |
+| `googleMerchantId` | No | Google Pay Gateway Merchant ID |
+| `defaultCurrency` | No | Default currency code (default: `GBP`) |
+
+!!! warning "Webhook secret fails closed"
+    WorldPay webhook validation rejects all incoming webhooks if `webhookSecret` is empty. Configure a shared secret or HMAC signing key with your WorldPay Implementation Manager before enabling webhooks.
+
+### Webhook Setup
+
+Request webhook setup through your WorldPay Implementation Manager:
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/worldpay`
+- **Events:** `authorized`, `sentForSettlement`, `refused`, `refundFailed`
+
+### Payment Methods
+
+| Alias | Integration | Notes |
+|-------|-------------|-------|
+| `cards` | `HostedFields` | Access Checkout SDK with 3D Secure (for split-origin headless SPAs, set your SPA origin as **Store Website URL** under **Merchello > Settings > Store** so `/api/merchello/checkout/worldpay/3ds-return` targets it with `postMessage`, and set `window.MerchelloPayment.apiBaseUrl` if reusing the built-in adapter) |
+| `applepay` | `Widget` | Express: uses `POST /api/merchello/checkout/worldpay/apple-pay-validate` |
+| `googlepay` | `Widget` | Express: Google Pay SDK |
+
+## Mollie
+
+**Alias:** `mollie`
+
+- **Best for:** Benelux and European storefronts needing iDEAL, Bancontact, Klarna, SEPA, EPS, and Przelewy24 with quick setup and payment links.
+- **Sandbox notes:** Copy your `test_*` key from **Developers > API keys** in the Mollie Dashboard. Merchello enforces key consistency on save; `live_*` keys are rejected while **Test Mode** is on, and `test_*` keys are rejected while **Test Mode** is off. Mollie's test checkout screen lets you click **Paid**, **Failed**, or **Canceled** without entering card details.
+
+Uses the Mollie Payments API v2 with `Redirect` integration (hosted checkout plus optional method-specific shortcuts), full/partial refunds, auth & capture (`captureMode`), payment links, and dual Classic (`application/x-www-form-urlencoded` fetch-verified) + Next-Gen (`X-Mollie-Signature` HMAC-SHA256) webhooks.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `apiKey` | Yes | Mollie API key (`test_*` or `live_*`) |
+| `profileId` | No | Optional Mollie website profile ID (`pfl_*`) |
+| `webhookSigningSecret` | No | Signing secret for Mollie Next-Gen JSON webhooks (`X-Mollie-Signature`); leave blank for classic fetch-verified webhooks |
+| `captureMode` | No | `automatic` (default) or `manual` |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/mollie`
+- Classic webhooks send `id=tr_*` (verified by fetching the payment directly from Mollie's API); Next-Gen webhooks verify `X-Mollie-Signature`.
+
+### Payment Methods
+
+| Alias | Integration | Default Visibility | Notes |
+|-------|-------------|--------------------|-------|
+| `mollie` | `Redirect` | Shown | All payment methods enabled on the Mollie profile |
+| `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24` | `Redirect` | Hidden by default | Optional method-specific redirect shortcuts |
+
+## Quickpay
+
+**Alias:** `quickpay`
+
+- **Best for:** Danish, Nordic, and Northern European merchants needing MobilePay, ViaBill, Klarna, and local acquiring through Quickpay.
+- **Sandbox notes:** Generate an API User key and copy your Account Private Key from Quickpay Manager (**Settings > Integration**), keep **Test Mode** enabled, and enable Quickpay's test acquirer for sandbox card tests.
+
+Uses Quickpay Payment API v10 (`Accept-Version: v10`) with `Redirect` Payment Window (`POST /payments` + `PUT /payments/{id}/link`), full/partial refunds, auth & capture (`autoCapture`), payment links, and `QuickPay-Checksum-Sha256` HMAC-SHA256 callback verification.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `apiKey` | Yes | Quickpay API User key (HTTP Basic Auth) |
+| `privateKey` | Yes | Account private key for `QuickPay-Checksum-Sha256` callback verification |
+| `autoCapture` | No | Automatically capture funds on authorization (default: `true`) |
+| `language` | No | Payment window language code (default: `en`) |
+| `paymentMethods` | No | Optional comma-separated Quickpay payment method filter |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/quickpay` (sent automatically via `callback_url` on public HTTPS stores)
+
+### Payment Methods
+
+| Alias | Integration | Default Visibility | Notes |
+|-------|-------------|--------------------|-------|
+| `quickpay` | `Redirect` | Shown | Quickpay Payment Window (cards & local methods) |
+| `creditcard`, `mobilepay`, `klarna`, `viabill` | `Redirect` | Hidden by default | Optional method-specific redirect shortcuts |
+
+## Revolut
+
+**Alias:** `revolut`
+
+- **Best for:** UK/EU merchants using Revolut Business who want Revolut Pay alongside cards, Apple Pay, and Google Pay on a single hosted checkout with payment links.
+- **Sandbox notes:** Create a sandbox merchant account at [sandbox-business.revolut.com](https://sandbox-business.revolut.com), copy the sandbox secret key from **Merchant > APIs**, and keep **Test Mode** enabled so Merchello targets `sandbox-merchant.revolut.com`.
+
+Uses the Revolut Merchant API (`Revolut-Api-Version: 2025-12-04`) with `Redirect` Hosted Checkout (supporting Revolut Pay, Cards, Apple Pay, and Google Pay), full/partial refunds, auth & capture (`captureMode`), payment links, and `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 webhook verification (with 5-minute replay tolerance and secret rotation support).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `secretKey` | Yes | Revolut Merchant API secret key (sandbox or production based on Test Mode) |
+| `webhookSigningSecret` | No | Webhook signing secret (`wsk_*`) for `Revolut-Signature` verification |
+| `captureMode` | No | `automatic` (default) or `manual` |
+| `apiVersion` | No | Revolut API version header (default: `2025-12-04`) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/revolut`
+- **Events:** `ORDER_COMPLETED`, `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, `ORDER_PAYMENT_FAILED`, `ORDER_CANCELLED`
+
+### Payment Methods
+
+| Alias | Integration | Express | Default Visibility | Notes |
+|-------|-------------|---------|--------------------|-------|
+| `revolut` | `Redirect` | No | Shown | Revolut Hosted Checkout (Revolut Pay, cards, Apple Pay, Google Pay) |
+
+## Shop Pay (Shopify Commerce Components)
+
+**Alias:** `shoppay`
+
+- **Best for:** Enterprise merchants running Shopify Commerce Components who want to offer Shop Pay wallet checkout on an Umbraco storefront.
+- **Sandbox notes:** Test with a Shopify development/conduit store and Bogus/test gateway enabled in Shopify Payments; supply `adminAccessToken` if you also want to test refunds from Merchello.
+
+Integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-components/pay) (`shop-pay-payment-request.js`) via Shopify Storefront GraphQL (`shopPayPaymentRequestSessionCreate` / `shopPayPaymentRequestSessionSubmit`), Admin GraphQL (`shopPayPaymentRequestReceipt` / `refundCreate`), a built-in checkout widget adapter (`shoppay-payment-adapter.js`), and `X-Shopify-Hmac-Sha256` webhook verification.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `shopDomain` | Yes | Shopify conduit store domain (`your-store.myshopify.com`) |
+| `shopId` | Yes | Numeric Shopify Shop ID for `window.ShopPay.PaymentRequest.configure` |
+| `clientId` | Yes | Shop Pay Client ID |
+| `storefrontAccessToken` | Yes | Storefront GraphQL API access token |
+| `adminAccessToken` | No | Admin GraphQL API access token (`read_orders`, `write_orders`; required for gateway refunds) |
+| `webhookSecret` | No | Shopify App Client Secret for `X-Shopify-Hmac-Sha256` verification |
+| `apiVersion` | No | Shopify GraphQL API version (default: `2025-10`) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/shoppay`
+- **Topics:** `orders/paid`, `orders/cancelled`, `refunds/create`
+
+### Payment Methods
+
+| Alias | Integration | Express | Default Visibility | Notes |
+|-------|-------------|---------|--------------------|-------|
+| `shoppay` | `Widget` | No | Shown | Embedded Shop Pay wallet button using `shop-pay-payment-request.js` |
+
+## Manual Payment
+
+**Alias:** `manual`
+
+- **Best for:** B2B stores accepting Purchase Orders on net terms, plus recording offline cash, check, or bank transfer payments in the backoffice.
+- **Sandbox notes:** Auto-enabled on install with zero configuration, useful for testing end-to-end checkout and fulfilment flows before connecting an external gateway.
+
+Implemented in [`ManualPaymentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/BuiltIn/ManualPaymentProvider.cs). Supports full/partial refund recording (accounting only); no auth/capture, webhooks, payment links, or vaulting.
+
+### Payment Methods
+
+| Alias | Integration | Checkout Visibility | Behavior |
+|-------|-------------|---------------------|----------|
+| `manual` | `DirectForm` | Hidden (`ShowInCheckoutByDefault = false`) | Backoffice recording of cash, check, bank transfer, or other offline payments |
+| `purchaseorder` | `DirectForm` | Shown | Collects PO number, saves it to `Invoice.PurchaseOrder`, adds a customer-visible invoice note, and sets `SkipPaymentRecording = true` (leaving the invoice unpaid until payment is recorded manually) |
+
+Form field values are returned on `PaymentResult.ProviderData` at processing time (not stored as a column on `Payment`).
+
+## Need Another Gateway?
+
+Merchello discovers custom `IPaymentProvider` implementations automatically via `ExtensionManager` and adds them to **Merchello > Providers > Payments**. See [Creating Payment Providers](../extending/creating-payment-providers.md) for a complete implementation guide.
+
+## Next Steps
+
+- [Payment System Overview](payment-system-overview.md): lifecycle, status math, and idempotency
+- [Refunds](refunds.md): backoffice and API refunds across all 10 providers
+- [Payment Links and Invoice Reminders](payment-links.md): collecting unpaid invoices
+- [Saved Payment Methods](saved-payment-methods.md): card vaulting with Stripe, PayPal, and Braintree
+- [Express Checkout](../checkout/express-checkout.md): wiring Apple Pay, Google Pay, and PayPal buttons
 
 ================================================================================
 TITLE: Shipping Overview
@@ -5076,7 +6494,7 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
    - Provides `en` localization labels and descriptions (`uaiToolScope_*`) for Merchello's AI tool scopes.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
    - Registers 6 backend `IAIEntityAdapter` implementations (including Product Type subtypes for Prompt scoping).
-   - Auto-registers **7 `AIToolScopeBase` scopes** and **18 permission-gated `AIToolBase` commerce tools** (15 read-only + 3 guarded Backoffice staging tools sharing Merchello's MCP proposal & DataSync guardrails).
+   - Auto-registers **7 `AIToolScopeBase` scopes** and **25 permission-gated `AIToolBase` commerce tools** (22 read-only + 3 guarded Backoffice staging tools sharing Merchello's MCP proposal & DataSync guardrails).
    - Auto-registers **`MerchelloKnowledgeSet`** (`id: "merchello"`), supplying Merchello's domain model, pricing/multi-currency rules, SEO conventions, and zero-secret setup rules to LLMs on demand.
 
 ## Version Compatibility
@@ -5120,13 +6538,13 @@ Install `Umbraco.Community.Merchello.AI` matching your Merchello major version a
 No manual `Program.cs` registration is required:
 
 - `MerchelloAIComposer` automatically invokes `builder.AddMerchelloAI()` during Umbraco startup to register the 6 backend entity adapters and `IMerchelloAIToolAuthorizer`.
-- Umbraco.AI discovers all 18 tools, 7 scopes, and `MerchelloKnowledgeSet` automatically via `IDiscoverable`.
+- Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` automatically via `IDiscoverable`.
 - Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello AI adapter and tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per invocation—preventing captive scoped DbContext bugs.
 
 ## Deep-Dive Guides
 
 - **[Entity Adapters & Prompts](umbraco-ai-entity-adapters.md):** Supported entities, editable vs read-only properties, Product Type subtypes, TipTap & Element Type editing, and workspace context mechanics.
-- **[Copilot Tools, Scopes & Knowledge Set](umbraco-ai-copilot-tools.md):** Complete reference for all 18 tools, 7 permission scopes, RBAC enforcement, guarded setup staging, and `MerchelloKnowledgeSet`.
+- **[Copilot Tools, Scopes & Knowledge Set](umbraco-ai-copilot-tools.md):** Complete reference for all 25 tools, 7 permission scopes, RBAC enforcement, guarded setup staging, and `MerchelloKnowledgeSet`.
 - **[Built-In MCP Server](mcp-server.md):** Connecting external clients (Claude, ChatGPT, Cursor) over OAuth 2.1 + PKCE.
 - **[Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md):** Configuring Umbraco User Group permissions consumed by `IMerchelloAIToolAuthorizer`.
 
@@ -5158,23 +6576,28 @@ AddMerchello(pluginAssemblies?)
 
 Plugin classes must be **`public`** and **non-abstract** (`DiscoverProviderAssemblies()` and `ExtensionManager` scan via `assembly.GetExportedTypes()`).
 
-## Discovered Plugin Interfaces (12)
+## Discovered Plugin Interfaces (17)
 
 Authoritative list: [`DiscoverProviderAssemblies()` in `Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs).
 
 | Interface | Purpose & Built-in Examples | Guide |
 | --- | --- | --- |
-| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 10 built-in payment gateways (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay) | [Payment Providers](creating-payment-providers.md) |
+| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 17 built-in payment providers (14 gateways: Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna + 3 built-in: Manual, Gift Card, Zero) | [Payment Providers](creating-payment-providers.md) |
 | [`IShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) | 6 built-in shipping providers (Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo) | [Shipping Providers](creating-shipping-providers.md) |
 | [`ITaxProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) | 4 built-in tax providers (Manual, Avalara, Stripe Tax, TaxJar) | [Tax Providers](creating-tax-providers.md) |
 | [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) | 2 built-in 3PL fulfilment providers (ShipBob, Supplier Direct) | [Fulfilment Providers](creating-fulfilment-providers.md) |
+| [`ISearchProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Search/Providers/Interfaces/ISearchProvider.cs) | 2 built-in search providers (Database, Lucene BM25) | [Product Search](../products/product-search.md) |
 | [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) | Currency exchange rate sources (Frankfurter) | [Exchange Rate Providers](creating-exchange-rate-providers.md) |
 | [`IAddressLookupProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/Interfaces/IAddressLookupProvider.cs) | Address autocomplete and validation (getAddress.io) | [Address Lookup Providers](creating-address-lookup-providers.md) |
 | [`IOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/Interfaces/IOrderGroupingStrategy.cs) | Order grouping strategies (Default Warehouse) | [Order Grouping](custom-order-grouping.md) |
 | [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) | Commerce protocol adapters (UCP) | [Protocol Adapters](commerce-protocol-adapters.md) |
-| [`IProductFeedValueResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs) | 6 built-in product feed resolvers (Supplier, Stock Status, On Sale, Product Type, Collections, Native Commerce) | [Product Feed Resolvers](creating-product-feed-resolvers.md) |
+| [`IProductFeedValueResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs) | Built-in product feed value resolvers for Google & OpenAI feeds | [Product Feed Resolvers](creating-product-feed-resolvers.md) |
+| [`IDiscountRuleProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Providers/Interfaces/IDiscountRuleProvider.cs) | 5 built-in composable discount rule providers for `ALL`/`ANY`/`FUNNEL` trees | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IPriceAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IPriceAdjuster.cs) | Custom line-item price adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IAmountAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IAmountAdjuster.cs) | Custom order-level amount adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IImportSourceAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DataSync/Adapters/Interfaces/IImportSourceAdapter.cs) | Store migration & DataSync import source adapters | [Product Import / Export](../products/product-import-export.md) |
 | [`IMerchelloAction`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Actions/Interfaces/IMerchelloAction.cs) | Custom backoffice/entity actions | [Actions System](../advanced/actions-system.md) |
-| [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) | 5 built-in configuration & catalog health checks | [Health Checks](../health-checks/health-checks.md) |
+| [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) | Built-in configuration & catalog health checks | [Health Checks](../health-checks/health-checks.md) |
 | [`IEmailAttachment`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Interfaces/IEmailAttachment.cs) | Email attachment generators (Invoice PDF, Order PDF, Line Items CSV) | [Email System](../email/email-overview.md) |
 
 ## Registering Your Assembly
@@ -5199,7 +6622,7 @@ Not every Merchello extensibility point uses `ExtensionManager`. Use this table 
 
 | Extension Kind | Mechanism | How to Wire It |
 | --- | --- | --- |
-| The 12 plugin interfaces above (providers, strategies, resolvers, actions, health checks, attachments, protocol adapters) | **`ExtensionManager`** | Make the class `public` and non-abstract; pass `pluginAssemblies` to `AddMerchello()` if it lives in a separate class library |
+| The 17 plugin interfaces above (providers, strategies, search, discount rules, adjusters, resolvers, actions, health checks, attachments, protocol adapters) | **`ExtensionManager`** | Make the class `public` and non-abstract; pass `pluginAssemblies` to `AddMerchello()` if it lives in a separate class library |
 | [Notification handlers](notification-handlers.md) (`INotificationAsyncHandler<T>`) | **`IComposer`** | `builder.AddNotificationAsyncHandler<TNotification, THandler>()` |
 | Custom services, [factories](../advanced/factories.md), options, named `HttpClient`s | **`IComposer` / `Program.cs`** | `builder.Services.AddScoped<...>()`, `AddSingleton<...>()`, `AddHttpClient(...)` |
 | Custom [background jobs](../background-jobs/background-jobs.md) (`BackgroundService`) | **`IComposer` / `Program.cs`** | `builder.Services.AddHostedService<MyBackgroundJob>()` |
@@ -5258,6 +6681,403 @@ Walk through this checklist when a custom provider, action, or strategy doesn't 
 - [Custom Payment Providers](creating-payment-providers.md) | [Custom Shipping Providers](creating-shipping-providers.md) | [Custom Tax Providers](creating-tax-providers.md)
 - [Custom Fulfilment Providers](creating-fulfilment-providers.md) | [Custom Exchange Rate Providers](creating-exchange-rate-providers.md) | [Custom Address Lookup Providers](creating-address-lookup-providers.md)
 - [Custom Order Grouping](custom-order-grouping.md) | [Product Feed Resolvers](creating-product-feed-resolvers.md) | [Notification Handlers](notification-handlers.md) | [Commerce Protocol Adapters](commerce-protocol-adapters.md)
+
+================================================================================
+TITLE: Discount Rules, Price Adjusters & Adapters
+SECTION: Extending & DevOps - Core Extensibility
+URL: https://YodasMyDad.github.io/Merchello/extending/discount-rules-and-adapters/
+SOURCE: docs/documentation/extending/discount-rules-and-adapters.md
+================================================================================
+
+# Discount Rules, Price Adjusters &amp; External Product Adapters
+
+Real-world commerce rarely fits inside hardcoded percentage boxes. Whether you need a custom promotional rule (*"15% off if the buyer belongs to a Trade Guild and orders 3+ items from Summer Collection"*), a dynamic formula price for made-to-measure blinds (`width × height × fabricRate`), or a catalog sourced from an external ERP/PIM or Umbraco Document Nodes—Merchello exposes clean, non-breaking C# interfaces for all of them.
+
+## Pricing &amp; Promotion Extensibility Pipeline
+
+```mermaid
+flowchart LR
+    Src["IProductAdapter\n(Default DB or External ERP / CMS Nodes)"] --> Price["IProductPricingResolver\n(Dynamic Formula / Custom Dimensions)"]
+    Price --> Market["IPriceResolutionService\n(Member Tier -> Market Fixed Price -> FX)"]
+    Market --> Rules["Composable Discount Engine\nALL / ANY / FUNNEL Trees\n+ Custom IDiscountRuleProvider"]
+    Rules --> Adj["IPriceAdjusterPipeline\nCustom IPriceAdjuster &amp; IAmountAdjuster"]
+    Adj --> Tax["ITaxOrchestrationService\nGross / Net Single Source of Truth"]
+```
+
+## 1. Composable Discount Rule Providers (`IDiscountRuleProvider`)
+
+Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
+
+```csharp
+using Merchello.Core.Discounts.Providers.Interfaces;
+using Merchello.Core.Discounts.Providers.Models;
+
+public sealed class TradeAccountDiscountRuleProvider : IDiscountRuleProvider
+{
+    public string Alias => "trade-account-tier";
+    public string DisplayName => "Trade Account Minimum Spend";
+    public string Description => "Matches orders meeting a minimum trade subtotal threshold.";
+    public IReadOnlyList<string> SettingKeys => ["minOrderTotal"];
+
+    public DiscountRuleEvaluationResult Evaluate(DiscountRuleEvaluationContext context)
+    {
+        var required = context.Settings.TryGetValue("minOrderTotal", out var raw)
+            && decimal.TryParse(raw, out var min) ? min : 500m;
+
+        return context.DiscountContext.SubTotal >= required
+            ? DiscountRuleEvaluationResult.Match(context.CandidateLineItems)
+            : DiscountRuleEvaluationResult.Fail($"Trade discount requires at least {required:F2}.");
+    }
+}
+```
+
+## 2. Custom Price &amp; Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`)
+
+Auto-discovered by `ExtensionManager` and executed in priority order through `IPriceAdjusterPipeline` to apply custom surcharges, eco-levies, member rebates, or tiered adjustments cleanly inside `ICheckoutService.CalculateBasketAsync()`.
+
+## 3. External Product Adapters (`IProductAdapter` &amp; `IProductPricingResolver`)
+
+Replace or decorate the default DB-backed `IProductAdapter` and `IProductPricingResolver` in DI to hydrate product snapshots from Umbraco content nodes, an ERP/PIM API, or compute custom formula prices from customer personalization inputs (`CustomPropertiesJson`):
+
+```csharp
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
+
+public sealed class BlindsFormulaPricingResolver(IProductPricingResolver inner) : IProductPricingResolver
+{
+    public async Task<ResolvedProductPrice> ResolveUnitPriceAsync(
+        ProductPricingResolutionContext context,
+        CancellationToken ct = default)
+    {
+        var resolved = await inner.ResolveUnitPriceAsync(context, ct);
+
+        if (context.CustomProperties is { } props &&
+            props.TryGetValue("widthCm", out var wStr) &&
+            props.TryGetValue("heightCm", out var hStr) &&
+            decimal.TryParse(wStr, out var width) &&
+            decimal.TryParse(hStr, out var height))
+        {
+            var sqMeters = Math.Max(0.5m, (width * height) / 10000m);
+            var formulaPrice = Math.Round(sqMeters * resolved.UnitPrice, 2, MidpointRounding.AwayFromZero);
+            return new ResolvedProductPrice
+            {
+                UnitPrice = formulaPrice,
+                CompareAtPrice = resolved.CompareAtPrice,
+                CurrencyCode = resolved.CurrencyCode,
+                IsFixedPresentmentOverride = resolved.IsFixedPresentmentOverride,
+                PriceListId = resolved.PriceListId,
+                MarketId = resolved.MarketId,
+                PricesIncludeTax = resolved.PricesIncludeTax,
+                Source = "BlindsFormula"
+            };
+        }
+
+        return resolved;
+    }
+}
+```
+
+## Related Guides
+
+- [Discount Engine](../discounts/discounts-overview.md)
+- [Extension Manager](extension-manager.md)
+- [Automated Testing with Merchello.Testing](automated-testing.md)
+- [Markets &amp; Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
+
+================================================================================
+TITLE: Environment Config Sync (uSync & Deploy)
+SECTION: Extending & DevOps - Agency DevOps & Testing
+URL: https://YodasMyDad.github.io/Merchello/extending/config-sync-and-devops/
+SOURCE: docs/documentation/extending/config-sync-and-devops.md
+================================================================================
+
+# Environment Config Sync, uSync &amp; Umbraco Deploy
+
+Promoting store settings, tax groups, regional markets, custom order statuses, document templates, and email configurations from Dev &rarr; Staging &rarr; Production shouldn't require manual clicking in every environment—and must **never** leak customer PII or encrypted payment API keys into Git.
+
+Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
+
+1. **Built-In Backoffice JSON Config Sync** (`Settings &gt; Config Sync` + REST API)
+2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`)
+3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
+
+## Dev &rarr; Staging &rarr; Prod Sync Pipeline
+
+```mermaid
+flowchart LR
+    Dev["Dev Environment\nStore Settings, Markets, Tax Groups,\nStatuses, Document &amp; Email Templates"] --> Engine["IStoreConfigSyncService\nZero-PII &amp; Zero-Secret Snapshot\n(Provider SettingsJson NEVER exported)"]
+    Engine --> JSON["Settings &gt; Config Sync\nExport / Dry-Run Diff Table / Apply"]
+    Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v17/Merchello/{storeKey}.json + .config"]
+    Engine --> Deploy["Umbraco.Community.Merchello.Deploy\numb://merchello-store-config/{guid}\nSHA-256 Artifact Hash"]
+    JSON --> Prod["Staging / Production\nIdempotent GUID/Alias Upsert\n+ Cache Invalidation"]
+    USync --> Prod
+    Deploy --> Prod
+```
+
+## Security Guarantees (Always Enforced)
+
+| Included in Config Snapshots | Strictly Excluded (Never Exported) |
+| --- | --- |
+| Store calculation &amp; display settings (currency, gross/net tax, rounding, invoice prefix/template) | Customer records, addresses, emails, or any PII |
+| Tax Groups &amp; Regional Tax Rates | Orders, Invoices, Baskets, Payments, Draft Orders, Gift Cards, Subscriptions |
+| Markets &amp; Country Assignments | Encrypted `ProviderConfiguration.SettingsJson` (API keys, webhook secrets, passwords) |
+| Custom Order Sub-Statuses | OAuth grants, MCP API keys, or Download Token secrets |
+| Document Templates &amp; Email Templates | |
+| Non-secret Provider Metadata (`ProviderKey`, `DisplayName`, `IsEnabled`, `SortOrder`) | |
+
+## Merchant Setup (Backoffice First)
+
+1. Open **Merchello &gt; Settings &gt; Config Sync**.
+2. Click **Export Snapshot to Editor** or **Download `.json`** to capture the active store's deterministic snapshot.
+3. On the target environment, paste the JSON or click **Load `.json` File**, then click **Preview Dry-Run Diff**.
+4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (gated on `Merchello.Settings.Write`).
+
+## Agency DevOps Setup (`uSync` &amp; `Umbraco Deploy`)
+
+### Option A: `Umbraco.Community.Merchello.uSync`
+
+```bash
+dotnet add package Umbraco.Community.Merchello.uSync
+```
+
+`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under `uSync/v17/Merchello/` (configurable via `Merchello:uSync:FolderPath`).
+
+### Option B: `Umbraco.Community.Merchello.Deploy`
+
+```bash
+dotnet add package Umbraco.Community.Merchello.Deploy
+```
+
+`MerchelloDeployComposer` registers the `umb://merchello-store-config/{guid}` UDI type with `UdiParser` and provides `IMerchelloDeployConnector` (`ListArtifactUdisAsync`, `GetArtifactAsync`, `ProcessDryRunAsync`, `ProcessAsync`, `ExportPackageJsonAsync`, `ImportPackageJsonAsync`) with deterministic SHA-256 artifact hashing.
+
+## Related Guides
+
+- [Automated Testing with Merchello.Testing](automated-testing.md)
+- [Multi-Store Guide](../global-commerce/multi-store.md)
+- [Go-Live Checklist](../getting-started/go-live-checklist.md)
+
+================================================================================
+TITLE: Automated Testing (Merchello.Testing)
+SECTION: Extending & DevOps - Agency DevOps & Testing
+URL: https://YodasMyDad.github.io/Merchello/extending/automated-testing/
+SOURCE: docs/documentation/extending/automated-testing.md
+================================================================================
+
+# Automated Testing with `Umbraco.Community.Merchello.Testing`
+
+Testing custom discount rules, B2B tax-exempt VAT math, multi-currency rounding, or store config sync shouldn't require booting the entire Umbraco CMS host or hand-crafting dozens of EF Core entity properties in every test.
+
+The **`Umbraco.Community.Merchello.Testing`** NuGet package ships clean **fluent entity builders** and an isolated, disposable SQLite **`InMemoryMerchelloTestHost`** (matching `Umbraco.Commerce.Testing`) so agency teams can write fast, deterministic xUnit/NUnit/MSTest suites in milliseconds.
+
+## What's Inside the Package
+
+```mermaid
+flowchart LR
+    Test["Your xUnit / NUnit Test"] --> Builders["Fluent Builders\nStoreBuilder, CustomerBuilder,\nProductBuilder, BasketBuilder, InvoiceBuilder"]
+    Test --> Host["InMemoryMerchelloTestHost\nIsolated Temp SQLite MerchelloDbContext\nGeneric IEFCoreScopeProvider Proxy\nCurrencyService, TaxCalculationService,\nLineItemFactory, StoreConfigSyncService,\nExchangeRateCacheMock"]
+    Builders --> Host
+```
+
+## Installation
+
+```bash
+dotnet add package Umbraco.Community.Merchello.Testing
+```
+
+## Quick Start (xUnit + Shouldly)
+
+```csharp
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Tax.Services.Models;
+using Merchello.Testing.Builders;
+using Merchello.Testing.Host;
+using Shouldly;
+using Xunit;
+
+public class CustomCommerceRulesTests
+{
+    [Fact]
+    public async Task GrossPricing_B2BTaxExemptCustomer_StripsEmbeddedHomeVat()
+    {
+        using var host = new InMemoryMerchelloTestHost(
+            storeCurrencyCode: "GBP",
+            defaultShippingCountry: "GB");
+
+        host.SetExchangeRate("EUR", "GBP", 0.85m);
+
+        var store = new StoreBuilder()
+            .WithStoreKey("uk")
+            .WithDisplayName("UK Flagship")
+            .WithCurrency("GBP")
+            .WithDefaultCountry("GB")
+            .WithPricesIncludeTax(true, homeTaxCountryCode: "GB")
+            .Build();
+
+        var b2bCustomer = new CustomerBuilder()
+            .WithEmail("buyer@acme-wholesale.co.uk")
+            .WithTaxExempt(true, "GB123456789")
+            .WithAccountTerms(30, creditLimit: 10000m)
+            .Build();
+
+        var subscriptionProduct = new ProductBuilder()
+            .WithName("Monthly Espresso Plan")
+            .WithSku("ESPRESSO-MO")
+            .WithPrice(20.00m)
+            .AsSubscription(BillingInterval.Monthly, intervalCount: 1, trialDays: 14)
+            .Build();
+
+        await host.SeedAsync(db =>
+        {
+            db.MerchelloStores.Add(store);
+            db.Customers.Add(b2bCustomer);
+            return Task.CompletedTask;
+        });
+
+        var taxResult = host.TaxCalculationService.CalculateOrderTax(new OrderTaxInput
+        {
+            PricesIncludeTax = true,
+            IsTaxExempt = true,
+            HomeTaxRate = 20m,
+            TaxableItems =
+            [
+                new TaxableItemWithDiscounts
+                {
+                    ItemTotal = 20.00m,
+                    TaxRate = 20m,
+                    IsTaxable = true
+                }
+            ]
+        }, "GBP");
+
+        taxResult.TotalTax.ShouldBe(0m);
+        taxResult.GrossSubtotalAdjustment.ShouldBe(-3.33m);
+    }
+}
+```
+
+## Builder Reference
+
+- **`StoreBuilder`:** `WithStoreKey`, `WithDisplayName`, `WithCurrency`, `WithDefaultCountry`, `WithPricesIncludeTax`, `WithFreezeBasketPrices`, `WithOrderRoundingMode`, `WithTaxCalculationSource`, `WithMeasurementSystem`, `WithInvoicePrefix`, `AsDefault`.
+- **`CustomerBuilder`:** `WithEmail`, `WithName`, `WithPhone`, `WithMemberKey`, `WithTaxExempt`, `WithAccountTerms`, `WithPreferredCulture`, `WithExtendedData`.
+- **`ProductBuilder`:** `WithName`, `WithRootUrl`, `WithSku`, `WithPrice`, `WithCostOfGoods`, `WithStatus`, `WithSchedule`, `AsDigital`, `AsSubscription`, `AsBundle`, `AddBundleComponent`, `BuildRoot()`, `Build()`.
+- **`BasketBuilder`:** `WithStoreId`, `WithCustomerId`, `WithCurrency`, `WithPricesIncludeTax`, `WithCulture`, `WithBillingAddress`, `WithShippingAddress`, `AddProduct`, `AddCustomLineItem`, `AddDiscount`, `WithShipping`.
+- **`InvoiceBuilder`:** `WithStoreId`, `WithInvoiceNumber`, `WithCustomer`, `WithCurrency`, `WithStoreCurrency`, `WithExchangeRate`, `WithPricesIncludeTax`, `AddLineItem`, `WithPayment`.
+- **`InMemoryMerchelloTestHost`:** `CreateDbContext()`, `ScopeProvider` (dynamic generic `IEFCoreScopeProvider<MerchelloDbContext>` supporting any return type), `SeedAsync(...)`, `SetExchangeRate(...)`, `Reset()`, `Dispose()`.
+
+## Related Guides
+
+- [Config Sync, uSync &amp; Deploy](config-sync-and-devops.md)
+- [Discount Rules &amp; External Product Adapters](discount-rules-and-adapters.md)
+- [Extension Manager](extension-manager.md)
+
+================================================================================
+TITLE: Backoffice UI Extension Manifests
+SECTION: Extending & DevOps - Agency DevOps & Testing
+URL: https://YodasMyDad.github.io/Merchello/extending/ui-extension-manifests/
+SOURCE: docs/documentation/extending/ui-extension-manifests.md
+================================================================================
+
+# Backoffice UI Extension Manifests
+
+Agencies frequently need to embed client-specific ERP status cards on the Analytics dashboard, add custom "Print Courier Label" buttons directly onto individual order lines, display custom order metadata fields, or add bulk actions across Orders, Products, Customers, and Gift Cards—without forking Merchello's source code.
+
+Merchello exports **4 formal Umbraco Backoffice extension manifest types** (`src/extensions/`) that plug directly into Umbraco's `umbExtensionsRegistry` and render zero overhead until registered.
+
+## Extension Slots Across the Backoffice
+
+```mermaid
+flowchart LR
+    Reg["umbExtensionsRegistry\nYour umbraco-package.json / manifests.ts"] --> W["merchelloAnalyticsWidget\nAnalytics Dashboard (&lt;merchello-analytics-widgets-slot&gt;)\nReceives storeId &amp; timeframe"]
+    Reg --> L["merchelloOrderLineAction\nOrder Detail Line Items (&lt;merchello-order-line-actions-slot&gt;)\nReceives invoiceId, lineItemId, sku, qty"]
+    Reg --> P["merchelloOrderProperty\nOrder Detail Sidebar (&lt;merchello-order-properties-slot&gt;)\nBound to ExtendedData; respects ProtectedExtendedData"]
+    Reg --> B["merchelloBulkAction\nOrders / Products / Customers / Gift Cards\nReceives target, selectedIds, storeId"]
+```
+
+## Available Extension Types
+
+| Extension Type | Where It Renders | Key `meta` Fields |
+| --- | --- | --- |
+| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); auto-receives `storeId` &amp; `timeframe` |
+| **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` |
+| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected` (automatically forced read-only if key exists in `ProtectedExtendedData`) |
+| **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
+
+## Developer Example (TypeScript)
+
+Register manifests in your Umbraco Backoffice plugin bundle just like any native Umbraco extension:
+
+```typescript
+import type {
+  ManifestMerchelloAnalyticsWidget,
+  ManifestMerchelloBulkAction,
+  ManifestMerchelloOrderLineAction,
+  ManifestMerchelloOrderProperty,
+} from "@merchello/backoffice";
+
+export const manifests: Array<
+  | ManifestMerchelloAnalyticsWidget
+  | ManifestMerchelloOrderLineAction
+  | ManifestMerchelloOrderProperty
+  | ManifestMerchelloBulkAction
+> = [
+  {
+    type: "merchelloAnalyticsWidget",
+    alias: "MyAgency.Analytics.GrossMarginWidget",
+    name: "Gross Margin Widget",
+    weight: 100,
+    meta: {
+      label: "Net Contribution Margin",
+      description: "Live margin breakdown synced from ERP",
+      columnSpan: 2,
+    },
+  },
+  {
+    type: "merchelloOrderLineAction",
+    alias: "MyAgency.OrderLine.PrintEngravingTicket",
+    name: "Print Engraving Ticket",
+    meta: {
+      label: "Engraving Ticket",
+      icon: "icon-print",
+      onExecute: async ({ invoiceId, lineItemId, sku }) => {
+        window.open(`/api/my-erp/engraving/${invoiceId}/${lineItemId}?sku=${sku}`, "_blank");
+      },
+    },
+  },
+  {
+    type: "merchelloOrderProperty",
+    alias: "MyAgency.OrderProperty.ErpReference",
+    name: "ERP Reference",
+    meta: {
+      alias: "erpOrderReference",
+      label: "ERP Sales Order #",
+      isProtected: true, // Always rendered read-only
+    },
+  },
+  {
+    type: "merchelloBulkAction",
+    alias: "MyAgency.Bulk.ExportToWarehouse",
+    name: "Export Selected Orders",
+    meta: {
+      label: "Push to WMS",
+      icon: "icon-truck",
+      targets: ["orders"],
+      onExecute: async ({ selectedIds }) => {
+        await fetch("/api/my-wms/push", { method: "POST", body: JSON.stringify({ ids: selectedIds }) });
+      },
+    },
+  },
+];
+```
+
+!!! warning "Protected Order Properties Stay Server-Only"
+    Any key present in `ProtectedExtendedData` (or marked `isProtected: true` / `readOnly: true` in the manifest) is automatically locked as read-only in the UI and is never exposed on public storefront/checkout APIs.
+
+## Related Guides
+
+- [Backoffice UI Development](../backoffice/backoffice-overview.md)
+- [Actions System](../advanced/actions-system.md)
+- [Config Sync, uSync &amp; Deploy](config-sync-and-devops.md)
 
 ================================================================================
 TITLE: Custom Payment Providers

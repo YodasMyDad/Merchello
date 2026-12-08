@@ -35,6 +35,7 @@ jobs:
         run: |
           npm run build:backoffice
           npm run build:checkout
+          npm run build:widgets
 
   dotnet-tests:
     name: .NET Tests

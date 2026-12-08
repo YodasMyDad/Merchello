@@ -172,6 +172,9 @@ public class CustomerMergeService(
                 .CountAsync(s => s.CustomerId == sourceCustomerId, ct);
             var giftCardsCount = await db.GiftCards.AsNoTracking()
                 .CountAsync(g => g.PurchasedByCustomerId == sourceCustomerId || g.IssuedToCustomerId == sourceCustomerId, ct);
+            var draftOrdersCount = await db.DraftOrders.AsNoTracking()
+                .CountAsync(d => d.CustomerId == sourceCustomerId ||
+                                 (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedSourceEmail), ct);
 
             var eligibilityRulesToUpdate = await CountEligibilityRulesContainingCustomerAsync(db, sourceCustomerId, ct);
 
@@ -198,6 +201,7 @@ public class CustomerMergeService(
                 ReturnsToTransfer = returnsCount,
                 SubscriptionsToTransfer = subscriptionsCount,
                 GiftCardsToTransfer = giftCardsCount,
+                DraftOrdersToTransfer = draftOrdersCount,
                 EligibilityRulesToUpdate = eligibilityRulesToUpdate,
                 Conflicts = conflicts,
                 Warnings = warnings,
@@ -335,10 +339,8 @@ public class CustomerMergeService(
             var targetAddressKeys = targetAddresses
                 .Select(BuildAddressDedupKey)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var targetDefaultTypes = targetAddresses
-                .Where(a => a.IsDefault)
-                .Select(a => a.AddressType)
-                .ToHashSet();
+            var targetHasDefaultBilling = targetAddresses.Any(a => a.IsDefault && a.AddressType is AddressType.Billing or AddressType.Both);
+            var targetHasDefaultShipping = targetAddresses.Any(a => a.IsDefault && a.AddressType is AddressType.Shipping or AddressType.Both);
 
             var addressesTransferred = 0;
             var duplicateAddressesSkipped = 0;
@@ -348,13 +350,25 @@ public class CustomerMergeService(
                 if (targetAddressKeys.Add(key))
                 {
                     addr.CustomerId = target.Id;
-                    if (addr.IsDefault && targetDefaultTypes.Contains(addr.AddressType))
+                    if (addr.IsDefault)
                     {
-                        addr.IsDefault = false;
-                    }
-                    else if (addr.IsDefault)
-                    {
-                        targetDefaultTypes.Add(addr.AddressType);
+                        var conflictsWithTargetDefault = addr.AddressType switch
+                        {
+                            AddressType.Billing => targetHasDefaultBilling,
+                            AddressType.Shipping => targetHasDefaultShipping,
+                            AddressType.Both => targetHasDefaultBilling || targetHasDefaultShipping,
+                            _ => false
+                        };
+
+                        if (conflictsWithTargetDefault)
+                        {
+                            addr.IsDefault = false;
+                        }
+                        else
+                        {
+                            if (addr.AddressType is AddressType.Billing or AddressType.Both) targetHasDefaultBilling = true;
+                            if (addr.AddressType is AddressType.Shipping or AddressType.Both) targetHasDefaultShipping = true;
+                        }
                     }
 
                     addr.DateUpdated = mergedAtUtc;
@@ -375,9 +389,10 @@ public class CustomerMergeService(
                 .Where(m => m.CustomerId == target.Id)
                 .ToListAsync(ct);
 
-            var targetMethodKeys = targetMethods
-                .Select(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var targetMethodsByKey = targetMethods
+                .GroupBy(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+            var duplicateMethodIdMap = new Dictionary<Guid, Guid>();
             var targetHasDefaultMethod = targetMethods.Any(m => m.IsDefault);
 
             var methodsTransferred = 0;
@@ -385,8 +400,9 @@ public class CustomerMergeService(
             foreach (var method in sourceMethods)
             {
                 var key = BuildPaymentMethodDedupKey(method.ProviderAlias, method.ProviderMethodId);
-                if (targetMethodKeys.Add(key))
+                if (!targetMethodsByKey.TryGetValue(key, out var survivingTargetMethodId))
                 {
+                    targetMethodsByKey[key] = method.Id;
                     method.CustomerId = target.Id;
                     if (method.IsDefault && targetHasDefaultMethod)
                     {
@@ -402,6 +418,8 @@ public class CustomerMergeService(
                 }
                 else
                 {
+                    // Track mapping so subscriptions pointing at the removed duplicate repoint cleanly to the surviving method
+                    duplicateMethodIdMap[method.Id] = survivingTargetMethodId;
                     // Local duplicate only — do NOT call provider revoke because target still holds this vaulted token.
                     db.SavedPaymentMethods.Remove(method);
                     duplicateMethodsSkipped++;
@@ -549,6 +567,11 @@ public class CustomerMergeService(
             foreach (var sub in subscriptions)
             {
                 sub.CustomerId = target.Id;
+                if (sub.SavedPaymentMethodId.HasValue &&
+                    duplicateMethodIdMap.TryGetValue(sub.SavedPaymentMethodId.Value, out var replacementMethodId))
+                {
+                    sub.SavedPaymentMethodId = replacementMethodId;
+                }
                 sub.DateUpdated = mergedAtUtc;
             }
 
@@ -571,7 +594,8 @@ public class CustomerMergeService(
             }
 
             var draftOrders = await db.DraftOrders
-                .Where(d => d.CustomerId == source.Id)
+                .Where(d => d.CustomerId == source.Id ||
+                            (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
             foreach (var draft in draftOrders)
             {
@@ -677,6 +701,7 @@ public class CustomerMergeService(
                 ReturnsTransferred = returns.Count,
                 SubscriptionsTransferred = subscriptions.Count,
                 GiftCardsTransferred = giftCards.Count,
+                DraftOrdersTransferred = draftOrders.Count,
                 EligibilityRulesUpdated = eligibilityRulesUpdated,
                 MergedAtUtc = mergedAtUtc,
                 Warnings = warnings

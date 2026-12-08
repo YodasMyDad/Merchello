@@ -37,6 +37,11 @@ public sealed class GetStockAlertsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
         var limit = Math.Clamp(args.Limit, 1, 100);
         var items = await warehouseService.GetLowStockProducts(args.WarehouseId, cancellationToken);

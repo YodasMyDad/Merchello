@@ -39,6 +39,11 @@ public sealed class SearchGiftCardsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Discounts.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         GiftCardStatus? statusFilter = null;
         if (!string.IsNullOrWhiteSpace(args.Status))
         {

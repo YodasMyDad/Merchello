@@ -43,7 +43,9 @@ public class ProductService(
     IOptions<MerchelloSettings> settings,
     ILogger<ProductService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    InventoryMovementFactory? inventoryMovementFactory = null) : IProductService
+    InventoryMovementFactory? inventoryMovementFactory = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null) : IProductService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -1302,11 +1304,29 @@ public class ProductService(
             ? parameters.LowStockThreshold
             : await GetLowStockThresholdAsync(cancellationToken);
 
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (!parameters.IgnoreStoreCatalogFilter &&
+            multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return new PaginatedList<Product>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build a base query without Includes; apply Includes only when materializing items.
             var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
+            if (allowedProductRootIds != null)
+            {
+                baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
+            }
 
             // Build the result query (collapsed to one variant per root when filters are applied)
             var hasFilterSelection = HasFilterSelection(parameters);
@@ -1534,11 +1554,29 @@ public class ProductService(
             ? parameters.LowStockThreshold
             : await GetLowStockThresholdAsync(cancellationToken);
 
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (!parameters.IgnoreStoreCatalogFilter &&
+            multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return new PaginatedList<ProductListItemDto>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build filtered base query (shared with QueryProducts)
             var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
+            if (allowedProductRootIds != null)
+            {
+                baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
+            }
 
             // Only default variants for the list view; when variant-level filters are applied,
             // match product roots where ANY variant satisfies the filter and project the root's default variant

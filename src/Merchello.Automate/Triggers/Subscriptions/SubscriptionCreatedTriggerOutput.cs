@@ -1,9 +1,8 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Subscriptions;
 
-public sealed class SubscriptionCreatedTriggerOutput
+public sealed class SubscriptionCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
-    public Guid? StoreId { get; init; }
-    public string? StoreKey { get; init; }
     public Guid SubscriptionId { get; init; }
     public Guid CustomerId { get; init; }
     public Guid ProductId { get; init; }

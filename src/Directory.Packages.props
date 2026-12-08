@@ -7,6 +7,7 @@
     <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
     <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
     <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[17.6.0, 18.0.0)</UmbracoAutomatePackageVersion>
+    <USyncPackageVersion Condition="'$(USyncPackageVersion)' == ''">[17.6.0, 18.0.0)</USyncPackageVersion>
   </PropertyGroup>
 
   <!-- Umbraco CMS v17 (bounded major range matching Umbraco enterprise package standards; 17.4.0+ for shareUmbracoConnection) -->
@@ -32,7 +33,7 @@
 
   <!-- uSync v17 (companion package Umbraco.Community.Merchello.uSync) -->
   <ItemGroup>
-    <PackageVersion Include="uSync.BackOffice" Version="[17.6.0, 18.0.0)" />
+    <PackageVersion Include="uSync.BackOffice" Version="$(USyncPackageVersion)" />
   </ItemGroup>
 
   <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->

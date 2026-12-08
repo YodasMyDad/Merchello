@@ -345,7 +345,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
               <div class="flex justify-between items-baseline pt-3.5 border-t border-gray-200">
                 <span class="text-base font-semibold text-gray-900">
-                  ${s.appliedGiftCards.length > 0 ? "Remaining due" : "Total"}
+                  ${s.appliedGiftCards.length > 0
+                    ? this.engine.t("checkout.remainingDue", "Remaining due")
+                    : this.engine.hasSubscriptionItems
+                      ? this.engine.t("checkout.dueToday", "Due today")
+                      : this.engine.t("checkout.total", "Total")}
                 </span>
                 <div class="text-right">
                   ${b.displayCurrencyCode
@@ -358,6 +362,28 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   </span>
                 </div>
               </div>
+
+              ${this.engine.hasSubscriptionItems
+                ? html`
+                    <div class="rounded-lg bg-indigo-50/70 border border-indigo-200 px-3 py-2 text-xs text-indigo-900 space-y-1">
+                      <div class="font-semibold">Recurring charges</div>
+                      ${this.engine.subscriptionLineItems.map(
+                        (sub) => html`
+                          <div class="flex justify-between gap-2">
+                            <span>
+                              ${sub.productRootName || sub.name}
+                              (every ${sub.subscriptionBillingIntervalCount ?? 1}
+                              ${(sub.subscriptionBillingInterval || "Monthly").toLowerCase()})
+                            </span>
+                            <span class="font-medium">
+                              ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals)}
+                            </span>
+                          </div>
+                        `,
+                      )}
+                    </div>
+                  `
+                : nothing}
 
               ${b.displayPricesIncTax && b.taxIncludedMessage
                 ? html`<p class="text-xs text-gray-500 text-right">${b.taxIncludedMessage}</p>`
@@ -415,6 +441,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(
                 (opt) => html`<p class="text-xs text-gray-500 mt-0.5">${opt.optionName}: ${opt.valueName}</p>`,
+              )
+            : nothing}
+          ${item.customProperties && Object.keys(item.customProperties).length > 0
+            ? Object.entries(item.customProperties).map(
+                ([key, val]) => html`<p class="text-xs text-gray-500 mt-0.5">${key}: ${val}</p>`,
               )
             : nothing}
           ${linkedAddons.map(

@@ -54,82 +54,87 @@ public class PaymentProviderManager(
             }
 
             var newScope = serviceScopeFactory.CreateScope();
-
-            // Load global + store-specific settings from database
-            List<PaymentProviderSetting> settings;
-            using (var scope = efCoreScopeProvider.CreateScope())
-            {
-                settings = await scope.ExecuteWithContextAsync(async db =>
-                    await db.ProviderConfigurations
-                        .OfType<PaymentProviderSetting>()
-                        .AsNoTracking()
-                        .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
-                        .ToListAsync(cancellationToken));
-                scope.Complete();
-            }
-
-            var hasStoreOverrides = cacheKey != Guid.Empty && settings.Any(s => s.StoreId == cacheKey);
-
-            // Discover fresh isolated provider implementations (useCaching: false when store overrides exist)
-            var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
-                    predicate: null,
-                    useCaching: !hasStoreOverrides,
-                    serviceProvider: newScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<IPaymentProvider>()
-                .ToList();
-
             List<RegisteredPaymentProvider> registeredProviders = [];
-            HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var provider in providerInstances)
+            try
             {
-                var metadata = provider.Metadata;
-                if (string.IsNullOrWhiteSpace(metadata.Alias))
+                // Load global + store-specific settings from database
+                List<PaymentProviderSetting> settings;
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    logger.LogWarning(
-                        "Payment provider {ProviderType} has an empty alias and will be ignored.",
-                        provider.GetType().FullName);
-                    continue;
+                    settings = await scope.ExecuteWithContextAsync(async db =>
+                        await db.ProviderConfigurations
+                            .OfType<PaymentProviderSetting>()
+                            .AsNoTracking()
+                            .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
+                            .ToListAsync(cancellationToken));
+                    scope.Complete();
                 }
 
-                if (!aliases.Add(metadata.Alias))
-                {
-                    logger.LogWarning(
-                        "Duplicate payment provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
-                        metadata.Alias, provider.GetType().FullName);
-                    continue;
-                }
+                // Discover fresh isolated provider implementations
+                var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IPaymentProvider>()
+                    .ToList();
 
-                // Store override wins over global default
-                var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
-                try
+                foreach (var provider in providerInstances)
                 {
-                    PaymentProviderConfiguration? configuration = null;
-                    if (setting != null)
+                    var metadata = provider.Metadata;
+                    if (string.IsNullOrWhiteSpace(metadata.Alias))
                     {
-                        var unprotectedJson = UnprotectSettingsJson(setting.Configuration, metadata.Alias);
-                        setting.Configuration = unprotectedJson;
-                        configuration = new PaymentProviderConfiguration(unprotectedJson, setting.IsTestMode);
+                        logger.LogWarning(
+                            "Payment provider {ProviderType} has an empty alias and will be ignored.",
+                            provider.GetType().FullName);
+                        continue;
                     }
 
-                    await provider.ConfigureAsync(configuration, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Failed to configure payment provider '{Alias}'. Provider will be skipped.",
-                        metadata.Alias);
-                    continue;
+                    if (!aliases.Add(metadata.Alias))
+                    {
+                        logger.LogWarning(
+                            "Duplicate payment provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
+                            metadata.Alias, provider.GetType().FullName);
+                        continue;
+                    }
+
+                    // Store override wins over global default
+                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+
+                    try
+                    {
+                        PaymentProviderConfiguration? configuration = null;
+                        if (setting != null)
+                        {
+                            var unprotectedJson = UnprotectSettingsJson(setting.Configuration, metadata.Alias);
+                            setting.Configuration = unprotectedJson;
+                            configuration = new PaymentProviderConfiguration(unprotectedJson, setting.IsTestMode);
+                        }
+
+                        await provider.ConfigureAsync(configuration, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to configure payment provider '{Alias}'. Provider will be skipped.",
+                            metadata.Alias);
+                        continue;
+                    }
+
+                    registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
                 }
 
-                registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
+                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
+                return registeredProviders;
             }
-
-            _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
-            return registeredProviders;
+            catch
+            {
+                newScope.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -181,21 +186,32 @@ public class PaymentProviderManager(
     public async Task<IEnumerable<PaymentProviderSetting>> GetProviderSettingsAsync(
         CancellationToken cancellationToken = default)
     {
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var settings = await scope.ExecuteWithContextAsync(async db =>
+        var rawSettings = await scope.ExecuteWithContextAsync(async db =>
             await db.ProviderConfigurations
                 .OfType<PaymentProviderSetting>()
                 .AsNoTracking()
+                .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
                 .OrderBy(s => s.SortOrder)
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        foreach (var setting in settings)
+        var effectiveSettings = rawSettings
+            .GroupBy(s => s.ProviderKey, StringComparer.OrdinalIgnoreCase)
+            .Select(g => ProviderStoreScopeHelper.SelectEffectiveSetting(g.ToList(), g.Key, cacheKey))
+            .Where(s => s != null)
+            .Cast<PaymentProviderSetting>()
+            .OrderBy(s => s.SortOrder)
+            .ToList();
+
+        foreach (var setting in effectiveSettings)
         {
             setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
         }
 
-        return settings;
+        return effectiveSettings;
     }
 
     /// <inheritdoc />
@@ -203,6 +219,8 @@ public class PaymentProviderManager(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var setting = await scope.ExecuteWithContextAsync(async db =>
             await db.ProviderConfigurations
@@ -211,11 +229,18 @@ public class PaymentProviderManager(
                 .FirstOrDefaultAsync(s => s.Id == id, cancellationToken));
         scope.Complete();
 
-        if (setting != null)
+        if (setting == null)
         {
-            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+            return null;
         }
 
+        // Prevent cross-store credential disclosure
+        if (setting.StoreId.HasValue && (cacheKey == Guid.Empty || setting.StoreId.Value != cacheKey))
+        {
+            return null;
+        }
+
+        setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
         return setting;
     }
 
@@ -339,6 +364,7 @@ public class PaymentProviderManager(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -346,13 +372,13 @@ public class PaymentProviderManager(
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
-                    .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+                    .FirstOrDefaultAsync(s => s.Id == id && s.StoreId == targetStoreId, cancellationToken);
 
                 if (setting == null)
                 {
                     result.Messages.Add(new ResultMessage
                     {
-                        Message = $"Payment provider setting with ID '{id}' was not found.",
+                        Message = $"Payment provider setting with ID '{id}' was not found in the active store scope.",
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
@@ -379,6 +405,7 @@ public class PaymentProviderManager(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -388,7 +415,8 @@ public class PaymentProviderManager(
                     .OfType<PaymentProviderSetting>()
                     .FirstOrDefaultAsync(s => s.Id == settingId, cancellationToken);
 
-                if (setting == null)
+                if (setting == null ||
+                    (setting.StoreId.HasValue && setting.StoreId != targetStoreId))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -398,8 +426,45 @@ public class PaymentProviderManager(
                     return false;
                 }
 
-                setting.IsEnabled = enabled;
-                setting.DateUpdated = DateTime.UtcNow;
+                // When toggling an inherited global setting from a secondary store, create/update a store override
+                // instead of mutating the global default for all stores.
+                if (targetStoreId.HasValue && !setting.StoreId.HasValue)
+                {
+                    var existingOverride = await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .FirstOrDefaultAsync(
+                            s => s.StoreId == targetStoreId && s.ProviderKey == setting.ProviderKey,
+                            cancellationToken);
+
+                    if (existingOverride != null)
+                    {
+                        existingOverride.IsEnabled = enabled;
+                        existingOverride.DateUpdated = DateTime.UtcNow;
+                    }
+                    else
+                    {
+                        db.ProviderConfigurations.Add(new PaymentProviderSetting
+                        {
+                            Id = GuidExtensions.NewSequentialGuid,
+                            StoreId = targetStoreId,
+                            ProviderKey = setting.ProviderKey,
+                            DisplayName = setting.DisplayName,
+                            IsEnabled = enabled,
+                            IsTestMode = setting.IsTestMode,
+                            IsVaultingEnabled = setting.IsVaultingEnabled,
+                            Configuration = setting.Configuration,
+                            SortOrder = setting.SortOrder,
+                            DateCreated = DateTime.UtcNow,
+                            DateUpdated = DateTime.UtcNow
+                        });
+                    }
+                }
+                else
+                {
+                    setting.IsEnabled = enabled;
+                    setting.DateUpdated = DateTime.UtcNow;
+                }
+
                 await db.SaveChangesAsync(cancellationToken);
                 result.ResultObject = true;
 
@@ -424,6 +489,7 @@ public class PaymentProviderManager(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var idList = orderedIds
             .Where(id => id != Guid.Empty)
             .Distinct()
@@ -447,7 +513,7 @@ public class PaymentProviderManager(
                 {
                     var settings = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
-                        .Where(s => idList.Contains(s.Id))
+                        .Where(s => idList.Contains(s.Id) && s.StoreId == targetStoreId)
                         .ToListAsync(cancellationToken);
 
                     if (settings.Count == 0)

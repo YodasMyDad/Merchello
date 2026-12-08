@@ -5,6 +5,8 @@ using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -24,39 +26,43 @@ public class PriceListService(
     public async Task<List<PriceList>> GetPriceListsAsync(bool includeInactive = true, CancellationToken ct = default)
     {
         var filter = storeContext?.GetScopeFilter();
-        var cacheKey = BuildCacheKey(filter?.StoreId);
-        var all = await cacheService.GetOrCreateAsync(
-            cacheKey,
-            async token =>
+        List<PriceList> all;
+
+        async Task<List<PriceList>> LoadAsync(CancellationToken token)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var list = await scope.ExecuteWithContextAsync(async db =>
             {
-                using var scope = efCoreScopeProvider.CreateScope();
-                var list = await scope.ExecuteWithContextAsync(async db =>
-                {
-                    var query = db.PriceLists
-                        .AsNoTracking()
-                        .Include(pl => pl.Assignments)
-                        .Include(pl => pl.Entries)
-                        .AsSplitQuery();
+                var query = db.PriceLists
+                    .AsNoTracking()
+                    .Include(pl => pl.Assignments)
+                    .Include(pl => pl.Entries)
+                    .AsSplitQuery()
+                    .ApplyStoreScope(storeContext, pl => pl.StoreId);
 
-                    if (filter is { IsAllStores: false } scopeFilter)
-                    {
-                        var storeId = scopeFilter.StoreId;
-                        query = scopeFilter.IsDefaultStore
-                            ? query.Where(pl => pl.StoreId == null || pl.StoreId == storeId)
-                            : query.Where(pl => pl.StoreId == storeId);
-                    }
+                return await query
+                    .OrderBy(pl => pl.Priority)
+                    .ThenBy(pl => pl.Name)
+                    .ToListAsync(token);
+            });
+            scope.Complete();
+            return list;
+        }
 
-                    return await query
-                        .OrderBy(pl => pl.Priority)
-                        .ThenBy(pl => pl.Name)
-                        .ToListAsync(token);
-                });
-                scope.Complete();
-                return list;
-            },
-            CacheTtl,
-            tags: BuildCacheTags(filter?.StoreId),
-            cancellationToken: ct);
+        if (filter is { IsAllStores: true, IsUnrestrictedAllStores: false })
+        {
+            all = await LoadAsync(ct);
+        }
+        else
+        {
+            var cacheKey = BuildCacheKey(filter);
+            all = await cacheService.GetOrCreateAsync(
+                cacheKey,
+                LoadAsync,
+                CacheTtl,
+                tags: BuildCacheTags(filter),
+                cancellationToken: ct);
+        }
 
         return includeInactive ? all : all.Where(pl => pl.IsActive).ToList();
     }
@@ -75,6 +81,7 @@ public class PriceListService(
                 .Include(pl => pl.Assignments)
                 .Include(pl => pl.Entries)
                 .AsSplitQuery()
+                .ApplyStoreScope(storeContext, pl => pl.StoreId)
                 .FirstOrDefaultAsync(pl => pl.Id == id, ct));
         scope.Complete();
         return item;
@@ -167,6 +174,7 @@ public class PriceListService(
             {
                 var priceList = await db.PriceLists
                     .Include(pl => pl.Assignments)
+                    .ApplyStoreScope(storeContext, pl => pl.StoreId)
                     .FirstOrDefaultAsync(pl => pl.Id == id, ct);
                 if (priceList == null)
                 {
@@ -228,7 +236,9 @@ public class PriceListService(
         {
             var deleted = await scope.ExecuteWithContextAsync(async db =>
             {
-                var priceList = await db.PriceLists.FirstOrDefaultAsync(pl => pl.Id == id, ct);
+                var priceList = await db.PriceLists
+                    .ApplyStoreScope(storeContext, pl => pl.StoreId)
+                    .FirstOrDefaultAsync(pl => pl.Id == id, ct);
                 if (priceList == null)
                 {
                     result.AddErrorMessage("Price list not found.");
@@ -269,6 +279,7 @@ public class PriceListService(
             {
                 var priceList = await db.PriceLists
                     .Include(pl => pl.Entries)
+                    .ApplyStoreScope(storeContext, pl => pl.StoreId)
                     .FirstOrDefaultAsync(pl => pl.Id == priceListId, ct);
                 if (priceList == null)
                 {
@@ -313,6 +324,8 @@ public class PriceListService(
                             minQty,
                             dto.PricesIncludeTax);
                         db.PriceListEntries.Add(created);
+                        // Also add to navigation collection so duplicate keys in the same batch update rather than insert twice
+                        priceList.Entries.Add(created);
                         savedEntries.Add(created);
                     }
                 }
@@ -346,6 +359,7 @@ public class PriceListService(
             {
                 var entry = await db.PriceListEntries
                     .Include(e => e.PriceList)
+                    .ApplyStoreScope(storeContext, e => e.PriceList!.StoreId)
                     .FirstOrDefaultAsync(e => e.Id == entryId && e.PriceListId == priceListId, ct);
                 if (entry == null)
                 {
@@ -372,15 +386,31 @@ public class PriceListService(
         return result;
     }
 
-    private static string BuildCacheKey(Guid? storeId) =>
-        storeId.HasValue && storeId.Value != Guid.Empty
+    private static string BuildCacheKey(StoreScopeFilter? filter)
+    {
+        if (filter is { IsUnrestrictedAllStores: true })
+        {
+            return $"{Constants.CacheKeys.PriceListsPrefix}all-stores";
+        }
+
+        var storeId = filter?.StoreId;
+        return storeId.HasValue && storeId.Value != Guid.Empty
             ? StoreCacheKeyHelper.BuildKey(storeId.Value, "price-lists", "all")
             : $"{Constants.CacheKeys.PriceListsPrefix}all";
+    }
 
-    private static IEnumerable<string> BuildCacheTags(Guid? storeId) =>
-        storeId.HasValue && storeId.Value != Guid.Empty
+    private static IEnumerable<string> BuildCacheTags(StoreScopeFilter? filter)
+    {
+        if (filter is { IsAllStores: true })
+        {
+            return [Constants.CacheTags.PriceLists];
+        }
+
+        var storeId = filter?.StoreId;
+        return storeId.HasValue && storeId.Value != Guid.Empty
             ? [Constants.CacheTags.PriceLists, StoreCacheKeyHelper.BuildStoreTag(storeId.Value)]
             : [Constants.CacheTags.PriceLists];
+    }
 
     private async Task InvalidateCachesAsync(Guid? storeId, CancellationToken ct)
     {

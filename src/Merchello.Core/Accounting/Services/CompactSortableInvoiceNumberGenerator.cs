@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
@@ -6,19 +7,22 @@ using Merchello.Core.Data;
 namespace Merchello.Core.Accounting.Services;
 
 /// <summary>
-/// Optional compact lexicographically sortable invoice number generator (Crockford Base32 timestamp + CSPRNG suffix).
-/// Prevents sequential order-volume enumeration while remaining sortable by creation time.
+/// Optional compact lexicographically sortable invoice number generator (ULID-compatible 10-char 48-bit Crockford Base32 timestamp + CSPRNG suffix).
+/// Prevents sequential order-volume enumeration while remaining sortable by creation time through year 10889.
 /// </summary>
-public class CompactSortableInvoiceNumberGenerator : IInvoiceNumberGenerator
+public partial class CompactSortableInvoiceNumberGenerator : IInvoiceNumberGenerator
 {
     private const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    [GeneratedRegex(@"\{Seq(?::[A-Za-z0-9]+)?\}", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex SeqTokenRegex();
 
     /// <inheritdoc />
     public string FormatNumber(InvoiceNumberGenerationContext context)
     {
         var utcNow = context.UtcNow == default ? DateTime.UtcNow : context.UtcNow;
         var timestampMs = new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
-        var encodedTime = EncodeBase32(timestampMs, 8);
+        var encodedTime = EncodeBase32(timestampMs, 10);
         var randomSuffix = GenerateRandomChars(4);
         var compactId = $"{encodedTime}{randomSuffix}";
 
@@ -37,12 +41,14 @@ public class CompactSortableInvoiceNumberGenerator : IInvoiceNumberGenerator
             .Replace("{Year}", utcNow.Year.ToString("D4"), StringComparison.OrdinalIgnoreCase)
             .Replace("{Month}", utcNow.Month.ToString("D2"), StringComparison.OrdinalIgnoreCase)
             .Replace("{Day}", utcNow.Day.ToString("D2"), StringComparison.OrdinalIgnoreCase)
-            .Replace("{StoreKey}", storeKey, StringComparison.OrdinalIgnoreCase)
-            .Replace("{Seq}", compactId, StringComparison.OrdinalIgnoreCase);
+            .Replace("{StoreKey}", storeKey, StringComparison.OrdinalIgnoreCase);
 
-        return rendered.Contains(compactId, StringComparison.Ordinal)
-            ? rendered
-            : $"{rendered}{compactId}";
+        if (SeqTokenRegex().IsMatch(rendered))
+        {
+            return SeqTokenRegex().Replace(rendered, compactId);
+        }
+
+        return $"{rendered}{compactId}";
     }
 
     /// <inheritdoc />

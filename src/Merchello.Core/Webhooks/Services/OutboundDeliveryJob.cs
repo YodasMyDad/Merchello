@@ -1,6 +1,7 @@
 using Merchello.Core.Data;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Models.Enums;
@@ -133,48 +134,54 @@ public class OutboundDeliveryJob(
 
     private async Task ProcessPendingRetriesAsync(CancellationToken stoppingToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(OutboundDeliveryJob),
+            async (sp, _, ct) =>
+            {
+                // Process webhook retries (isolated so webhook errors do not block email retries)
+                try
+                {
+                    var webhookService = sp.GetRequiredService<IWebhookService>();
+                    await webhookService.ProcessPendingRetriesAsync(ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogError(ex, "Error processing pending webhook delivery retries");
+                }
 
-        // Process webhook retries (isolated so webhook errors do not block email retries)
-        try
-        {
-            var webhookService = scope.ServiceProvider.GetRequiredService<IWebhookService>();
-            await webhookService.ProcessPendingRetriesAsync(stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-        {
-            throw;
-        }
-        catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
-        {
-            logger.LogError(ex, "Error processing pending webhook delivery retries");
-        }
-
-        // Process email retries
-        var emailService = scope.ServiceProvider.GetService<IEmailService>();
-        if (emailService != null)
-        {
-            try
-            {
-                await emailService.ProcessPendingRetriesAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-            {
-                throw;
-            }
-            catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
-            {
-                logger.LogError(ex, "Error processing pending email delivery retries");
-            }
-        }
+                // Process email retries
+                var emailService = sp.GetService<IEmailService>();
+                if (emailService != null)
+                {
+                    try
+                    {
+                        await emailService.ProcessPendingRetriesAsync(ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogError(ex, "Error processing pending email delivery retries");
+                    }
+                }
+            },
+            stoppingToken);
     }
 
     private async Task CleanupOldDeliveriesAsync(CancellationToken stoppingToken)

@@ -1138,11 +1138,88 @@ public class PayPalPaymentProvider(
             "PAYMENT.CAPTURE.COMPLETED" => HandleCaptureCompleted(webhookEvent),
             "PAYMENT.CAPTURE.DENIED" => HandleCaptureDenied(webhookEvent),
             "PAYMENT.CAPTURE.REFUNDED" => HandleCaptureRefunded(webhookEvent),
+            "PAYMENT.SALE.COMPLETED" when !string.IsNullOrWhiteSpace(webhookEvent.Resource?.BillingAgreementId) =>
+                HandlePayPalSubscriptionRenewal(webhookEvent),
+            "BILLING.SUBSCRIPTION.PAYMENT.FAILED" =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionPaymentFailed),
+            "BILLING.SUBSCRIPTION.CANCELLED" =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionCancelled),
+            "BILLING.SUBSCRIPTION.SUSPENDED" =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionPaused),
+            "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.RE-ACTIVATED" =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionResumed),
+            "BILLING.SUBSCRIPTION.EXPIRED" =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionEnded),
             _ => WebhookProcessingResult.Successful(
                 WebhookEventType.Unknown,
                 transactionId: webhookEvent.Id ?? "unknown",
                 eventId: webhookEvent.Id)
         };
+    }
+
+    private static WebhookProcessingResult HandlePayPalSubscriptionRenewal(PayPalWebhookEvent webhookEvent)
+    {
+        var resource = webhookEvent.Resource;
+        var subId = resource?.BillingAgreementId;
+        if (string.IsNullOrWhiteSpace(subId))
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: webhookEvent.Id ?? "unknown", eventId: webhookEvent.Id);
+        }
+
+        decimal? amount = null;
+        if (!string.IsNullOrWhiteSpace(resource?.Amount?.Value) &&
+            decimal.TryParse(resource.Amount.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmt))
+        {
+            amount = parsedAmt;
+        }
+
+        var saleId = resource?.Id ?? webhookEvent.Id ?? $"pp_{Guid.NewGuid():N}";
+        var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = subId,
+            ProviderInvoiceId = saleId,
+            Amount = amount,
+            CurrencyCode = resource?.Amount?.CurrencyCode?.ToUpperInvariant()
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: WebhookEventType.SubscriptionRenewed,
+            transactionId: saleId,
+            subscriptionData: subData,
+            amount: amount,
+            eventId: webhookEvent.Id,
+            currencyCode: resource?.Amount?.CurrencyCode);
+    }
+
+    private static WebhookProcessingResult HandlePayPalSubscriptionLifecycle(PayPalWebhookEvent webhookEvent, WebhookEventType eventType)
+    {
+        var resource = webhookEvent.Resource;
+        var subId = resource?.Id ?? resource?.BillingAgreementId;
+        if (string.IsNullOrWhiteSpace(subId))
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: webhookEvent.Id ?? "unknown", eventId: webhookEvent.Id);
+        }
+
+        int? qty = null;
+        if (!string.IsNullOrWhiteSpace(resource?.Quantity) &&
+            int.TryParse(resource.Quantity, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedQty) &&
+            parsedQty > 0)
+        {
+            qty = parsedQty;
+        }
+
+        var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = subId,
+            ProviderPlanId = resource?.PlanId,
+            Quantity = qty
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: eventType,
+            transactionId: subId,
+            subscriptionData: subData,
+            eventId: webhookEvent.Id);
     }
 
     private WebhookProcessingResult HandleOrderApproved(PayPalWebhookEvent webhookEvent)
@@ -2572,6 +2649,7 @@ public class PayPalPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
+            var ppStatus = doc.RootElement.TryGetProperty("status", out var stProp) ? stProp.GetString() : null;
             string? approveUrl = null;
             if (doc.RootElement.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Array)
             {
@@ -2586,9 +2664,15 @@ public class PayPalPaymentProvider(
                 }
             }
 
+            // Do not report Active while awaiting buyer approval on PayPal hosted page
+            var mappedStatus = string.Equals(ppStatus, "APPROVAL_PENDING", StringComparison.OrdinalIgnoreCase) ||
+                               (!string.Equals(ppStatus, "ACTIVE", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(approveUrl))
+                ? Merchello.Core.Subscriptions.Models.SubscriptionStatus.Unpaid
+                : Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active;
+
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId: id ?? $"I-{Guid.NewGuid():N}",
-                status: Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
+                status: mappedStatus,
                 providerPlanId: request.ProviderPlanId,
                 approvalRedirectUrl: approveUrl);
         }

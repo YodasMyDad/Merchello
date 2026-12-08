@@ -32,6 +32,7 @@ Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market 
 | `GET /api/merchello/storefront/catalog/products` | Paginated catalog listing with collection, product type, filter, price range, and sort parameters |
 | `GET /api/merchello/storefront/catalog/products/{slugOrId}` | Full product detail with localized copy, variants, add-ons, personalization inputs, bundles, and subscriptions |
 | `GET /api/merchello/storefront/catalog/search?q=...` | Relevance-ranked search via the active `ISearchProvider` with facet counts |
+| `GET /api/merchello/storefront/catalog/search/suggest?q=...` | Autocomplete typeahead suggestions from the active `ISearchProvider` |
 | `GET /api/merchello/storefront/catalog/collections` | Localized product collections |
 | `GET /api/merchello/storefront/catalog/collections/{slug}/products` | Paginated products belonging to a collection |
 | `GET /api/merchello/storefront/catalog/product-types` | Available product types |
@@ -39,32 +40,47 @@ Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market 
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello &gt; Settings &gt; Providers** and open **Search Providers**.
+1. Navigate to **Merchello &gt; Settings &gt; Search Providers**.
 2. Activate either **`lucene`** (fast in-process BM25 relevance scoring) or **`database`** (zero-index SQL search), or select your custom external search provider.
-3. Click **Rebuild Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, toggle **Require API Key for Headless Catalog** under **Settings &gt; Store** (`HeadlessCatalogRequireApiKey = true`) and send `X-Merchello-Api-Key`.
+3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, configure `Merchello:HeadlessCatalog:RequireApiKey = true` and `ApiKey` in `appsettings.json` and send `X-Merchello-Api-Key`.
 
 ## Developer Customization (C#)
 
 Implement `ISearchProvider` in your project—`ExtensionManager` discovers it automatically:
 
 ```csharp
+using Merchello.Core.Search.Models;
+using Merchello.Core.Search.Providers.Interfaces;
+
 public sealed class MeilisearchProductProvider : ISearchProvider
 {
     public SearchProviderMetadata Metadata => new()
     {
         Key = "meilisearch",
         DisplayName = "Meilisearch",
-        Description = "Typo-tolerant external search powered by Meilisearch."
+        Description = "Typo-tolerant external search powered by Meilisearch.",
+        SupportsFacets = true,
+        SupportsSuggestions = true,
+        SupportsIncrementalIndexing = true
     };
 
-    public Task<ProductSearchResult> SearchAsync(
-        ProductSearchRequest request,
-        CancellationToken ct = default) { /* query Meilisearch */ }
+    public Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
+        => Task.FromResult(new SearchResult());
 
-    public Task IndexProductAsync(ProductSearchDocument document, CancellationToken ct = default) { /* upsert */ }
-    public Task DeleteProductAsync(Guid productRootId, CancellationToken ct = default) { /* delete */ }
-    public Task RebuildIndexAsync(IEnumerable<ProductSearchDocument> documents, CancellationToken ct = default) { /* bulk replace */ }
+    public Task<IReadOnlyList<string>> SuggestAsync(
+        string prefix,
+        int maxResults = 8,
+        Guid? storeId = null,
+        string? culture = null,
+        CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<string>>([]);
+
+    public Task IndexProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RebuildIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)
+        => Task.FromResult(new SearchIndexStats { ProviderKey = Metadata.Key, IsHealthy = true });
 }
 ```
 

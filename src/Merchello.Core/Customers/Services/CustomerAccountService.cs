@@ -11,7 +11,9 @@ using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -31,7 +33,8 @@ public class CustomerAccountService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IGiftCardService? giftCardService = null,
     IProductService? productService = null,
-    ICheckoutService? checkoutService = null) : ICustomerAccountService
+    ICheckoutService? checkoutService = null,
+    IStoreContext? storeContext = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -41,20 +44,29 @@ public class CustomerAccountService(
             return null;
         }
 
-        List<decimal> invoiceTotals;
+        var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+
+        List<(decimal Total, string? StoreCurrencyCode)> invoiceTotals;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            invoiceTotals = await scope.ExecuteWithContextAsync(async db =>
+            var rows = await scope.ExecuteWithContextAsync(async db =>
                 await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
-                    .Select(i => i.TotalInStoreCurrency ?? i.Total)
+                    .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.StoreCurrencyCode })
                     .ToListAsync(ct));
             scope.Complete();
+            invoiceTotals = rows.Select(r => (r.Amount, (string?)r.StoreCurrencyCode)).ToList();
         }
 
-        var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
-        var totalSpent = currencyService.Round(invoiceTotals.Sum(), storeCurrency);
+        // Only sum totals matching the active store currency so multi-currency stores never add EUR + USD
+        var totalSpent = currencyService.Round(
+            invoiceTotals
+                .Where(r => string.IsNullOrWhiteSpace(r.StoreCurrencyCode) ||
+                            string.Equals(r.StoreCurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                .Sum(r => r.Total),
+            storeCurrency);
 
         return new CustomerProfileDto
         {
@@ -122,6 +134,7 @@ public class CustomerAccountService(
             {
                 var baseQuery = db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => i.CustomerId == customerId && !i.IsDeleted);
 
                 var count = await baseQuery.CountAsync(ct);
@@ -194,6 +207,7 @@ public class CustomerAccountService(
             invoice = await scope.ExecuteWithContextAsync(async db =>
                 await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Include(i => i.Payments)
                     .Include(i => i.Orders!)
                         .ThenInclude(o => o.LineItems)
@@ -335,7 +349,10 @@ public class CustomerAccountService(
 
         foreach (var item in productItems)
         {
-            if (!products.TryGetValue(item.ProductId!.Value, out var product) || !product.AvailableForPurchase || !product.CanPurchase)
+            if (!products.TryGetValue(item.ProductId!.Value, out var product) ||
+                !product.AvailableForPurchase ||
+                !product.CanPurchase ||
+                (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished()))
             {
                 unavailable.Add(item.Name);
                 continue;
@@ -354,6 +371,7 @@ public class CustomerAccountService(
         return new CustomerReorderResultDto
         {
             Success = added > 0,
+            BasketId = added > 0 ? basket.Id : null,
             AddedItemCount = added,
             UnavailableItems = unavailable,
             Message = added > 0

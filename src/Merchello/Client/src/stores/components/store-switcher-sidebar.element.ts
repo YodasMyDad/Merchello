@@ -1,6 +1,8 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 import { formatStoreModeLabel, type StoreSummaryDto } from "@stores/types/store.types.js";
@@ -20,6 +22,14 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
   #storeController = new MerchelloActiveStoreController(this);
   #permissions = new MerchelloPermissionsController(this);
+  #modalManager?: UmbModalManagerContext;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
+  }
 
   #onDocumentClick = (event: MouseEvent): void => {
     if (!this._open) return;
@@ -62,6 +72,38 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
     if ((this.#storeController.activeStoreId ?? "").toLowerCase() === storeId.toLowerCase()) {
       return;
+    }
+
+    if (typeof window !== "undefined") {
+      const beforeDetail = {
+        fromStoreId: this.#storeController.activeStoreId,
+        toStoreId: storeId,
+        isDirty: false,
+      };
+      const beforeEvent = new CustomEvent("merchello:before-store-change", {
+        cancelable: true,
+        detail: beforeDetail,
+      });
+      const notCancelled = window.dispatchEvent(beforeEvent);
+      const needsConfirm = !notCancelled || beforeDetail.isDirty;
+      if (needsConfirm && this.#modalManager) {
+        const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+          data: {
+            headline: "Discard Unsaved Changes?",
+            content:
+              "You have unsaved changes in the current workspace. Switching stores will discard them. Continue?",
+            confirmLabel: "Switch Store",
+            color: "danger",
+          },
+        });
+        try {
+          await modal.onSubmit();
+        } catch {
+          return;
+        }
+      } else if (!notCancelled) {
+        return;
+      }
     }
 
     this._isSwitching = true;

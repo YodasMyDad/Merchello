@@ -49,15 +49,14 @@ All storefront widget assets are built cleanly without content hashes so you nev
 
 <merchello-mini-cart
   api-base="/api/merchello/storefront"
-  checkout-url="/checkout"
-  store-key="default">
+  checkout-url="/checkout">
 </merchello-mini-cart>
 ```
 
 Notify the mini-cart whenever your custom "Add to Bag" button updates the basket:
 
 ```javascript
-window.dispatchEvent(new CustomEvent("merchello:basket-updated"));
+window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
 ```
 
 ### 2. Drop In `<merchello-account-portal>`
@@ -77,11 +76,12 @@ window.dispatchEvent(new CustomEvent("merchello:basket-updated"));
 All endpoints under `/api/merchello/account/*` enforce authenticated Umbraco Member identity and strict customer-ownership checks:
 
 - `GET /api/merchello/account/profile` &amp; `PUT /api/merchello/account/profile`
-- `GET /api/merchello/account/orders`, `GET /api/merchello/account/orders/{invoiceId}`, `POST /api/merchello/account/orders/{invoiceId}/reorder`
-- `GET /api/merchello/account/addresses`, `POST /api/merchello/account/addresses`, `PUT /api/merchello/account/addresses/{id}`, `DELETE /api/merchello/account/addresses/{id}`
+- `GET /api/merchello/account/orders`, `GET /api/merchello/account/orders/{id}`, `POST /api/merchello/account/orders/{id}/reorder`
+- `GET /api/merchello/account/addresses`, `POST /api/merchello/account/addresses`, `PUT /api/merchello/account/addresses/{id}`, `POST /api/merchello/account/addresses/{id}/set-default`, `DELETE /api/merchello/account/addresses/{id}`
 - `GET /api/merchello/account/downloads`
-- `GET /api/merchello/account/gift-cards/balance?code=...`
-- `GET /api/merchello/account/subscriptions`, `POST .../pause`, `POST .../resume`, `POST .../cancel`
+- `GET /api/merchello/account/payment-methods`
+- `GET /api/merchello/account/gift-cards` *(and anonymous checkout balance lookup via `POST /api/merchello/checkout/gift-cards/check-balance`)*
+- `GET /api/merchello/account/subscriptions`, `POST .../pause`, `POST .../resume`, `POST .../cancel`, `POST .../portal`
 
 ## Related Guides
 

@@ -3,6 +3,7 @@ using Merchello.Core.Localization.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Factories;
 using Merchello.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -110,6 +111,19 @@ public class ProductContentFinder(
         {
             logger.LogDebug("ProductRoot {ProductRootId} is not currently published (Status={Status})", productRoot.Id, productRoot.Status);
             return false;
+        }
+
+        // Enforce multi-store catalog restriction (if active store restricts catalog to assigned products)
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+        if (storeContext != null && multiStoreService != null && storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId);
+            if (allowedProductIds != null && !allowedProductIds.Contains(productRoot.Id))
+            {
+                logger.LogDebug("ProductRoot {ProductRootId} is not assigned to active store {StoreId}", productRoot.Id, storeContext.CurrentStoreId);
+                return false;
+            }
         }
 
         // Resolve variant

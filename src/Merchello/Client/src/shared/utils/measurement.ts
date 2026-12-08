@@ -1,10 +1,10 @@
-export type MeasurementSystem = 0 | 1 | "Metric" | "Imperial";
+export type MeasurementSystem = 0 | 10 | "Metric" | "Imperial";
 
 export const KG_TO_LB = 2.2046226218;
 export const CM_TO_IN = 0.3937007874;
 
-export function isImperialSystem(system: MeasurementSystem | null | undefined): boolean {
-  return system === 1 || system === "Imperial";
+export function isImperialSystem(system: MeasurementSystem | number | null | undefined): boolean {
+  return system === 10 || system === "Imperial";
 }
 
 export function getWeightUnitLabel(system: MeasurementSystem | null | undefined): "kg" | "lb" {

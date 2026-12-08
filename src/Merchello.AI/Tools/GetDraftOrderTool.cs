@@ -36,6 +36,11 @@ public sealed class GetDraftOrderTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         if (args.DraftOrderId == Guid.Empty)
         {
             return MerchelloAIToolResults.InvalidArgument("draftOrderId must be a valid non-empty GUID.");

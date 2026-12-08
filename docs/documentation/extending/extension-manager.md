@@ -23,23 +23,28 @@ AddMerchello(pluginAssemblies?)
 
 Plugin classes must be **`public`** and **non-abstract** (`DiscoverProviderAssemblies()` and `ExtensionManager` scan via `assembly.GetExportedTypes()`).
 
-## Discovered Plugin Interfaces (12)
+## Discovered Plugin Interfaces (17)
 
 Authoritative list: [`DiscoverProviderAssemblies()` in `Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs).
 
 | Interface | Purpose & Built-in Examples | Guide |
 | --- | --- | --- |
-| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 10 built-in payment gateways (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay) | [Payment Providers](creating-payment-providers.md) |
+| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 17 built-in payment providers (14 gateways: Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna + 3 built-in: Manual, Gift Card, Zero) | [Payment Providers](creating-payment-providers.md) |
 | [`IShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) | 6 built-in shipping providers (Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo) | [Shipping Providers](creating-shipping-providers.md) |
 | [`ITaxProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) | 4 built-in tax providers (Manual, Avalara, Stripe Tax, TaxJar) | [Tax Providers](creating-tax-providers.md) |
 | [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) | 2 built-in 3PL fulfilment providers (ShipBob, Supplier Direct) | [Fulfilment Providers](creating-fulfilment-providers.md) |
+| [`ISearchProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Search/Providers/Interfaces/ISearchProvider.cs) | 2 built-in search providers (Database, Lucene BM25) | [Product Search](../products/product-search.md) |
 | [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) | Currency exchange rate sources (Frankfurter) | [Exchange Rate Providers](creating-exchange-rate-providers.md) |
 | [`IAddressLookupProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/Interfaces/IAddressLookupProvider.cs) | Address autocomplete and validation (getAddress.io) | [Address Lookup Providers](creating-address-lookup-providers.md) |
 | [`IOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/Interfaces/IOrderGroupingStrategy.cs) | Order grouping strategies (Default Warehouse) | [Order Grouping](custom-order-grouping.md) |
 | [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) | Commerce protocol adapters (UCP) | [Protocol Adapters](commerce-protocol-adapters.md) |
-| [`IProductFeedValueResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs) | 6 built-in product feed resolvers (Supplier, Stock Status, On Sale, Product Type, Collections, Native Commerce) | [Product Feed Resolvers](creating-product-feed-resolvers.md) |
+| [`IProductFeedValueResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs) | Built-in product feed value resolvers for Google & OpenAI feeds | [Product Feed Resolvers](creating-product-feed-resolvers.md) |
+| [`IDiscountRuleProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Providers/Interfaces/IDiscountRuleProvider.cs) | 5 built-in composable discount rule providers for `ALL`/`ANY`/`FUNNEL` trees | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IPriceAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IPriceAdjuster.cs) | Custom line-item price adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IAmountAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IAmountAdjuster.cs) | Custom order-level amount adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IImportSourceAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DataSync/Adapters/Interfaces/IImportSourceAdapter.cs) | Store migration & DataSync import source adapters | [Product Import / Export](../products/product-import-export.md) |
 | [`IMerchelloAction`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Actions/Interfaces/IMerchelloAction.cs) | Custom backoffice/entity actions | [Actions System](../advanced/actions-system.md) |
-| [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) | 5 built-in configuration & catalog health checks | [Health Checks](../health-checks/health-checks.md) |
+| [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) | Built-in configuration & catalog health checks | [Health Checks](../health-checks/health-checks.md) |
 | [`IEmailAttachment`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Interfaces/IEmailAttachment.cs) | Email attachment generators (Invoice PDF, Order PDF, Line Items CSV) | [Email System](../email/email-overview.md) |
 
 ## Registering Your Assembly
@@ -64,7 +69,7 @@ Not every Merchello extensibility point uses `ExtensionManager`. Use this table 
 
 | Extension Kind | Mechanism | How to Wire It |
 | --- | --- | --- |
-| The 12 plugin interfaces above (providers, strategies, resolvers, actions, health checks, attachments, protocol adapters) | **`ExtensionManager`** | Make the class `public` and non-abstract; pass `pluginAssemblies` to `AddMerchello()` if it lives in a separate class library |
+| The 17 plugin interfaces above (providers, strategies, search, discount rules, adjusters, resolvers, actions, health checks, attachments, protocol adapters) | **`ExtensionManager`** | Make the class `public` and non-abstract; pass `pluginAssemblies` to `AddMerchello()` if it lives in a separate class library |
 | [Notification handlers](notification-handlers.md) (`INotificationAsyncHandler<T>`) | **`IComposer`** | `builder.AddNotificationAsyncHandler<TNotification, THandler>()` |
 | Custom services, [factories](../advanced/factories.md), options, named `HttpClient`s | **`IComposer` / `Program.cs`** | `builder.Services.AddScoped<...>()`, `AddSingleton<...>()`, `AddHttpClient(...)` |
 | Custom [background jobs](../background-jobs/background-jobs.md) (`BackgroundService`) | **`IComposer` / `Program.cs`** | `builder.Services.AddHostedService<MyBackgroundJob>()` |

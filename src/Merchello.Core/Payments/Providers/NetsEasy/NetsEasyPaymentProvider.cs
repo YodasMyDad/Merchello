@@ -337,9 +337,27 @@ public class NetsEasyPaymentProvider(
 
             using var doc = JsonDocument.Parse(text);
             var payment = doc.RootElement.TryGetProperty("payment", out var p) ? p : doc.RootElement;
-            var currency = payment.TryGetProperty("orderDetails", out var od) && od.TryGetProperty("currency", out var c)
+            var hasOrderDetails = payment.TryGetProperty("orderDetails", out var od) && od.ValueKind == JsonValueKind.Object;
+            if (hasOrderDetails && od.TryGetProperty("reference", out var refEl))
+            {
+                var returnedRef = refEl.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(returnedRef) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Nets Easy payment reference does not match the requested invoice.");
+                }
+            }
+
+            var currency = hasOrderDetails && od.TryGetProperty("currency", out var c)
                 ? c.GetString() ?? "DKK"
                 : "DKK";
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
+                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed($"Nets Easy payment currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+            }
+
             var summary = payment.TryGetProperty("summary", out var s) ? s : default;
 
             if (summary.ValueKind == JsonValueKind.Object)
@@ -458,7 +476,8 @@ public class NetsEasyPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        if (TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+        if (IsTestMode &&
+            TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(true);
@@ -516,12 +535,20 @@ public class NetsEasyPaymentProvider(
                 _ => WebhookEventType.Unknown
             };
 
+            var refundId = data.TryGetProperty("refundId", out var ridEl) ? ridEl.GetString() : null;
+            var chargeId = data.TryGetProperty("chargeId", out var cidEl) ? cidEl.GetString() : null;
+
             return Task.FromResult(new WebhookProcessingResult
             {
                 Success = true,
                 EventType = eventType,
                 EventId = eventId ?? $"{paymentId}:{eventName}",
-                TransactionId = paymentId,
+                TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
+                    ? refundId
+                    : paymentId,
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted
+                    ? (!string.IsNullOrWhiteSpace(chargeId) ? chargeId : paymentId)
+                    : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = currency,

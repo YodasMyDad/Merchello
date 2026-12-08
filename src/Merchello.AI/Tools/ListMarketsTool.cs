@@ -31,6 +31,11 @@ public sealed class ListMarketsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var marketService = scope.ServiceProvider.GetService<IMarketService>();
         var priceListService = scope.ServiceProvider.GetService<IPriceListService>();
 

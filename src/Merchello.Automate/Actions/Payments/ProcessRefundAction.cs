@@ -45,101 +45,104 @@ public sealed class ProcessRefundAction(
             return FailValidation("Refund amount must be greater than zero when provided.");
         }
 
-        var refundDecision = await authorizer.AuthorizeRefundAsync(
-            context,
-            paymentId,
-            settings.Amount,
-            cancellationToken);
-
-        if (!refundDecision.IsAllowed)
-        {
-            var denialReason = refundDecision.DenialReason
-                ?? "Workspace Service Account refund cap or permission denied this refund.";
-            context.LogError(denialReason);
-            return ActionResult.Failed(
-                new UnauthorizedAccessException(denialReason),
-                StepRunErrorCategory.Authentication);
-        }
-
-        if (refundDecision.AllowedByAuditMode)
-        {
-            context.LogWarning(
-                $"Refund exceeded configured cap but proceeded because Merchello refund authorization is in AuditOnly mode: {refundDecision.DenialReason}");
-        }
-
         var idempotencyKey = !string.IsNullOrWhiteSpace(settings.IdempotencyKey)
             ? settings.IdempotencyKey.Trim()
             : $"automate-refund-{context.RunId:N}-{context.StepId:N}";
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
-
-        var reason = settings.Reason.Trim();
-        CrudResult<Payment> result;
-        if (settings.IsManualRefund)
+        return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
         {
-            decimal manualAmount;
-            if (settings.Amount.HasValue)
+            var refundDecision = await authorizer.AuthorizeRefundAsync(
+                context,
+                paymentId,
+                settings.Amount,
+                cancellationToken);
+
+            if (!refundDecision.IsAllowed)
             {
-                manualAmount = settings.Amount.Value;
+                var denialReason = refundDecision.DenialReason
+                    ?? "Workspace Service Account refund cap or permission denied this refund.";
+                context.LogError(denialReason);
+                return ActionResult.Failed(
+                    new UnauthorizedAccessException(denialReason),
+                    StepRunErrorCategory.Authentication);
+            }
+
+            if (refundDecision.AllowedByAuditMode)
+            {
+                context.LogWarning(
+                    $"Refund exceeded configured cap but proceeded because Merchello refund authorization is in AuditOnly mode: {refundDecision.DenialReason}");
+            }
+
+            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+
+            var reason = settings.Reason.Trim();
+            CrudResult<Payment> result;
+            if (settings.IsManualRefund)
+            {
+                decimal manualAmount;
+                if (settings.Amount.HasValue)
+                {
+                    manualAmount = settings.Amount.Value;
+                }
+                else
+                {
+                    var originalPayment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
+                    if (originalPayment is null)
+                    {
+                        return FailValidation($"Payment {paymentId} was not found.");
+                    }
+
+                    manualAmount = Math.Abs(originalPayment.Amount);
+                }
+
+                result = await paymentService.RecordManualRefundAsync(
+                    new RecordManualRefundParameters
+                    {
+                        PaymentId = paymentId,
+                        Amount = manualAmount,
+                        Reason = reason,
+                        IdempotencyKey = idempotencyKey
+                    },
+                    cancellationToken);
             }
             else
             {
-                var originalPayment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
-                if (originalPayment is null)
-                {
-                    return FailValidation($"Payment {paymentId} was not found.");
-                }
-
-                manualAmount = Math.Abs(originalPayment.Amount);
+                result = await paymentService.ProcessRefundAsync(
+                    new ProcessRefundParameters
+                    {
+                        PaymentId = paymentId,
+                        Amount = settings.Amount,
+                        Reason = reason,
+                        IdempotencyKey = idempotencyKey
+                    },
+                    cancellationToken);
             }
 
-            result = await paymentService.RecordManualRefundAsync(
-                new RecordManualRefundParameters
-                {
-                    PaymentId = paymentId,
-                    Amount = manualAmount,
-                    Reason = reason,
-                    IdempotencyKey = idempotencyKey
-                },
-                cancellationToken);
-        }
-        else
-        {
-            result = await paymentService.ProcessRefundAsync(
-                new ProcessRefundParameters
-                {
-                    PaymentId = paymentId,
-                    Amount = settings.Amount,
-                    Reason = reason,
-                    IdempotencyKey = idempotencyKey
-                },
-                cancellationToken);
-        }
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
+            }
 
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
-        }
+            var refund = result.ResultObject;
+            var absAmount = Math.Abs(refund.Amount);
+            var absStoreAmount = refund.AmountInStoreCurrency.HasValue ? Math.Abs(refund.AmountInStoreCurrency.Value) : (decimal?)null;
 
-        var refund = result.ResultObject;
-        var absAmount = Math.Abs(refund.Amount);
-        var absStoreAmount = refund.AmountInStoreCurrency.HasValue ? Math.Abs(refund.AmountInStoreCurrency.Value) : (decimal?)null;
-
-        context.LogInfo($"Processed refund {refund.Id} for payment {paymentId} ({absAmount} {refund.CurrencyCode}).");
-        return Success(new ProcessRefundActionOutput
-        {
-            RefundPaymentId = refund.Id,
-            OriginalPaymentId = paymentId,
-            InvoiceId = refund.InvoiceId,
-            RefundAmount = absAmount,
-            CurrencyCode = refund.CurrencyCode ?? string.Empty,
-            RefundAmountInStoreCurrency = absStoreAmount,
-            StoreCurrencyCode = refund.Invoice?.StoreCurrencyCode,
-            Reason = reason,
-            TransactionId = refund.TransactionId,
-            IsManualRefund = settings.IsManualRefund,
-            RefundedAtUtc = refund.DateCreated
-        });
+            context.LogInfo($"Processed refund {refund.Id} for payment {paymentId} ({absAmount} {refund.CurrencyCode}).");
+            return Success(new ProcessRefundActionOutput
+            {
+                RefundPaymentId = refund.Id,
+                OriginalPaymentId = paymentId,
+                InvoiceId = refund.InvoiceId,
+                RefundAmount = absAmount,
+                CurrencyCode = refund.CurrencyCode ?? string.Empty,
+                RefundAmountInStoreCurrency = absStoreAmount,
+                StoreCurrencyCode = refund.Invoice?.StoreCurrencyCode,
+                Reason = reason,
+                TransactionId = refund.TransactionId,
+                IsManualRefund = settings.IsManualRefund,
+                RefundedAtUtc = refund.DateCreated
+            });
+        }, cancellationToken, authorizer);
     }
 }

@@ -12,6 +12,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Dtos;
@@ -60,7 +61,8 @@ public class CheckoutExpressPaymentService(
     ILogger<CheckoutExpressPaymentService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ILineItemService? lineItemService = null,
-    ITaxProviderManager? taxProviderManager = null) : ICheckoutExpressPaymentService
+    ITaxProviderManager? taxProviderManager = null,
+    IGiftCardService? giftCardService = null) : ICheckoutExpressPaymentService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -391,6 +393,22 @@ public class CheckoutExpressPaymentService(
             }
         }
 
+        var expressConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+            basket,
+            invoice: null,
+            request.AcceptedTerms,
+            request.AcceptedRecurringBilling,
+            requireConsent: true,
+            cancellationToken);
+        if (expressConsentError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = expressConsentError
+            });
+        }
+
         var provider = await providerManager.GetProviderAsync(
             request.ProviderAlias,
             requireEnabled: true,
@@ -708,12 +726,56 @@ public class CheckoutExpressPaymentService(
 
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
 
+            var expressRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+            var expressChargeAmount = invoice.Total;
+            if (giftCardService != null && session.AppliedGiftCards.Count > 0)
+            {
+                var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                    giftCardService,
+                    paymentService,
+                    invoice,
+                    session,
+                    expressRedeemedGiftCards,
+                    cancellationToken);
+                if (!gcOutcome.Success)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        cancellationToken);
+                    return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                    });
+                }
+
+                expressChargeAmount = gcOutcome.RemainingBalanceDue;
+                if (expressChargeAmount <= 0m)
+                {
+                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+                    guardService.SetConfirmationToken(invoice.Id);
+                    guardService.ClearBasketCookieAndSession();
+
+                    return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                    {
+                        Success = true,
+                        InvoiceId = invoice.Id,
+                        RedirectUrl = $"/checkout/confirmation/{invoice.Id}"
+                    });
+                }
+            }
+
             var expressRequest = new ExpressCheckoutRequest
             {
                 BasketId = basket.Id,
                 MethodAlias = request.MethodAlias ?? request.ProviderAlias,
                 PaymentToken = request.PaymentToken,
-                Amount = invoice.Total,
+                Amount = expressChargeAmount,
                 Currency = invoice.CurrencyCode,
                 CustomerData = new ExpressCheckoutCustomerData
                 {
@@ -728,10 +790,40 @@ public class CheckoutExpressPaymentService(
                 ProviderData = guardService.MergeInvoiceIdIntoProviderData(request.ProviderData, invoice.Id)
             };
 
-            var result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
+            ExpressCheckoutResult result;
+            try
+            {
+                result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
+            }
+            catch
+            {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        cancellationToken);
+                }
+
+                throw;
+            }
 
             if (!result.Success)
             {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        cancellationToken);
+                }
+
                 logger.LogWarning(
                     "Express checkout payment failed for invoice {InvoiceId}: {Error}",
                     invoice.Id,
@@ -748,6 +840,19 @@ public class CheckoutExpressPaymentService(
             if (result.Status != PaymentResultStatus.Completed &&
                 result.Status != PaymentResultStatus.Authorized)
             {
+                if (result.Status != PaymentResultStatus.Pending &&
+                    giftCardService != null &&
+                    expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        cancellationToken);
+                }
+
                 logger.LogInformation(
                     "Express checkout payment for invoice {InvoiceId} returned non-settled status {Status}; deferring payment recording until webhook confirmation.",
                     invoice.Id,
@@ -1572,6 +1677,22 @@ public class CheckoutExpressPaymentService(
                 {
                     Success = false,
                     ErrorMessage = capturePayableError
+                });
+            }
+
+            var widgetConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+                currentBasket,
+                invoice,
+                request.AcceptedTerms,
+                request.AcceptedRecurringBilling,
+                requireConsent: true,
+                cancellationToken);
+            if (widgetConsentError != null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = widgetConsentError
                 });
             }
 

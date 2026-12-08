@@ -127,6 +127,7 @@ jobs:
           npm ci
           npm run build:backoffice
           npm run build:checkout
+          npm run build:widgets
 
       - name: Build and create NuGet packages
         shell: bash
@@ -136,6 +137,9 @@ jobs:
           dotnet build src/Merchello/Merchello.csproj -c Release /p:Version="${VERSION}"
           dotnet build src/Merchello.AI/Merchello.AI.csproj -c Release /p:Version="${VERSION}"
           dotnet build src/Merchello.Automate/Merchello.Automate.csproj -c Release /p:Version="${VERSION}"
+          dotnet build src/Merchello.uSync/Merchello.uSync.csproj -c Release /p:Version="${VERSION}"
+          dotnet build src/Merchello.Deploy/Merchello.Deploy.csproj -c Release /p:Version="${VERSION}"
+          dotnet build src/Merchello.Testing/Merchello.Testing.csproj -c Release /p:Version="${VERSION}"
 
       - name: Prepare and pack starter site template
         shell: bash
@@ -287,6 +291,9 @@ jobs:
             "Umbraco.Community.Merchello.Core.SqlServer"
             "Umbraco.Community.Merchello.AI"
             "Umbraco.Community.Merchello.Automate"
+            "Umbraco.Community.Merchello.uSync"
+            "Umbraco.Community.Merchello.Deploy"
+            "Umbraco.Community.Merchello.Testing"
             "Umbraco.Community.Merchello.StarterSite"
           )
 
@@ -340,9 +347,12 @@ jobs:
             "Umbraco.Community.Merchello.Core"
             "Umbraco.Community.Merchello.Core.Sqlite"
             "Umbraco.Community.Merchello.Core.SqlServer"
+            "Umbraco.Community.Merchello.Testing"
             "Umbraco.Community.Merchello"
             "Umbraco.Community.Merchello.AI"
             "Umbraco.Community.Merchello.Automate"
+            "Umbraco.Community.Merchello.uSync"
+            "Umbraco.Community.Merchello.Deploy"
             "Umbraco.Community.Merchello.StarterSite"
           )
 

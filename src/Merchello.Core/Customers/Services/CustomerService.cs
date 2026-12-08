@@ -6,6 +6,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
@@ -656,7 +657,7 @@ public class CustomerService(
                     upsellEvent.BasketId = null;
                 }
 
-                // Detach zero-balance gift card references
+                // Detach zero-balance gift card references & scrub recipient PII when deleted customer was recipient
                 var zeroBalanceGiftCards = await db.GiftCards
                     .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId)
                     .ToListAsync(ct);
@@ -670,7 +671,20 @@ public class CustomerService(
                     if (giftCard.IssuedToCustomerId == customerId)
                     {
                         giftCard.IssuedToCustomerId = null;
+                        giftCard.RecipientEmail = null;
+                        giftCard.RecipientName = null;
+                        giftCard.PersonalMessage = null;
                     }
+                }
+
+                // Detach closed/cancelled/expired draft orders referencing this customer
+                var linkedDraftOrders = await db.DraftOrders
+                    .Where(d => d.CustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var draft in linkedDraftOrders)
+                {
+                    draft.CustomerId = null;
+                    draft.CustomerEmail = null;
                 }
 
                 var dataSyncRecords = await db.DataSyncRunRecords
@@ -1369,6 +1383,14 @@ public class CustomerService(
         if (hasActiveGiftCardBalance)
         {
             blockers.Add("active gift cards with remaining balance");
+        }
+
+        if (await db.DraftOrders.AnyAsync(
+                d => d.CustomerId == customerId &&
+                     (d.Status == DraftOrderStatus.Open || d.Status == DraftOrderStatus.LinkSent),
+                ct))
+        {
+            blockers.Add("open draft orders");
         }
 
         return blockers;

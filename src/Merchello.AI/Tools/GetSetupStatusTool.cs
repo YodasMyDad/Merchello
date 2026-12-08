@@ -30,6 +30,11 @@ public sealed class GetSetupStatusTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var setupService = scope.ServiceProvider.GetRequiredService<IStoreSetupService>();
         var status = await setupService.GetSetupStatusAsync(cancellationToken);
         return new

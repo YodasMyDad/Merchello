@@ -598,10 +598,13 @@ public class ShippingQuoteService(
 
         var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
         var subtotal = lineItems.Sum(item => item.Amount * item.Quantity);
-        var itemsTaxCurrency = basket.Currency ?? storeCurrencyCode;
-        var itemsTax = lineItems
-            .Where(item => item.IsTaxable && item.TaxRate > 0m)
-            .Sum(item => _currencyService.Round(item.Amount * item.Quantity * (item.TaxRate / 100m), itemsTaxCurrency));
+        var isTaxExemptBasket = basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
+                                bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
+        var itemsTax = basket.PricesIncludeTax || isTaxExemptBasket
+            ? 0m
+            : lineItems
+                .Where(item => item.IsTaxable && item.TaxRate > 0m)
+                .Sum(item => _currencyService.Round(item.Amount * item.Quantity * (item.TaxRate / 100m), storeCurrencyCode));
 
         var request = new ShippingQuoteRequest
         {

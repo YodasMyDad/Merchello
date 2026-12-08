@@ -39,6 +39,11 @@ public sealed class GetAbandonedCheckoutsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         AbandonedCheckoutStatus? statusFilter = null;
         if (!string.IsNullOrWhiteSpace(args.Status))
         {

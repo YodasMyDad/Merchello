@@ -58,24 +58,69 @@ public class InventoryService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var comps = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var product = await db.Products
-                .AsNoTracking()
-                .Include(p => p.BundleComponents)
-                .FirstOrDefaultAsync(p => p.Id == productId, ct);
-
-            if (product is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
-            {
-                return new List<ProductBundleComponent>();
-            }
-
-            return product.BundleComponents
-                .Where(c => !c.IsOptional && c.Quantity > 0)
-                .OrderBy(c => c.SortOrder)
-                .ToList();
-        });
+            await ResolveExplodedBundleComponentsInDbAsync(db, productId, ct));
         scope.Complete();
         return comps ?? [];
+    }
+
+    private static async Task<List<ProductBundleComponent>> ResolveExplodedBundleComponentsInDbAsync(
+        MerchelloDbContext db,
+        Guid productId,
+        CancellationToken ct)
+    {
+        var root = await db.Products
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == productId, ct);
+
+        if (root is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
+        {
+            return [];
+        }
+
+        var leafTotals = new Dictionary<Guid, int>();
+        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
+        queue.Enqueue((productId, 1, [productId]));
+
+        const int maxNodes = 256;
+        var visitedCount = 0;
+
+        while (queue.Count > 0 && visitedCount < maxNodes)
+        {
+            var (currId, mult, path) = queue.Dequeue();
+            visitedCount++;
+
+            var children = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Include(c => c.ComponentProduct)
+                .Where(c => c.BundleProductId == currId && !c.IsOptional && c.Quantity > 0)
+                .OrderBy(c => c.SortOrder)
+                .ToListAsync(ct);
+
+            foreach (var child in children)
+            {
+                var nextQty = Math.Max(1, child.Quantity) * mult;
+                if (child.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    !path.Contains(child.ComponentProductId))
+                {
+                    var nextPath = new HashSet<Guid>(path) { child.ComponentProductId };
+                    queue.Enqueue((child.ComponentProductId, nextQty, nextPath));
+                }
+                else
+                {
+                    leafTotals[child.ComponentProductId] = leafTotals.GetValueOrDefault(child.ComponentProductId) + nextQty;
+                }
+            }
+        }
+
+        return leafTotals
+            .OrderBy(kvp => kvp.Key)
+            .Select(kvp => new ProductBundleComponent
+            {
+                BundleProductId = productId,
+                ComponentProductId = kvp.Key,
+                Quantity = kvp.Value
+            })
+            .ToList();
     }
 
     private async Task<CrudResult<bool>> ExecuteAtomicBundleStockOperationAsync(
@@ -224,9 +269,21 @@ public class InventoryService(
 
                     return result;
                 }
-                catch (DbUpdateConcurrencyException) when (attempt < MaxRetryAttempts)
+                catch (DbUpdateConcurrencyException)
                 {
-                    await Task.Delay(10 * attempt, ct);
+                    if (attempt < MaxRetryAttempts)
+                    {
+                        await Task.Delay(10 * attempt, ct);
+                        continue;
+                    }
+
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Stock was updated concurrently while updating bundle components. Please retry.",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    result.ResultObject = false;
+                    return result;
                 }
             }
         }
@@ -823,16 +880,51 @@ public class InventoryService(
         {
             List<string> validationErrors = [];
 
-            var productWarehouses = await db.ProductWarehouses
-                .AsNoTracking()
-                .Where(pw => pw.WarehouseId == order.WarehouseId && productIds.Contains(pw.ProductId))
-                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
-
+            // Expand any ExplodeComponents bundle items into their leaf component demands so shared components
+            // across bundles and standalone items are validated accurately in aggregate.
+            var expandedDemands = new Dictionary<Guid, (string Name, int Quantity)>();
             foreach (var item in groupedItems)
             {
-                if (!productWarehouses.TryGetValue(item.ProductId, out var productWarehouse))
+                var bundleComps = await ResolveExplodedBundleComponentsInDbAsync(db, item.ProductId, cancellationToken);
+                if (bundleComps.Count > 0)
                 {
-                    validationErrors.Add($"Product {item.Name} not found in warehouse");
+                    foreach (var comp in bundleComps)
+                    {
+                        var compQty = comp.Quantity * item.Quantity;
+                        if (expandedDemands.TryGetValue(comp.ComponentProductId, out var existing))
+                        {
+                            expandedDemands[comp.ComponentProductId] = (existing.Name, existing.Quantity + compQty);
+                        }
+                        else
+                        {
+                            expandedDemands[comp.ComponentProductId] = ($"{item.Name} (component)", compQty);
+                        }
+                    }
+                }
+                else
+                {
+                    if (expandedDemands.TryGetValue(item.ProductId, out var existing))
+                    {
+                        expandedDemands[item.ProductId] = (existing.Name, existing.Quantity + item.Quantity);
+                    }
+                    else
+                    {
+                        expandedDemands[item.ProductId] = (item.Name ?? item.ProductId.ToString(), item.Quantity);
+                    }
+                }
+            }
+
+            var demandProductIds = expandedDemands.Keys.ToList();
+            var productWarehouses = await db.ProductWarehouses
+                .AsNoTracking()
+                .Where(pw => pw.WarehouseId == order.WarehouseId && demandProductIds.Contains(pw.ProductId))
+                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
+
+            foreach (var (demandProductId, demand) in expandedDemands)
+            {
+                if (!productWarehouses.TryGetValue(demandProductId, out var productWarehouse))
+                {
+                    validationErrors.Add($"Product {demand.Name} not found in warehouse");
                     continue;
                 }
 
@@ -841,9 +933,9 @@ public class InventoryService(
                     continue;
 
                 var availableStock = Math.Max(0, productWarehouse.Stock - productWarehouse.ReservedStock);
-                if (availableStock < item.Quantity)
+                if (availableStock < demand.Quantity)
                 {
-                    validationErrors.Add($"Insufficient stock for {item.Name}. Available: {availableStock}, Required: {item.Quantity}");
+                    validationErrors.Add($"Insufficient stock for {demand.Name}. Available: {availableStock}, Required: {demand.Quantity}");
                 }
             }
 
@@ -876,6 +968,15 @@ public class InventoryService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
+            var bundleComps = await ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken);
+            if (bundleComps.Count > 0)
+            {
+                var compIds = bundleComps.Select(c => c.ComponentProductId).Distinct().ToList();
+                return await db.ProductWarehouses
+                    .AsNoTracking()
+                    .AnyAsync(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId) && pw.TrackStock, cancellationToken);
+            }
+
             var productWarehouse = await db.ProductWarehouses
                 .AsNoTracking()
                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);

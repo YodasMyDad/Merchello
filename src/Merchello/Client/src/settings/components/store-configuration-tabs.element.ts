@@ -34,6 +34,7 @@ import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
 import "@settings/components/custom-order-statuses-tab.element.js";
 import "@settings/components/document-templates-tab.element.js";
+import "@settings/components/search-providers-tab.element.js";
 import "@settings/components/config-sync-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
@@ -149,9 +150,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     });
   }
 
+  #onStoreChanged = (): void => {
+    void this._loadConfiguration();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.addEventListener("merchello:store-changed", this.#onStoreChanged);
     this._applyQueryParams();
     void this._loadConfiguration();
   }
@@ -220,6 +226,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
     // Reset save button state so switching away from Store Configuration doesn't leave Save enabled
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
@@ -1862,6 +1869,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
       case "document-templates":
         return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
+      case "search":
+        return html`<merchello-search-providers-tab></merchello-search-providers-tab>`;
       case "config-sync":
         return html`<merchello-config-sync-tab></merchello-config-sync-tab>`;
       default:
@@ -1899,19 +1908,19 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     const roundingOptions = [
       { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
-      { name: "Unit (Round each unit before multiplying qty)", value: "1", selected: roundingMode === 1 },
-      { name: "Line (Round each line total individually)", value: "2", selected: roundingMode === 2 },
-      { name: "Total (Sum exact values, round order totals)", value: "3", selected: roundingMode === 3 },
+      { name: "Unit (Round each unit before multiplying qty)", value: "10", selected: roundingMode === 10 },
+      { name: "Line (Round each line total individually)", value: "20", selected: roundingMode === 20 },
+      { name: "Total (Sum exact values, round order totals)", value: "30", selected: roundingMode === 30 },
     ];
 
     const taxSourceOptions = [
       { name: "Destination (Customer shipping address)", value: "0", selected: taxSource === 0 },
-      { name: "Origin (Warehouse / store address)", value: "1", selected: taxSource === 1 },
+      { name: "Origin (Warehouse / store address)", value: "10", selected: taxSource === 10 },
     ];
 
     const measurementOptions = [
       { name: "Metric (kg / cm)", value: "0", selected: measurementSystem === 0 },
-      { name: "Imperial (lb / in)", value: "1", selected: measurementSystem === 1 },
+      { name: "Imperial (lb / in)", value: "10", selected: measurementSystem === 10 },
     ];
 
     const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
@@ -1950,11 +1959,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ${this._invoiceNumberPreview
               ? html`
                   <uui-tag
-                    color=${this._invoiceNumberPreview.isValid ? "positive" : "danger"}
+                    color=${this._invoiceNumberPreview.preview ? "positive" : "danger"}
                     look="secondary">
-                    ${this._invoiceNumberPreview.isValid
-                      ? `Example: ${this._invoiceNumberPreview.sampleInvoiceNumber}`
-                      : (this._invoiceNumberPreview.validationMessage ?? "Invalid template")}
+                    ${this._invoiceNumberPreview.preview
+                      ? `Example: ${this._invoiceNumberPreview.preview}`
+                      : "Invalid template"}
                   </uui-tag>
                 `
               : nothing}
@@ -2193,6 +2202,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
           Document Templates
+        </uui-tab>
+        <uui-tab label="Search Providers" ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
+          Search Providers
         </uui-tab>
         <uui-tab label="Config Sync" ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
           Config Sync

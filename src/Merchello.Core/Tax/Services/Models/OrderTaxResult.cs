@@ -32,6 +32,11 @@ public class OrderTaxResult
     public decimal GrossSubtotalAdjustment { get; init; }
 
     /// <summary>
+    /// Signed adjustment to gross shipping when stripping embedded home VAT on shipping (e.g., B2B tax-exempt with ShippingPricesIncludeTax).
+    /// </summary>
+    public decimal GrossShippingAdjustment { get; init; }
+
+    /// <summary>
     /// Indicates whether the calculation ran in tax-inclusive (gross) mode.
     /// </summary>
     public bool PricesIncludedTax { get; init; }

@@ -1377,12 +1377,50 @@ public class StripePaymentProvider(
                 "charge.refunded" => WebhookEventType.RefundCompleted,
                 "charge.dispute.created" => WebhookEventType.DisputeOpened,
                 "charge.dispute.closed" => WebhookEventType.DisputeResolved,
+                "invoice.paid" => WebhookEventType.SubscriptionRenewed,
+                "invoice.payment_failed" => WebhookEventType.SubscriptionPaymentFailed,
+                "customer.subscription.deleted" => WebhookEventType.SubscriptionCancelled,
+                "customer.subscription.paused" => WebhookEventType.SubscriptionPaused,
+                "customer.subscription.resumed" => WebhookEventType.SubscriptionResumed,
                 _ => WebhookEventType.Unknown
             };
+
+            SubscriptionWebhookData? subData = null;
+            if (merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed or
+                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionPaused or WebhookEventType.SubscriptionResumed &&
+                root.TryGetProperty("data", out var subDataWrap) &&
+                subDataWrap.TryGetProperty("object", out var subObj))
+            {
+                var subId = subObj.TryGetProperty("subscription", out var sProp) && sProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? sProp.GetString()
+                    : (subObj.TryGetProperty("id", out var sidProp) ? sidProp.GetString() : null);
+                var invId = eventType.StartsWith("invoice.", StringComparison.OrdinalIgnoreCase) &&
+                            subObj.TryGetProperty("id", out var invIdProp)
+                    ? invIdProp.GetString()
+                    : null;
+                var curr = subObj.TryGetProperty("currency", out var currEl) ? currEl.GetString() : null;
+                decimal? paidAmt = amount;
+                if (!paidAmt.HasValue && subObj.TryGetProperty("amount_paid", out var apEl) && apEl.TryGetInt64(out var apMinor))
+                {
+                    paidAmt = ConvertFromStripeAmount(apMinor, curr ?? "usd");
+                }
+
+                if (!string.IsNullOrWhiteSpace(subId))
+                {
+                    subData = new SubscriptionWebhookData
+                    {
+                        ProviderSubscriptionId = subId,
+                        ProviderInvoiceId = invId,
+                        Amount = paidAmt,
+                        CurrencyCode = curr?.ToUpperInvariant()
+                    };
+                }
+            }
 
             return WebhookProcessingResult.Successful(
                 eventType: merchelloEventType,
                 transactionId: transactionId,
+                subscriptionData: subData,
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId);
@@ -1425,6 +1463,24 @@ public class StripePaymentProvider(
             case "charge.dispute.closed":
                 return HandleDisputeClosed(stripeEvent);
 
+            case "invoice.paid":
+                return HandleStripeSubscriptionInvoiceEvent(stripeEvent, isFailed: false);
+
+            case "invoice.payment_failed":
+                return HandleStripeSubscriptionInvoiceEvent(stripeEvent, isFailed: true);
+
+            case "customer.subscription.deleted":
+                return HandleStripeSubscriptionLifecycleEvent(stripeEvent, WebhookEventType.SubscriptionCancelled);
+
+            case "customer.subscription.paused":
+                return HandleStripeSubscriptionLifecycleEvent(stripeEvent, WebhookEventType.SubscriptionPaused);
+
+            case "customer.subscription.resumed":
+                return HandleStripeSubscriptionLifecycleEvent(stripeEvent, WebhookEventType.SubscriptionResumed);
+
+            case "customer.subscription.updated":
+                return HandleStripeSubscriptionUpdatedEvent(stripeEvent);
+
             default:
                 // Acknowledge but don't process unknown events
                 return WebhookProcessingResult.Successful(
@@ -1432,6 +1488,96 @@ public class StripePaymentProvider(
                     transactionId: stripeEvent.Id,
                     eventId: stripeEvent.Id);
         }
+    }
+
+    private WebhookProcessingResult HandleStripeSubscriptionInvoiceEvent(Event stripeEvent, bool isFailed)
+    {
+        if (stripeEvent.Data.Object is not global::Stripe.Invoice stripeInvoice)
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeEvent.Id, eventId: stripeEvent.Id);
+        }
+
+        var subId = stripeInvoice.Parent?.SubscriptionDetails?.SubscriptionId;
+        if (string.IsNullOrWhiteSpace(subId))
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeInvoice.Id ?? stripeEvent.Id, eventId: stripeEvent.Id);
+        }
+
+        var currency = stripeInvoice.Currency?.ToUpperInvariant();
+        var minorAmount = isFailed ? stripeInvoice.AmountDue : stripeInvoice.AmountPaid;
+        var majorAmount = ConvertFromStripeAmount(minorAmount, currency ?? "usd");
+        var firstLine = stripeInvoice.Lines?.Data?.FirstOrDefault();
+
+        var subData = new SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = subId,
+            ProviderCustomerId = stripeInvoice.CustomerId,
+            ProviderInvoiceId = stripeInvoice.Id,
+            Amount = majorAmount,
+            CurrencyCode = currency,
+            Quantity = firstLine?.Quantity is > 0 ? (int)firstLine.Quantity.Value : null,
+            CurrentPeriodStartUtc = firstLine?.Period?.Start ?? stripeInvoice.PeriodStart,
+            CurrentPeriodEndUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd,
+            NextBillingDateUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: isFailed ? WebhookEventType.SubscriptionPaymentFailed : WebhookEventType.SubscriptionRenewed,
+            transactionId: stripeInvoice.Id ?? stripeEvent.Id,
+            subscriptionData: subData,
+            amount: majorAmount,
+            eventId: stripeEvent.Id,
+            currencyCode: currency);
+    }
+
+    private static WebhookProcessingResult HandleStripeSubscriptionLifecycleEvent(Event stripeEvent, WebhookEventType eventType)
+    {
+        if (stripeEvent.Data.Object is not global::Stripe.Subscription sub)
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeEvent.Id, eventId: stripeEvent.Id);
+        }
+
+        var firstItem = sub.Items?.Data?.FirstOrDefault();
+        var subData = new SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = sub.Id,
+            ProviderCustomerId = sub.CustomerId,
+            ProviderPlanId = firstItem?.Price?.Id,
+            Quantity = firstItem?.Quantity is > 0 ? (int)firstItem.Quantity : null,
+            CurrentPeriodStartUtc = firstItem?.CurrentPeriodStart ?? sub.StartDate,
+            CurrentPeriodEndUtc = firstItem?.CurrentPeriodEnd,
+            NextBillingDateUtc = firstItem?.CurrentPeriodEnd,
+            TrialEndsAtUtc = sub.TrialEnd,
+            CancelAtPeriodEnd = sub.CancelAtPeriodEnd,
+            CancellationReason = sub.CancellationDetails?.Comment ?? sub.CancellationDetails?.Reason
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: eventType,
+            transactionId: sub.Id,
+            subscriptionData: subData,
+            eventId: stripeEvent.Id);
+    }
+
+    private static WebhookProcessingResult HandleStripeSubscriptionUpdatedEvent(Event stripeEvent)
+    {
+        if (stripeEvent.Data.Object is not global::Stripe.Subscription sub)
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeEvent.Id, eventId: stripeEvent.Id);
+        }
+
+        var eventType = sub.PauseCollection != null || string.Equals(sub.Status, "paused", StringComparison.OrdinalIgnoreCase)
+            ? WebhookEventType.SubscriptionPaused
+            : sub.Status?.ToLowerInvariant() switch
+            {
+                "canceled" => WebhookEventType.SubscriptionCancelled,
+                "incomplete_expired" => WebhookEventType.SubscriptionEnded,
+                "past_due" or "unpaid" => WebhookEventType.SubscriptionPaymentFailed,
+                "active" or "trialing" => WebhookEventType.SubscriptionResumed,
+                _ => WebhookEventType.Unknown
+            };
+
+        return HandleStripeSubscriptionLifecycleEvent(stripeEvent, eventType);
     }
 
     private async Task<WebhookProcessingResult> HandleCheckoutSessionCompletedAsync(Event stripeEvent, CancellationToken cancellationToken)
@@ -2679,12 +2825,18 @@ public class StripePaymentProvider(
 
             var subService = new global::Stripe.SubscriptionService(_client);
             var created = await subService.CreateAsync(options, cancellationToken: ct);
+            var firstItem = created.Items?.Data?.FirstOrDefault();
+            var periodStart = firstItem?.CurrentPeriodStart ?? created.StartDate;
+            var periodEnd = firstItem?.CurrentPeriodEnd
+                ?? Subscriptions.Factories.SubscriptionFactory.ComputeNextPeriodDate(periodStart, request.BillingInterval, request.BillingIntervalCount);
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId: created.Id,
                 status: MapStripeSubscriptionStatus(created.Status),
                 providerCustomerId: customerId,
-                providerPlanId: created.Items?.Data?.FirstOrDefault()?.Price?.Id ?? request.ProviderPlanId,
-                currentPeriodStartUtc: created.StartDate,
+                providerPlanId: firstItem?.Price?.Id ?? request.ProviderPlanId,
+                currentPeriodStartUtc: periodStart,
+                currentPeriodEndUtc: periodEnd,
+                nextBillingDateUtc: created.TrialEnd ?? periodEnd,
                 trialEndsAtUtc: created.TrialEnd,
                 cancelAtPeriodEnd: created.CancelAtPeriodEnd);
         }
@@ -2771,9 +2923,12 @@ public class StripePaymentProvider(
         try
         {
             var subService = new global::Stripe.SubscriptionService(_client);
+            var resumeOptions = new SubscriptionUpdateOptions { CancelAtPeriodEnd = false };
+            // Stripe requires an explicit empty string form param to clear pause_collection
+            resumeOptions.AddExtraParam("pause_collection", "");
             var sub = await subService.UpdateAsync(
                 providerSubscriptionId,
-                new SubscriptionUpdateOptions { PauseCollection = new SubscriptionPauseCollectionOptions(), CancelAtPeriodEnd = false },
+                resumeOptions,
                 cancellationToken: ct);
             return ProviderSubscriptionResult.Succeeded(sub.Id, MapStripeSubscriptionStatus(sub.Status));
         }

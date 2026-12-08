@@ -815,9 +815,9 @@ import type {
 import type {
   GiftCardPageDto,
   GiftCardDetailDto,
-  GiftCardListItemDto,
   CreateGiftCardDto,
   BulkGenerateGiftCardsDto,
+  BulkGenerateGiftCardsResultDto,
   ReloadGiftCardDto,
   AdjustGiftCardBalanceDto,
 } from '@gift-cards/types/gift-card.types.js';
@@ -1028,10 +1028,8 @@ export interface StoreSettingsDto {
 }
 
 export interface InvoiceNumberPreviewDto {
-  sampleInvoiceNumber: string;
-  effectiveTemplate: string;
-  isValid: boolean;
-  validationMessage?: string | null;
+  preview: string;
+  normalizedTemplate: string;
 }
 
 export interface StoreConfigurationStorePanelDto {
@@ -1553,6 +1551,8 @@ export const MerchelloApi = {
     apiPut<AddressDto>(`orders/${invoiceId}/shipping-address`, address),
   updatePurchaseOrder: (invoiceId: string, purchaseOrder: string | null) =>
     apiPut<{ purchaseOrder: string | null }>(`orders/${invoiceId}/purchase-order`, { purchaseOrder }),
+  updateOrderExtendedDataProperty: (invoiceId: string, alias: string, value: string | null) =>
+    apiPut<Record<string, unknown>>(`orders/${invoiceId}/extended-data`, { alias, value }),
   getOrderStats: () => apiGet<OrderStatsDto>('orders/stats'),
   getDashboardStats: () => apiGet<DashboardStatsDto>('orders/dashboard-stats'),
 
@@ -3598,7 +3598,7 @@ export const MerchelloApi = {
   // Gift Cards API
   // ============================================
 
-  getGiftCards: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+  getGiftCards: (params?: { status?: number | string; search?: string; page?: number; pageSize?: number }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);
     return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
   },
@@ -3610,7 +3610,7 @@ export const MerchelloApi = {
     apiPost<GiftCardDetailDto>('gift-cards', request),
 
   bulkGenerateGiftCards: (request: BulkGenerateGiftCardsDto) =>
-    apiPost<GiftCardListItemDto[]>('gift-cards/bulk', request),
+    apiPost<BulkGenerateGiftCardsResultDto>('gift-cards/bulk', request),
 
   activateGiftCard: (id: string) =>
     apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/activate`),
@@ -3832,9 +3832,9 @@ export const MerchelloApi = {
   getSubscriptions: (params?: {
     page?: number;
     pageSize?: number;
-    status?: string;
+    status?: number | string;
     customerId?: string;
-    paymentProviderAlias?: string;
+    providerAlias?: string;
     search?: string;
   }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);

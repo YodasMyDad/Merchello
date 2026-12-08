@@ -384,6 +384,38 @@ public class OrdersApiController(
     }
 
     /// <summary>
+    /// Update a non-protected extended data property on an invoice/order.
+    /// </summary>
+    [HttpPut("orders/{invoiceId:guid}/extended-data")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<Dictionary<string, object>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateOrderExtendedDataProperty(
+        Guid invoiceId,
+        [FromBody] UpdateOrderExtendedDataDto request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Alias))
+        {
+            return BadRequest("Property alias is required.");
+        }
+
+        var result = await invoiceService.UpdateExtendedDataPropertyAsync(invoiceId, request.Alias, request.Value, ct);
+        if (!result.Success)
+        {
+            var errorMessage = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+            if (errorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return NotFound(errorMessage);
+            }
+            return BadRequest(errorMessage ?? "Unable to update order property.");
+        }
+
+        return Ok(result.ResultObject ?? new Dictionary<string, object>());
+    }
+
+    /// <summary>
     /// Update purchase order number for an invoice
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/purchase-order")]
@@ -1224,6 +1256,12 @@ public class OrdersApiController(
         if (customLineItemFileService == null)
         {
             return NotFound("Custom file upload service is not registered.");
+        }
+
+        if (!customLineItemFileService.IsValidToken(token) ||
+            !await invoiceService.IsCustomUploadTokenInActiveStoreAsync(token, ct))
+        {
+            return NotFound("Custom upload not found.");
         }
 
         var file = await customLineItemFileService.ReadUploadAsync(token, ct);

@@ -1,5 +1,5 @@
-export type MarketRoundingRule = 0 | 1 | 2 | 3 | "None" | "NearestWhole" | "Dot99" | "Dot95";
-export type PriceListAssignmentType = 0 | 1 | 2 | "Market" | "CustomerSegment" | "MemberGroup";
+export type MarketRoundingRule = 0 | 10 | 20 | 30 | "None" | "NearestWhole" | "Dot99" | "Dot95";
+export type PriceListAssignmentType = 0 | 10 | 20 | "Market" | "CustomerSegment" | "MemberGroup";
 
 export interface MarketDto {
   id: string;
@@ -118,50 +118,50 @@ export interface UpdatePriceListDto {
   assignments: PriceListAssignmentDto[];
 }
 
-export function toNumericRoundingRule(rule: MarketRoundingRule | undefined): number {
+export function toNumericRoundingRule(rule: MarketRoundingRule | number | undefined): number {
   if (typeof rule === "number") return rule;
   switch (rule) {
     case "NearestWhole":
-      return 1;
+      return 10;
     case "Dot99":
-      return 2;
+      return 20;
     case "Dot95":
-      return 3;
+      return 30;
     default:
       return 0;
   }
 }
 
-export function formatRoundingRuleLabel(rule: MarketRoundingRule | undefined): string {
+export function formatRoundingRuleLabel(rule: MarketRoundingRule | number | undefined): string {
   switch (toNumericRoundingRule(rule)) {
-    case 1:
+    case 10:
       return "Nearest Whole (e.g. 20.00)";
-    case 2:
+    case 20:
       return ".99 Psychological (e.g. 19.99)";
-    case 3:
+    case 30:
       return ".95 Psychological (e.g. 19.95)";
     default:
       return "None (Exact)";
   }
 }
 
-export function toNumericAssignmentType(type: PriceListAssignmentType | undefined): number {
+export function toNumericAssignmentType(type: PriceListAssignmentType | number | undefined): number {
   if (typeof type === "number") return type;
   switch (type) {
     case "CustomerSegment":
-      return 1;
+      return 10;
     case "MemberGroup":
-      return 2;
+      return 20;
     default:
       return 0;
   }
 }
 
-export function formatAssignmentTypeLabel(type: PriceListAssignmentType | undefined): string {
+export function formatAssignmentTypeLabel(type: PriceListAssignmentType | number | undefined): string {
   switch (toNumericAssignmentType(type)) {
-    case 1:
+    case 10:
       return "Customer Segment";
-    case 2:
+    case 20:
       return "Member Group";
     default:
       return "Market";

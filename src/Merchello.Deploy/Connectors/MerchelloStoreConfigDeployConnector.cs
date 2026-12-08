@@ -4,6 +4,7 @@ using System.Text.Json;
 using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Deploy.Connectors.Interfaces;
 using Merchello.Deploy.Models;
@@ -84,6 +85,13 @@ public class MerchelloStoreConfigDeployConnector(
         MerchelloStoreConfigArtifact artifact,
         CancellationToken ct = default)
     {
+        if (!VerifyArtifactHash(artifact))
+        {
+            var failed = new CrudResult<ConfigSyncDiffResultDto>();
+            failed.AddErrorMessage($"Artifact content hash verification failed for store '{artifact.StoreKey}'.");
+            return failed;
+        }
+
         var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
                     ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
         using var scope = store != null ? storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault) : null;
@@ -92,6 +100,20 @@ public class MerchelloStoreConfigDeployConnector(
             Snapshot = artifact.Snapshot,
             DryRun = false
         }, ct);
+    }
+
+    private static bool VerifyArtifactHash(MerchelloStoreConfigArtifact artifact)
+    {
+        if (string.IsNullOrWhiteSpace(artifact.ContentHash))
+        {
+            return true;
+        }
+
+        var canonicalJson = JsonSerializer.Serialize(artifact.Snapshot, JsonOptions);
+        var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(actualHash),
+            Encoding.ASCII.GetBytes(artifact.ContentHash.Trim().ToLowerInvariant()));
     }
 
     public async Task<string> ExportPackageJsonAsync(CancellationToken ct = default)

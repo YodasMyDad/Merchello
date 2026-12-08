@@ -1,11 +1,14 @@
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Markets.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -190,7 +193,7 @@ public class StoreConfigSyncService(
                     ProviderKey = p.ProviderKey,
                     DisplayName = p.DisplayName ?? p.ProviderKey,
                     IsEnabled = p.IsEnabled,
-                    IsTestMode = false,
+                    IsTestMode = p is PaymentProviderSetting pps && pps.IsTestMode,
                     SortOrder = p.SortOrder
                 }).ToList()
             };
@@ -239,7 +242,47 @@ public class StoreConfigSyncService(
         }
 
         var snapshot = request.Snapshot;
+
+        // Validate security-sensitive paths and numeric bounds before opening a write scope
+        if (request.IncludeTaxGroups && snapshot.TaxGroups is { Count: > 0 })
+        {
+            foreach (var tg in snapshot.TaxGroups)
+            {
+                if (tg.TaxPercentage < 0m || tg.TaxPercentage > 100m ||
+                    tg.Rates.Any(r => r.TaxPercentage < 0m || r.TaxPercentage > 100m))
+                {
+                    crud.AddErrorMessage($"Invalid tax percentage in tax group '{tg.Name}'. Values must be between 0 and 100.");
+                    return crud;
+                }
+            }
+        }
+
+        if (request.IncludeDocumentTemplates && snapshot.DocumentTemplates is { Count: > 0 })
+        {
+            foreach (var dDto in snapshot.DocumentTemplates)
+            {
+                if (!DocumentTemplateService.IsSafeTemplatePath(dDto.ViewPath))
+                {
+                    crud.AddErrorMessage($"Unsafe DocumentTemplate ViewPath '{dDto.ViewPath}' for template '{dDto.Alias}'.");
+                    return crud;
+                }
+            }
+        }
+
+        if (request.IncludeEmailTemplates && snapshot.EmailTemplates is { Count: > 0 })
+        {
+            foreach (var eDto in snapshot.EmailTemplates)
+            {
+                if (!IsSafeEmailTemplatePath(eDto.TemplatePath))
+                {
+                    crud.AddErrorMessage($"Unsafe EmailTemplate TemplatePath '{eDto.TemplatePath}' for template '{eDto.Name}'.");
+                    return crud;
+                }
+            }
+        }
+
         var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
+        Guid? syncedStoreId = null;
         ConfigSyncDiffResultDto diff;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -256,6 +299,8 @@ public class StoreConfigSyncService(
                       ?? await db.MerchelloStores.FirstOrDefaultAsync(ct);
 
                 var scopedStoreId = store?.Id;
+                var scopedStoreIsDefault = store?.IsDefault ?? true;
+                syncedStoreId = scopedStoreId;
 
                 // 1. Store settings
                 if (request.IncludeStoreSettings && snapshot.StoreSettings != null)
@@ -390,10 +435,13 @@ public class StoreConfigSyncService(
                     }
                 }
 
-                // 3. Markets
+                // 3. Markets (strictly scoped to the target store so importing Store B never overwrites Store A)
                 if (request.IncludeMarkets && snapshot.Markets is { Count: > 0 })
                 {
-                    var existingMarkets = await db.Markets.Include(m => m.Countries).ToListAsync(ct);
+                    var existingMarkets = await db.Markets
+                        .Include(m => m.Countries)
+                        .Where(m => !scopedStoreId.HasValue || m.StoreId == scopedStoreId || (scopedStoreIsDefault && m.StoreId == null))
+                        .ToListAsync(ct);
                     foreach (var mDto in snapshot.Markets)
                     {
                         var existing = existingMarkets.FirstOrDefault(m =>
@@ -499,10 +547,12 @@ public class StoreConfigSyncService(
                     }
                 }
 
-                // 4. Custom Order Statuses
+                // 4. Custom Order Statuses (strictly scoped to the target store)
                 if (request.IncludeCustomOrderStatuses && snapshot.CustomOrderStatuses is { Count: > 0 })
                 {
-                    var existingStatuses = await db.CustomOrderStatuses.ToListAsync(ct);
+                    var existingStatuses = await db.CustomOrderStatuses
+                        .Where(s => !scopedStoreId.HasValue || s.StoreId == scopedStoreId || (scopedStoreIsDefault && s.StoreId == null))
+                        .ToListAsync(ct);
                     foreach (var sDto in snapshot.CustomOrderStatuses)
                     {
                         var existing = existingStatuses.FirstOrDefault(s =>
@@ -570,10 +620,12 @@ public class StoreConfigSyncService(
                     }
                 }
 
-                // 5. Document Templates
+                // 5. Document Templates (strictly scoped to the target store)
                 if (request.IncludeDocumentTemplates && snapshot.DocumentTemplates is { Count: > 0 })
                 {
-                    var existingTemplates = await db.DocumentTemplates.ToListAsync(ct);
+                    var existingTemplates = await db.DocumentTemplates
+                        .Where(d => !scopedStoreId.HasValue || d.StoreId == scopedStoreId || (scopedStoreIsDefault && d.StoreId == null))
+                        .ToListAsync(ct);
                     foreach (var dDto in snapshot.DocumentTemplates)
                     {
                         var existing = existingTemplates.FirstOrDefault(d =>
@@ -647,10 +699,12 @@ public class StoreConfigSyncService(
                     }
                 }
 
-                // 6. Email Templates
+                // 6. Email Templates (strictly scoped to the target store)
                 if (request.IncludeEmailTemplates && snapshot.EmailTemplates is { Count: > 0 })
                 {
-                    var existingEmails = await db.EmailConfigurations.ToListAsync(ct);
+                    var existingEmails = await db.EmailConfigurations
+                        .Where(e => !scopedStoreId.HasValue || e.StoreId == scopedStoreId || (scopedStoreIsDefault && e.StoreId == null))
+                        .ToListAsync(ct);
                     foreach (var eDto in snapshot.EmailTemplates)
                     {
                         var existing = existingEmails.FirstOrDefault(e =>
@@ -739,17 +793,58 @@ public class StoreConfigSyncService(
         if (persist && cacheService != null)
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Tax, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+            if (syncedStoreId.HasValue && syncedStoreId.Value != Guid.Empty)
+            {
+                await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(syncedStoreId.Value), ct);
+            }
         }
 
         crud.ResultObject = diff;
         return crud;
     }
 
+    private static bool IsSafeEmailTemplatePath(string? templatePath)
+    {
+        if (string.IsNullOrWhiteSpace(templatePath))
+        {
+            return true;
+        }
+
+        var trimmed = templatePath.Trim();
+        if (trimmed.Contains('\0') ||
+            trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains('\\') ||
+            trimmed.Contains(':') ||
+            trimmed.StartsWith("/", StringComparison.Ordinal) ||
+            trimmed.StartsWith("~", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return trimmed.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsStoreSettingsChanged(MerchelloStore store, StoreConfigSettingsSnapshotDto dto)
     {
-        return store.StoreCurrencyCode != dto.StoreCurrencyCode ||
+        var parsedRounding = Enum.TryParse<OrderRoundingMode>(dto.OrderRoundingMode, true, out var orm)
+            ? orm
+            : store.OrderRoundingMode;
+        var parsedTaxSource = Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)
+            ? tcs
+            : store.TaxCalculationSource;
+        var parsedMeasurement = Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)
+            ? ms
+            : store.MeasurementSystem;
+
+        var displayNameChanged = !string.IsNullOrWhiteSpace(dto.DisplayName) &&
+                                 !string.Equals(store.DisplayName, dto.DisplayName.Trim(), StringComparison.Ordinal);
+
+        return displayNameChanged ||
+               store.StoreCurrencyCode != dto.StoreCurrencyCode ||
                store.DefaultShippingCountry != dto.DefaultShippingCountry ||
                store.DisplayPricesIncTax != dto.DisplayPricesIncTax ||
                store.PricesIncludeTax != dto.PricesIncludeTax ||
@@ -759,6 +854,9 @@ public class StoreConfigSyncService(
                store.LowStockThreshold != dto.LowStockThreshold ||
                store.InvoiceNumberPrefix != dto.InvoiceNumberPrefix ||
                store.InvoiceNumberTemplate != dto.InvoiceNumberTemplate ||
+               store.OrderRoundingMode != parsedRounding ||
+               store.TaxCalculationSource != parsedTaxSource ||
+               store.MeasurementSystem != parsedMeasurement ||
                store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey;
     }
 

@@ -160,8 +160,8 @@ export function getCurrencyCode(): string {
   return cachedSettings?.currencyCode ?? defaultSettings.currencyCode;
 }
 
-export function getMeasurementSystem(): 0 | 1 | "Metric" | "Imperial" {
-  return (cachedSettings?.measurementSystem ?? defaultSettings.measurementSystem ?? 0) as 0 | 1 | "Metric" | "Imperial";
+export function getMeasurementSystem(): 0 | 10 | "Metric" | "Imperial" {
+  return (cachedSettings?.measurementSystem ?? defaultSettings.measurementSystem ?? 0) as 0 | 10 | "Metric" | "Imperial";
 }
 
 export function getStoreMode(): StoreModeValue {

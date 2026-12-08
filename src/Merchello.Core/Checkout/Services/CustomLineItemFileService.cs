@@ -92,19 +92,15 @@ public partial class CustomLineItemFileService(
         return CustomFileUploadResult.Succeeded(opaqueToken, safeName, expectedMime, totalRead);
     }
 
+    public bool IsValidToken(string? opaqueToken) =>
+        !string.IsNullOrWhiteSpace(opaqueToken) && ValidTokenRegex().IsMatch(opaqueToken.Trim());
+
     public async Task<(byte[] Content, string ContentType, string FileName)?> ReadUploadAsync(
         string opaqueToken,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(opaqueToken) || !ValidTokenRegex().IsMatch(opaqueToken))
-        {
-            return null;
-        }
-
-        var fullPath = Path.Combine(StorageRoot, opaqueToken);
-        var normalizedRoot = Path.GetFullPath(StorageRoot);
-        var normalizedPath = Path.GetFullPath(fullPath);
-        if (!normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(normalizedPath))
+        var normalizedPath = TryResolveExistingPath(opaqueToken);
+        if (normalizedPath == null)
         {
             return null;
         }
@@ -112,7 +108,95 @@ public partial class CustomLineItemFileService(
         var ext = Path.GetExtension(opaqueToken).ToLowerInvariant();
         var mime = SafeExtensionToMime.GetValueOrDefault(ext, "application/octet-stream");
         var bytes = await File.ReadAllBytesAsync(normalizedPath, ct);
-        return (bytes, mime, opaqueToken);
+        return (bytes, mime, opaqueToken.Trim());
+    }
+
+    public Task<long?> GetUploadSizeBytesAsync(string opaqueToken, CancellationToken ct = default)
+    {
+        var normalizedPath = TryResolveExistingPath(opaqueToken);
+        if (normalizedPath == null)
+        {
+            return Task.FromResult<long?>(null);
+        }
+
+        return Task.FromResult<long?>(new FileInfo(normalizedPath).Length);
+    }
+
+    public Task<bool> DeleteUploadAsync(string opaqueToken, CancellationToken ct = default)
+    {
+        var normalizedPath = TryResolveExistingPath(opaqueToken);
+        if (normalizedPath == null)
+        {
+            return Task.FromResult(false);
+        }
+
+        try
+        {
+            File.Delete(normalizedPath);
+            return Task.FromResult(true);
+        }
+        catch (IOException)
+        {
+            return Task.FromResult(false);
+        }
+    }
+
+    public Task<int> CleanupOrphanedUploadsAsync(
+        TimeSpan minAge,
+        IReadOnlySet<string> referencedTokens,
+        CancellationToken ct = default)
+    {
+        if (!Directory.Exists(StorageRoot))
+        {
+            return Task.FromResult(0);
+        }
+
+        var cutoffUtc = DateTime.UtcNow - minAge;
+        var deleted = 0;
+        foreach (var filePath in Directory.EnumerateFiles(StorageRoot))
+        {
+            ct.ThrowIfCancellationRequested();
+            var token = Path.GetFileName(filePath);
+            if (referencedTokens.Contains(token))
+            {
+                continue;
+            }
+
+            try
+            {
+                var info = new FileInfo(filePath);
+                if (info.LastWriteTimeUtc <= cutoffUtc)
+                {
+                    info.Delete();
+                    deleted++;
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient file lock; next sweep will retry
+            }
+        }
+
+        return Task.FromResult(deleted);
+    }
+
+    private string? TryResolveExistingPath(string? opaqueToken)
+    {
+        if (!IsValidToken(opaqueToken))
+        {
+            return null;
+        }
+
+        var token = opaqueToken!.Trim();
+        var normalizedRoot = Path.GetFullPath(StorageRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var normalizedPath = Path.GetFullPath(Path.Combine(StorageRoot, token));
+        if (!normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(normalizedPath))
+        {
+            return null;
+        }
+
+        return normalizedPath;
     }
 
     private static bool MatchesMagicBytes(string ext, byte[] bytes)

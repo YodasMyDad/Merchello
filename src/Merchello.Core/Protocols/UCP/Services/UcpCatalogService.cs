@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -28,7 +30,8 @@ public class UcpCatalogService(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<UcpCatalogService> logger,
-    IExchangeRateCache? exchangeRateCache = null) : IUcpCatalogService
+    IExchangeRateCache? exchangeRateCache = null,
+    ICatalogLocalizationService? catalogLocalizationService = null) : IUcpCatalogService
 {
     private const int DefaultPageSize = 10;
     private const int MaxPageSize = 50;
@@ -128,8 +131,12 @@ public class UcpCatalogService(
             agentIdentity);
         var includeFulfillment = responseCapabilities.ContainsKey(UcpExtensionNames.Fulfillment);
 
-        var products = groupedRoots
-            .Select(g => MapProduct(
+        var products = new List<object>(groupedRoots.Count);
+        var requestedLanguage = NormalizeLanguageTag(request.Context?.Language);
+        foreach (var g in groupedRoots)
+        {
+            var translation = await TryLoadTranslationAsync(g.Root.Id, requestedLanguage, ct);
+            products.Add(MapProduct(
                 g.Root,
                 g.Variants,
                 displayCurrency,
@@ -137,8 +144,9 @@ public class UcpCatalogService(
                 displayRate,
                 publicBaseUrl,
                 includeFulfillment,
-                lookupCorrelations: null))
-            .ToList();
+                lookupCorrelations: null,
+                translation: translation));
+        }
 
         var hasNextPage = page < pageResult.TotalPages;
         var nextCursor = hasNextPage ? EncodeCursor(page * limit) : null;
@@ -237,6 +245,7 @@ public class UcpCatalogService(
         }
 
         var products = new List<object>();
+        var lookupLanguage = NormalizeLanguageTag(request.Context?.Language);
         foreach (var (_, (root, correlations)) in resolvedByRoot)
         {
             var variants = (root.Products ?? [])
@@ -248,6 +257,7 @@ public class UcpCatalogService(
                 continue;
             }
 
+            var translation = await TryLoadTranslationAsync(root.Id, lookupLanguage, ct);
             products.Add(MapProduct(
                 root,
                 variants,
@@ -256,7 +266,8 @@ public class UcpCatalogService(
                 displayRate,
                 publicBaseUrl,
                 includeFulfillment,
-                correlations));
+                correlations,
+                translation: translation));
         }
 
         var responsePayload = new
@@ -349,6 +360,7 @@ public class UcpCatalogService(
             })
             .ToList();
 
+        var productTranslation = await TryLoadTranslationAsync(root.Id, NormalizeLanguageTag(request.Context?.Language), ct);
         var productObj = MapProduct(
             root,
             orderedVariants,
@@ -359,7 +371,8 @@ public class UcpCatalogService(
             includeFulfillment,
             lookupCorrelations: null,
             detailOptionsOverride: detailOptions,
-            effectiveSelectedOverride: selectedOutput.Count > 0 ? selectedOutput : null);
+            effectiveSelectedOverride: selectedOutput.Count > 0 ? selectedOutput : null,
+            translation: productTranslation);
 
         var responsePayload = new
         {
@@ -445,6 +458,42 @@ public class UcpCatalogService(
         return null;
     }
 
+    private async Task<ProductRootTranslationDto?> TryLoadTranslationAsync(
+        Guid productRootId,
+        string? culture,
+        CancellationToken ct)
+    {
+        if (catalogLocalizationService == null || string.IsNullOrWhiteSpace(culture))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await catalogLocalizationService.GetProductRootTranslationAsync(productRootId, culture, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Failed to load UCP catalog translation for product root {ProductRootId} ({Culture}).", productRootId, culture);
+            return null;
+        }
+    }
+
+    private static string? NormalizeLanguageTag(string? rawLanguage)
+    {
+        if (string.IsNullOrWhiteSpace(rawLanguage))
+        {
+            return null;
+        }
+
+        var primary = rawLanguage
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.Split(';', 2)[0].Trim())
+            .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t) && t != "*");
+
+        return string.IsNullOrWhiteSpace(primary) ? null : primary;
+    }
+
     private object MapProduct(
         ProductRoot root,
         IReadOnlyList<Product> variants,
@@ -455,7 +504,8 @@ public class UcpCatalogService(
         bool includeFulfillment,
         Dictionary<Guid, List<(string InputId, string Match)>>? lookupCorrelations,
         object? detailOptionsOverride = null,
-        object? effectiveSelectedOverride = null)
+        object? effectiveSelectedOverride = null,
+        ProductRootTranslationDto? translation = null)
     {
         var allVariants = root.Products is { Count: > 0 } ? root.Products.ToList() : variants.ToList();
         var minPrice = ConvertToMinorUnits(allVariants.Min(v => v.Price), displayCurrency, storeCurrency, displayRate);
@@ -487,11 +537,24 @@ public class UcpCatalogService(
             }).ToList()
             : null);
 
+        var effectiveRootName = !string.IsNullOrWhiteSpace(translation?.RootName)
+            ? translation.RootName
+            : root.RootName;
+        var effectiveRootUrl = !string.IsNullOrWhiteSpace(translation?.RootUrl)
+            ? translation.RootUrl
+            : root.RootUrl;
+        var effectiveMetaDesc = !string.IsNullOrWhiteSpace(translation?.MetaDescription)
+            ? translation.MetaDescription
+            : root.MetaDescription;
+        var effectiveDesc = !string.IsNullOrWhiteSpace(translation?.Description)
+            ? translation.Description
+            : root.Description;
+
         var categories = BuildCategories(root);
-        var media = BuildMedia(root.RootImages, publicBaseUrl, root.RootName);
-        var rootDescPlain = !string.IsNullOrWhiteSpace(root.MetaDescription)
-            ? root.MetaDescription
-            : (!string.IsNullOrWhiteSpace(root.Description) ? StripHtml(root.Description) : (root.RootName ?? "Product"));
+        var media = BuildMedia(root.RootImages, publicBaseUrl, effectiveRootName);
+        var rootDescPlain = !string.IsNullOrWhiteSpace(effectiveMetaDesc)
+            ? effectiveMetaDesc
+            : (!string.IsNullOrWhiteSpace(effectiveDesc) ? StripHtml(effectiveDesc) : (effectiveRootName ?? "Product"));
 
         var mappedVariants = variants.Select(v => MapVariant(
             root,
@@ -504,15 +567,15 @@ public class UcpCatalogService(
             includeFulfillment,
             lookupCorrelations != null && lookupCorrelations.TryGetValue(v.Id, out var corr) ? corr : null)).ToList();
 
-        var productUrl = !string.IsNullOrWhiteSpace(root.RootUrl)
-            ? BuildAbsoluteUrl(publicBaseUrl, root.RootUrl)
+        var productUrl = !string.IsNullOrWhiteSpace(effectiveRootUrl)
+            ? BuildAbsoluteUrl(publicBaseUrl, effectiveRootUrl)
             : null;
 
         return new
         {
             id = root.Id.ToString(),
-            handle = string.IsNullOrWhiteSpace(root.RootUrl) ? null : root.RootUrl.Trim('/'),
-            title = root.RootName ?? variants.FirstOrDefault()?.Name ?? "Product",
+            handle = string.IsNullOrWhiteSpace(effectiveRootUrl) ? null : effectiveRootUrl.Trim('/'),
+            title = effectiveRootName ?? variants.FirstOrDefault()?.Name ?? "Product",
             description = new { plain = rootDescPlain },
             url = productUrl,
             categories = categories.Count > 0 ? categories : null,

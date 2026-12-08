@@ -1298,8 +1298,27 @@ public class BraintreePaymentProvider(
                 "local_payment_completed" => WebhookEventType.PaymentCompleted,
                 "local_payment_reversed" => WebhookEventType.RefundCompleted,
                 "local_payment_expired" => WebhookEventType.PaymentFailed,
+                "subscription_charged_successfully" => WebhookEventType.SubscriptionRenewed,
+                "subscription_charged_unsuccessfully" => WebhookEventType.SubscriptionPaymentFailed,
+                "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
+                "subscription_expired" => WebhookEventType.SubscriptionEnded,
                 _ => WebhookEventType.Unknown
             };
+
+            Merchello.Core.Subscriptions.Models.SubscriptionWebhookData? subData = null;
+            if (merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed or
+                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded)
+            {
+                var subEl = doc.Descendants("subscription").FirstOrDefault();
+                var subId = subEl?.Element("id")?.Value ?? transactionId;
+                var txId = subEl?.Descendants("transaction").FirstOrDefault()?.Element("id")?.Value;
+                subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+                {
+                    ProviderSubscriptionId = subId,
+                    ProviderInvoiceId = txId,
+                    Amount = amount
+                };
+            }
 
             var timestamp = doc.Descendants("timestamp").FirstOrDefault()?.Value;
             var eventId = !string.IsNullOrWhiteSpace(timestamp)
@@ -1309,6 +1328,7 @@ public class BraintreePaymentProvider(
             return WebhookProcessingResult.Successful(
                 eventType: merchelloEventType,
                 transactionId: transactionId,
+                subscriptionData: subData,
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId);
@@ -1353,6 +1373,18 @@ public class BraintreePaymentProvider(
             case WebhookKind.LOCAL_PAYMENT_FUNDED:
                 return HandleLocalPaymentFunded(notification);
 
+            case WebhookKind.SUBSCRIPTION_CHARGED_SUCCESSFULLY:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed);
+
+            case WebhookKind.SUBSCRIPTION_CHARGED_UNSUCCESSFULLY:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionPaymentFailed);
+
+            case WebhookKind.SUBSCRIPTION_CANCELED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionCancelled);
+
+            case WebhookKind.SUBSCRIPTION_EXPIRED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionEnded);
+
             default:
                 // Acknowledge but don't process unknown events
                 var unknownId = $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}";
@@ -1361,6 +1393,40 @@ public class BraintreePaymentProvider(
                     transactionId: unknownId,
                     eventId: BuildNotificationEventId(notification, unknownId));
         }
+    }
+
+    private static WebhookProcessingResult HandleBraintreeSubscriptionNotification(
+        WebhookNotification notification,
+        WebhookEventType eventType)
+    {
+        var sub = notification.Subscription;
+        if (sub == null || string.IsNullOrWhiteSpace(sub.Id))
+        {
+            var fallbackId = $"bt_sub_{DateTime.UtcNow:yyyyMMddHHmmss}";
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: fallbackId, eventId: BuildNotificationEventId(notification, fallbackId));
+        }
+
+        var latestTx = sub.Transactions?.FirstOrDefault();
+        var txId = latestTx?.Id ?? sub.Id;
+        var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = sub.Id,
+            ProviderPlanId = sub.PlanId,
+            ProviderInvoiceId = latestTx?.Id,
+            Amount = latestTx?.Amount ?? sub.Price,
+            CurrencyCode = latestTx?.CurrencyIsoCode,
+            CurrentPeriodStartUtc = sub.BillingPeriodStartDate,
+            CurrentPeriodEndUtc = sub.BillingPeriodEndDate,
+            NextBillingDateUtc = sub.NextBillingDate
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: eventType,
+            transactionId: txId,
+            subscriptionData: subData,
+            amount: subData.Amount,
+            eventId: BuildNotificationEventId(notification, txId),
+            currencyCode: latestTx?.CurrencyIsoCode);
     }
 
     private WebhookProcessingResult HandleTransactionSettled(WebhookNotification notification)
@@ -2484,9 +2550,16 @@ public class BraintreePaymentProvider(
         }
     }
 
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default) =>
+        UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, unitAmount: null, ct);
+
     public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
         string providerSubscriptionId,
         int quantity,
+        decimal? unitAmount,
         CancellationToken ct = default)
     {
         if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
@@ -2495,10 +2568,13 @@ public class BraintreePaymentProvider(
             var existing = await _gateway.Subscription.FindAsync(providerSubscriptionId);
             if (existing == null) return ProviderSubscriptionResult.Failed("Braintree subscription not found.");
 
-            var unitPrice = existing.Price ?? 0m;
+            var effectiveQty = Math.Max(1, quantity);
+            var perUnit = unitAmount ?? existing.Price ?? 0m;
+            var updatedTotalPrice = Math.Round(perUnit * effectiveQty, 2, MidpointRounding.AwayFromZero);
+
             var res = await _gateway.Subscription.UpdateAsync(
                 providerSubscriptionId,
-                new global::Braintree.SubscriptionRequest { Price = unitPrice });
+                new global::Braintree.SubscriptionRequest { Price = updatedTotalPrice });
             return res.IsSuccess()
                 ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, MapBraintreeSubscriptionStatus(res.Target?.Status))
                 : ProviderSubscriptionResult.Failed(res.Message ?? "Braintree subscription update failed.");

@@ -32,7 +32,7 @@ public class MarketDbMapping : IEntityTypeConfiguration<Market>
         builder.Property(x => x.PercentageAdjustment).HasPrecision(18, 4).HasDefaultValue(0m);
         builder.Property(x => x.RoundingRule).HasDefaultValue(MarketRoundingRule.None);
         builder.Property(x => x.IsDefault).HasDefaultValue(false);
-        builder.Property(x => x.IsActive).HasDefaultValue(true);
+        builder.Property(x => x.IsActive).HasDefaultValue(true).ValueGeneratedNever();
         builder.Property(x => x.SortOrder).HasDefaultValue(0);
 
         builder.Property(x => x.DateCreatedUtc)

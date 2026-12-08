@@ -244,11 +244,31 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         var subtotalMinor = currencyService.ToMinorUnits(invoice.SubTotal, currency);
         var discountMinor = Math.Abs(currencyService.ToMinorUnits(invoice.Discount, currency));
         var shippingMinor = currencyService.ToMinorUnits(orders.Sum(o => o.ShippingCost), currency);
+        var effectivePaymentFee = invoice.PaymentFee ?? orders
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.LineItemType == LineItemType.PaymentFee)
+            .Sum(li => li.Amount * li.Quantity);
+        var feeMinor = currencyService.ToMinorUnits(effectivePaymentFee, currency);
         var taxMinor = currencyService.ToMinorUnits(invoice.Tax, currency);
         var totalMinor = currencyService.ToMinorUnits(invoice.Total, currency);
 
-        // Ensure sum(non-total) == total
-        var computed = subtotalMinor - discountMinor + shippingMinor + taxMinor;
+        // Ensure sum(non-total) == total without double-taxing tax-inclusive (gross) invoices
+        var computed = subtotalMinor - discountMinor + shippingMinor + feeMinor + taxMinor;
+        if (invoice.PricesIncludeTax && computed > totalMinor)
+        {
+            var excess = computed - totalMinor;
+            var reduceSubtotal = Math.Min(excess, subtotalMinor);
+            subtotalMinor -= reduceSubtotal;
+            excess -= reduceSubtotal;
+            if (excess > 0 && shippingMinor > 0)
+            {
+                var reduceShipping = Math.Min(excess, shippingMinor);
+                shippingMinor -= reduceShipping;
+            }
+
+            computed = subtotalMinor - discountMinor + shippingMinor + feeMinor + taxMinor;
+        }
+
         if (computed != totalMinor)
         {
             var drift = totalMinor - computed;
@@ -275,6 +295,11 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         if (shippingMinor > 0)
         {
             totals.Add(new { type = "fulfillment", amount = shippingMinor });
+        }
+
+        if (feeMinor > 0)
+        {
+            totals.Add(new { type = "fee", amount = feeMinor });
         }
 
         if (taxMinor > 0)

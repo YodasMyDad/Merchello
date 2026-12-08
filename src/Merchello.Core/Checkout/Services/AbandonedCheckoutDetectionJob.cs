@@ -76,10 +76,9 @@ public class AbandonedCheckoutDetectionJob(
 
                     try
                     {
-                        if (effectiveSettings.Enabled)
-                        {
-                            await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
-                        }
+                        // Check Enabled per store inside RunDetectionCycleAsync so secondary stores still run
+                        // even when the default store has abandoned checkout detection disabled.
+                        await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {

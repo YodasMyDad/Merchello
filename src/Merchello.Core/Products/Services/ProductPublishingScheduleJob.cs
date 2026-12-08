@@ -1,6 +1,7 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -32,8 +33,9 @@ public class ProductPublishingScheduleJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(ProductPublishingScheduleJob),
                 stoppingToken))
@@ -56,7 +58,7 @@ public class ProductPublishingScheduleJob(
             try
             {
                 if (!seedDataInstallationState.IsInstalling &&
-                    serverRoleAccessor.CurrentServerRole is ServerRole.Single or ServerRole.SchedulingPublisher)
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductPublishingScheduleJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => ProcessScheduledTransitionsAsync(stoppingToken),
@@ -98,11 +100,12 @@ public class ProductPublishingScheduleJob(
         var cacheService = scope.ServiceProvider.GetService<ICacheService>();
 
         var nowUtc = DateTime.UtcNow;
-        var changedCount = 0;
+        List<Guid> publishedIds = [];
+        List<Guid> archivedIds = [];
 
         using (var efScope = efCoreScopeProvider.CreateScope())
         {
-            changedCount = await efScope.ExecuteWithContextAsync(async db =>
+            await efScope.ExecuteWithContextAsync(async db =>
             {
                 var toPublish = await db.RootProducts
                     .Where(p => p.Status == ProductStatus.Draft &&
@@ -114,6 +117,7 @@ public class ProductPublishingScheduleJob(
                 foreach (var p in toPublish)
                 {
                     p.Status = ProductStatus.Active;
+                    publishedIds.Add(p.Id);
                 }
 
                 var toArchive = await db.RootProducts
@@ -125,23 +129,57 @@ public class ProductPublishingScheduleJob(
                 foreach (var p in toArchive)
                 {
                     p.Status = ProductStatus.Archived;
+                    archivedIds.Add(p.Id);
                 }
 
-                var total = toPublish.Count + toArchive.Count;
-                if (total > 0)
+                if (publishedIds.Count + archivedIds.Count > 0)
                 {
                     await db.SaveChangesAsync(ct);
                 }
 
-                return total;
+                return true;
             });
             efScope.Complete();
         }
 
-        if (changedCount > 0 && cacheService != null)
+        var changedCount = publishedIds.Count + archivedIds.Count;
+        if (changedCount > 0)
         {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+            // Keep incremental search indexes (e.g. Lucene) in sync when products publish or expire
+            var searchService = scope.ServiceProvider.GetService<IProductSearchService>();
+            if (searchService != null)
+            {
+                foreach (var id in publishedIds)
+                {
+                    try
+                    {
+                        await searchService.IndexProductAsync(id, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to index newly published product {ProductRootId}", id);
+                    }
+                }
+
+                foreach (var id in archivedIds)
+                {
+                    try
+                    {
+                        await searchService.RemoveProductAsync(id, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to remove newly archived product {ProductRootId} from search index", id);
+                    }
+                }
+            }
+
+            if (cacheService != null)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+            }
+
             logger.LogInformation("ProductPublishingScheduleJob transitioned {Count} scheduled product(s).", changedCount);
         }
 

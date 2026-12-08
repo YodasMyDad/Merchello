@@ -19,7 +19,8 @@ namespace Merchello.Automate.Actions.Payments;
 [MerchelloRequiredPermission(MerchelloPermissions.Orders.Write, RequiresFinancialMutation = true)]
 public sealed class CapturePaymentAction(
     ActionInfrastructure infrastructure,
-    IServiceScopeFactory serviceScopeFactory)
+    IServiceScopeFactory serviceScopeFactory,
+    IMerchelloAutomateAuthorizer? authorizer = null)
     : MerchelloActionBase<CapturePaymentActionSettings, CapturePaymentActionOutput>(infrastructure, serviceScopeFactory)
 {
     public override async Task<ActionResult> ExecuteAsync(
@@ -42,36 +43,39 @@ public sealed class CapturePaymentAction(
             : $"automate-capture-{context.RunId:N}-{context.StepId:N}";
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+        return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
+        {
+            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
-        var result = await paymentService.CapturePaymentAsync(
-            new CapturePaymentParameters
+            var result = await paymentService.CapturePaymentAsync(
+                new CapturePaymentParameters
+                {
+                    PaymentId = paymentId,
+                    Amount = settings.Amount,
+                    IsManualCapture = settings.IsManualCapture,
+                    IdempotencyKey = idempotencyKey
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
             {
-                PaymentId = paymentId,
-                Amount = settings.Amount,
-                IsManualCapture = settings.IsManualCapture,
-                IdempotencyKey = idempotencyKey
-            },
-            cancellationToken);
+                return FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
+            }
 
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
-        }
-
-        var payment = result.ResultObject;
-        context.LogInfo($"Captured payment {payment.Id} ({payment.Amount} {payment.CurrencyCode}).");
-        return Success(new CapturePaymentActionOutput
-        {
-            PaymentId = payment.Id,
-            InvoiceId = payment.InvoiceId,
-            Amount = payment.Amount,
-            CurrencyCode = payment.CurrencyCode ?? string.Empty,
-            AmountInStoreCurrency = payment.AmountInStoreCurrency,
-            StoreCurrencyCode = payment.Invoice?.StoreCurrencyCode,
-            TransactionId = payment.TransactionId,
-            PaymentSuccess = payment.PaymentSuccess,
-            DateCreatedUtc = payment.DateCreated
-        });
+            var payment = result.ResultObject;
+            context.LogInfo($"Captured payment {payment.Id} ({payment.Amount} {payment.CurrencyCode}).");
+            return Success(new CapturePaymentActionOutput
+            {
+                PaymentId = payment.Id,
+                InvoiceId = payment.InvoiceId,
+                Amount = payment.Amount,
+                CurrencyCode = payment.CurrencyCode ?? string.Empty,
+                AmountInStoreCurrency = payment.AmountInStoreCurrency,
+                StoreCurrencyCode = payment.Invoice?.StoreCurrencyCode,
+                TransactionId = payment.TransactionId,
+                PaymentSuccess = payment.PaymentSuccess,
+                DateCreatedUtc = payment.DateCreated
+            });
+        }, cancellationToken, authorizer);
     }
 }

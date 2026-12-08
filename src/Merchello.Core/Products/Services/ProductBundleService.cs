@@ -165,8 +165,8 @@ public class ProductBundleService(
                         comp.SortOrder));
                 }
 
-                // Roll up component COGS onto bundle when ExplodeComponents is active and components exist
-                if (dto.IsBundle && normalizedInputs.Count > 0)
+                // Roll up component COGS onto bundle ONLY when ExplodeComponents is active (allowing reset to 0)
+                if (dto.IsBundle && dto.FulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                 {
                     var compIds = normalizedInputs.Where(c => !c.IsOptional).Select(c => c.ComponentProductId).ToList();
                     if (compIds.Count > 0)
@@ -178,10 +178,11 @@ public class ProductBundleService(
                         var totalCogs = normalizedInputs
                             .Where(c => !c.IsOptional)
                             .Sum(c => costMap.GetValueOrDefault(c.ComponentProductId, 0m) * c.Quantity);
-                        if (totalCogs > 0m)
-                        {
-                            product.CostOfGoods = totalCogs;
-                        }
+                        product.CostOfGoods = totalCogs;
+                    }
+                    else
+                    {
+                        product.CostOfGoods = 0m;
                     }
                 }
 
@@ -206,26 +207,22 @@ public class ProductBundleService(
         using var scope = efCoreScopeProvider.CreateScope();
         var available = await scope.ExecuteWithContextAsync(async db =>
         {
-            var requiredComponents = await db.ProductBundleComponents
-                .AsNoTracking()
-                .Where(c => c.BundleProductId == bundleProductId && !c.IsOptional)
-                .ToListAsync(ct);
-
-            if (requiredComponents.Count == 0)
+            var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, bundleProductId, 1, ct);
+            if (leafQuantities.Count == 0)
             {
                 return 0;
             }
 
-            var compIds = requiredComponents.Select(c => c.ComponentProductId).Distinct().ToList();
+            var compIds = leafQuantities.Keys.ToList();
             var stockRows = await db.ProductWarehouses
                 .AsNoTracking()
                 .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
                 .ToDictionaryAsync(pw => pw.ProductId, ct);
 
             var floorMin = int.MaxValue;
-            foreach (var comp in requiredComponents)
+            foreach (var (compId, requiredPerBundle) in leafQuantities)
             {
-                if (!stockRows.TryGetValue(comp.ComponentProductId, out var pw))
+                if (!stockRows.TryGetValue(compId, out var pw))
                 {
                     return 0;
                 }
@@ -236,7 +233,7 @@ public class ProductBundleService(
                 }
 
                 var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock);
-                var kitsPossible = compAvail / Math.Max(1, comp.Quantity);
+                var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
                 if (kitsPossible < floorMin)
                 {
                     floorMin = kitsPossible;
@@ -254,12 +251,18 @@ public class ProductBundleService(
         using var scope = efCoreScopeProvider.CreateScope();
         var cogs = await scope.ExecuteWithContextAsync(async db =>
         {
-            var comps = await db.ProductBundleComponents
+            var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, bundleProductId, 1, ct);
+            if (leafQuantities.Count == 0)
+            {
+                return 0m;
+            }
+
+            var ids = leafQuantities.Keys.ToList();
+            var costs = await db.Products
                 .AsNoTracking()
-                .Include(c => c.ComponentProduct)
-                .Where(c => c.BundleProductId == bundleProductId && !c.IsOptional)
-                .ToListAsync(ct);
-            return comps.Sum(c => (c.ComponentProduct?.CostOfGoods ?? 0m) * Math.Max(1, c.Quantity));
+                .Where(p => ids.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.CostOfGoods, ct);
+            return leafQuantities.Sum(kvp => costs.GetValueOrDefault(kvp.Key, 0m) * kvp.Value);
         });
         scope.Complete();
         return cogs;
@@ -278,33 +281,91 @@ public class ProductBundleService(
         using var scope = efCoreScopeProvider.CreateScope();
         var lines = await scope.ExecuteWithContextAsync(async db =>
         {
-            var product = await db.Products
+            var rootProduct = await db.Products
                 .AsNoTracking()
-                .Include(p => p.BundleComponents)
-                    .ThenInclude(c => c.ComponentProduct)
-                .AsSplitQuery()
                 .FirstOrDefaultAsync(p => p.Id == bundleProductId, ct);
 
-            if (product is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
+            if (rootProduct is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
             {
                 return [];
             }
 
-            return product.BundleComponents
-                .Where(c => !c.IsOptional && c.ComponentProduct != null)
-                .OrderBy(c => c.SortOrder)
-                .Select(c => new BundleExplosionLine(
-                    BundleProductId: product.Id,
-                    ComponentProductId: c.ComponentProductId,
-                    ComponentSku: c.ComponentProduct!.Sku ?? string.Empty,
-                    ComponentName: c.ComponentProduct!.Name ?? string.Empty,
-                    ComponentQuantityPerBundle: Math.Max(1, c.Quantity),
-                    TotalQuantity: Math.Max(1, c.Quantity) * bundleQuantity,
-                    UnitCostOfGoods: c.ComponentProduct!.CostOfGoods))
+            var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, bundleProductId, 1, ct);
+            if (leafQuantities.Count == 0)
+            {
+                return [];
+            }
+
+            var leafIds = leafQuantities.Keys.ToList();
+            var leafProducts = await db.Products
+                .AsNoTracking()
+                .Where(p => leafIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, ct);
+
+            return leafQuantities
+                .Where(kvp => leafProducts.ContainsKey(kvp.Key))
+                .OrderBy(kvp => leafProducts[kvp.Key].Sku, StringComparer.OrdinalIgnoreCase)
+                .Select(kvp =>
+                {
+                    var prod = leafProducts[kvp.Key];
+                    var perBundle = Math.Max(1, kvp.Value);
+                    return new BundleExplosionLine(
+                        BundleProductId: bundleProductId,
+                        ComponentProductId: prod.Id,
+                        ComponentSku: prod.Sku ?? string.Empty,
+                        ComponentName: prod.Name ?? string.Empty,
+                        ComponentQuantityPerBundle: perBundle,
+                        TotalQuantity: perBundle * bundleQuantity,
+                        UnitCostOfGoods: prod.CostOfGoods);
+                })
                 .ToList();
         });
         scope.Complete();
         return lines;
+    }
+
+    private static async Task<Dictionary<Guid, int>> ResolveLeafComponentQuantitiesAsync(
+        MerchelloDbContext db,
+        Guid bundleProductId,
+        int multiplier,
+        CancellationToken ct)
+    {
+        var leafTotals = new Dictionary<Guid, int>();
+        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
+        queue.Enqueue((bundleProductId, Math.Max(1, multiplier), [bundleProductId]));
+
+        const int maxDepthNodes = 256;
+        var expandedCount = 0;
+
+        while (queue.Count > 0 && expandedCount < maxDepthNodes)
+        {
+            var (currentId, currentMultiplier, path) = queue.Dequeue();
+            expandedCount++;
+
+            var comps = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Include(c => c.ComponentProduct)
+                .Where(c => c.BundleProductId == currentId && !c.IsOptional && c.Quantity > 0)
+                .OrderBy(c => c.SortOrder)
+                .ToListAsync(ct);
+
+            foreach (var comp in comps)
+            {
+                var nextQty = Math.Max(1, comp.Quantity) * currentMultiplier;
+                if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    !path.Contains(comp.ComponentProductId))
+                {
+                    var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
+                    queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                }
+                else
+                {
+                    leafTotals[comp.ComponentProductId] = leafTotals.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                }
+            }
+        }
+
+        return leafTotals;
     }
 
     private static async Task<bool> WouldCreateCycleAsync(

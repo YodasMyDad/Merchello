@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Merchello.Core.Data;
+using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -14,7 +16,8 @@ namespace Merchello.Core.Search.Providers.BuiltIn;
 /// full index rebuilds, weighted field relevance scoring, prefix autocomplete suggestions, and faceted counts.
 /// </summary>
 public partial class LuceneSearchProvider(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : SearchProviderBase
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase, IDisposable
 {
     public const string ProviderKey = "lucene";
 
@@ -41,7 +44,33 @@ public partial class LuceneSearchProvider(
 
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
+        var hasRawQuery = !string.IsNullOrWhiteSpace(query.Query);
         var queryTokens = Tokenize(query.Query);
+
+        HashSet<Guid>? allowedProductIds = null;
+        if (multiStoreService != null && query.StoreId.HasValue && query.StoreId.Value != Guid.Empty)
+        {
+            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+        }
+
+        // Non-empty query containing only punctuation/unindexable characters must return 0 hits, never the full catalog
+        if (hasRawQuery && queryTokens.Count == 0)
+        {
+            sw.Stop();
+            return new SearchResult
+            {
+                ProviderKey = ProviderKey,
+                TotalCount = 0,
+                Page = page,
+                PageSize = pageSize,
+                DurationMs = sw.ElapsedMilliseconds,
+                Hits = [],
+                Facets = []
+            };
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var normalizedCulture = NormalizeCulture(query.Culture);
 
         List<(IndexedProductDoc Doc, double Score)> matched = [];
         _lock.EnterReadLock();
@@ -90,7 +119,7 @@ public partial class LuceneSearchProvider(
             var docCount = Math.Max(1, _documents.Count);
             foreach (var doc in candidates)
             {
-                if (!MatchesFilters(doc, query))
+                if (!MatchesFilters(doc, query, allowedProductIds, nowUtc))
                 {
                     continue;
                 }
@@ -111,30 +140,34 @@ public partial class LuceneSearchProvider(
 
         var ordered = (query.SortBy ?? "relevance").ToLowerInvariant() switch
         {
-            "price-asc" => matched.OrderBy(x => x.Doc.MinPrice).ThenBy(x => x.Doc.Name),
-            "price-desc" => matched.OrderByDescending(x => x.Doc.MinPrice).ThenBy(x => x.Doc.Name),
-            "name-asc" => matched.OrderBy(x => x.Doc.Name),
-            "name-desc" => matched.OrderByDescending(x => x.Doc.Name),
-            _ => matched.OrderByDescending(x => x.Score).ThenBy(x => x.Doc.Name)
+            "price-asc" => matched.OrderBy(x => x.Doc.MinPrice).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
+            "price-desc" => matched.OrderByDescending(x => x.Doc.MinPrice).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
+            "name-asc" => matched.OrderBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
+            "name-desc" => matched.OrderByDescending(x => ResolveDisplayName(x.Doc, normalizedCulture)),
+            _ => matched.OrderByDescending(x => x.Score).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture))
         };
 
         var hits = ordered
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(x => new SearchHit
+            .Select(x =>
             {
-                ProductRootId = x.Doc.ProductRootId,
-                DefaultProductId = x.Doc.DefaultProductId,
-                Name = x.Doc.Name,
-                Sku = x.Doc.Sku,
-                RootUrl = x.Doc.RootUrl,
-                ImageUrl = x.Doc.ImageUrl,
-                MinPrice = x.Doc.MinPrice,
-                MaxPrice = x.Doc.MaxPrice,
-                InStock = x.Doc.InStock,
-                Score = Math.Round(x.Score, 4),
-                ProductTypeName = x.Doc.ProductTypeName,
-                CollectionNames = x.Doc.CollectionNames
+                var localized = ResolveTranslation(x.Doc, normalizedCulture);
+                return new SearchHit
+                {
+                    ProductRootId = x.Doc.ProductRootId,
+                    DefaultProductId = x.Doc.DefaultProductId,
+                    Name = !string.IsNullOrWhiteSpace(localized?.Name) ? localized.Name : x.Doc.Name,
+                    Sku = x.Doc.Sku,
+                    RootUrl = !string.IsNullOrWhiteSpace(localized?.RootUrl) ? localized.RootUrl : x.Doc.RootUrl,
+                    ImageUrl = x.Doc.ImageUrl,
+                    MinPrice = x.Doc.MinPrice,
+                    MaxPrice = x.Doc.MaxPrice,
+                    InStock = x.Doc.InStock,
+                    Score = Math.Round(x.Score, 4),
+                    ProductTypeName = x.Doc.ProductTypeName,
+                    CollectionNames = x.Doc.CollectionNames
+                };
             })
             .ToList();
 
@@ -164,15 +197,25 @@ public partial class LuceneSearchProvider(
         }
 
         await EnsureInitializedAsync(ct);
+        HashSet<Guid>? allowedProductIds = null;
+        if (multiStoreService != null && storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeId.Value, ct);
+        }
+
         var trimmed = prefix.Trim();
         var limit = Math.Clamp(maxResults, 1, 20);
+        var nowUtc = DateTime.UtcNow;
+        var normalizedCulture = NormalizeCulture(culture);
 
         _lock.EnterReadLock();
         try
         {
             return _documents.Values
-                .Where(d => d.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
-                .Select(d => d.Name)
+                .Where(d => IsDocumentPublished(d, nowUtc) &&
+                            (allowedProductIds == null || allowedProductIds.Contains(d.ProductRootId)))
+                .Select(d => ResolveDisplayName(d, normalizedCulture))
+                .Where(name => name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(n => n.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
                 .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
@@ -189,10 +232,12 @@ public partial class LuceneSearchProvider(
     {
         var nowUtc = DateTime.UtcNow;
         ProductRoot? root;
+        List<ProductRootTranslation> translations;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            root = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
+            (root, translations) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var found = await db.RootProducts
                     .AsNoTracking()
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
@@ -202,7 +247,17 @@ public partial class LuceneSearchProvider(
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
                     .AsSplitQuery()
-                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, ct));
+                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, ct);
+
+                var tr = found != null
+                    ? await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ProductRootId == productRootId)
+                        .ToListAsync(ct)
+                    : [];
+
+                return (found, tr);
+            });
             scope.Complete();
         }
 
@@ -212,7 +267,7 @@ public partial class LuceneSearchProvider(
             RemoveDocumentUnlocked(productRootId);
             if (root != null && !root.NoIndex && root.IsCurrentlyPublished(nowUtc) && root.Products.Count > 0)
             {
-                AddDocumentUnlocked(BuildDoc(root));
+                AddDocumentUnlocked(BuildDoc(root, translations));
             }
 
             _lastUpdatedUtc = DateTime.UtcNow;
@@ -243,10 +298,12 @@ public partial class LuceneSearchProvider(
     {
         var nowUtc = DateTime.UtcNow;
         List<ProductRoot> roots;
+        Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            roots = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
+            (roots, translationsByRoot) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var foundRoots = await db.RootProducts
                     .AsNoTracking()
                     .Where(pr => !pr.NoIndex &&
                                  pr.Status == ProductStatus.Active &&
@@ -260,7 +317,18 @@ public partial class LuceneSearchProvider(
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
                     .AsSplitQuery()
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+
+                var rootIds = foundRoots.Select(r => r.Id).ToList();
+                var allTranslations = rootIds.Count > 0
+                    ? await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => rootIds.Contains(t.ProductRootId))
+                        .ToListAsync(ct)
+                    : [];
+
+                return (foundRoots, allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()));
+            });
             scope.Complete();
         }
 
@@ -273,7 +341,8 @@ public partial class LuceneSearchProvider(
             {
                 if (root.Products.Count > 0)
                 {
-                    AddDocumentUnlocked(BuildDoc(root));
+                    translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
+                    AddDocumentUnlocked(BuildDoc(root, rootTranslations));
                 }
             }
 
@@ -388,8 +457,26 @@ public partial class LuceneSearchProvider(
         return score;
     }
 
-    private static bool MatchesFilters(IndexedProductDoc doc, SearchQuery query)
+    private static bool IsDocumentPublished(IndexedProductDoc doc, DateTime nowUtc) =>
+        (!doc.PublishAtUtc.HasValue || doc.PublishAtUtc.Value <= nowUtc) &&
+        (!doc.UnpublishAtUtc.HasValue || doc.UnpublishAtUtc.Value > nowUtc);
+
+    private static bool MatchesFilters(
+        IndexedProductDoc doc,
+        SearchQuery query,
+        HashSet<Guid>? allowedProductIds,
+        DateTime nowUtc)
     {
+        if (!IsDocumentPublished(doc, nowUtc))
+        {
+            return false;
+        }
+
+        if (allowedProductIds != null && !allowedProductIds.Contains(doc.ProductRootId))
+        {
+            return false;
+        }
+
         if (query.ProductTypeIds is { Count: > 0 } typeIds && !typeIds.Contains(doc.ProductTypeId))
         {
             return false;
@@ -423,7 +510,7 @@ public partial class LuceneSearchProvider(
         return true;
     }
 
-    private static IndexedProductDoc BuildDoc(ProductRoot root)
+    private static IndexedProductDoc BuildDoc(ProductRoot root, List<ProductRootTranslation>? translations = null)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
         var minPrice = root.Products.Min(p => p.Price);
@@ -447,6 +534,22 @@ public partial class LuceneSearchProvider(
         }
         AddFieldTokens(weights, root.Description, 1.0);
 
+        var localizedFields = new Dictionary<string, LocalizedDocFields>(StringComparer.OrdinalIgnoreCase);
+        if (translations is { Count: > 0 })
+        {
+            foreach (var tr in translations)
+            {
+                if (string.IsNullOrWhiteSpace(tr.Culture))
+                {
+                    continue;
+                }
+
+                localizedFields[tr.Culture.Trim()] = new LocalizedDocFields(tr.RootName, tr.RootUrl);
+                AddFieldTokens(weights, tr.RootName, 5.0);
+                AddFieldTokens(weights, tr.Description, 1.0);
+            }
+        }
+
         var filterEntries = root.Products
             .SelectMany(p => p.Filters)
             .DistinctBy(f => f.Id)
@@ -464,6 +567,8 @@ public partial class LuceneSearchProvider(
             MinPrice = minPrice,
             MaxPrice = maxPrice,
             InStock = inStock,
+            PublishAtUtc = root.PublishAtUtc,
+            UnpublishAtUtc = root.UnpublishAtUtc,
             ProductTypeId = root.ProductTypeId,
             ProductTypeName = root.ProductType?.Name,
             CollectionIds = root.Collections.Select(c => c.Id).ToList(),
@@ -471,8 +576,46 @@ public partial class LuceneSearchProvider(
             Collections = root.Collections.Select(c => (c.Id, c.Name ?? string.Empty)).ToList(),
             FilterIds = filterEntries.Select(f => f.Id).ToList(),
             FilterEntries = filterEntries,
+            LocalizedFields = localizedFields,
             TermWeights = weights
         };
+    }
+
+    private static string? NormalizeCulture(string? culture) =>
+        string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+
+    private static LocalizedDocFields? ResolveTranslation(IndexedProductDoc doc, string? normalizedCulture)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedCulture) || doc.LocalizedFields.Count == 0)
+        {
+            return null;
+        }
+
+        if (doc.LocalizedFields.TryGetValue(normalizedCulture, out var exact))
+        {
+            return exact;
+        }
+
+        var neutral = normalizedCulture.Split('-')[0];
+        if (!string.IsNullOrWhiteSpace(neutral))
+        {
+            foreach (var kvp in doc.LocalizedFields)
+            {
+                if (string.Equals(kvp.Key, neutral, StringComparison.OrdinalIgnoreCase) ||
+                    kvp.Key.StartsWith(neutral + "-", StringComparison.OrdinalIgnoreCase))
+                {
+                    return kvp.Value;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string ResolveDisplayName(IndexedProductDoc doc, string? normalizedCulture)
+    {
+        var tr = ResolveTranslation(doc, normalizedCulture);
+        return !string.IsNullOrWhiteSpace(tr?.Name) ? tr.Name : doc.Name;
     }
 
     private static void AddFieldTokens(Dictionary<string, double> weights, string? text, double boost)
@@ -528,11 +671,45 @@ public partial class LuceneSearchProvider(
             facets.Add(new SearchFacetGroup { Key = "collection", Label = "Collection", Values = collBuckets });
         }
 
+        var filterGroups = matched
+            .SelectMany(x => x.Doc.FilterEntries)
+            .Where(f => !string.IsNullOrEmpty(f.Name))
+            .GroupBy(f => (f.GroupId, f.GroupName))
+            .OrderBy(g => g.Key.GroupName);
+
+        foreach (var fg in filterGroups)
+        {
+            var values = fg
+                .GroupBy(f => (f.Id, f.Name))
+                .Select(g => new SearchFacetValue { Key = g.Key.Id.ToString(), Label = g.Key.Name, Count = g.Count() })
+                .OrderByDescending(v => v.Count)
+                .ThenBy(v => v.Label)
+                .ToList();
+
+            if (values.Count > 0)
+            {
+                facets.Add(new SearchFacetGroup
+                {
+                    Key = $"filter:{fg.Key.GroupId}",
+                    Label = fg.Key.GroupName,
+                    Values = values
+                });
+            }
+        }
+
         return facets;
     }
 
-    [GeneratedRegex("[a-z0-9]+", RegexOptions.Compiled)]
+    public void Dispose()
+    {
+        _lock.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.Compiled)]
     private static partial Regex TokenRegex();
+
+    private sealed record LocalizedDocFields(string? Name, string? RootUrl);
 
     private sealed class IndexedProductDoc
     {
@@ -545,6 +722,8 @@ public partial class LuceneSearchProvider(
         public decimal MinPrice { get; init; }
         public decimal MaxPrice { get; init; }
         public bool InStock { get; init; }
+        public DateTime? PublishAtUtc { get; init; }
+        public DateTime? UnpublishAtUtc { get; init; }
         public Guid ProductTypeId { get; init; }
         public string? ProductTypeName { get; init; }
         public List<Guid> CollectionIds { get; init; } = [];
@@ -552,6 +731,7 @@ public partial class LuceneSearchProvider(
         public List<(Guid Id, string Name)> Collections { get; init; } = [];
         public List<Guid> FilterIds { get; init; } = [];
         public List<(Guid Id, string Name, Guid GroupId, string GroupName)> FilterEntries { get; init; } = [];
+        public Dictionary<string, LocalizedDocFields> LocalizedFields { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, double> TermWeights { get; init; } = [];
     }
 }

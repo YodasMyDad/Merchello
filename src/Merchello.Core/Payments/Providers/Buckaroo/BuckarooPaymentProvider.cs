@@ -326,19 +326,41 @@ public class BuckarooPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
+            if (root.TryGetProperty("Invoice", out var invEl))
+            {
+                var returnedInv = invEl.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(returnedInv) &&
+                    !string.Equals(returnedInv, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedInv, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Buckaroo transaction invoice reference does not match the requested invoice.");
+                }
+            }
+
+            if (root.TryGetProperty("Currency", out var curEl) && !string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                var returnedCurrency = curEl.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(returnedCurrency) &&
+                    !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed($"Buckaroo transaction currency ({returnedCurrency}) does not match expected currency ({request.CurrencyCode}).");
+                }
+            }
+
             var statusCode = root.TryGetProperty("Status", out var st) &&
                              st.TryGetProperty("Code", out var codeEl) &&
                              codeEl.TryGetProperty("Code", out var numEl)
                 ? numEl.GetInt32()
                 : 0;
-            var amount = root.TryGetProperty("AmountDebit", out var amtEl) && amtEl.TryGetDecimal(out var dec)
-                ? dec
-                : request.Amount ?? 0m;
+            decimal gatewayAmount = 0m;
+            var hasGatewayAmount = root.TryGetProperty("AmountDebit", out var amtEl) && amtEl.TryGetDecimal(out gatewayAmount);
+            var amount = hasGatewayAmount ? gatewayAmount : 0m;
 
             return statusCode switch
             {
+                190 when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Buckaroo completed transaction did not report a valid amount."),
                 190 => PaymentResult.Completed(transactionKey, amount),
-                790 or 791 or 792 or 793 => PaymentResult.Pending(transactionKey, amount),
+                790 or 791 or 792 or 793 => PaymentResult.Pending(transactionKey, hasGatewayAmount ? amount : (request.Amount ?? 0m)),
                 _ => PaymentResult.Failed($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture))
             };
         }
@@ -352,6 +374,7 @@ public class BuckarooPaymentProvider(
     public override async Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount = null,
+        string? currencyCode = null,
         CancellationToken cancellationToken = default)
     {
         if (_config is not { } config)
@@ -364,10 +387,20 @@ public class BuckarooPaymentProvider(
             return PaymentCaptureResult.Failure("Transaction ID is required.");
         }
 
+        var currency = (currencyCode ?? "EUR").Trim().ToUpperInvariant();
+        var captureAmount = currencyService.Round(amount ?? 0m, currency);
         var payload = new Dictionary<string, object?>
         {
+            ["Currency"] = currency,
             ["OriginalTransactionKey"] = transactionId,
-            ["AmountDebit"] = amount ?? 0m
+            ["AmountDebit"] = captureAmount,
+            ["Services"] = new
+            {
+                ServiceList = new[]
+                {
+                    new { Name = "creditcard", Action = "Capture" }
+                }
+            }
         };
 
         try
@@ -381,7 +414,7 @@ public class BuckarooPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var key = doc.RootElement.TryGetProperty("Key", out var k) ? k.GetString() ?? transactionId : transactionId;
-            return PaymentCaptureResult.Successful(key, amount ?? 0m);
+            return PaymentCaptureResult.Successful(key, captureAmount);
         }
         catch (Exception ex)
         {
@@ -439,7 +472,8 @@ public class BuckarooPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        if (TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+        if (IsTestMode &&
+            TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(true);
@@ -450,6 +484,44 @@ public class BuckarooPaymentProvider(
             return Task.FromResult(false);
         }
 
+        // 1. Native Buckaroo Plaza JSON push Authorization header:
+        //    "hmac {websiteKey}:{base64(HMAC-SHA256(websiteKey + httpMethod + encodedUri + timestamp + nonce + base64(MD5(body))))}:{nonce}:{timestamp}"
+        if (TryGetHeader(headers, "Authorization", out var authHeader) &&
+            authHeader.Trim().StartsWith("hmac ", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = authHeader.Trim()[5..].Trim();
+            var parts = token.Split(':');
+            if (parts.Length == 4 &&
+                string.Equals(parts[0], config.WebsiteKey, StringComparison.OrdinalIgnoreCase))
+            {
+                var providedBase64 = parts[1];
+                var nonce = parts[2];
+                var timestamp = parts[3];
+
+                var contentHash = Convert.ToBase64String(MD5.HashData(Encoding.UTF8.GetBytes(payload)));
+                var requestUri = TryGetHeader(headers, "X-Buckaroo-Request-Uri", out var explicitUri)
+                    ? explicitUri.Trim()
+                    : (TryGetHeader(headers, "Host", out var host)
+                        ? $"{host.Trim()}/umbraco/merchello/webhooks/payments/{ProviderAlias}"
+                        : string.Empty);
+
+                if (!string.IsNullOrWhiteSpace(requestUri))
+                {
+                    var strippedUri = requestUri.Replace("https://", string.Empty, StringComparison.OrdinalIgnoreCase)
+                        .Replace("http://", string.Empty, StringComparison.OrdinalIgnoreCase);
+                    var encodedUri = Uri.EscapeDataString(strippedUri).ToLowerInvariant();
+                    var rawData = $"{config.WebsiteKey}POST{encodedUri}{timestamp}{nonce}{contentHash}";
+                    using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.SecretKey));
+                    var expectedBase64 = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(rawData)));
+                    if (FixedTimeEqualsAscii(expectedBase64, providedBase64))
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+            }
+        }
+
+        // 2. Explicit hex HMAC-SHA256 signature header (proxy / webhook test simulations)
         if (!TryGetHeader(headers, SignatureHeader, out var signature) &&
             !TryGetHeader(headers, "Authorization", out signature))
         {
@@ -504,12 +576,29 @@ public class BuckarooPaymentProvider(
                     _ => WebhookEventType.Unknown
                 };
 
+            string? originalTxKey = null;
+            if (isRefund)
+            {
+                if (txNode.TryGetProperty("OriginalTransactionKey", out var origEl))
+                {
+                    originalTxKey = origEl.GetString();
+                }
+                else if (txNode.TryGetProperty("RelatedTransactions", out var relEl) &&
+                         relEl.ValueKind == JsonValueKind.Array &&
+                         relEl.GetArrayLength() > 0 &&
+                         relEl[0].TryGetProperty("RelatedTransactionKey", out var rkEl))
+                {
+                    originalTxKey = rkEl.GetString();
+                }
+            }
+
             return Task.FromResult(new WebhookProcessingResult
             {
                 Success = true,
                 EventType = eventType,
                 EventId = $"{txKey}:{statusCode}",
                 TransactionId = txKey,
+                OriginalTransactionId = originalTxKey,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = currency

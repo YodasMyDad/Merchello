@@ -13,7 +13,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 
     ---
 
-    Use Umbraco's native **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly inside Merchello products, orders, customer segments, discounts, emails, and upsells—backed by 6 entity adapters, 18 permission-gated tools, and 7 scopes.
+    Use Umbraco's native **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly inside Merchello products, orders, customer segments, discounts, emails, and upsells—backed by 6 entity adapters, 25 permission-gated tools, and 7 scopes.
 
     [:octicons-arrow-right-24: Overview & Installation](umbraco-ai.md) &nbsp;&middot;&nbsp; [Entity Adapters](umbraco-ai-entity-adapters.md) &nbsp;&middot;&nbsp; [Copilot Tools & Knowledge Set](umbraco-ai-copilot-tools.md)
 
@@ -39,7 +39,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 
 | Capability | Primary Audience | Runs Inside | Security & Write Model | Package Required |
 | --- | --- | --- | --- | --- |
-| **Umbraco.AI Package** | Backoffice editors, merchandisers, store managers | Umbraco Backoffice (`Umbraco.AI.Prompt`, `Umbraco.AI.Agent.Copilot`) | Live Backoffice user session + `Merchello.Section` + granular `Merchello.*` verbs; 15 read tools + 3 guarded proposal-staging tools | `Umbraco.AI` + `Umbraco.Community.Merchello.AI` |
+| **Umbraco.AI Package** | Backoffice editors, merchandisers, store managers | Umbraco Backoffice (`Umbraco.AI.Prompt`, `Umbraco.AI.Agent.Copilot`) | Live Backoffice user session + `Merchello.Section` + granular `Merchello.*` verbs + per-store RBAC; 22 read tools + 3 guarded proposal-staging tools | `Umbraco.AI` + `Umbraco.Community.Merchello.AI` |
 | **Built-In MCP Server** | External AI clients (Claude, ChatGPT, Cursor, Claude Code) | Streamable HTTP JSON-RPC 2.0 at `/merchello/mcp` | Off by default (`Merchello:Mcp:AllowEnable`); OAuth 2.1 + PKCE (`S256`) or Scoped API Keys; 43 read + 20 `stage_*` tools; Backoffice human approval with typed confirmation; hard secret rejection | Built into `Umbraco.Community.Merchello` |
 | **Universal Commerce Protocol (UCP)** | Autonomous shopping agents & third-party marketplaces | REST protocol endpoints + `/.well-known/ucp` | Request signing, allowed-agent policy, idempotency store, and `Invoice.Source = "ucp"` attribution | Built into `Umbraco.Community.Merchello` |
 

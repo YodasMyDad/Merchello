@@ -13,7 +13,7 @@ public class ProductRootTranslationDbMapping : IEntityTypeConfiguration<ProductR
 
         builder.Property(x => x.Culture).IsRequired().HasMaxLength(20);
         builder.Property(x => x.RootName).HasMaxLength(500);
-        builder.Property(x => x.RootUrl).HasMaxLength(850);
+        builder.Property(x => x.RootUrl).HasMaxLength(450);
         builder.Property(x => x.PageTitle).HasMaxLength(200);
         builder.Property(x => x.MetaDescription).HasMaxLength(500);
 

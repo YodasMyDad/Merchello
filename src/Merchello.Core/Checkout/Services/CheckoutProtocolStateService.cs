@@ -99,14 +99,15 @@ public class CheckoutProtocolStateService(
         // Determine canonical UCP session status
         var status = DetermineSessionStatus(basket, session, orderGroups, messages);
 
-        var effectiveStoreCurrency = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var effectiveStoreCurrency = effectiveSettings.StoreCurrencyCode;
         var requestedCurrencyCode = string.IsNullOrWhiteSpace(basket.Currency)
             ? effectiveStoreCurrency
             : basket.Currency.Trim().ToUpperInvariant();
         var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
 
         var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate);
-        var totals = MapTotals(basket, lineItems, currencyCode, effectiveStoreCurrency, displayRate);
+        var totals = MapTotals(basket, lineItems, currencyCode, effectiveStoreCurrency, displayRate, effectiveSettings.PricesIncludeTax);
         var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
@@ -604,19 +605,39 @@ public class CheckoutProtocolStateService(
         IReadOnlyList<CheckoutLineItemState> mappedLineItems,
         string currency,
         string storeCurrencyCode,
-        decimal displayRate)
+        decimal displayRate,
+        bool pricesIncludeTax)
     {
         var subtotalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate), currency);
         var itemsDiscountMinor = mappedLineItems.Sum(li => li.DiscountAmount);
         var totalDiscountMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate), currency);
         var orderLevelDiscountMinor = Math.Max(0L, totalDiscountMinor - itemsDiscountMinor);
         var shippingMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Shipping, currency, storeCurrencyCode, displayRate), currency);
+        var feeMinor = ToMinorUnits(ConvertAmountForDisplay(basket.PaymentFee ?? 0m, currency, storeCurrencyCode, displayRate), currency);
         var taxMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Tax, currency, storeCurrencyCode, displayRate), currency);
         var totalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Total, currency, storeCurrencyCode, displayRate), currency);
 
-        // Enforce UCP v2026-08-25 accounting identity:
-        // subtotal + (-items_discount) + (-discount) + fulfillment + tax == total
-        var computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + taxMinor;
+        // Enforce UCP v2026-08-25 accounting identity without double-taxing tax-inclusive (gross) baskets:
+        // subtotal + (-items_discount) + (-discount) + fulfillment + fee + tax == total
+        var computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + feeMinor + taxMinor;
+        if (pricesIncludeTax && computedSum > totalMinor)
+        {
+            // Under tax-inclusive pricing, tax is embedded in subtotal/shipping (or stripped for B2B tax-exempt).
+            // Never inflate totalMinor above basket.Total; back out the embedded portion from subtotal/shipping so
+            // sum(non-total entries) == totalMinor holds accurately.
+            var excess = computedSum - totalMinor;
+            var reduceSubtotal = Math.Min(excess, subtotalMinor);
+            subtotalMinor -= reduceSubtotal;
+            excess -= reduceSubtotal;
+            if (excess > 0 && shippingMinor > 0)
+            {
+                var reduceShipping = Math.Min(excess, shippingMinor);
+                shippingMinor -= reduceShipping;
+            }
+
+            computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + feeMinor + taxMinor;
+        }
+
         var roundingDrift = totalMinor - computedSum;
         if (roundingDrift != 0)
         {
@@ -657,6 +678,11 @@ public class CheckoutProtocolStateService(
             breakdown.Add(new CheckoutTotalBreakdown { Label = "Shipping", Amount = shippingMinor, Type = "fulfillment" });
         }
 
+        if (feeMinor > 0)
+        {
+            breakdown.Add(new CheckoutTotalBreakdown { Label = "Payment Fee", Amount = feeMinor, Type = "fee" });
+        }
+
         if (taxMinor > 0)
         {
             breakdown.Add(new CheckoutTotalBreakdown { Label = "Tax", Amount = taxMinor, Type = "tax" });
@@ -670,6 +696,7 @@ public class CheckoutProtocolStateService(
             ItemsDiscount = itemsDiscountMinor,
             Discount = orderLevelDiscountMinor,
             Fulfillment = shippingMinor,
+            Fee = feeMinor,
             Tax = taxMinor,
             Total = totalMinor,
             Currency = currency,

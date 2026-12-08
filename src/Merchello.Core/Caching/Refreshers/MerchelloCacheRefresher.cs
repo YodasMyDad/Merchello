@@ -70,22 +70,57 @@ public sealed class MerchelloCacheRefresher(
 
             if (!string.IsNullOrEmpty(payload.Tag))
             {
-                AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(payload.Tag)}");
-                var mappedPrefix = ResolvePrefixForTag(payload.Tag);
-                if (mappedPrefix != null)
-                {
-                    AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(mappedPrefix)}");
-                }
+                ClearByTagPatterns(AppCaches.RuntimeCache, payload.Tag);
             }
 
             if (!string.IsNullOrEmpty(payload.Prefix))
             {
-                AppCaches.RuntimeCache.ClearByRegex($"^merchello:{System.Text.RegularExpressions.Regex.Escape(payload.Prefix)}:");
+                var escapedPrefix = System.Text.RegularExpressions.Regex.Escape(payload.Prefix);
+                AppCaches.RuntimeCache.ClearByRegex($"^merchello:{escapedPrefix}:");
+                AppCaches.RuntimeCache.ClearByRegex($"^merchello:s:[0-9a-fA-F]{{32}}:{escapedPrefix}:");
             }
 
             if (!string.IsNullOrEmpty(payload.Key))
             {
                 AppCaches.RuntimeCache.ClearByKey(payload.Key);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Clears both global (<c>merchello:{domain}:...</c>) and multi-store partitioned
+    /// (<c>merchello:s:{storeId:N}:{domain}:...</c>) cache entries matching <paramref name="tag"/>.
+    /// </summary>
+    internal static void ClearByTagPatterns(IAppPolicyCache runtimeCache, string tag)
+    {
+        runtimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(tag)}");
+        ClearStorePartitionedRegex(runtimeCache, tag);
+
+        var mappedPrefix = ResolvePrefixForTag(tag);
+        if (mappedPrefix != null)
+        {
+            runtimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(mappedPrefix)}");
+            ClearStorePartitionedRegex(runtimeCache, mappedPrefix);
+        }
+
+        // StoreDirectory invalidation also clears per-store catalog/warehouse allow-lists
+        if (string.Equals(tag, Constants.CacheTags.StoreDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:catalog:allowed-products");
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:warehouses:allowed-warehouses");
+        }
+    }
+
+    private static void ClearStorePartitionedRegex(IAppPolicyCache runtimeCache, string candidate)
+    {
+        if (candidate.StartsWith("merchello:", StringComparison.OrdinalIgnoreCase) &&
+            !candidate.StartsWith(StoreCacheKeyHelper.StorePrefixSegment, StringComparison.OrdinalIgnoreCase))
+        {
+            var domainSegment = candidate["merchello:".Length..];
+            if (!string.IsNullOrEmpty(domainSegment))
+            {
+                runtimeCache.ClearByRegex(
+                    $"^merchello:s:[0-9a-fA-F]{{32}}:{System.Text.RegularExpressions.Regex.Escape(domainSegment)}");
             }
         }
     }
@@ -100,6 +135,11 @@ public sealed class MerchelloCacheRefresher(
         if (string.Equals(tag, Constants.CacheTags.ShippingQuotes, StringComparison.OrdinalIgnoreCase))
         {
             return Constants.CacheKeys.ShippingQuotePrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.Tax, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.TaxRatePrefix;
         }
 
         if (string.Equals(tag, "protocols", StringComparison.OrdinalIgnoreCase))

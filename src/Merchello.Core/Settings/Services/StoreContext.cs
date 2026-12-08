@@ -19,7 +19,9 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         string StoreKey,
         bool IsDefaultStore,
         bool IsMultiStoreActive,
-        bool IsAllStoresScope);
+        bool IsAllStoresScope,
+        IReadOnlySet<Guid>? AllowedStoreIds = null,
+        bool AllowedIncludesDefault = false);
 
     private static readonly AsyncLocal<StoreContextState?> AmbientScope = new();
 
@@ -90,21 +92,41 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         }
     }
 
+    public void SetAllowedStores(IReadOnlyCollection<Guid>? allowedStoreIds, bool includesDefaultStore = false)
+    {
+        var current = CurrentState;
+        var nextState = current with
+        {
+            AllowedStoreIds = allowedStoreIds != null ? allowedStoreIds.ToHashSet() : null,
+            AllowedIncludesDefault = includesDefaultStore
+        };
+
+        _requestState = nextState;
+        if (httpContextAccessor?.HttpContext is { } httpContext)
+        {
+            httpContext.Items[HttpContextItemKey] = nextState;
+        }
+    }
+
     public IDisposable BeginScope(Guid storeId, string? storeKey = null, bool isDefaultStore = false)
     {
         var previousAmbient = AmbientScope.Value;
         var previousRequest = _requestState;
         var current = CurrentState;
-        var normalizedKey = string.IsNullOrWhiteSpace(storeKey)
-            ? (isDefaultStore ? DefaultStoreKey : current.StoreKey)
-            : storeKey.Trim().ToLowerInvariant();
+        var normalizedKey = !string.IsNullOrWhiteSpace(storeKey)
+            ? storeKey.Trim().ToLowerInvariant()
+            : (storeId == Guid.Empty || isDefaultStore
+                ? DefaultStoreKey
+                : (storeId == current.StoreId ? current.StoreKey : storeId.ToString("N")));
 
         var nextState = new StoreContextState(
             storeId,
             normalizedKey,
             isDefaultStore,
             current.IsMultiStoreActive,
-            IsAllStoresScope: false);
+            IsAllStoresScope: false,
+            AllowedStoreIds: null,
+            AllowedIncludesDefault: false);
 
         AmbientScope.Value = nextState;
         _requestState = nextState;
@@ -129,7 +151,11 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         return new StoreScopeFilter(
             state.IsAllStoresScope,
             state.IsDefaultStore || state.StoreId == Guid.Empty,
-            state.StoreId);
+            state.StoreId)
+        {
+            AllowedStoreIds = state.AllowedStoreIds,
+            AllowedIncludesDefault = state.AllowedIncludesDefault
+        };
     }
 
     public Guid? GetStampStoreId()

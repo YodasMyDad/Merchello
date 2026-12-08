@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -202,7 +203,9 @@ public class WebhookService(
         {
             await scope.ExecuteWithContextAsync(async db =>
             {
-                var subscription = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == parameters.Id, ct);
+                var subscription = await db.WebhookSubscriptions
+                    .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .FirstOrDefaultAsync(s => s.Id == parameters.Id, ct);
                 if (subscription == null)
                 {
                     errorMessage = "Subscription not found.";
@@ -350,7 +353,9 @@ public class WebhookService(
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            var subscription = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+            var subscription = await db.WebhookSubscriptions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
             if (subscription == null) return false;
 
             var now = DateTime.UtcNow;
@@ -384,7 +389,10 @@ public class WebhookService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var subscription = await scope.ExecuteWithContextAsync(async db =>
-            await db.WebhookSubscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct));
+            await db.WebhookSubscriptions
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .FirstOrDefaultAsync(s => s.Id == id, ct));
         scope.Complete();
         return subscription != null ? UnprotectSubscription(subscription) : null;
     }
@@ -396,18 +404,9 @@ public class WebhookService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.WebhookSubscriptions.AsNoTracking().AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
-                        : query.Where(s => s.StoreId == sf.StoreId);
-                }
-            }
+            var query = db.WebhookSubscriptions
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId);
 
             if (!string.IsNullOrWhiteSpace(parameters.Topic))
                 query = query.Where(s => s.Topic == parameters.Topic);
@@ -457,6 +456,7 @@ public class WebhookService(
         var subscriptions = await scope.ExecuteWithContextAsync(async db =>
             await db.WebhookSubscriptions
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId)
                 .Where(s => s.Topic == topic && s.IsActive)
                 .ToListAsync(ct));
         scope.Complete();
@@ -538,14 +538,16 @@ public class WebhookService(
                     requestBody,
                     $"Payload exceeds max size: {payloadSizeBytes} bytes > {maxPayloadBytes} bytes",
                     entityId,
-                    entityType)
+                    entityType,
+                    subscription.StoreId ?? storeContext?.GetStampStoreId())
                 : CreatePendingWebhookDelivery(
                     subscription.Id,
                     topic,
                     subscription.TargetUrl,
                     requestBody,
                     entityId,
-                    entityType);
+                    entityType,
+                    subscription.StoreId ?? storeContext?.GetStampStoreId());
 
             queuedDeliveries.Add((delivery, subscription, isPayloadTooLarge));
         }
@@ -750,6 +752,7 @@ public class WebhookService(
         var delivery = await scope.ExecuteWithContextAsync(async db =>
             await db.OutboundDeliveries
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .FirstOrDefaultAsync(d => d.Id == id && d.DeliveryType == OutboundDeliveryType.Webhook, ct));
         scope.Complete();
         return delivery;
@@ -762,7 +765,9 @@ public class WebhookService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.OutboundDeliveries.AsNoTracking().AsQueryable();
+            var query = db.OutboundDeliveries
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId);
 
             if (parameters.ConfigurationId.HasValue)
                 query = query.Where(d => d.ConfigurationId == parameters.ConfigurationId.Value);
@@ -829,6 +834,7 @@ public class WebhookService(
         var deliveries = await scope.ExecuteWithContextAsync(async db =>
             await db.OutboundDeliveries
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Where(d => d.ConfigurationId == subscriptionId && d.DeliveryType == OutboundDeliveryType.Webhook)
                 .OrderByDescending(d => d.DateCreated)
                 .Take(clampedCount)
@@ -871,7 +877,8 @@ public class WebhookService(
             subscription.Id,
             Constants.WebhookTopics.TestPing,
             subscription.TargetUrl,
-            JsonSerializer.Serialize(testPayload, WebhookJsonOptions));
+            JsonSerializer.Serialize(testPayload, WebhookJsonOptions),
+            storeId: subscription.StoreId ?? storeContext?.GetStampStoreId());
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -922,6 +929,7 @@ public class WebhookService(
         {
             transitioned = await scope.ExecuteWithContextAsync(async db =>
                 await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.Id == deliveryId &&
                                 d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status != OutboundDeliveryStatus.Sending)
@@ -959,6 +967,7 @@ public class WebhookService(
             {
                 // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
                 var abandoned = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status == OutboundDeliveryStatus.Sending &&
                                 d.AttemptNumber >= maxAttempts &&
@@ -972,6 +981,7 @@ public class WebhookService(
 
                 // Only requeue stale Sending deliveries that still have retry attempts remaining
                 var recovered = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status == OutboundDeliveryStatus.Sending &&
                                 d.AttemptNumber < maxAttempts &&
@@ -982,6 +992,7 @@ public class WebhookService(
                         ct);
 
                 var pending = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.AttemptNumber < maxAttempts &&
                                 (d.Status == OutboundDeliveryStatus.Pending ||
@@ -1039,8 +1050,12 @@ public class WebhookService(
         using var scope = efCoreScopeProvider.CreateScope();
         var stats = await scope.ExecuteWithContextAsync(async db =>
         {
-            var subscriptionQuery = db.WebhookSubscriptions.AsNoTracking();
-            var deliveryQuery = db.OutboundDeliveries.AsNoTracking()
+            var subscriptionQuery = db.WebhookSubscriptions
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId);
+            var deliveryQuery = db.OutboundDeliveries
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook);
 
             if (from.HasValue)
@@ -1290,11 +1305,13 @@ public class WebhookService(
         string targetUrl,
         string requestBody,
         Guid? entityId = null,
-        string? entityType = null)
+        string? entityType = null,
+        Guid? storeId = null)
     {
         return new OutboundDelivery
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
             DeliveryType = OutboundDeliveryType.Webhook,
             ConfigurationId = configurationId,
             Topic = topic,
@@ -1316,12 +1333,14 @@ public class WebhookService(
         string requestBody,
         string errorMessage,
         Guid? entityId = null,
-        string? entityType = null)
+        string? entityType = null,
+        Guid? storeId = null)
     {
         var now = DateTime.UtcNow;
         return new OutboundDelivery
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
             DeliveryType = OutboundDeliveryType.Webhook,
             ConfigurationId = configurationId,
             Topic = topic,
@@ -1578,7 +1597,9 @@ public class WebhookService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
         {
-            var subscription = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+            var subscription = await db.WebhookSubscriptions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
             if (subscription == null) return false;
 
             subscription.Secret = ProtectString(newSecret) ?? newSecret;
@@ -1677,6 +1698,7 @@ public class WebhookService(
         return new WebhookSubscription
         {
             Id = source.Id,
+            StoreId = source.StoreId,
             Name = source.Name,
             Topic = source.Topic,
             TargetUrl = source.TargetUrl,

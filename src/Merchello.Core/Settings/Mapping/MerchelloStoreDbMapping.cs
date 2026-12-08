@@ -28,7 +28,8 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasDefaultValue(false);
 
         builder.Property(x => x.IsActive)
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
 
         builder.Property(x => x.SortOrder)
             .HasDefaultValue(0);
@@ -89,7 +90,8 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasDefaultValue(false);
 
         builder.Property(x => x.PriceFreezeDurationMinutes)
-            .HasDefaultValue(1440);
+            .HasDefaultValue(1440)
+            .ValueGeneratedNever();
 
         builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(false);
         builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
@@ -97,7 +99,9 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
         builder.Property(x => x.EnableCrossBorderDynamicVat).HasDefaultValue(false);
         builder.Property(x => x.HomeTaxCountryCode).HasMaxLength(2);
         builder.Property(x => x.ShowStockLevels).HasDefaultValue(false);
-        builder.Property(x => x.LowStockThreshold).HasDefaultValue(5);
+        builder.Property(x => x.LowStockThreshold)
+            .HasDefaultValue(5)
+            .ValueGeneratedNever();
         builder.Property(x => x.HeadlessCatalogRequireApiKey).HasDefaultValue(false);
 
         builder.Property(x => x.StoreName)

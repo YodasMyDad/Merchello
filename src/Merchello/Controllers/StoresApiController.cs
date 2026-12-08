@@ -9,7 +9,9 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -22,8 +24,45 @@ public class StoresApiController(
     IMerchelloMultiStoreService multiStoreService,
     IMerchelloPermissionEvaluator permissionEvaluator,
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
-    ICurrencyService currencyService) : MerchelloApiControllerBase
+    ICurrencyService currencyService,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private IUser? GetCurrentBackOfficeUser()
+    {
+        if (backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser is { } user)
+        {
+            return user;
+        }
+
+        if (authorizationHelper != null &&
+            User?.Identity?.IsAuthenticated == true &&
+            authorizationHelper.TryGetUmbracoUser(User, out var authUser))
+        {
+            return authUser;
+        }
+
+        return null;
+    }
+
+    private async Task<(MerchelloStore? Store, IActionResult? Denied)> RequireStoreAccessAsync(
+        Guid storeId,
+        CancellationToken ct)
+    {
+        var store = await multiStoreService.GetStoreByIdAsync(storeId, ct);
+        if (store == null)
+        {
+            return (null, NotFound());
+        }
+
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser != null && !permissionEvaluator.HasStoreAccess(currentUser, store))
+        {
+            return (null, Forbid());
+        }
+
+        return (store, null);
+    }
+
     /// <summary>
     /// Returns the stores accessible to the currently authenticated Backoffice user for the sidebar Store Switcher.
     /// </summary>
@@ -32,10 +71,10 @@ public class StoresApiController(
     public async Task<IActionResult> GetAccessibleStores(CancellationToken ct = default)
     {
         var activeStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
-        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var currentUser = GetCurrentBackOfficeUser();
         var accessible = currentUser != null
             ? permissionEvaluator.FilterAccessibleStores(currentUser, activeStores)
-            : activeStores;
+            : [];
 
         var defaultStore = accessible.FirstOrDefault(s => s.IsDefault) ?? accessible.FirstOrDefault();
 
@@ -55,19 +94,26 @@ public class StoresApiController(
     public async Task<IActionResult> GetStores([FromQuery] bool includeInactive = true, CancellationToken ct = default)
     {
         var stores = await multiStoreService.GetAllStoresAsync(includeInactive, ct);
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser != null)
+        {
+            stores = permissionEvaluator.FilterAccessibleStores(currentUser, stores).ToList();
+        }
+
         return Ok(stores.Select(MapSummary).ToList());
     }
 
     [HttpGet("stores/{storeId:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<StoreDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetStore(Guid storeId, CancellationToken ct = default)
     {
-        var store = await multiStoreService.GetStoreByIdAsync(storeId, ct);
-        if (store == null)
+        var (store, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null || store == null)
         {
-            return NotFound();
+            return denied ?? NotFound();
         }
 
         var productIds = await multiStoreService.GetStoreProductIdsAsync(store.Id, ct);
@@ -81,8 +127,18 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreSummaryDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateStore([FromBody] CreateStoreDto dto, CancellationToken ct = default)
     {
+        if (dto.CloneFromStoreId.HasValue)
+        {
+            var (_, cloneDenied) = await RequireStoreAccessAsync(dto.CloneFromStoreId.Value, ct);
+            if (cloneDenied != null)
+            {
+                return cloneDenied;
+            }
+        }
+
         var result = await multiStoreService.CreateStoreAsync(new CreateStoreParameters
         {
             DisplayName = dto.DisplayName,
@@ -110,11 +166,27 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreSummaryDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> UpdateStoreMetadata(
         Guid storeId,
         [FromBody] UpdateStoreMetadataDto dto,
         CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
+        // Prevent non-admin privilege escalation by restricting AllowedUserGroupKeys mutations to Administrators
+        var currentUser = GetCurrentBackOfficeUser();
+        if (dto.AllowedUserGroupKeys != null &&
+            currentUser != null &&
+            !permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return Forbid();
+        }
+
         var result = await multiStoreService.UpdateStoreMetadataAsync(new UpdateStoreMetadataParameters
         {
             StoreId = storeId,
@@ -138,8 +210,15 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ArchiveStore(Guid storeId, CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var result = await multiStoreService.ArchiveStoreAsync(storeId, ct);
         if (CrudError(result) is { } err)
         {
@@ -153,11 +232,18 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<List<StoreDomainDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SetStoreDomains(
         Guid storeId,
         [FromBody] List<StoreDomainInputDto> domains,
         CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var inputs = (domains ?? []).Select(d => new StoreDomainInput
         {
             UmbracoRootKey = d.UmbracoRootKey,
@@ -180,11 +266,18 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SetStoreCatalog(
         Guid storeId,
         [FromBody] UpdateStoreCatalogDto dto,
         CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var result = await multiStoreService.SetStoreProductsAsync(
             storeId,
             dto.RestrictCatalogToAssignedProducts,
@@ -203,11 +296,18 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SetStoreWarehouses(
         Guid storeId,
         [FromBody] UpdateStoreWarehousesDto dto,
         CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var result = await multiStoreService.SetStoreWarehousesAsync(
             storeId,
             dto.RestrictWarehousesToAssigned,
@@ -225,8 +325,15 @@ public class StoresApiController(
     [HttpGet("stores/{storeId:guid}/providers")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<List<StoreProviderOverrideSummaryDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetStoreProviderOverrides(Guid storeId, CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var items = await multiStoreService.GetStoreProviderOverridesAsync(storeId, ct);
         return Ok(items);
     }
@@ -235,12 +342,19 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> RevertProviderOverride(
         Guid storeId,
         string providerType,
         string providerKey,
         CancellationToken ct = default)
     {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
         var result = await multiStoreService.RevertProviderOverrideAsync(storeId, providerType, providerKey, ct);
         if (CrudError(result) is { } err)
         {
@@ -263,12 +377,33 @@ public class StoresApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> UpdateProductStores(
         Guid productRootId,
         [FromBody] UpdateProductStoresDto dto,
         CancellationToken ct = default)
     {
-        var result = await multiStoreService.SetProductStoreAssignmentsAsync(productRootId, dto.StoreIds ?? [], ct);
+        var currentUser = GetCurrentBackOfficeUser();
+        var requestedStoreIds = (dto.StoreIds ?? []).Distinct().ToList();
+
+        if (currentUser != null)
+        {
+            var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            var accessibleIds = allStores
+                .Where(s => permissionEvaluator.HasStoreAccess(currentUser, s))
+                .Select(s => s.Id)
+                .ToHashSet();
+
+            var existingIds = (await multiStoreService.GetProductStoreIdsAsync(productRootId, ct)).ToHashSet();
+            var added = requestedStoreIds.Where(id => !existingIds.Contains(id));
+            var removed = existingIds.Where(id => !requestedStoreIds.Contains(id));
+            if (added.Any(id => !accessibleIds.Contains(id)) || removed.Any(id => !accessibleIds.Contains(id)))
+            {
+                return Forbid();
+            }
+        }
+
+        var result = await multiStoreService.SetProductStoreAssignmentsAsync(productRootId, requestedStoreIds, ct);
         if (CrudError(result) is { } err)
         {
             return err;

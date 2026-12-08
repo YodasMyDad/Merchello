@@ -3,7 +3,10 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import {
   DiscountMethod,
   DiscountRewardType,
@@ -43,11 +46,15 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
   @state() private _newCurrencyValue = "";
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
     });
   }
 
@@ -95,34 +102,71 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     );
   }
 
-  private _addRuleLeaf(): void {
+  private _updateNodeAtPath(
+    node: DiscountRuleNode,
+    path: number[],
+    updater: (target: DiscountRuleNode) => DiscountRuleNode | null,
+  ): DiscountRuleNode | null {
+    if (path.length === 0) {
+      return updater(node);
+    }
+    const [head, ...rest] = path;
+    const children = node.children ?? [];
+    const nextChildren: DiscountRuleNode[] = [];
+    for (let i = 0; i < children.length; i++) {
+      if (i === head) {
+        const updated = this._updateNodeAtPath(children[i], rest, updater);
+        if (updated !== null) {
+          nextChildren.push(updated);
+        }
+      } else {
+        nextChildren.push(children[i]);
+      }
+    }
+    return { ...node, children: nextChildren };
+  }
+
+  private _addRuleLeaf(groupPath: number[] = []): void {
     const tree = this._ensureRuleTree();
     const firstProvider = this._providers[0];
-    const next: DiscountRuleNode = {
-      ...tree,
-      children: [
-        ...(tree.children ?? []),
-        {
-          nodeType: "Rule",
-          ruleAlias: firstProvider?.alias ?? "country",
-          settings: {},
-          negate: false,
-        },
-      ],
+    const newLeaf: DiscountRuleNode = {
+      nodeType: "Rule",
+      ruleAlias: firstProvider?.alias ?? "country",
+      settings: {},
+      negate: false,
     };
+    const next = this._updateNodeAtPath(tree, groupPath, (group) => ({
+      ...group,
+      children: [...(group.children ?? []), newLeaf],
+    }));
     this._emit({ ruleTree: next });
   }
 
-  private _updateRuleChild(index: number, patch: Partial<DiscountRuleNode>): void {
+  private _addSubGroup(groupPath: number[] = []): void {
     const tree = this._ensureRuleTree();
-    const children = (tree.children ?? []).map((c, i) => (i === index ? { ...c, ...patch } : c));
-    this._emit({ ruleTree: { ...tree, children } });
+    const newGroup: DiscountRuleNode = {
+      nodeType: "Group",
+      operator: DiscountRuleGroupOperator.Any,
+      negate: false,
+      children: [],
+    };
+    const next = this._updateNodeAtPath(tree, groupPath, (group) => ({
+      ...group,
+      children: [...(group.children ?? []), newGroup],
+    }));
+    this._emit({ ruleTree: next });
   }
 
-  private _removeRuleChild(index: number): void {
+  private _updateRuleNode(path: number[], patch: Partial<DiscountRuleNode>): void {
     const tree = this._ensureRuleTree();
-    const children = (tree.children ?? []).filter((_, i) => i !== index);
-    this._emit({ ruleTree: children.length > 0 ? { ...tree, children } : null });
+    const next = this._updateNodeAtPath(tree, path, (target) => ({ ...target, ...patch }));
+    this._emit({ ruleTree: next });
+  }
+
+  private _removeRuleNode(path: number[]): void {
+    const tree = this._ensureRuleTree();
+    const next = this._updateNodeAtPath(tree, path, () => null);
+    this._emit({ ruleTree: next && (next.children?.length ?? 0) > 0 ? next : null });
   }
 
   private _addTier(): void {
@@ -186,13 +230,105 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     await this._loadBulkCodes();
   }
 
-  private async _revokeBulkCode(codeId: string): Promise<void> {
+  private async _revokeBulkCode(code: DiscountCouponCodeDto): Promise<void> {
     if (!this.discount?.id) return;
-    const { error } = await MerchelloApi.revokeDiscountBulkCode(this.discount.id, codeId);
-    if (!this.isConnected) return;
-    if (!error) {
-      await this._loadBulkCodes();
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Revoke Coupon Code",
+          content: `Revoke bulk coupon code "${code.code}"? Customers will no longer be able to redeem this code.`,
+          confirmLabel: "Revoke",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
     }
+    const { error } = await MerchelloApi.revokeDiscountBulkCode(this.discount.id, code.id);
+    if (!this.isConnected) return;
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to revoke code", message: error.message },
+      });
+      return;
+    }
+    await this._loadBulkCodes();
+  }
+
+  private _renderRuleChildren(children: DiscountRuleNode[], parentPath: number[]): unknown {
+    return children.map((child, idx) => {
+      const childPath = [...parentPath, idx];
+      if (child.nodeType === "Group") {
+        return html`
+          <div class="sub-group">
+            <div class="row">
+              <label>
+                Nested Group Logic
+                <select
+                  .value=${child.operator ?? DiscountRuleGroupOperator.All}
+                  @change=${(e: Event) =>
+                    this._updateRuleNode(childPath, {
+                      operator: (e.target as HTMLSelectElement).value as DiscountRuleGroupOperator,
+                    })}
+                >
+                  <option value=${DiscountRuleGroupOperator.All}>Match ALL rules</option>
+                  <option value=${DiscountRuleGroupOperator.Any}>Match ANY rule</option>
+                  <option value=${DiscountRuleGroupOperator.Funnel}>Sequential FUNNEL</option>
+                </select>
+              </label>
+              <uui-checkbox
+                label="Negate group"
+                .checked=${Boolean(child.negate)}
+                @change=${(e: Event) =>
+                  this._updateRuleNode(childPath, { negate: (e.target as HTMLInputElement).checked })}
+              ></uui-checkbox>
+              <uui-button look="secondary" compact label="+ Add Rule" @click=${() => this._addRuleLeaf(childPath)}></uui-button>
+              <uui-button look="secondary" compact label="+ Add Sub-Group" @click=${() => this._addSubGroup(childPath)}></uui-button>
+              <uui-button look="secondary" compact color="danger" label="Remove Group" @click=${() => this._removeRuleNode(childPath)}></uui-button>
+            </div>
+            ${this._renderRuleChildren(child.children ?? [], childPath)}
+          </div>
+        `;
+      }
+
+      const provider = this._providers.find((p) => p.alias === child.ruleAlias);
+      const settingKeys = provider?.settingKeys ?? ["value"];
+      return html`
+        <div class="rule-card">
+          <select
+            .value=${child.ruleAlias ?? ""}
+            @change=${(e: Event) =>
+              this._updateRuleNode(childPath, { ruleAlias: (e.target as HTMLSelectElement).value, settings: {} })}
+          >
+            ${this._providers.map(
+              (p) => html`<option value=${p.alias}>${p.displayName} (${p.alias})</option>`,
+            )}
+          </select>
+          ${settingKeys.map(
+            (key) => html`
+              <uui-input
+                placeholder=${key}
+                .value=${child.settings?.[key] ?? ""}
+                @input=${(e: Event) =>
+                  this._updateRuleNode(childPath, {
+                    settings: { ...(child.settings ?? {}), [key]: (e.target as HTMLInputElement).value },
+                  })}
+              ></uui-input>
+            `,
+          )}
+          <uui-checkbox
+            label="Negate"
+            .checked=${Boolean(child.negate)}
+            @change=${(e: Event) =>
+              this._updateRuleNode(childPath, { negate: (e.target as HTMLInputElement).checked })}
+          ></uui-checkbox>
+          <uui-button look="secondary" color="danger" label="Remove" @click=${() => this._removeRuleNode(childPath)}></uui-button>
+        </div>
+      `;
+    });
   }
 
   override render() {
@@ -248,44 +384,11 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                 <option value=${DiscountRuleGroupOperator.Funnel}>Sequential FUNNEL (filter items step-by-step)</option>
               </select>
             </label>
-            <uui-button look="secondary" label="+ Add Rule" @click=${() => this._addRuleLeaf()}></uui-button>
+            <uui-button look="secondary" label="+ Add Rule" @click=${() => this._addRuleLeaf([])}></uui-button>
+            <uui-button look="secondary" label="+ Add Sub-Group" @click=${() => this._addSubGroup([])}></uui-button>
           </div>
 
-          ${(tree?.children ?? []).map((child, idx) => {
-            const provider = this._providers.find((p) => p.alias === child.ruleAlias);
-            const settingKeys = provider?.settingKeys ?? ["value"];
-            return html`
-              <div class="rule-card">
-                <select
-                  .value=${child.ruleAlias ?? ""}
-                  @change=${(e: Event) =>
-                    this._updateRuleChild(idx, { ruleAlias: (e.target as HTMLSelectElement).value, settings: {} })}
-                >
-                  ${this._providers.map(
-                    (p) => html`<option value=${p.alias}>${p.displayName} (${p.alias})</option>`,
-                  )}
-                </select>
-                ${settingKeys.map(
-                  (key) => html`
-                    <uui-input
-                      placeholder=${key}
-                      .value=${child.settings?.[key] ?? ""}
-                      @input=${(e: Event) =>
-                        this._updateRuleChild(idx, {
-                          settings: { ...(child.settings ?? {}), [key]: (e.target as HTMLInputElement).value },
-                        })}
-                    ></uui-input>
-                  `,
-                )}
-                <uui-checkbox
-                  label="Negate"
-                  .checked=${Boolean(child.negate)}
-                  @change=${(e: Event) => this._updateRuleChild(idx, { negate: (e.target as HTMLInputElement).checked })}
-                ></uui-checkbox>
-                <uui-button look="secondary" color="danger" label="Remove" @click=${() => this._removeRuleChild(idx)}></uui-button>
-              </div>
-            `;
-          })}
+          ${this._renderRuleChildren(tree?.children ?? [], [])}
         </uui-box>
 
         <!-- Tiered Volume / Spend Brackets -->
@@ -315,7 +418,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           ${currencyEntries.map(
             ([code, amount]) => html`
               <div class="row">
-                <strong>${code}</strong>: ${amount}
+                <strong>${code}</strong>: ${formatCurrency(amount, code)}
                 <uui-button look="secondary" color="danger" label="Remove" @click=${() => this._removeCurrencyValue(code)}></uui-button>
               </div>
             `,
@@ -358,7 +461,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                                 <uui-table-cell>${c.isRevoked ? "Revoked" : c.redemptionCount >= c.maxRedemptions ? "Redeemed" : "Available"}</uui-table-cell>
                                 <uui-table-cell>
                                   ${!c.isRevoked
-                                    ? html`<uui-button look="secondary" color="danger" label="Revoke" @click=${() => void this._revokeBulkCode(c.id)}></uui-button>`
+                                    ? html`<uui-button look="secondary" color="danger" label="Revoke" @click=${() => void this._revokeBulkCode(c)}></uui-button>`
                                     : nothing}
                                 </uui-table-cell>
                               </uui-table-row>
@@ -382,6 +485,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
       .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
       .rule-card { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); margin-top: 8px; }
+      .sub-group { padding: 12px; margin-top: 10px; margin-left: 14px; border-left: 3px solid var(--uui-color-interactive); background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); }
       .empty { color: var(--uui-color-text-alt); }
     `,
   ];

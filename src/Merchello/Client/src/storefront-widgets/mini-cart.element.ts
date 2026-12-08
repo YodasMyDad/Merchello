@@ -1,11 +1,19 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
+export interface MiniCartSelectedOption {
+  optionName?: string;
+  valueName?: string;
+}
+
 export interface MiniCartItem {
   id: string;
   name: string;
+  productRootName?: string | null;
   sku?: string | null;
   quantity: number;
+  selectedOptions?: MiniCartSelectedOption[];
+  customProperties?: Record<string, string> | null;
   formattedDisplayLineTotal?: string | null;
   formattedLineTotal?: string | null;
   imageUrl?: string | null;
@@ -73,7 +81,7 @@ export class MerchelloMiniCartElement extends LitElement {
   public async refresh(): Promise<void> {
     this._loading = true;
     try {
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, { credentials: "include" });
+      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, { credentials: "same-origin" });
       if (res.ok) {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
@@ -107,11 +115,11 @@ export class MerchelloMiniCartElement extends LitElement {
       await this._removeItem(lineItemId);
       return;
     }
-    const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
-      method: "PUT",
-      credentials: "include",
+    const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
+      method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ quantity }),
+      body: JSON.stringify({ lineItemId, quantity }),
     });
     if (res.ok) {
       await this.refresh();
@@ -121,7 +129,7 @@ export class MerchelloMiniCartElement extends LitElement {
   private async _removeItem(lineItemId: string): Promise<void> {
     const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
       method: "DELETE",
-      credentials: "include",
+      credentials: "same-origin",
     });
     if (res.ok) {
       await this.refresh();
@@ -133,14 +141,20 @@ export class MerchelloMiniCartElement extends LitElement {
     const code = this._discountCode.trim();
     if (!code) return;
     this._message = "";
-    const res = await fetch("/api/merchello/checkout/discounts/apply", {
+    const res = await fetch("/api/merchello/checkout/discount/apply", {
       method: "POST",
-      credentials: "include",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
     });
-    const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string };
-    this._message = data.success ? `Applied ${code.toUpperCase()}` : data.message || "Invalid code";
+    const data = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      message?: string;
+      errorMessage?: string;
+    };
+    this._message = data.success
+      ? `Applied ${code.toUpperCase()}`
+      : data.errorMessage || data.message || "Invalid code";
     if (data.success) {
       this._discountCode = "";
       await this.refresh();
@@ -182,7 +196,15 @@ export class MerchelloMiniCartElement extends LitElement {
                             (item) => html`
                               <li class="item">
                                 <div class="item-info">
-                                  <strong>${item.name}</strong>
+                                  <div>
+                                    <strong>${item.productRootName || item.name}</strong>
+                                    ${item.selectedOptions && item.selectedOptions.length > 0
+                                      ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
+                                      : nothing}
+                                    ${item.customProperties && Object.keys(item.customProperties).length > 0
+                                      ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${v}`).join(" • ")}</div>`
+                                      : nothing}
+                                  </div>
                                   <span>${item.formattedDisplayLineTotal || item.formattedLineTotal || ""}</span>
                                 </div>
                                 <div class="qty-row">
@@ -265,6 +287,7 @@ export class MerchelloMiniCartElement extends LitElement {
     .items { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
     .item { border-bottom: 1px solid #f3f4f6; padding-bottom: 12px; }
     .item-info { display: flex; justify-content: space-between; gap: 8px; }
+    .item-meta { color: #6b7280; font-size: 0.8rem; margin-top: 2px; }
     .qty-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     .qty-row button { padding: 4px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer; }
     .qty-row .remove { margin-left: auto; color: #b91c1c; border-color: #fecaca; }

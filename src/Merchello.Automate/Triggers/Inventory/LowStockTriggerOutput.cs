@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Inventory;
 
-public sealed class LowStockTriggerOutput
+public sealed class LowStockTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid ProductId { get; init; }
     public Guid? ProductRootId { get; init; }

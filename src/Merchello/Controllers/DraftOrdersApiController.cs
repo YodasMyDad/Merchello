@@ -157,6 +157,21 @@ public class DraftOrdersApiController(
         return Ok(MapDetail(refreshed ?? result.ResultObject!));
     }
 
+    [HttpDelete("draft-orders/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> DeleteDraftOrder(Guid id, CancellationToken ct = default)
+    {
+        var result = await draftOrderService.DeleteAsync(id, ct);
+        if (CrudErrors(result) is { } err)
+        {
+            return err;
+        }
+
+        return NoContent();
+    }
+
     [HttpGet("draft-orders/{id:guid}/quote-pdf")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersExport)]
     [ProducesResponseType(StatusCodes.Status200OK)]

@@ -35,6 +35,11 @@ public sealed class SearchSubscriptionsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var subscriptionService = scope.ServiceProvider.GetService<ISubscriptionService>();
         if (subscriptionService == null)
         {

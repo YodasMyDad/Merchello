@@ -9,6 +9,7 @@ using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Models;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -23,7 +24,8 @@ public class ReportingService(
     IPaymentService paymentService,
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> settings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IReportingService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IReportingService
 {
     private const int SqlInClauseChunkSize = 500;
     private readonly MerchelloSettings _settings = settings.Value;
@@ -63,6 +65,7 @@ public class ReportingService(
             // Current period invoices (exclude deleted and cancelled)
             var currentInvoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
                 .Select(i => new InvoiceSummary(i.Id, i.SubTotalInStoreCurrency ?? i.SubTotal, i.DateCreated, i.BillingAddress.Email))
                 .ToListAsync(cancellationToken);
@@ -72,6 +75,7 @@ public class ReportingService(
             var totalOrders = currentInvoices.Count;
             var currentOrdersFulfilled = await db.Orders
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
                 .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
                     && o.CompletedDate >= start && o.CompletedDate <= end
                     && o.Status == OrderStatus.Completed)
@@ -100,12 +104,14 @@ public class ReportingService(
             {
                 var comparisonInvoices = await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
                     .Select(i => new InvoiceSummary(i.Id, i.SubTotalInStoreCurrency ?? i.SubTotal, i.DateCreated, i.BillingAddress.Email))
                     .ToListAsync(cancellationToken);
 
                 var comparisonOrdersFulfilled = await db.Orders
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
                     .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
                         && o.CompletedDate >= comp.comparisonStart && o.CompletedDate <= comp.comparisonEnd
                         && o.Status == OrderStatus.Completed)
@@ -139,6 +145,7 @@ public class ReportingService(
             // Orders fulfilled sparkline - fetch raw data and group in memory (SQLite compatibility)
             var fulfilledOrders = await db.Orders
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
                 .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
                     && o.CompletedDate >= start && o.CompletedDate <= end
                     && o.Status == OrderStatus.Completed)
@@ -266,6 +273,7 @@ public class ReportingService(
             // Fetch raw data first (SQLite doesn't support GroupBy + decimal aggregate in SQL)
             var currentInvoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
                 .Select(i => new { i.DateCreated, Total = i.TotalInStoreCurrency ?? i.Total })
                 .ToListAsync(cancellationToken);
@@ -287,6 +295,7 @@ public class ReportingService(
             {
                 var comparisonInvoices = await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
                     .Select(i => new { i.DateCreated, Total = i.TotalInStoreCurrency ?? i.Total })
                     .ToListAsync(cancellationToken);
@@ -421,6 +430,7 @@ public class ReportingService(
             // Join directly to Order + Invoice in SQL (avoids loading all order IDs and 2100-parameter IN clause limit)
             var lineItemsQuery = db.LineItems
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, li => li.Order!.Invoice!.StoreId)
                 .Where(li => li.LineItemType == LineItemType.Product
                           && li.ProductId != null
                           && li.Order != null
@@ -493,6 +503,7 @@ public class ReportingService(
     {
         var invoices = await db.Invoices
             .AsNoTracking()
+            .ApplyStoreScope(storeContext, i => i.StoreId)
             .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
             .Select(i => new BreakdownInvoiceProjection(
                 i.Id,
@@ -706,7 +717,7 @@ public class ReportingService(
         return Math.Round((current - previous) / Math.Abs(previous) * 100, 1);
     }
 
-    private static async Task<HashSet<string>> GetPriorOrderingEmailsAsync(
+    private async Task<HashSet<string>> GetPriorOrderingEmailsAsync(
         MerchelloDbContext db,
         List<string> emails,
         DateTime beforeDate,
@@ -726,6 +737,7 @@ public class ReportingService(
             var chunkList = chunk.ToList();
             var matched = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated < beforeDate)
                 .Where(i => i.BillingAddress.Email != null && chunkList.Contains(i.BillingAddress.Email.ToLower()))
                 .Select(i => i.BillingAddress.Email!)
@@ -809,6 +821,7 @@ public class ReportingService(
         {
             var todaysInvoiceIds = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= today && i.DateCreated < tomorrow)
                 .Select(i => i.Id)
                 .ToListAsync(cancellationToken);
@@ -866,8 +879,12 @@ public class ReportingService(
                     NetPaid = g.Sum(x => x.SignedAmount)
                 });
 
+            var scopedInvoices = db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId);
+
             var candidateInvoices = await (
-                from i in db.Invoices.AsNoTracking()
+                from i in scopedInvoices
                 where !i.IsDeleted && !i.IsCancelled && (double)i.Total > 0.0
                 join pt in paymentTotalsByInvoice on i.Id equals pt.InvoiceId into ptJoin
                 from pt in ptJoin.DefaultIfEmpty()
@@ -1016,12 +1033,14 @@ public class ReportingService(
         {
             var thisMonthInvoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= thisMonthStart)
                 .Select(i => new { Total = i.TotalInStoreCurrency ?? i.Total, Email = i.BillingAddress.Email })
                 .ToListAsync(cancellationToken);
 
             var lastMonthInvoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= lastMonthStart && i.DateCreated < lastMonthEnd)
                 .Select(i => i.TotalInStoreCurrency ?? i.Total)
                 .ToListAsync(cancellationToken);
@@ -1047,6 +1066,7 @@ public class ReportingService(
             // Customer count (unique billing emails, case-insensitive)
             var rawAllEmails = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.BillingAddress.Email != null)
                 .Select(i => i.BillingAddress.Email!)
                 .Distinct()
@@ -1060,6 +1080,7 @@ public class ReportingService(
             // New customers this month (O(1) case-insensitive HashSet lookup)
             var rawEmailsBeforeThisMonth = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated < thisMonthStart && i.BillingAddress.Email != null)
                 .Select(i => i.BillingAddress.Email!)
                 .Distinct()
@@ -1108,6 +1129,7 @@ public class ReportingService(
             // Project only scalar invoice columns required for export (skip Notes, ExtendedData, LineItems, Shipments)
             var invoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted
                     && !i.IsCancelled
                     && i.DateCreated >= start

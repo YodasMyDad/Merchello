@@ -57,6 +57,7 @@ public class BasketBuilder
     public BasketBuilder WithPricesIncludeTax(bool pricesIncludeTax = true)
     {
         _basket.PricesIncludeTax = pricesIncludeTax;
+        RecalculateSimpleTotals();
         return this;
     }
 
@@ -136,17 +137,33 @@ public class BasketBuilder
 
     public BasketBuilder RecalculateSimpleTotals()
     {
-        var productSubTotal = _basket.LineItems
+        var productLines = _basket.LineItems
             .Where(l => l.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-            .Sum(l => l.Amount * l.Quantity);
+            .ToList();
+        var productSubTotal = productLines.Sum(l => l.Amount * l.Quantity);
         var discountTotal = _basket.LineItems
             .Where(l => l.LineItemType == LineItemType.Discount)
             .Sum(l => Math.Abs(l.Amount * l.Quantity));
+        var adjusted = Math.Max(0m, productSubTotal - discountTotal);
+        var discountRatio = productSubTotal > 0m ? adjusted / productSubTotal : 0m;
+
+        var tax = _basket.PricesIncludeTax
+            ? productLines.Where(l => l.IsTaxable && l.TaxRate > 0m).Sum(l =>
+            {
+                var lineGross = Math.Round(l.Amount * l.Quantity * discountRatio, 2, MidpointRounding.AwayFromZero);
+                var lineNet = Math.Round(lineGross / (1m + (l.TaxRate / 100m)), 2, MidpointRounding.AwayFromZero);
+                return lineGross - lineNet;
+            })
+            : productLines.Where(l => l.IsTaxable && l.TaxRate > 0m).Sum(l =>
+                Math.Round(l.Amount * l.Quantity * discountRatio * (l.TaxRate / 100m), 2, MidpointRounding.AwayFromZero));
 
         _basket.SubTotal = productSubTotal;
         _basket.Discount = discountTotal;
-        _basket.AdjustedSubTotal = Math.Max(0m, productSubTotal - discountTotal);
-        _basket.Total = _basket.AdjustedSubTotal + _basket.Shipping + _basket.Tax + (_basket.PaymentFee ?? 0m);
+        _basket.AdjustedSubTotal = adjusted;
+        _basket.Tax = tax;
+        _basket.Total = _basket.PricesIncludeTax
+            ? _basket.AdjustedSubTotal + _basket.Shipping + (_basket.PaymentFee ?? 0m)
+            : _basket.AdjustedSubTotal + _basket.Shipping + _basket.Tax + (_basket.PaymentFee ?? 0m);
         return this;
     }
 

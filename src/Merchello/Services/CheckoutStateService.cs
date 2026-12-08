@@ -316,7 +316,7 @@ public class CheckoutStateService(
         Basket basket,
         StorefrontDisplayContext displayContext)
     {
-        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m));
+        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m) - basket.PaymentFeeTax);
         foreach (var method in methods)
         {
             if (method.FeeType == PaymentFeeType.None || !method.FeeAmount.HasValue || method.FeeAmount.Value <= 0m)

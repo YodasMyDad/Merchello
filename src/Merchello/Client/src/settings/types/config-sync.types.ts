@@ -51,6 +51,7 @@ export interface ConfigSyncDiffResultDto {
   updateCount: number;
   unchangedCount: number;
   items: ConfigSyncDiffItemDto[];
+  warnings?: string[];
 }
 
 export interface ConfigSyncImportRequestDto {

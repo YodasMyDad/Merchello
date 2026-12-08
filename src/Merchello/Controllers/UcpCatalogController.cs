@@ -1,5 +1,6 @@
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Middleware;
 using Microsoft.AspNetCore.Authorization;
@@ -34,6 +35,7 @@ public class UcpCatalogController(
             return NotFound(new { code = ProtocolErrorCodes.NotFound, content = "UCP protocol is not available." });
         }
 
+        ApplyAcceptLanguageHeader(request.Context, c => request.Context = c);
         var agent = AgentAuthenticationMiddleware.GetAgentIdentity(HttpContext);
         var response = await adapter.SearchCatalogAsync(request, agent, ct);
         return ToActionResult(response);
@@ -54,6 +56,7 @@ public class UcpCatalogController(
             return NotFound(new { code = ProtocolErrorCodes.NotFound, content = "UCP protocol is not available." });
         }
 
+        ApplyAcceptLanguageHeader(request.Context, c => request.Context = c);
         var agent = AgentAuthenticationMiddleware.GetAgentIdentity(HttpContext);
         var response = await adapter.LookupCatalogAsync(request, agent, ct);
         return ToActionResult(response);
@@ -74,9 +77,38 @@ public class UcpCatalogController(
             return NotFound(new { code = ProtocolErrorCodes.NotFound, content = "UCP protocol is not available." });
         }
 
+        ApplyAcceptLanguageHeader(request.Context, c => request.Context = c);
         var agent = AgentAuthenticationMiddleware.GetAgentIdentity(HttpContext);
         var response = await adapter.GetCatalogProductAsync(request, agent, ct);
         return ToActionResult(response);
+    }
+
+    private void ApplyAcceptLanguageHeader(UcpCartContextDto? context, Action<UcpCartContextDto> setContext)
+    {
+        if (!string.IsNullOrWhiteSpace(context?.Language))
+        {
+            return;
+        }
+
+        var rawHeader = Request.Headers.AcceptLanguage.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(rawHeader))
+        {
+            return;
+        }
+
+        var primaryTag = rawHeader
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(part => part.Split(';', 2)[0].Trim())
+            .FirstOrDefault(tag => !string.IsNullOrWhiteSpace(tag) && tag != "*");
+
+        if (string.IsNullOrWhiteSpace(primaryTag))
+        {
+            return;
+        }
+
+        context ??= new UcpCartContextDto();
+        context.Language = primaryTag;
+        setContext(context);
     }
 
     private async Task<ICommerceProtocolAdapter?> GetUcpAdapterAsync(CancellationToken ct)

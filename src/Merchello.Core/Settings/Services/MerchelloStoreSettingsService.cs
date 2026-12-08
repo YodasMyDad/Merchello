@@ -326,7 +326,11 @@ public class MerchelloStoreSettingsService(
                 }
 
                 store.DateUpdatedUtc = now;
-                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                var isDefaultStore = store.IsDefault || string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+                var hasInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefaultStore ? (i.StoreId == null || i.StoreId == store.Id) : i.StoreId == store.Id)
+                    .AnyAsync(ct);
                 return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
             },
             ct);
@@ -475,7 +479,11 @@ public class MerchelloStoreSettingsService(
                 }
 
                 store.DateUpdatedUtc = now;
-                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                var isDefaultStore = store.IsDefault || string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+                var hasInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefaultStore ? (i.StoreId == null || i.StoreId == store.Id) : i.StoreId == store.Id)
+                    .AnyAsync(ct);
                 return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
             },
             ct);

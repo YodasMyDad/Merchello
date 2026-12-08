@@ -134,13 +134,8 @@ public class CacheService(
         }
 
         // Backward-compatible fallback for legacy key schemes that treated tags as prefixes,
-        // plus explicit prefix mapping for tags whose key prefix differs from the tag name.
-        appCaches.RuntimeCache.ClearByRegex($"^{Regex.Escape(normalizedTag)}");
-        var mappedPrefix = MerchelloCacheRefresher.ResolvePrefixForTag(normalizedTag);
-        if (mappedPrefix != null)
-        {
-            appCaches.RuntimeCache.ClearByRegex($"^{Regex.Escape(mappedPrefix)}");
-        }
+        // plus explicit prefix mapping (global AND store-partitioned merchello:s:{storeId}:...).
+        MerchelloCacheRefresher.ClearByTagPatterns(appCaches.RuntimeCache, normalizedTag);
 
         TryBroadcastTagClear(normalizedTag, keysToRemove.Count > 0 ? keysToRemove.ToArray() : null);
         return Task.CompletedTask;

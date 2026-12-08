@@ -34,6 +34,26 @@ public static class LineItemTaxCalculationExtensions
     }
 
     /// <summary>
+    /// Returns true when a discount line item represents a PaymentFeeReward discount
+    /// (waives or reduces payment method fee and its tax rather than product subtotal/product tax).
+    /// </summary>
+    public static bool IsPaymentFeeDiscount(this LineItem discount)
+    {
+        if (discount.LineItemType != LineItemType.Discount)
+        {
+            return false;
+        }
+
+        if (!discount.ExtendedData.TryGetValue("DiscountRewardType", out var rewardTypeObj))
+        {
+            return false;
+        }
+
+        var rewardType = rewardTypeObj.UnwrapJsonElement()?.ToString();
+        return string.Equals(rewardType, nameof(DiscountRewardType.PaymentFee), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Returns true when a promotional discount line item has already had its pre-tax
     /// monetary value calculated by DiscountEngine and stored as a FixedAmount.
     /// Prevents LineItemService from reverse-calculating ApplyAfterTax a second time.
@@ -67,6 +87,7 @@ public static class LineItemTaxCalculationExtensions
     {
         if (discount.LineItemType != LineItemType.Discount ||
             discount.IsShippingDiscount() ||
+            discount.IsPaymentFeeDiscount() ||
             discount.IsPreConvertedPromotionalAfterTaxDiscount())
         {
             return false;
@@ -169,7 +190,9 @@ public static class LineItemTaxCalculationExtensions
         }
 
         var discountItems = allItems
-            .Where(li => li.LineItemType == LineItemType.Discount && !li.IsShippingDiscount())
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         !li.IsShippingDiscount() &&
+                         !li.IsPaymentFeeDiscount())
             .ToList();
 
         if (discountItems.Count == 0)

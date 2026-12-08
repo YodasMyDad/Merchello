@@ -1,9 +1,12 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import {
@@ -75,18 +78,32 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   @state() private _entryMinQty = "1";
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  private readonly _onStoreChanged = () => {
+    this._selectedPriceList = null;
+    void this._loadAll();
+  };
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("merchello:store-changed", this._onStoreChanged);
     void this._loadAll();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("merchello:store-changed", this._onStoreChanged);
   }
 
   private get _canWriteCatalog(): boolean {
@@ -206,7 +223,23 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     await this._loadAll();
   }
 
+  private async _confirm(headline: string, content: string, confirmLabel = "Delete"): Promise<boolean> {
+    if (!this.#modalManager) return true;
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: { headline, content, confirmLabel, color: "danger" },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async _deleteMarket(m: MarketDto): Promise<void> {
+    if (!(await this._confirm("Delete Market", `Delete market "${m.name}"? This cannot be undone.`))) {
+      return;
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.deleteMarket(m.id);
     if (!this.isConnected) return;
@@ -247,7 +280,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._plIsActive = pl.isActive;
     this._plAssignments = (pl.assignments ?? []).map((a) => ({
       ...a,
-      assignmentType: toNumericAssignmentType(a.assignmentType) as 0 | 1 | 2,
+      assignmentType: toNumericAssignmentType(a.assignmentType) as 0 | 10 | 20,
     }));
     this._showPriceListForm = true;
   }
@@ -292,6 +325,9 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _deletePriceList(pl: PriceListDto): Promise<void> {
+    if (!(await this._confirm("Delete Price List", `Delete price list "${pl.name}" and all its price overrides?`))) {
+      return;
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.deletePriceList(pl.id);
     if (!this.isConnected) return;
@@ -358,6 +394,9 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _deleteEntry(priceListId: string, entryId: string): Promise<void> {
+    if (!(await this._confirm("Delete Price Override", "Remove this fixed price override from the price list?"))) {
+      return;
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.deletePriceListEntry(priceListId, entryId);
     if (!this.isConnected) return;
@@ -529,9 +568,9 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
             <label>Psychological Rounding</label>
             <select class="native-select" .value=${String(this._mRoundingRule)} @change=${(e: Event) => (this._mRoundingRule = Number((e.target as HTMLSelectElement).value))}>
               <option value="0">None (Exact FX)</option>
-              <option value="1">Nearest Whole (e.g. 20.00)</option>
-              <option value="2">.99 Ending (e.g. 19.99)</option>
-              <option value="3">.95 Ending (e.g. 19.95)</option>
+              <option value="10">Nearest Whole (e.g. 20.00)</option>
+              <option value="20">.99 Ending (e.g. 19.99)</option>
+              <option value="30">.95 Ending (e.g. 19.95)</option>
             </select>
           </div>
           <div class="field">
@@ -540,6 +579,14 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
               <option value="inherit">Inherit Store Setting</option>
               <option value="true">Gross (Prices Include Tax)</option>
               <option value="false">Net (Prices Exclude Tax)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Shipping Pricing Mode Override</label>
+            <select class="native-select" .value=${this._mShippingIncludeTax} @change=${(e: Event) => (this._mShippingIncludeTax = (e.target as HTMLSelectElement).value as TriState)}>
+              <option value="inherit">Inherit Store Setting</option>
+              <option value="true">Gross (Shipping Includes Tax)</option>
+              <option value="false">Net (Shipping Excludes Tax)</option>
             </select>
           </div>
           <div class="field toggles">
@@ -708,14 +755,14 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                   class="native-select"
                   .value=${String(typeNum)}
                   @change=${(e: Event) => {
-                    const nextType = Number((e.target as HTMLSelectElement).value) as 0 | 1 | 2;
+                    const nextType = Number((e.target as HTMLSelectElement).value) as 0 | 10 | 20;
                     const next = [...this._plAssignments];
                     next[idx] = { assignmentType: nextType };
                     this._plAssignments = next;
                   }}>
                   <option value="0">Market</option>
-                  <option value="1">Customer Segment</option>
-                  <option value="2">Umbraco Member Group</option>
+                  <option value="10">Customer Segment</option>
+                  <option value="20">Umbraco Member Group</option>
                 </select>
                 ${typeNum === 0
                   ? html`
@@ -733,7 +780,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                         )}
                       </select>
                     `
-                  : typeNum === 1
+                  : typeNum === 10
                     ? html`
                         <uui-input
                           label="Customer Segment GUID"
@@ -819,8 +866,8 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                       <uui-table-cell><code>${e.productId}</code></uui-table-cell>
                       <uui-table-cell>${e.currencyCode}</uui-table-cell>
                       <uui-table-cell>${e.minQuantity}+</uui-table-cell>
-                      <uui-table-cell><strong>${e.price.toFixed(2)}</strong></uui-table-cell>
-                      <uui-table-cell>${e.compareAtPrice != null ? e.compareAtPrice.toFixed(2) : "—"}</uui-table-cell>
+                      <uui-table-cell><strong>${formatCurrency(e.price, e.currencyCode)}</strong></uui-table-cell>
+                      <uui-table-cell>${e.compareAtPrice != null ? formatCurrency(e.compareAtPrice, e.currencyCode) : "—"}</uui-table-cell>
                       <uui-table-cell>
                         ${this._canWriteCatalog
                           ? html`

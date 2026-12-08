@@ -131,8 +131,47 @@ public class WebhookProcessingResult
         string? reason = null,
         string? disputeOutcome = null,
         bool isAuthorizedOnly = false,
-        bool isCumulativeRefundAmount = false,
-        SubscriptionWebhookData? subscriptionData = null) => new()
+        bool isCumulativeRefundAmount = false) =>
+        Successful(
+            eventType,
+            transactionId,
+            subscriptionData: null,
+            invoiceId: invoiceId,
+            amount: amount,
+            settlementCurrency: settlementCurrency,
+            settlementExchangeRate: settlementExchangeRate,
+            settlementAmount: settlementAmount,
+            riskScore: riskScore,
+            riskScoreSource: riskScoreSource,
+            eventId: eventId,
+            currencyCode: currencyCode,
+            originalTransactionId: originalTransactionId,
+            reason: reason,
+            disputeOutcome: disputeOutcome,
+            isAuthorizedOnly: isAuthorizedOnly,
+            isCumulativeRefundAmount: isCumulativeRefundAmount);
+
+    /// <summary>
+    /// Creates a successful result including subscription webhook lifecycle data.
+    /// </summary>
+    public static WebhookProcessingResult Successful(
+        WebhookEventType eventType,
+        string transactionId,
+        SubscriptionWebhookData? subscriptionData,
+        Guid? invoiceId = null,
+        decimal? amount = null,
+        string? settlementCurrency = null,
+        decimal? settlementExchangeRate = null,
+        decimal? settlementAmount = null,
+        decimal? riskScore = null,
+        string? riskScoreSource = null,
+        string? eventId = null,
+        string? currencyCode = null,
+        string? originalTransactionId = null,
+        string? reason = null,
+        string? disputeOutcome = null,
+        bool isAuthorizedOnly = false,
+        bool isCumulativeRefundAmount = false) => new()
     {
         Success = true,
         EventType = eventType,

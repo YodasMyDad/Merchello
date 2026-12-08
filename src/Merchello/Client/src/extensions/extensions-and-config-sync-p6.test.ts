@@ -13,6 +13,10 @@ function notifyListeners(): void {
   for (const fn of listeners) fn();
 }
 
+vi.mock("@umbraco-cms/backoffice/notification", () => ({
+  UMB_NOTIFICATION_CONTEXT: Symbol("UMB_NOTIFICATION_CONTEXT"),
+}));
+
 vi.mock("@umbraco-cms/backoffice/element-api", () => ({
   UmbElementMixin: <T extends CustomElementConstructor>(base: T) =>
     class extends base {
@@ -118,6 +122,7 @@ describe("Milestone P6 Backoffice UI Extension Manifests & Config Sync", () => {
       type: "merchelloAnalyticsWidget",
       alias: "test.p6.analyticsWidget",
       name: "Custom Margin Widget",
+      elementName: "div",
       meta: { label: "Gross Margin %", description: "Live margin breakdown" },
     };
     const lineActionManifest: ManifestMerchelloOrderLineAction = {
@@ -131,11 +136,19 @@ describe("Milestone P6 Backoffice UI Extension Manifests & Config Sync", () => {
     umbExtensionsRegistry.register(lineActionManifest);
 
     const analyticsSlot = document.createElement("merchello-analytics-widgets-slot");
+    analyticsSlot.storeId = "store-uk";
     analyticsSlot.timeframe = { startDate: "2026-01-01", endDate: "2026-01-31" };
     document.body.appendChild(analyticsSlot);
     await analyticsSlot.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
 
     expect(analyticsSlot.shadowRoot?.querySelector('[data-extension-alias="test.p6.analyticsWidget"]')).not.toBeNull();
+    const mountedWidget = analyticsSlot.shadowRoot?.querySelector<HTMLElement & { storeId?: string; timeframe?: { startDate: string } }>(
+      '.widget-host[data-widget-alias="test.p6.analyticsWidget"] > div',
+    );
+    expect(mountedWidget).not.toBeNull();
+    expect(mountedWidget?.storeId).toBe("store-uk");
+    expect(mountedWidget?.timeframe?.startDate).toBe("2026-01-01");
 
     const lineSlot = document.createElement("merchello-order-line-actions-slot");
     lineSlot.invoiceId = "inv-1";

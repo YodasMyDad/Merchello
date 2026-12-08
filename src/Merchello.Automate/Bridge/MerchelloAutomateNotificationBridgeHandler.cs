@@ -162,7 +162,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateOrderStatusChangedNotification
                 {
                     OrderId = order.Id,
@@ -181,6 +181,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                order.StoreId ?? invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -206,7 +208,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateOrderCustomStatusChangedNotification
                 {
                     OrderId = order.Id,
@@ -230,6 +232,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                order.StoreId ?? invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -253,7 +257,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             using var scope = serviceScopeFactory.CreateScope();
             var (memberKey, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateInvoiceCreatedNotification
                 {
                     InvoiceId = invoice.Id,
@@ -277,6 +281,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -324,7 +330,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var isDigitalOnly = digitalService is not null &&
                                 await digitalService.IsDigitalOnlyInvoiceAsync(payment.InvoiceId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateInvoicePaidNotification
                 {
                     InvoiceId = payment.InvoiceId,
@@ -344,6 +350,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -366,7 +374,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             using var scope = serviceScopeFactory.CreateScope();
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateInvoiceCancelledNotification
                 {
                     InvoiceId = invoice.Id,
@@ -382,6 +390,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -405,7 +415,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var (balanceDue, balanceDueInStoreCurrency) = await ResolveBalanceDueAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateInvoiceOverdueNotification
                 {
                     InvoiceId = invoice.Id,
@@ -422,6 +432,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -445,7 +457,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, refund.Invoice, refund.InvoiceId, cancellationToken);
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomatePaymentRefundedNotification
                 {
                     InvoiceId = refund.InvoiceId,
@@ -463,6 +475,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -490,7 +504,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
 
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomatePaymentFailedNotification
                 {
                     InvoiceId = notification.InvoiceId,
@@ -506,6 +520,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -530,7 +546,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var amount = notification.Amount ?? payment.Amount;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomatePaymentDisputeOpenedNotification
                 {
                     InvoiceId = payment.InvoiceId,
@@ -548,6 +564,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -581,7 +599,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 : null;
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateShipmentStatusChangedNotification
                 {
                     ShipmentId = shipment.Id,
@@ -598,6 +616,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                order?.StoreId ?? invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -620,7 +640,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             using var scope = serviceScopeFactory.CreateScope();
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, order.Invoice, order.InvoiceId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateFulfilmentSubmissionFailedNotification
                 {
                     OrderId = order.Id,
@@ -633,6 +653,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                order.StoreId ?? invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -660,7 +682,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 : null;
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, notification.WarehouseId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateLowStockNotification
                 {
                     ProductId = notification.ProductId,
@@ -674,6 +696,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -694,7 +718,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var customer = notification.Customer;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCustomerCreatedNotification
                 {
                     CustomerId = customer.Id,
@@ -710,6 +734,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -791,7 +817,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 storeCurrency = runtimeSettings.Merchello.StoreCurrencyCode;
             }
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCheckoutAbandonedNotification
                 {
                     AbandonedCheckoutId = abandonedCheckoutId,
@@ -810,6 +836,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -845,7 +873,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                         ? "Decreased"
                         : "Unchanged";
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateStockAdjustedNotification
                 {
                     ProductId = notification.ProductId,
@@ -863,6 +891,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -885,7 +915,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var variants = root.Products?.ToList() ?? [];
             var prices = variants.Select(v => v.Price).ToList();
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateProductCreatedNotification
                 {
                     ProductRootId = root.Id,
@@ -901,6 +931,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -923,7 +955,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var variants = root.Products?.ToList() ?? [];
             var prices = variants.Select(v => v.Price).ToList();
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateProductSavedNotification
                 {
                     ProductRootId = root.Id,
@@ -939,6 +971,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -965,7 +999,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
 
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCustomerUpdatedNotification
                 {
                     CustomerId = customer.Id,
@@ -983,6 +1017,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1002,7 +1038,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
 
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCustomerErasedNotification
                 {
                     CustomerId = notification.CustomerId,
@@ -1013,6 +1049,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1031,7 +1069,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             }
 
             var origin = automationOriginAccessor?.Current;
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCheckoutRecoveredNotification
                 {
                     AbandonedCheckoutId = notification.AbandonedCheckoutId,
@@ -1045,6 +1083,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1066,7 +1106,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             using var scope = serviceScopeFactory.CreateScope();
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, null, notification.InvoiceId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateCheckoutRecoveryConvertedNotification
                 {
                     AbandonedCheckoutId = notification.AbandonedCheckoutId,
@@ -1084,6 +1124,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1105,7 +1147,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var basket = notification.Basket;
             var discount = notification.Discount;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateDiscountCodeAppliedNotification
                 {
                     BasketId = basket.Id,
@@ -1121,6 +1163,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                basket.StoreId ?? discount.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1141,7 +1185,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var origin = automationOriginAccessor?.Current;
             var discount = notification.Discount;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateDiscountStatusChangedNotification
                 {
                     DiscountId = discount.Id,
@@ -1155,6 +1199,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                discount.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1181,7 +1227,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateFulfilmentSubmittedNotification
                 {
                     OrderId = order.Id,
@@ -1199,6 +1245,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                order.StoreId ?? invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1223,7 +1271,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var (balanceDue, balanceDueStore) = await ResolveBalanceDueAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateInvoiceDueSoonNotification
                 {
                     InvoiceId = invoice.Id,
@@ -1239,6 +1287,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1263,7 +1313,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, payment.Invoice, payment.InvoiceId, cancellationToken);
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomatePaymentDisputeResolvedNotification
                 {
                     InvoiceId = payment.InvoiceId,
@@ -1280,6 +1330,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice?.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1311,7 +1363,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 .Cast<DateTime?>()
                 .FirstOrDefault();
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateDigitalProductDeliveredNotification
                 {
                     InvoiceId = invoice.Id,
@@ -1325,6 +1377,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                invoice.StoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1343,7 +1397,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             }
 
             var origin = automationOriginAccessor?.Current;
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateExchangeRateFetchFailedNotification
                 {
                     ProviderAlias = notification.ProviderAlias,
@@ -1354,6 +1408,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                null,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1503,7 +1559,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var card = notification.GiftCard;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateGiftCardCreatedNotification
                 {
                     GiftCardId = card.Id,
@@ -1522,6 +1578,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                card.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1543,7 +1601,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var tx = notification.Transaction;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateGiftCardRedeemedNotification
                 {
                     GiftCardId = card.Id,
@@ -1559,6 +1617,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                card.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1579,7 +1639,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var draft = notification.DraftOrder;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateDraftOrderCreatedNotification
                 {
                     DraftOrderId = draft.Id,
@@ -1595,6 +1655,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                draft.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1615,7 +1677,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var draft = notification.DraftOrder;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateDraftOrderConvertedNotification
                 {
                     DraftOrderId = draft.Id,
@@ -1630,6 +1692,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                draft.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1650,7 +1714,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var sub = notification.Subscription;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateSubscriptionCreatedNotification
                 {
                     StoreId = sub.StoreId,
@@ -1670,6 +1734,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                sub.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1690,7 +1756,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var sub = notification.Subscription;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateSubscriptionRenewedNotification
                 {
                     StoreId = sub.StoreId,
@@ -1707,6 +1773,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                sub.StoreId ?? notification.RenewalInvoice?.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1727,7 +1795,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var sub = notification.Subscription;
             var origin = automationOriginAccessor?.Current;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateSubscriptionCancelledNotification
                 {
                     StoreId = sub.StoreId,
@@ -1741,12 +1809,63 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
+                sub.StoreId,
+                null,
                 cancellationToken);
         }
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(SubscriptionCancelledNotification));
         }
+    }
+
+    private async Task PublishBridgedAsync<TNotification>(
+        TNotification bridgeNotification,
+        Guid? explicitStoreId,
+        IServiceProvider? existingScopeProvider,
+        CancellationToken cancellationToken)
+        where TNotification : MerchelloAutomateBridgeNotificationBase
+    {
+        IServiceScope? ownedScope = null;
+        try
+        {
+            var provider = existingScopeProvider;
+            if (provider is null)
+            {
+                ownedScope = serviceScopeFactory.CreateScope();
+                provider = ownedScope.ServiceProvider;
+            }
+
+            var storeContext = provider.GetService<IStoreContext>();
+            var resolvedStoreId = explicitStoreId ?? bridgeNotification.StoreId ?? storeContext?.GetStampStoreId();
+            string? resolvedStoreKey = bridgeNotification.StoreKey;
+
+            if (string.IsNullOrWhiteSpace(resolvedStoreKey) && resolvedStoreId.HasValue && resolvedStoreId.Value != Guid.Empty)
+            {
+                if (storeContext is not null && storeContext.CurrentStoreId == resolvedStoreId.Value)
+                {
+                    resolvedStoreKey = storeContext.CurrentStoreKey;
+                }
+                else
+                {
+                    var multiStoreService = provider.GetService<IMerchelloMultiStoreService>();
+                    if (multiStoreService is not null)
+                    {
+                        var store = await multiStoreService.GetStoreByIdAsync(resolvedStoreId.Value, cancellationToken);
+                        resolvedStoreKey = store?.StoreKey;
+                    }
+                }
+            }
+
+            bridgeNotification.StoreId = resolvedStoreId;
+            bridgeNotification.StoreKey = resolvedStoreKey ?? storeContext?.CurrentStoreKey;
+        }
+        finally
+        {
+            ownedScope?.Dispose();
+        }
+
+        await eventAggregator.PublishAsync(bridgeNotification, cancellationToken);
     }
 
     private static string MaskGiftCardCode(string code) =>

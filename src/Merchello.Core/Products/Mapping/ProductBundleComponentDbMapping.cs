@@ -12,7 +12,7 @@ public class ProductBundleComponentDbMapping : IEntityTypeConfiguration<ProductB
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
-        builder.Property(x => x.Quantity).IsRequired().HasDefaultValue(1);
+        builder.Property(x => x.Quantity).IsRequired().HasDefaultValue(1).ValueGeneratedNever();
         builder.Property(x => x.IsOptional).IsRequired().HasDefaultValue(false);
         builder.Property(x => x.PriceAdjustment).HasPrecision(18, 4);
         builder.Property(x => x.SortOrder).IsRequired().HasDefaultValue(0);

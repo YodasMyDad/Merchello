@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Customers;
 
-public sealed class CustomerCreatedTriggerOutput
+public sealed class CustomerCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid CustomerId { get; init; }
     public string Email { get; init; } = string.Empty;

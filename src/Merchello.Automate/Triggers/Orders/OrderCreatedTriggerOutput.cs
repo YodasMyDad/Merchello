@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Orders;
 
-public sealed class OrderCreatedTriggerOutput
+public sealed class OrderCreatedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid OrderId { get; init; }
     public Guid InvoiceId { get; init; }
@@ -19,6 +20,4 @@ public sealed class OrderCreatedTriggerOutput
     public decimal ShippingCost { get; init; }
     public int ItemCount { get; init; }
     public DateTime DateCreatedUtc { get; init; }
-    public Guid? StoreId { get; init; }
-    public string? StoreKey { get; init; }
 }

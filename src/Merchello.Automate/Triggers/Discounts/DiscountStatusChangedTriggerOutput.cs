@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Discounts;
 
-public sealed class DiscountStatusChangedTriggerOutput
+public sealed class DiscountStatusChangedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid DiscountId { get; init; }
     public string DiscountName { get; init; } = string.Empty;

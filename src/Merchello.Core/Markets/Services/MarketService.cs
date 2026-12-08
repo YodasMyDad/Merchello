@@ -5,6 +5,8 @@ using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -24,39 +26,42 @@ public class MarketService(
     public async Task<List<Market>> GetMarketsAsync(bool includeInactive = true, CancellationToken ct = default)
     {
         var filter = storeContext?.GetScopeFilter();
-        var cacheKey = BuildMarketsCacheKey(filter?.StoreId);
-        var all = await cacheService.GetOrCreateAsync(
-            cacheKey,
-            async token =>
+        List<Market> all;
+
+        async Task<List<Market>> LoadAsync(CancellationToken token)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var list = await scope.ExecuteWithContextAsync(async db =>
             {
-                using var scope = efCoreScopeProvider.CreateScope();
-                var list = await scope.ExecuteWithContextAsync(async db =>
-                {
-                    var query = db.Markets
-                        .AsNoTracking()
-                        .Include(m => m.Countries)
-                        .AsQueryable();
+                var query = db.Markets
+                    .AsNoTracking()
+                    .Include(m => m.Countries)
+                    .ApplyStoreScope(storeContext, m => m.StoreId);
 
-                    if (filter is { IsAllStores: false } scopeFilter)
-                    {
-                        var storeId = scopeFilter.StoreId;
-                        query = scopeFilter.IsDefaultStore
-                            ? query.Where(m => m.StoreId == null || m.StoreId == storeId)
-                            : query.Where(m => m.StoreId == storeId);
-                    }
+                return await query
+                    .OrderByDescending(m => m.IsDefault)
+                    .ThenBy(m => m.SortOrder)
+                    .ThenBy(m => m.Name)
+                    .ToListAsync(token);
+            });
+            scope.Complete();
+            return list;
+        }
 
-                    return await query
-                        .OrderByDescending(m => m.IsDefault)
-                        .ThenBy(m => m.SortOrder)
-                        .ThenBy(m => m.Name)
-                        .ToListAsync(token);
-                });
-                scope.Complete();
-                return list;
-            },
-            CacheTtl,
-            tags: BuildCacheTags(filter?.StoreId),
-            cancellationToken: ct);
+        if (filter is { IsAllStores: true, IsUnrestrictedAllStores: false })
+        {
+            all = await LoadAsync(ct);
+        }
+        else
+        {
+            var cacheKey = BuildMarketsCacheKey(filter);
+            all = await cacheService.GetOrCreateAsync(
+                cacheKey,
+                LoadAsync,
+                CacheTtl,
+                tags: BuildCacheTags(filter),
+                cancellationToken: ct);
+        }
 
         return includeInactive ? all : all.Where(m => m.IsActive).ToList();
     }
@@ -73,6 +78,7 @@ public class MarketService(
             await db.Markets
                 .AsNoTracking()
                 .Include(m => m.Countries)
+                .ApplyStoreScope(storeContext, m => m.StoreId)
                 .FirstOrDefaultAsync(m => m.Id == id, ct));
         scope.Complete();
         return market;
@@ -89,8 +95,13 @@ public class MarketService(
         if (!string.IsNullOrWhiteSpace(countryCode))
         {
             var normalized = countryCode.Trim().ToUpperInvariant();
-            var matched = activeMarkets.FirstOrDefault(m =>
-                m.Countries.Any(c => string.Equals(c.CountryCode, normalized, StringComparison.OrdinalIgnoreCase)));
+            // Prefer explicit priority (SortOrder -> Name) over IsDefault so a higher-priority regional market
+            // wins over a catch-all default market that also includes the country.
+            var matched = activeMarkets
+                .Where(m => m.Countries.Any(c => string.Equals(c.CountryCode, normalized, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(m => m.SortOrder)
+                .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
             if (matched != null)
             {
                 return matched;
@@ -267,7 +278,9 @@ public class MarketService(
         {
             var deleted = await scope.ExecuteWithContextAsync(async db =>
             {
-                var market = await db.Markets.FirstOrDefaultAsync(m => m.Id == id, ct);
+                var market = await db.Markets
+                    .ApplyStoreScope(storeContext, m => m.StoreId)
+                    .FirstOrDefaultAsync(m => m.Id == id, ct);
                 if (market == null)
                 {
                     result.AddErrorMessage("Market not found.");
@@ -301,15 +314,31 @@ public class MarketService(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    private static string BuildMarketsCacheKey(Guid? storeId) =>
-        storeId.HasValue && storeId.Value != Guid.Empty
+    private static string BuildMarketsCacheKey(StoreScopeFilter? filter)
+    {
+        if (filter is { IsUnrestrictedAllStores: true })
+        {
+            return $"{Constants.CacheKeys.MarketsPrefix}all-stores";
+        }
+
+        var storeId = filter?.StoreId;
+        return storeId.HasValue && storeId.Value != Guid.Empty
             ? StoreCacheKeyHelper.BuildKey(storeId.Value, "markets", "all")
             : $"{Constants.CacheKeys.MarketsPrefix}all";
+    }
 
-    private static IEnumerable<string> BuildCacheTags(Guid? storeId) =>
-        storeId.HasValue && storeId.Value != Guid.Empty
+    private static IEnumerable<string> BuildCacheTags(StoreScopeFilter? filter)
+    {
+        if (filter is { IsAllStores: true })
+        {
+            return [Constants.CacheTags.Markets];
+        }
+
+        var storeId = filter?.StoreId;
+        return storeId.HasValue && storeId.Value != Guid.Empty
             ? [Constants.CacheTags.Markets, StoreCacheKeyHelper.BuildStoreTag(storeId.Value)]
             : [Constants.CacheTags.Markets];
+    }
 
     private async Task InvalidateCachesAsync(Guid? storeId, CancellationToken ct)
     {

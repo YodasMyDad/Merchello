@@ -3,6 +3,8 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import type {
@@ -55,12 +57,16 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _editWarehouseIds: string[] = [];
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
     });
   }
 
@@ -225,6 +231,21 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _handleArchiveStore(store: StoreSummaryDto): Promise<void> {
     if (store.isDefault) return;
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Archive Store",
+          content: `Archive "${store.displayName}" (${store.storeKey})? Customers will no longer be routed to this store until it is reactivated.`,
+          confirmLabel: "Archive",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.archiveStore(store.id);
     if (!this.isConnected) return;
@@ -314,6 +335,21 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _handleRevertProviderOverride(providerType: string, providerKey: string): Promise<void> {
     if (!this._selectedStore) return;
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Revert Provider Override",
+          content: `Revert "${providerKey}" (${providerType}) for "${this._selectedStore.displayName}" back to inherited Global configuration? Store-specific credentials and settings for this provider will be deleted.`,
+          confirmLabel: "Revert to Global",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
     this._isBusy = true;
     const { error } = await MerchelloApi.revertProviderOverride(
       this._selectedStore.id,

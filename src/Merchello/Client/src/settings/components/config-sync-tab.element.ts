@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT, type UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -38,11 +39,15 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
 
   #permissions = new MerchelloPermissionsController(this);
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
     });
   }
 
@@ -142,6 +147,22 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
 
     const snapshot = this._parseSnapshot();
     if (!snapshot) return;
+
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Apply Store Configuration Import",
+          content: `Apply configuration snapshot for store "${snapshot.storeKey}"? Matching settings, tax groups, markets, statuses, and templates will be upserted.`,
+          confirmLabel: "Apply Import",
+          color: "positive",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
 
     this._isImporting = true;
     this._errorMessage = null;
@@ -251,6 +272,16 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
                 <div class="diff-summary">
                   <strong>${formatDiffSummaryText(this._diff)}</strong>
                 </div>
+                ${this._diff.warnings && this._diff.warnings.length > 0
+                  ? html`
+                      <div class="warnings-banner" role="status">
+                        <strong>Warnings:</strong>
+                        <ul>
+                          ${this._diff.warnings.map((w) => html`<li>${w}</li>`)}
+                        </ul>
+                      </div>
+                    `
+                  : nothing}
                 <uui-table>
                   <uui-table-head>
                     <uui-table-head-cell>Type</uui-table-head-cell>
@@ -348,6 +379,17 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     }
     .diff-summary {
       margin-bottom: var(--uui-size-space-3);
+    }
+    .warnings-banner {
+      padding: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-warning-standalone);
+      background: var(--uui-color-surface-alt);
+    }
+    .warnings-banner ul {
+      margin: var(--uui-size-space-2) 0 0;
+      padding-left: 18px;
     }
     .muted {
       color: var(--uui-color-text-alt);

@@ -52,6 +52,7 @@ public class InvoiceBuilder
     public InvoiceBuilder WithStoreId(Guid? storeId)
     {
         _invoice.StoreId = storeId;
+        _defaultOrder.StoreId = storeId;
         return this;
     }
 
@@ -100,6 +101,7 @@ public class InvoiceBuilder
     public InvoiceBuilder WithPricesIncludeTax(bool pricesIncludeTax = true)
     {
         _invoice.PricesIncludeTax = pricesIncludeTax;
+        RecalculateTotals();
         return this;
     }
 
@@ -165,7 +167,7 @@ public class InvoiceBuilder
         payment.CaptureStatus = PaymentCaptureStatus.Captured;
         if (_invoice.PricingExchangeRate is { } rate and > 0m)
         {
-            payment.AmountInStoreCurrency = Math.Round(amount / rate, 2, MidpointRounding.AwayFromZero);
+            payment.AmountInStoreCurrency = Math.Round(amount * rate, 2, MidpointRounding.AwayFromZero);
         }
 
         _invoice.Payments ??= [];
@@ -199,10 +201,24 @@ public class InvoiceBuilder
 
         if (_invoice.PricingExchangeRate is { } rate and > 0m)
         {
-            _invoice.SubTotalInStoreCurrency = Math.Round(_invoice.SubTotal / rate, 2, MidpointRounding.AwayFromZero);
-            _invoice.DiscountInStoreCurrency = Math.Round(_invoice.Discount / rate, 2, MidpointRounding.AwayFromZero);
-            _invoice.TaxInStoreCurrency = Math.Round(_invoice.Tax / rate, 2, MidpointRounding.AwayFromZero);
-            _invoice.TotalInStoreCurrency = Math.Round(_invoice.Total / rate, 2, MidpointRounding.AwayFromZero);
+            _invoice.SubTotalInStoreCurrency = Math.Round(_invoice.SubTotal * rate, 2, MidpointRounding.AwayFromZero);
+            _invoice.DiscountInStoreCurrency = Math.Round(_invoice.Discount * rate, 2, MidpointRounding.AwayFromZero);
+            _invoice.TaxInStoreCurrency = Math.Round(_invoice.Tax * rate, 2, MidpointRounding.AwayFromZero);
+            _invoice.TotalInStoreCurrency = Math.Round(_invoice.Total * rate, 2, MidpointRounding.AwayFromZero);
+            _defaultOrder.ShippingCostInStoreCurrency = Math.Round(_defaultOrder.ShippingCost * rate, 2, MidpointRounding.AwayFromZero);
+
+            foreach (var line in lines)
+            {
+                line.AmountInStoreCurrency = Math.Round(line.Amount * rate, 2, MidpointRounding.AwayFromZero);
+            }
+
+            if (_invoice.Payments is { Count: > 0 } payments)
+            {
+                foreach (var payment in payments)
+                {
+                    payment.AmountInStoreCurrency = Math.Round(payment.Amount * rate, 2, MidpointRounding.AwayFromZero);
+                }
+            }
         }
     }
 

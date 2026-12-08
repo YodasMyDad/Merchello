@@ -36,6 +36,11 @@ public sealed class GetGiftCardTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Discounts.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         if (args.GiftCardId == Guid.Empty)
         {
             return MerchelloAIToolResults.InvalidArgument("giftCardId must be a valid non-empty GUID.");

@@ -15,6 +15,8 @@ internal static class TestEntityFactory
     public static Customer CreateCustomer() => new();
     public static ProductRoot CreateProductRoot() => new();
     public static Product CreateProduct() => new();
+    public static TaxGroup CreateTaxGroup() => new();
+    public static ProductType CreateProductType() => new();
     public static Basket CreateBasket() => new();
     public static Invoice CreateInvoice() => new();
     public static Order CreateOrder() => new();

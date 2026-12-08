@@ -1,11 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Services.Interfaces;
@@ -33,15 +36,20 @@ public class StorefrontCatalogService(
     IStorefrontContextService? storefrontContextService = null,
     ICatalogLocalizationService? catalogLocalizationService = null,
     IPriceResolutionService? priceResolutionService = null,
-    IStoreContext? storeContext = null) : IStorefrontCatalogService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICacheService? cacheService = null) : IStorefrontCatalogService
 {
+    private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromSeconds(60);
+
     public async Task<bool> IsAuthorizedRequestAsync(string? apiKeyHeader, CancellationToken ct = default)
     {
         var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         bool requireKey;
+        Guid? resolvedStoreId;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            requireKey = await scope.ExecuteWithContextAsync(async db =>
+            (requireKey, resolvedStoreId) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var query = db.MerchelloStores.AsNoTracking();
                 var store = activeStoreId.HasValue
@@ -50,7 +58,7 @@ public class StorefrontCatalogService(
                       ?? await query.FirstOrDefaultAsync(ct)
                     : await query.FirstOrDefaultAsync(s => s.IsDefault, ct)
                       ?? await query.FirstOrDefaultAsync(ct);
-                return store?.HeadlessCatalogRequireApiKey ?? false;
+                return (store?.HeadlessCatalogRequireApiKey ?? false, store?.Id);
             });
             scope.Complete();
         }
@@ -68,18 +76,63 @@ public class StorefrontCatalogService(
         var token = apiKeyHeader.Trim();
         var hashHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
         var nowUtc = DateTime.UtcNow;
+        var effectiveStoreId = activeStoreId ?? resolvedStoreId;
 
         using var keyScope = efCoreScopeProvider.CreateScope();
-        var isValid = await keyScope.ExecuteWithContextAsync(async db =>
+        var matchedKey = await keyScope.ExecuteWithContextAsync(async db =>
             await db.McpApiKeys
                 .AsNoTracking()
-                .AnyAsync(k =>
+                .Where(k =>
                     k.KeyHash == hashHex &&
                     k.RevokedAtUtc == null &&
                     (k.ExpiresAtUtc == null || k.ExpiresAtUtc > nowUtc) &&
-                    (k.StoreId == null || !activeStoreId.HasValue || k.StoreId == activeStoreId.Value), ct));
+                    (k.StoreId == null || (effectiveStoreId.HasValue && k.StoreId == effectiveStoreId.Value)))
+                .Select(k => new { k.Id, k.ScopesJson })
+                .FirstOrDefaultAsync(ct));
         keyScope.Complete();
-        return isValid;
+
+        if (matchedKey == null)
+        {
+            return false;
+        }
+
+        return HasCatalogReadScope(matchedKey.ScopesJson);
+    }
+
+    private static bool HasCatalogReadScope(string? scopesJson)
+    {
+        if (string.IsNullOrWhiteSpace(scopesJson))
+        {
+            return true;
+        }
+
+        try
+        {
+            var scopes = JsonSerializer.Deserialize<List<string>>(scopesJson);
+            if (scopes == null || scopes.Count == 0)
+            {
+                return true;
+            }
+
+            return scopes.Any(s =>
+                string.Equals(s, McpScopes.CatalogRead, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "storefront:catalog:read", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "*", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductIdsAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null || storeContext == null || storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
     }
 
     public async Task<CatalogProductPageDto> GetProductsAsync(
@@ -88,20 +141,36 @@ public class StorefrontCatalogService(
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 100);
-        var nowUtc = DateTime.UtcNow;
+        var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
+        if (allowedProductIds is { Count: 0 })
+        {
+            return new CatalogProductPageDto([], 0, page, pageSize);
+        }
 
         var pricingCtx = await ResolvePricingContextAsync(parameters.CurrencyCode, parameters.CountryCode, ct);
+        var nowUtc = DateTime.UtcNow;
+        var normalizedCulture = string.IsNullOrWhiteSpace(parameters.Culture) ? null : parameters.Culture.Trim();
+        var neutralCulture = normalizedCulture?.Split('-')[0];
 
         List<ProductRoot> roots;
+        Dictionary<Guid, ProductRootTranslation> translationsByRoot = [];
+        Dictionary<Guid, string> collectionNamesById = [];
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            roots = await scope.ExecuteWithContextAsync(async db =>
+            (roots, translationsByRoot, collectionNamesById) = await scope.ExecuteWithContextAsync(async db =>
             {
                 IQueryable<ProductRoot> query = db.RootProducts
                     .AsNoTracking()
                     .Where(pr => pr.Status == ProductStatus.Active &&
                                  (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
                                  (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
+
+                if (allowedProductIds != null)
+                {
+                    var allowedList = allowedProductIds.ToList();
+                    query = query.Where(pr => allowedList.Contains(pr.Id));
+                }
 
                 if (parameters.ProductTypeId.HasValue)
                 {
@@ -136,13 +205,59 @@ public class StorefrontCatalogService(
                         pr.Products.Any(p => p.Sku != null && p.Sku.ToLower().Contains(searchLower)));
                 }
 
-                return await query
+                var foundRoots = await query
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
                     .AsSplitQuery()
                     .ToListAsync(ct);
+
+                var trMap = new Dictionary<Guid, ProductRootTranslation>();
+                var collMap = new Dictionary<Guid, string>();
+                if (!string.IsNullOrWhiteSpace(normalizedCulture) && foundRoots.Count > 0)
+                {
+                    var rootIds = foundRoots.Select(r => r.Id).ToList();
+                    var trRows = await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => rootIds.Contains(t.ProductRootId) &&
+                                    (t.Culture == normalizedCulture ||
+                                     (neutralCulture != null &&
+                                      (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))))
+                        .ToListAsync(ct);
+
+                    foreach (var group in trRows.GroupBy(t => t.ProductRootId))
+                    {
+                        trMap[group.Key] = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                    }
+
+                    var collIds = foundRoots.SelectMany(r => r.Collections).Select(c => c.Id).Distinct().ToList();
+                    if (collIds.Count > 0)
+                    {
+                        var collTrRows = await db.ProductCollectionTranslations
+                            .AsNoTracking()
+                            .Where(t => collIds.Contains(t.ProductCollectionId) &&
+                                        (t.Culture == normalizedCulture ||
+                                         (neutralCulture != null &&
+                                          (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))))
+                            .ToListAsync(ct);
+
+                        foreach (var group in collTrRows.GroupBy(t => t.ProductCollectionId))
+                        {
+                            var chosen = group.FirstOrDefault(t =>
+                                    string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                                ?? group.First();
+                            if (!string.IsNullOrWhiteSpace(chosen.Name))
+                            {
+                                collMap[group.Key] = chosen.Name;
+                            }
+                        }
+                    }
+                }
+
+                return (foundRoots, trMap, collMap);
             });
             scope.Complete();
         }
@@ -155,7 +270,8 @@ public class StorefrontCatalogService(
                 continue;
             }
 
-            var summary = await MapSummaryAsync(root, parameters.Culture, pricingCtx, ct);
+            translationsByRoot.TryGetValue(root.Id, out var rootTr);
+            var summary = await MapSummaryAsync(root, rootTr, collectionNamesById, pricingCtx, ct);
             if (parameters.MinPrice.HasValue && summary.MaxPrice < parameters.MinPrice.Value)
             {
                 continue;
@@ -250,18 +366,41 @@ public class StorefrontCatalogService(
             return null;
         }
 
+        var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
+        if (allowedProductIds != null && !allowedProductIds.Contains(root.Id))
+        {
+            return null;
+        }
+
         var pricingCtx = await ResolvePricingContextAsync(currencyCode, countryCode, ct);
 
         ProductRootTranslationDto? translation = null;
         IReadOnlyList<ProductAlternateUrl> alternateUrls = [];
+        var translatedCollectionNames = new Dictionary<Guid, string>();
         if (catalogLocalizationService != null)
         {
             if (!string.IsNullOrWhiteSpace(culture))
             {
                 translation = await catalogLocalizationService.GetProductRootTranslationAsync(root.Id, culture, ct);
+                foreach (var coll in root.Collections)
+                {
+                    var collTr = await catalogLocalizationService.GetCollectionTranslationAsync(coll.Id, culture, ct);
+                    if (!string.IsNullOrWhiteSpace(collTr?.Name))
+                    {
+                        translatedCollectionNames[coll.Id] = collTr.Name;
+                    }
+                }
             }
             alternateUrls = await catalogLocalizationService.GetAlternateUrlsForProductRootAsync(root.Id, root.RootUrl, ct);
         }
+
+        var optionNameMap = (translation?.OptionTranslations ?? [])
+            .Where(o => !string.IsNullOrWhiteSpace(o.Name))
+            .GroupBy(o => o.ProductOptionId)
+            .ToDictionary(g => g.Key, g => g.First().Name!);
+        var optionValueMap = (translation?.OptionValueTranslations ?? [])
+            .GroupBy(v => v.ProductOptionValueId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var variants = new List<CatalogProductVariantDto>();
         foreach (var variant in root.Products.OrderByDescending(v => v.Default).ThenBy(v => v.Name))
@@ -320,11 +459,14 @@ public class StorefrontCatalogService(
             ProductTypeName = root.ProductType?.Name,
             ProductTypeAlias = root.ProductType?.Alias,
             RootImages = root.RootImages.ToList(),
-            CollectionNames = root.Collections.Select(c => c.Name ?? string.Empty).Where(n => !string.IsNullOrEmpty(n)).ToList(),
+            CollectionNames = root.Collections
+                .Select(c => translatedCollectionNames.TryGetValue(c.Id, out var tName) ? tName : (c.Name ?? string.Empty))
+                .Where(n => !string.IsNullOrEmpty(n))
+                .ToList(),
             Options = root.ProductOptions.OrderBy(o => o.SortOrder).Select(o => new CatalogProductOptionDto
             {
                 Id = o.Id,
-                Name = o.Name ?? string.Empty,
+                Name = optionNameMap.TryGetValue(o.Id, out var optName) ? optName : (o.Name ?? string.Empty),
                 Alias = o.Alias,
                 SortOrder = o.SortOrder,
                 OptionTypeAlias = o.OptionTypeAlias,
@@ -337,16 +479,20 @@ public class StorefrontCatalogService(
                 ValidationRegex = o.ValidationRegex,
                 AllowedFileExtensions = o.AllowedFileExtensions,
                 MaxFileSizeBytes = o.MaxFileSizeBytes,
-                Values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v => new CatalogProductOptionValueDto
+                Values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v =>
                 {
-                    Id = v.Id,
-                    Name = v.Name ?? string.Empty,
-                    FullName = v.FullName,
-                    SortOrder = v.SortOrder,
-                    HexValue = v.HexValue,
-                    MediaKey = v.MediaKey,
-                    PriceAdjustment = v.PriceAdjustment,
-                    SkuSuffix = v.SkuSuffix
+                    optionValueMap.TryGetValue(v.Id, out var valTr);
+                    return new CatalogProductOptionValueDto
+                    {
+                        Id = v.Id,
+                        Name = !string.IsNullOrWhiteSpace(valTr?.Name) ? valTr.Name : (v.Name ?? string.Empty),
+                        FullName = !string.IsNullOrWhiteSpace(valTr?.FullName) ? valTr.FullName : v.FullName,
+                        SortOrder = v.SortOrder,
+                        HexValue = v.HexValue,
+                        MediaKey = v.MediaKey,
+                        PriceAdjustment = v.PriceAdjustment,
+                        SkuSuffix = v.SkuSuffix
+                    };
                 }).ToList()
             }).ToList(),
             Variants = variants,
@@ -356,6 +502,29 @@ public class StorefrontCatalogService(
 
     public async Task<List<CatalogCollectionDto>> GetCollectionsAsync(CancellationToken ct = default)
     {
+        var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        if (cacheService != null)
+        {
+            var cacheKey = storeId == Guid.Empty
+                ? $"{Constants.CacheKeys.CatalogPrefix}collections"
+                : Caching.StoreCacheKeyHelper.BuildKey(storeId, "catalog", "collections");
+            string[] tags = storeId == Guid.Empty
+                ? [Constants.CacheTags.Catalog]
+                : [Constants.CacheTags.Catalog, Caching.StoreCacheKeyHelper.BuildStoreTag(storeId)];
+            return await cacheService.GetOrCreateAsync(
+                cacheKey,
+                LoadCollectionsAsync,
+                CatalogCacheTtl,
+                tags,
+                ct) ?? [];
+        }
+
+        return await LoadCollectionsAsync(ct);
+    }
+
+    private async Task<List<CatalogCollectionDto>> LoadCollectionsAsync(CancellationToken ct)
+    {
+        var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
         var nowUtc = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
         var collections = await scope.ExecuteWithContextAsync(async db =>
@@ -371,7 +540,9 @@ public class StorefrontCatalogService(
                 Id = c.Id,
                 Name = c.Name ?? string.Empty,
                 Slug = slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N")),
-                ProductCount = c.Products.Count(pr => pr.IsCurrentlyPublished(nowUtc))
+                ProductCount = c.Products.Count(pr =>
+                    pr.IsCurrentlyPublished(nowUtc) &&
+                    (allowedProductIds == null || allowedProductIds.Contains(pr.Id)))
             })
             .OrderBy(c => c.Name)
             .ToList();
@@ -400,6 +571,29 @@ public class StorefrontCatalogService(
 
     public async Task<List<CatalogProductTypeDto>> GetProductTypesAsync(CancellationToken ct = default)
     {
+        var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        if (cacheService != null)
+        {
+            var cacheKey = storeId == Guid.Empty
+                ? $"{Constants.CacheKeys.CatalogPrefix}product-types"
+                : Caching.StoreCacheKeyHelper.BuildKey(storeId, "catalog", "product-types");
+            string[] tags = storeId == Guid.Empty
+                ? [Constants.CacheTags.Catalog]
+                : [Constants.CacheTags.Catalog, Caching.StoreCacheKeyHelper.BuildStoreTag(storeId)];
+            return await cacheService.GetOrCreateAsync(
+                cacheKey,
+                LoadProductTypesAsync,
+                CatalogCacheTtl,
+                tags,
+                ct) ?? [];
+        }
+
+        return await LoadProductTypesAsync(ct);
+    }
+
+    private async Task<List<CatalogProductTypeDto>> LoadProductTypesAsync(CancellationToken ct)
+    {
+        var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
         var nowUtc = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
         var types = await scope.ExecuteWithContextAsync(async db =>
@@ -415,13 +609,30 @@ public class StorefrontCatalogService(
                 Id = t.Id,
                 Name = t.Name ?? string.Empty,
                 Alias = t.Alias,
-                ProductCount = t.Products.Count(pr => pr.IsCurrentlyPublished(nowUtc))
+                ProductCount = t.Products.Count(pr =>
+                    pr.IsCurrentlyPublished(nowUtc) &&
+                    (allowedProductIds == null || allowedProductIds.Contains(pr.Id)))
             })
             .OrderBy(t => t.Name)
             .ToList();
     }
 
     public async Task<List<CatalogFilterGroupDto>> GetFiltersAsync(CancellationToken ct = default)
+    {
+        if (cacheService != null)
+        {
+            return await cacheService.GetOrCreateAsync(
+                $"{Constants.CacheKeys.CatalogPrefix}filters",
+                LoadFiltersAsync,
+                CatalogCacheTtl,
+                [Constants.CacheTags.Catalog],
+                ct) ?? [];
+        }
+
+        return await LoadFiltersAsync(ct);
+    }
+
+    private async Task<List<CatalogFilterGroupDto>> LoadFiltersAsync(CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var groups = await scope.ExecuteWithContextAsync(async db =>
@@ -453,10 +664,12 @@ public class StorefrontCatalogService(
     public async Task<CatalogSearchResultDto> SearchAsync(CatalogQueryParameters parameters, CancellationToken ct = default)
     {
         var pricingCtx = await ResolvePricingContextAsync(parameters.CurrencyCode, parameters.CountryCode, ct);
+        var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
 
         var searchResult = await productSearchService.SearchAsync(new SearchQuery
         {
             Query = parameters.Query,
+            StoreId = activeStoreId,
             Culture = parameters.Culture,
             CurrencyCode = pricingCtx.TargetCurrencyCode,
             CollectionIds = parameters.CollectionId.HasValue ? [parameters.CollectionId.Value] : null,
@@ -471,25 +684,108 @@ public class StorefrontCatalogService(
             IncludeFacets = true
         }, ct);
 
-        var items = searchResult.Hits.Select(h => new CatalogProductSummaryDto
+        // Resolve Market / Fixed Price List / FX presentment prices for returned hits so store-currency prices
+        // are never mislabeled with a foreign target currency symbol.
+        Dictionary<Guid, List<(Guid Id, decimal Price, decimal? PreviousPrice)>> variantsByRoot = [];
+        if (priceResolutionService != null && searchResult.Hits.Count > 0)
         {
-            Id = h.ProductRootId,
-            DefaultVariantId = h.DefaultProductId,
-            Name = h.Name,
-            RootUrl = h.RootUrl,
-            Sku = h.Sku,
-            ImageUrl = h.ImageUrl,
-            MinPrice = h.MinPrice,
-            MaxPrice = h.MaxPrice,
-            FormattedMinPrice = currencyService.FormatWithSymbol(h.MinPrice, pricingCtx.CurrencySymbol, pricingCtx.DecimalPlaces),
-            FormattedMaxPrice = currencyService.FormatWithSymbol(h.MaxPrice, pricingCtx.CurrencySymbol, pricingCtx.DecimalPlaces),
-            CurrencyCode = pricingCtx.TargetCurrencyCode,
-            CurrencySymbol = pricingCtx.CurrencySymbol,
-            PricesIncludeTax = pricingCtx.PricesIncludeTax,
-            InStock = h.InStock,
-            ProductTypeName = h.ProductTypeName,
-            CollectionNames = h.CollectionNames
-        }).ToList();
+            var rootIds = searchResult.Hits.Select(h => h.ProductRootId).Distinct().ToList();
+            using var scope = efCoreScopeProvider.CreateScope();
+            var variants = await scope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .Where(p => rootIds.Contains(p.ProductRootId))
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        p.Price,
+                        p.PreviousPrice
+                    })
+                    .ToListAsync(ct));
+            scope.Complete();
+
+            variantsByRoot = variants
+                .GroupBy(v => v.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Select(v => (v.Id, v.Price, v.PreviousPrice)).ToList());
+        }
+
+        var items = new List<CatalogProductSummaryDto>(searchResult.Hits.Count);
+        foreach (var h in searchResult.Hits)
+        {
+            var minPrice = h.MinPrice;
+            var maxPrice = h.MaxPrice;
+
+            if (priceResolutionService != null)
+            {
+                if (variantsByRoot.TryGetValue(h.ProductRootId, out var variants) && variants.Count > 0)
+                {
+                    var resolved = new List<decimal>(variants.Count);
+                    foreach (var v in variants)
+                    {
+                        var r = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
+                        {
+                            ProductId = v.Id,
+                            BasePriceInStoreCurrency = v.Price,
+                            CompareAtPriceInStoreCurrency = v.PreviousPrice,
+                            StoreCurrencyCode = pricingCtx.StoreCurrencyCode,
+                            TargetCurrencyCode = pricingCtx.TargetCurrencyCode,
+                            CountryCode = pricingCtx.CountryCode,
+                            StorePricesIncludeTax = pricingCtx.StorePricesIncludeTax
+                        }, ct);
+                        resolved.Add(r.UnitPrice);
+                    }
+                    minPrice = resolved.Min();
+                    maxPrice = resolved.Max();
+                }
+                else
+                {
+                    var fallbackProductId = h.DefaultProductId ?? Guid.Empty;
+                    var minResolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
+                    {
+                        ProductId = fallbackProductId,
+                        BasePriceInStoreCurrency = h.MinPrice,
+                        StoreCurrencyCode = pricingCtx.StoreCurrencyCode,
+                        TargetCurrencyCode = pricingCtx.TargetCurrencyCode,
+                        CountryCode = pricingCtx.CountryCode,
+                        StorePricesIncludeTax = pricingCtx.StorePricesIncludeTax
+                    }, ct);
+                    var maxResolved = h.MaxPrice == h.MinPrice
+                        ? minResolved
+                        : await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
+                        {
+                            ProductId = fallbackProductId,
+                            BasePriceInStoreCurrency = h.MaxPrice,
+                            StoreCurrencyCode = pricingCtx.StoreCurrencyCode,
+                            TargetCurrencyCode = pricingCtx.TargetCurrencyCode,
+                            CountryCode = pricingCtx.CountryCode,
+                            StorePricesIncludeTax = pricingCtx.StorePricesIncludeTax
+                        }, ct);
+                    minPrice = minResolved.UnitPrice;
+                    maxPrice = maxResolved.UnitPrice;
+                }
+            }
+
+            items.Add(new CatalogProductSummaryDto
+            {
+                Id = h.ProductRootId,
+                DefaultVariantId = h.DefaultProductId,
+                Name = h.Name,
+                RootUrl = h.RootUrl,
+                Sku = h.Sku,
+                ImageUrl = h.ImageUrl,
+                MinPrice = minPrice,
+                MaxPrice = maxPrice,
+                FormattedMinPrice = currencyService.FormatWithSymbol(minPrice, pricingCtx.CurrencySymbol, pricingCtx.DecimalPlaces),
+                FormattedMaxPrice = currencyService.FormatWithSymbol(maxPrice, pricingCtx.CurrencySymbol, pricingCtx.DecimalPlaces),
+                CurrencyCode = pricingCtx.TargetCurrencyCode,
+                CurrencySymbol = pricingCtx.CurrencySymbol,
+                PricesIncludeTax = pricingCtx.PricesIncludeTax,
+                InStock = h.InStock,
+                ProductTypeName = h.ProductTypeName,
+                CollectionNames = h.CollectionNames
+            });
+        }
 
         return new CatalogSearchResultDto
         {
@@ -518,7 +814,8 @@ public class StorefrontCatalogService(
 
     private async Task<CatalogProductSummaryDto> MapSummaryAsync(
         ProductRoot root,
-        string? culture,
+        ProductRootTranslation? translation,
+        Dictionary<Guid, string> translatedCollectionNames,
         PricingContext pricingCtx,
         CancellationToken ct)
     {
@@ -533,14 +830,12 @@ public class StorefrontCatalogService(
         var minPrice = resolvedPrices.Min();
         var maxPrice = resolvedPrices.Max();
 
-        string displayName = root.RootName ?? defaultVariant.Name ?? string.Empty;
-        string? displayUrl = root.RootUrl;
-        if (catalogLocalizationService != null && !string.IsNullOrWhiteSpace(culture))
-        {
-            var tr = await catalogLocalizationService.GetProductRootTranslationAsync(root.Id, culture, ct);
-            if (!string.IsNullOrWhiteSpace(tr?.RootName)) displayName = tr.RootName;
-            if (!string.IsNullOrWhiteSpace(tr?.RootUrl)) displayUrl = tr.RootUrl;
-        }
+        var displayName = !string.IsNullOrWhiteSpace(translation?.RootName)
+            ? translation.RootName
+            : (root.RootName ?? defaultVariant.Name ?? string.Empty);
+        var displayUrl = !string.IsNullOrWhiteSpace(translation?.RootUrl)
+            ? translation.RootUrl
+            : root.RootUrl;
 
         var inStock = root.IsDigitalProduct || root.Products.Any(p =>
             p.AvailableForPurchase && p.CanPurchase &&
@@ -567,7 +862,10 @@ public class StorefrontCatalogService(
             IsSubscriptionProduct = root.IsSubscriptionProduct,
             IsBundle = root.Products.Any(p => p.IsBundle),
             ProductTypeName = root.ProductType?.Name,
-            CollectionNames = root.Collections.Select(c => c.Name ?? string.Empty).Where(n => !string.IsNullOrEmpty(n)).ToList(),
+            CollectionNames = root.Collections
+                .Select(c => translatedCollectionNames.TryGetValue(c.Id, out var tName) ? tName : (c.Name ?? string.Empty))
+                .Where(n => !string.IsNullOrEmpty(n))
+                .ToList(),
             VariantCount = root.Products.Count
         };
     }
@@ -627,7 +925,7 @@ public class StorefrontCatalogService(
                 var displayCtx = await storefrontContextService.GetDisplayContextAsync(ct);
                 targetCurrency = displayCtx.CurrencyCode;
                 currencySymbol = displayCtx.CurrencySymbol;
-                pricesIncludeTax = displayCtx.DisplayPricesIncTax;
+                pricesIncludeTax = displayCtx.DisplayPricesIncTax || displayCtx.CatalogPricesIncludeTax;
             }
             catch
             {

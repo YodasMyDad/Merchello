@@ -278,6 +278,7 @@ async function submitLocalPaymentNonce(payload: {
 
   try {
     const vault = getVaultSettings();
+    const consentCtx = getCustomerContext();
     const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -293,6 +294,8 @@ async function submitLocalPaymentNonce(payload: {
         },
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
+        acceptedTerms: consentCtx?.acceptedTerms,
+        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
       }),
     });
 

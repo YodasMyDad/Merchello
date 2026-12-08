@@ -1,3 +1,6 @@
+using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -123,14 +126,15 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
 
     /// <summary>
     /// Runs an Automate action callback inside an explicit <see cref="IStoreContext"/> scope when an
-    /// optional StoreId or StoreKey is provided, ensuring <see cref="AsyncLocal{T}"/> flows downward into
-    /// all nested <see cref="IServiceScopeFactory"/> scopes.
+    /// optional StoreId or StoreKey is provided, enforcing Workspace Service Account store RBAC when
+    /// <paramref name="actionContext"/> is supplied.
     /// </summary>
     protected static async Task<ActionResult> RunInOptionalStoreScopeAsync(
         IServiceProvider scopedServices,
         string? storeIdOrKey,
         Func<Task<ActionResult>> callback,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ActionContext? actionContext = null)
     {
         if (string.IsNullOrWhiteSpace(storeIdOrKey))
         {
@@ -154,6 +158,15 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             return FailValidation($"Store '{trimmed}' was not found.");
         }
 
+        if (actionContext is not null)
+        {
+            var storeAuthFailure = await AuthorizeStoreForContextAsync(scopedServices, actionContext, store.Id, cancellationToken);
+            if (storeAuthFailure is not null)
+            {
+                return storeAuthFailure;
+            }
+        }
+
         using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
         {
             return await callback();
@@ -167,7 +180,8 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
     protected static async Task<(IDisposable? StoreScope, ActionResult? Failure)> EnterOptionalStoreScopeAsync(
         IServiceProvider scopedServices,
         string? storeIdOrKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ActionContext? actionContext = null)
     {
         if (string.IsNullOrWhiteSpace(storeIdOrKey))
         {
@@ -191,6 +205,104 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             return (null, FailValidation($"Store '{trimmed}' was not found."));
         }
 
+        if (actionContext is not null)
+        {
+            var storeAuthFailure = await AuthorizeStoreForContextAsync(scopedServices, actionContext, store.Id, cancellationToken);
+            if (storeAuthFailure is not null)
+            {
+                return (null, storeAuthFailure);
+            }
+        }
+
         return (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault), null);
+    }
+
+    /// <summary>
+    /// Resolves the store owning a payment's invoice, verifies Workspace Service Account store RBAC,
+    /// and runs <paramref name="callback"/> inside that store's <see cref="IStoreContext"/> scope so
+    /// multi-store gateway secrets and store-currency refund caps execute against the exact store.
+    /// </summary>
+    protected static async Task<ActionResult> RunInPaymentStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid paymentId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var paymentService = scopedServices.GetService<IPaymentService>();
+        var invoiceService = scopedServices.GetService<IInvoiceService>();
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+
+        Guid? targetStoreId = null;
+        if (paymentService is not null)
+        {
+            var payment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
+            if (payment is not null)
+            {
+                var invoice = payment.Invoice ?? (invoiceService is not null
+                    ? await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken)
+                    : null);
+                targetStoreId = invoice?.StoreId;
+            }
+        }
+
+        if (!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty)
+        {
+            return await callback();
+        }
+
+        var storeAuthFailure = await AuthorizeStoreForContextAsync(
+            scopedServices,
+            actionContext,
+            targetStoreId.Value,
+            cancellationToken,
+            explicitAuthorizer);
+        if (storeAuthFailure is not null)
+        {
+            return storeAuthFailure;
+        }
+
+        if (storeContext is null || multiStoreService is null)
+        {
+            return await callback();
+        }
+
+        var store = await multiStoreService.GetStoreByIdAsync(targetStoreId.Value, cancellationToken);
+        if (store is null)
+        {
+            return FailValidation($"Store '{targetStoreId.Value}' was not found.");
+        }
+
+        using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+        {
+            return await callback();
+        }
+    }
+
+    private static async Task<ActionResult?> AuthorizeStoreForContextAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid storeId,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var authorizer = explicitAuthorizer ?? scopedServices.GetService<IMerchelloAutomateAuthorizer>();
+        if (authorizer is null)
+        {
+            return null;
+        }
+
+        var serviceAccount = await authorizer.ResolveServiceAccountAsync(actionContext, cancellationToken);
+        var storeAuth = await authorizer.AuthorizeStoreAccessAsync(serviceAccount, storeId, cancellationToken);
+        if (!storeAuth.Authorized)
+        {
+            var reason = storeAuth.FailureReason ?? $"Workspace Service Account does not have access to store '{storeId}'.";
+            actionContext.LogError(reason);
+            return FailAuth(reason);
+        }
+
+        return null;
     }
 }

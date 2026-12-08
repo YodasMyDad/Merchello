@@ -6,6 +6,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -96,7 +97,7 @@ public class GiftCardService(
             using var scope = efCoreScopeProvider.CreateScope();
             var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                var exists = await db.GiftCards.AnyAsync(g => g.Code == card.Code, cancellationToken);
+                var exists = await ApplyStoreFilter(db.GiftCards).AnyAsync(g => g.Code == card.Code, cancellationToken);
                 if (exists)
                 {
                     result.AddErrorMessage("A gift card with this code already exists.");
@@ -278,45 +279,82 @@ public class GiftCardService(
             return result;
         }
 
-        GiftCard? updated;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var cardLock = CardLocks.GetOrAdd(giftCardId, _ => new SemaphoreSlim(1, 1));
+        await cardLock.WaitAsync(cancellationToken);
+        try
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            GiftCard? updated = null;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
-                if (tracked == null)
+                try
                 {
-                    return null;
+                    using var scope = efCoreScopeProvider.CreateScope();
+                    updated = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        if (tracked == null)
+                        {
+                            return null;
+                        }
+
+                        if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Expired)
+                        {
+                            result.AddErrorMessage($"Cannot activate a gift card in {tracked.Status} status.");
+                            return null;
+                        }
+
+                        if (tracked.Status == GiftCardStatus.Active)
+                        {
+                            return tracked;
+                        }
+
+                        tracked.Status = tracked.CurrentBalance > 0m ? GiftCardStatus.Active : GiftCardStatus.Depleted;
+                        tracked.ActivationDate ??= DateTime.UtcNow;
+                        tracked.DateUpdated = DateTime.UtcNow;
+                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                        db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
+                            tracked.Id,
+                            GiftCardTransactionType.Activation,
+                            0m,
+                            tracked.CurrentBalance,
+                            description: "Gift card activated",
+                            performedBy: performedBy));
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return tracked;
+                    });
+                    if (updated != null)
+                    {
+                        scope.Complete();
+                    }
+
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
+                {
+                    logger.LogWarning("Concurrency conflict activating gift card {GiftCardId}; retrying attempt {Attempt}", giftCardId, attempt + 1);
+                }
+            }
+
+            if (updated == null)
+            {
+                if (result.Success)
+                {
+                    result.AddErrorMessage("Gift card not found.");
                 }
 
-                tracked.Status = tracked.CurrentBalance > 0m ? GiftCardStatus.Active : GiftCardStatus.Depleted;
-                tracked.ActivationDate ??= DateTime.UtcNow;
-                tracked.DateUpdated = DateTime.UtcNow;
-                tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+                return result;
+            }
 
-                db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
-                    tracked.Id,
-                    GiftCardTransactionType.Activation,
-                    0m,
-                    tracked.CurrentBalance,
-                    description: "Gift card activated",
-                    performedBy: performedBy));
-
-                await db.SaveChangesAsync(cancellationToken);
-                return tracked;
-            });
-            scope.Complete();
-        }
-
-        if (updated == null)
-        {
-            result.AddErrorMessage("Gift card not found.");
+            await notificationPublisher.PublishAsync(new GiftCardActivatedNotification(updated), cancellationToken);
+            result.ResultObject = updated;
             return result;
         }
-
-        await notificationPublisher.PublishAsync(new GiftCardActivatedNotification(updated), cancellationToken);
-        result.ResultObject = updated;
-        return result;
+        finally
+        {
+            cardLock.Release();
+        }
     }
 
     public async Task<CrudResult<GiftCard>> SuspendGiftCardAsync(
@@ -326,53 +364,77 @@ public class GiftCardService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<GiftCard>();
-        GiftCard? updated;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var cardLock = CardLocks.GetOrAdd(giftCardId, _ => new SemaphoreSlim(1, 1));
+        await cardLock.WaitAsync(cancellationToken);
+        try
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            GiftCard? updated = null;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
-                if (tracked == null)
+                try
                 {
-                    result.AddErrorMessage("Gift card not found.");
-                    return null;
-                }
+                    using var scope = efCoreScopeProvider.CreateScope();
+                    updated = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        if (tracked == null)
+                        {
+                            result.AddErrorMessage("Gift card not found.");
+                            return null;
+                        }
 
-                if (tracked.Status == GiftCardStatus.Cancelled)
+                        if (tracked.Status == GiftCardStatus.Cancelled)
+                        {
+                            result.AddErrorMessage("Cannot suspend a cancelled gift card.");
+                            return null;
+                        }
+
+                        tracked.Status = GiftCardStatus.Suspended;
+                        tracked.DateUpdated = DateTime.UtcNow;
+                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+                        db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
+                            tracked.Id,
+                            GiftCardTransactionType.Adjustment,
+                            0m,
+                            tracked.CurrentBalance,
+                            description: string.IsNullOrWhiteSpace(reason) ? "Gift card suspended" : $"Suspended: {reason.Trim()}",
+                            performedBy: performedBy));
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return tracked;
+                    });
+
+                    if (updated != null)
+                    {
+                        scope.Complete();
+                    }
+
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
-                    result.AddErrorMessage("Cannot suspend a cancelled gift card.");
-                    return null;
+                    logger.LogWarning("Concurrency conflict suspending gift card {GiftCardId}; retrying attempt {Attempt}", giftCardId, attempt + 1);
                 }
-
-                tracked.Status = GiftCardStatus.Suspended;
-                tracked.DateUpdated = DateTime.UtcNow;
-                tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-                db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
-                    tracked.Id,
-                    GiftCardTransactionType.Adjustment,
-                    0m,
-                    tracked.CurrentBalance,
-                    description: string.IsNullOrWhiteSpace(reason) ? "Gift card suspended" : $"Suspended: {reason.Trim()}",
-                    performedBy: performedBy));
-
-                await db.SaveChangesAsync(cancellationToken);
-                return tracked;
-            });
-
-            if (updated != null)
-            {
-                scope.Complete();
             }
-        }
 
-        if (updated == null)
-        {
+            if (updated == null)
+            {
+                if (result.Success)
+                {
+                    result.AddErrorMessage("Gift card balance was updated concurrently. Please try again.");
+                }
+
+                return result;
+            }
+
+            await notificationPublisher.PublishAsync(new GiftCardSuspendedNotification(updated, reason), cancellationToken);
+            result.ResultObject = updated;
             return result;
         }
-
-        await notificationPublisher.PublishAsync(new GiftCardSuspendedNotification(updated, reason), cancellationToken);
-        result.ResultObject = updated;
-        return result;
+        finally
+        {
+            cardLock.Release();
+        }
     }
 
     public async Task<CrudResult<GiftCard>> CancelGiftCardAsync(
@@ -382,50 +444,74 @@ public class GiftCardService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<GiftCard>();
-        GiftCard? updated;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var cardLock = CardLocks.GetOrAdd(giftCardId, _ => new SemaphoreSlim(1, 1));
+        await cardLock.WaitAsync(cancellationToken);
+        try
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            GiftCard? updated = null;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
-                if (tracked == null)
+                try
                 {
-                    result.AddErrorMessage("Gift card not found.");
-                    return null;
+                    using var scope = efCoreScopeProvider.CreateScope();
+                    updated = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        if (tracked == null)
+                        {
+                            result.AddErrorMessage("Gift card not found.");
+                            return null;
+                        }
+
+                        var previousBalance = tracked.CurrentBalance;
+                        tracked.Status = GiftCardStatus.Cancelled;
+                        tracked.CurrentBalance = 0m;
+                        tracked.DateUpdated = DateTime.UtcNow;
+                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                        db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
+                            tracked.Id,
+                            GiftCardTransactionType.Cancellation,
+                            -previousBalance,
+                            0m,
+                            description: string.IsNullOrWhiteSpace(reason) ? "Gift card cancelled" : $"Cancelled: {reason.Trim()}",
+                            performedBy: performedBy));
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return tracked;
+                    });
+
+                    if (updated != null)
+                    {
+                        scope.Complete();
+                    }
+
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
+                {
+                    logger.LogWarning("Concurrency conflict cancelling gift card {GiftCardId}; retrying attempt {Attempt}", giftCardId, attempt + 1);
+                }
+            }
+
+            if (updated == null)
+            {
+                if (result.Success)
+                {
+                    result.AddErrorMessage("Gift card balance was updated concurrently. Please try again.");
                 }
 
-                var previousBalance = tracked.CurrentBalance;
-                tracked.Status = GiftCardStatus.Cancelled;
-                tracked.CurrentBalance = 0m;
-                tracked.DateUpdated = DateTime.UtcNow;
-                tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-
-                db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
-                    tracked.Id,
-                    GiftCardTransactionType.Cancellation,
-                    -previousBalance,
-                    0m,
-                    description: string.IsNullOrWhiteSpace(reason) ? "Gift card cancelled" : $"Cancelled: {reason.Trim()}",
-                    performedBy: performedBy));
-
-                await db.SaveChangesAsync(cancellationToken);
-                return tracked;
-            });
-
-            if (updated != null)
-            {
-                scope.Complete();
+                return result;
             }
-        }
 
-        if (updated == null)
-        {
+            await notificationPublisher.PublishAsync(new GiftCardCancelledNotification(updated, reason), cancellationToken);
+            result.ResultObject = updated;
             return result;
         }
-
-        await notificationPublisher.PublishAsync(new GiftCardCancelledNotification(updated, reason), cancellationToken);
-        result.ResultObject = updated;
-        return result;
+        finally
+        {
+            cardLock.Release();
+        }
     }
 
     public async Task<GiftCardRedemptionResult> RedeemAsync(
@@ -693,63 +779,102 @@ public class GiftCardService(
         {
             GiftCard? updated = null;
             GiftCardTransaction? tx = null;
-            using (var scope = efCoreScopeProvider.CreateScope())
+            var wasIdempotentReplay = false;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var ok = await scope.ExecuteWithContextAsync(async db =>
+                try
                 {
-                    var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
-                    if (tracked == null)
+                    using var scope = efCoreScopeProvider.CreateScope();
+                    var ok = await scope.ExecuteWithContextAsync(async db =>
                     {
-                        result.AddErrorMessage("Gift card not found.");
-                        return false;
+                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                        if (tracked == null)
+                        {
+                            result.AddErrorMessage("Gift card not found.");
+                            return false;
+                        }
+
+                        // Idempotency check on TransactionReference prevents duplicate balance minting on retries
+                        if (!string.IsNullOrWhiteSpace(parameters.TransactionReference))
+                        {
+                            var existingRefund = await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(
+                                    t => t.GiftCardId == tracked.Id &&
+                                         t.TransactionType == GiftCardTransactionType.Refund &&
+                                         t.TransactionReference == parameters.TransactionReference,
+                                    cancellationToken);
+                            if (existingRefund != null)
+                            {
+                                updated = tracked;
+                                tx = existingRefund;
+                                wasIdempotentReplay = true;
+                                return true;
+                            }
+                        }
+
+                        if (tracked.Status == GiftCardStatus.Cancelled)
+                        {
+                            result.AddErrorMessage("Cannot refund to a cancelled gift card.");
+                            return false;
+                        }
+
+                        var credit = currencyService.Round(parameters.Amount, tracked.CurrencyCode);
+                        tracked.CurrentBalance = currencyService.Round(tracked.CurrentBalance + credit, tracked.CurrencyCode);
+                        if (tracked.Status == GiftCardStatus.Depleted &&
+                            (!tracked.ExpirationDate.HasValue || tracked.ExpirationDate.Value > DateTime.UtcNow))
+                        {
+                            tracked.Status = GiftCardStatus.Active;
+                        }
+
+                        tracked.DateUpdated = DateTime.UtcNow;
+                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                        tx = giftCardFactory.CreateTransaction(
+                            tracked.Id,
+                            GiftCardTransactionType.Refund,
+                            credit,
+                            tracked.CurrentBalance,
+                            invoiceId: parameters.InvoiceId,
+                            paymentId: parameters.PaymentId,
+                            returnId: parameters.ReturnId,
+                            description: parameters.Description ?? "Refunded back to gift card",
+                            transactionReference: parameters.TransactionReference,
+                            performedBy: parameters.PerformedBy);
+                        db.GiftCardTransactions.Add(tx);
+                        await db.SaveChangesAsync(cancellationToken);
+                        updated = tracked;
+                        return true;
+                    });
+
+                    if (ok)
+                    {
+                        scope.Complete();
                     }
 
-                    if (tracked.Status == GiftCardStatus.Cancelled)
-                    {
-                        result.AddErrorMessage("Cannot refund to a cancelled gift card.");
-                        return false;
-                    }
-
-                    var credit = currencyService.Round(parameters.Amount, tracked.CurrencyCode);
-                    tracked.CurrentBalance = currencyService.Round(tracked.CurrentBalance + credit, tracked.CurrencyCode);
-                    if (tracked.Status == GiftCardStatus.Depleted &&
-                        (!tracked.ExpirationDate.HasValue || tracked.ExpirationDate.Value > DateTime.UtcNow))
-                    {
-                        tracked.Status = GiftCardStatus.Active;
-                    }
-
-                    tracked.DateUpdated = DateTime.UtcNow;
-                    tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-
-                    tx = giftCardFactory.CreateTransaction(
-                        tracked.Id,
-                        GiftCardTransactionType.Refund,
-                        credit,
-                        tracked.CurrentBalance,
-                        invoiceId: parameters.InvoiceId,
-                        paymentId: parameters.PaymentId,
-                        returnId: parameters.ReturnId,
-                        description: parameters.Description ?? "Refunded back to gift card",
-                        transactionReference: parameters.TransactionReference,
-                        performedBy: parameters.PerformedBy);
-                    db.GiftCardTransactions.Add(tx);
-                    await db.SaveChangesAsync(cancellationToken);
-                    updated = tracked;
-                    return true;
-                });
-
-                if (ok)
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
-                    scope.Complete();
+                    logger.LogWarning("Concurrency conflict refunding gift card {GiftCardId}; retrying attempt {Attempt}", parameters.GiftCardId, attempt + 1);
                 }
             }
 
             if (updated == null || tx == null)
             {
+                if (result.Success)
+                {
+                    result.AddErrorMessage("Gift card balance was updated concurrently. Please try again.");
+                }
+
                 return result;
             }
 
-            await notificationPublisher.PublishAsync(new GiftCardBalanceAdjustedNotification(updated, tx), cancellationToken);
+            if (!wasIdempotentReplay)
+            {
+                await notificationPublisher.PublishAsync(new GiftCardBalanceAdjustedNotification(updated, tx), cancellationToken);
+            }
+
             result.ResultObject = updated;
             return result;
         }
@@ -904,8 +1029,7 @@ public class GiftCardService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var card = await scope.ExecuteWithContextAsync(async db =>
-            await db.GiftCards
-                .AsNoTracking()
+            await ApplyStoreFilter(db.GiftCards.AsNoTracking())
                 .Include(g => g.Transactions)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(g => g.Id == id, cancellationToken));
@@ -923,8 +1047,7 @@ public class GiftCardService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var card = await scope.ExecuteWithContextAsync(async db =>
-            await db.GiftCards
-                .AsNoTracking()
+            await ApplyStoreFilter(db.GiftCards.AsNoTracking())
                 .FirstOrDefaultAsync(g => g.Code == normalized, cancellationToken));
         scope.Complete();
         return card;
@@ -938,8 +1061,7 @@ public class GiftCardService(
         var normalizedEmail = string.IsNullOrWhiteSpace(customerEmail) ? null : customerEmail.Trim().ToLowerInvariant();
         using var scope = efCoreScopeProvider.CreateScope();
         var cards = await scope.ExecuteWithContextAsync(async db =>
-            await db.GiftCards
-                .AsNoTracking()
+            await ApplyStoreFilter(db.GiftCards.AsNoTracking())
                 .Where(g =>
                     g.IssuedToCustomerId == customerId ||
                     (normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
@@ -959,18 +1081,7 @@ public class GiftCardService(
         using var scope = efCoreScopeProvider.CreateScope();
         var paged = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.GiftCards.AsNoTracking().AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(g => g.StoreId == null || g.StoreId == sf.StoreId)
-                        : query.Where(g => g.StoreId == sf.StoreId);
-                }
-            }
+            var query = ApplyStoreFilter(db.GiftCards.AsNoTracking());
 
             if (parameters.Status.HasValue)
             {
@@ -1044,7 +1155,7 @@ public class GiftCardService(
         {
             await scope.ExecuteWithContextAsync(async db =>
             {
-                var toExpire = await db.GiftCards
+                var toExpire = await ApplyStoreFilter(db.GiftCards)
                     .Where(g =>
                         (g.Status == GiftCardStatus.Active || g.Status == GiftCardStatus.Inactive) &&
                         g.ExpirationDate.HasValue &&
@@ -1073,7 +1184,7 @@ public class GiftCardService(
                 if (expiringWarningDays > 0)
                 {
                     var warnCutoff = now.AddDays(expiringWarningDays);
-                    var soonExpiring = await db.GiftCards
+                    var soonExpiring = await ApplyStoreFilter(db.GiftCards)
                         .Where(g =>
                             g.Status == GiftCardStatus.Active &&
                             g.ExpirationDate.HasValue &&
@@ -1123,6 +1234,9 @@ public class GiftCardService(
 
         return expiredCards.Count;
     }
+
+    private IQueryable<GiftCard> ApplyStoreFilter(IQueryable<GiftCard> query) =>
+        query.ApplyStoreScope(storeContext, g => g.StoreId);
 
     private static bool IsRedeemable(GiftCard card, DateTime utcNow)
     {

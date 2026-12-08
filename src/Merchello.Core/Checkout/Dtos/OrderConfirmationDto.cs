@@ -184,6 +184,16 @@ public class OrderConfirmationDto
     public bool DisplayPricesIncTax { get; set; }
 
     /// <summary>
+    /// Whether catalog prices on this invoice already included tax (gross pricing).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Whether shipping prices on this invoice already included tax.
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    /// <summary>
     /// Subtotal including tax in display currency (for tax-inclusive display).
     /// </summary>
     public decimal TaxInclusiveDisplaySubTotal { get; set; }

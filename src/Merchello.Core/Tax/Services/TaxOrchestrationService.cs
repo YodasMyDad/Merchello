@@ -67,7 +67,9 @@ public class TaxOrchestrationService(
             ReferenceNumber = request.ReferenceNumber,
             IsEstimate = request.AllowEstimate,
             PricesIncludeTax = request.PricesIncludeTax,
-            ShippingPricesIncludeTax = request.ShippingPricesIncludeTax
+            ShippingPricesIncludeTax = request.ShippingPricesIncludeTax,
+            HomeTaxRate = request.HomeTaxRate,
+            HomeTaxRatesByGroup = request.HomeTaxRatesByGroup
         };
 
         TaxCalculationResult providerResult;

@@ -36,7 +36,7 @@ describe("Drop-in storefront web components", () => {
           return Promise.resolve(
             new Response(
               JSON.stringify({
-                customerId: "c-1",
+                id: "c-1",
                 email: "vip@example.com",
                 firstName: "Grace",
                 lastName: "Hopper",
@@ -51,9 +51,9 @@ describe("Drop-in storefront web components", () => {
           return Promise.resolve(
             new Response(
               JSON.stringify({
-                items: [
+                orders: [
                   {
-                    invoiceId: "inv-1",
+                    id: "inv-1",
                     invoiceNumber: "INV-1001",
                     dateCreated: "2026-05-01T00:00:00Z",
                     currencyCode: "USD",
@@ -65,6 +65,9 @@ describe("Drop-in storefront web components", () => {
                     itemCount: 2,
                   },
                 ],
+                totalOrders: 1,
+                page: 1,
+                pageSize: 25,
               }),
               { status: 200 },
             ),
@@ -126,7 +129,7 @@ describe("Drop-in storefront web components", () => {
           return Promise.resolve(
             new Response(
               JSON.stringify({
-                customerId: "c-1",
+                id: "c-1",
                 email: "sub@example.com",
                 firstName: "Sub",
                 lastName: "User",
@@ -145,8 +148,9 @@ describe("Drop-in storefront web components", () => {
                   id: "sub-1",
                   planName: "Monthly Coffee Box",
                   paymentProviderAlias: "stripe",
-                  status: "Active",
-                  billingInterval: "Monthly",
+                  status: 20,
+                  statusLabel: "Active",
+                  billingInterval: 30,
                   billingIntervalCount: 1,
                   amount: 29.99,
                   currencyCode: "USD",
@@ -160,7 +164,7 @@ describe("Drop-in storefront web components", () => {
           );
         }
         if (url.includes("/orders")) {
-          return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+          return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
         }
         return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
       }),
@@ -177,7 +181,78 @@ describe("Drop-in storefront web components", () => {
     subTab!.click();
     await el.updateComplete;
 
-    expect(el.shadowRoot?.textContent).toContain("Monthly Coffee Box");
-    expect(el.shadowRoot?.textContent).toContain("USD 29.99");
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Monthly Coffee Box");
+    expect(text).toContain("$29.99");
+    expect(text).toContain("Pause");
+  });
+
+  it("merchello-mini-cart calls POST /basket/update and POST /api/merchello/checkout/discount/apply with same-origin credentials", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "li-1",
+                  name: "Variant A",
+                  productRootName: "Engraved Tumbler",
+                  quantity: 1,
+                  customProperties: { Engraving: "L.M." },
+                  formattedDisplayLineTotal: "$30.00",
+                },
+              ],
+              itemCount: 1,
+              formattedDisplayTotal: "$30.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    el.open();
+    await el.refresh();
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.textContent).toContain("Engraved Tumbler");
+    expect(el.shadowRoot?.textContent).toContain("Engraving: L.M.");
+
+    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label="Increase quantity"]');
+    incBtn?.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/basket/update",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        body: JSON.stringify({ lineItemId: "li-1", quantity: 2 }),
+      }),
+    );
+
+    const promoInput = el.shadowRoot?.querySelector<HTMLInputElement>("form.promo-row input");
+    if (promoInput) {
+      promoInput.value = "SAVE10";
+      promoInput.dispatchEvent(new Event("input"));
+    }
+    el.shadowRoot?.querySelector<HTMLFormElement>("form.promo-row")?.dispatchEvent(new Event("submit"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/checkout/discount/apply",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        body: JSON.stringify({ code: "SAVE10" }),
+      }),
+    );
   });
 });

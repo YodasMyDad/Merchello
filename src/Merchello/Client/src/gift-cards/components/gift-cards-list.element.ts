@@ -1,17 +1,27 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type { GiftCardDetailDto, GiftCardListItemDto } from "@gift-cards/types/gift-card.types.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
+import {
+  normalizeGiftCardStatus,
+  type GiftCardDetailDto,
+  type GiftCardListItemDto,
+} from "@gift-cards/types/gift-card.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 
 @customElement("merchello-gift-cards-list")
 export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   @state() private _items: GiftCardListItemDto[] = [];
+  @state() private _selectedIds: string[] = [];
   @state() private _selectedCard: GiftCardDetailDto | null = null;
+  @state() private _oneTimePin: string | null = null;
   @state() private _isLoading = true;
   @state() private _isBusy = false;
   @state() private _search = "";
@@ -31,6 +41,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   @state() private _bulkCount = "10";
   @state() private _bulkBalance = "25";
   @state() private _bulkBatch = "";
+  @state() private _bulkGeneratePin = false;
 
   // Reload / adjust state
   @state() private _reloadAmount = "25";
@@ -38,29 +49,60 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   @state() private _adjustReason = "";
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  #searchTimer: number | null = null;
+  private readonly _onStoreChanged = () => {
+    this._selectedCard = null;
+    this._selectedIds = [];
+    this._oneTimePin = null;
+    void this._loadGiftCards();
+  };
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("merchello:store-changed", this._onStoreChanged);
     void this._loadGiftCards();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("merchello:store-changed", this._onStoreChanged);
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+    }
   }
 
   private get _canWrite(): boolean {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite);
   }
 
+  private _scheduleSearch(): void {
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+    }
+    this.#searchTimer = window.setTimeout(() => {
+      this.#searchTimer = null;
+      void this._loadGiftCards();
+    }, 250);
+  }
+
   private async _loadGiftCards(): Promise<void> {
     this._isLoading = true;
     const { data, error } = await MerchelloApi.getGiftCards({
       search: this._search.trim() || undefined,
-      status: this._statusFilter || undefined,
+      status: this._statusFilter ? Number(this._statusFilter) : undefined,
       page: 1,
       pageSize: 100,
     });
@@ -77,6 +119,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
   private async _selectCard(id: string): Promise<void> {
     this._isBusy = true;
+    this._oneTimePin = null;
     const { data, error } = await MerchelloApi.getGiftCard(id);
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -87,6 +130,14 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this._selectedCard = data;
+  }
+
+  private _toggleSelectedId(id: string, checked: boolean): void {
+    if (checked) {
+      this._selectedIds = this._selectedIds.includes(id) ? this._selectedIds : [...this._selectedIds, id];
+    } else {
+      this._selectedIds = this._selectedIds.filter((x) => x !== id);
+    }
   }
 
   private async _handleIssueCard(): Promise<void> {
@@ -109,8 +160,12 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       });
       return;
     }
+    this._oneTimePin = data.generatedPin ?? null;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Gift card issued", message: `Code: ${data.code}` },
+      data: {
+        headline: "Gift card issued",
+        message: data.generatedPin ? `Code: ${data.code} (PIN: ${data.generatedPin} — shown once)` : `Code: ${data.code}`,
+      },
     });
     this._showIssueForm = false;
     this._selectedCard = data;
@@ -126,6 +181,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       count,
       initialBalance: balance,
       batchNumber: this._bulkBatch.trim() || null,
+      generatePin: this._bulkGeneratePin,
       activateImmediately: true,
     });
     if (!this.isConnected) return;
@@ -137,7 +193,10 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Batch generated", message: `Created ${data.length} gift cards.` },
+      data: {
+        headline: "Batch generated",
+        message: `Created ${data.generatedCount} gift cards in batch ${data.batchNumber}.`,
+      },
     });
     this._showBulkForm = false;
     await this._loadGiftCards();
@@ -167,11 +226,11 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
   private async _handleAdjust(): Promise<void> {
     if (!this._selectedCard) return;
-    const amount = Number(this._adjustAmount);
-    if (!Number.isFinite(amount) || amount === 0 || !this._adjustReason.trim()) return;
+    const deltaAmount = Number(this._adjustAmount);
+    if (!Number.isFinite(deltaAmount) || deltaAmount === 0 || !this._adjustReason.trim()) return;
     this._isBusy = true;
     const { data, error } = await MerchelloApi.adjustGiftCardBalance(this._selectedCard.id, {
-      amount,
+      deltaAmount,
       reason: this._adjustReason.trim(),
     });
     if (!this.isConnected) return;
@@ -191,6 +250,25 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
   private async _handleLifecycle(action: "activate" | "suspend" | "cancel"): Promise<void> {
     if (!this._selectedCard) return;
+    if ((action === "suspend" || action === "cancel") && this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: action === "suspend" ? "Suspend Gift Card" : "Cancel Gift Card",
+          content:
+            action === "suspend"
+              ? `Suspend gift card ${this._selectedCard.maskedCode}? It cannot be redeemed while suspended.`
+              : `Permanently cancel gift card ${this._selectedCard.maskedCode}? Any remaining balance will no longer be redeemable.`,
+          confirmLabel: action === "suspend" ? "Suspend" : "Cancel Card",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
     this._isBusy = true;
     const res =
       action === "activate"
@@ -222,7 +300,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
               .value=${this._search}
               @input=${(e: Event) => {
                 this._search = (e.target as HTMLInputElement).value;
-                void this._loadGiftCards();
+                this._scheduleSearch();
               }}
             ></uui-input>
             <select
@@ -234,17 +312,25 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
               }}
             >
               <option value="">All statuses</option>
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-              <option value="Depleted">Depleted</option>
-              <option value="Expired">Expired</option>
-              <option value="Suspended">Suspended</option>
-              <option value="Cancelled">Cancelled</option>
+              <option value="10">Active</option>
+              <option value="0">Inactive</option>
+              <option value="20">Depleted</option>
+              <option value="30">Expired</option>
+              <option value="40">Suspended</option>
+              <option value="50">Cancelled</option>
             </select>
           </div>
-          ${this._canWrite
-            ? html`
-                <div class="actions">
+          <div class="actions">
+            <merchello-bulk-actions-slot
+              target="gift-cards"
+              .selectedIds=${this._selectedIds}
+              @merchello-bulk-action=${() => {
+                this._selectedIds = [];
+                void this._loadGiftCards();
+              }}
+            ></merchello-bulk-actions-slot>
+            ${this._canWrite
+              ? html`
                   <uui-button
                     look="secondary"
                     label="Bulk Generate"
@@ -262,9 +348,9 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                       this._showBulkForm = false;
                     }}
                   ></uui-button>
-                </div>
-              `
-            : nothing}
+                `
+              : nothing}
+          </div>
         </div>
 
         ${this._showIssueForm ? this._renderIssueForm() : nothing}
@@ -279,6 +365,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                 : html`
                     <uui-table>
                       <uui-table-head>
+                        <uui-table-head-cell style="width: 36px;"></uui-table-head-cell>
                         <uui-table-head-cell>Code</uui-table-head-cell>
                         <uui-table-head-cell>Status</uui-table-head-cell>
                         <uui-table-head-cell>Recipient</uui-table-head-cell>
@@ -291,11 +378,20 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                             class="clickable"
                             @click=${() => void this._selectCard(item.id)}
                           >
+                            <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+                              <uui-checkbox
+                                aria-label=${`Select ${item.maskedCode}`}
+                                .checked=${this._selectedIds.includes(item.id)}
+                                @change=${(e: Event) =>
+                                  this._toggleSelectedId(item.id, (e.target as HTMLInputElement).checked)}
+                              ></uui-checkbox>
+                            </uui-table-cell>
                             <uui-table-cell><code>${item.maskedCode}</code></uui-table-cell>
-                            <uui-table-cell><uui-tag>${item.statusLabel}</uui-tag></uui-table-cell>
+                            <uui-table-cell><uui-tag>${item.statusLabel || normalizeGiftCardStatus(item.status)}</uui-tag></uui-table-cell>
                             <uui-table-cell>${item.recipientEmail || item.recipientName || "—"}</uui-table-cell>
                             <uui-table-cell>
-                              <strong>${item.formattedCurrentBalance}</strong> / ${item.formattedInitialBalance}
+                              <strong>${formatCurrency(item.currentBalance, item.currencyCode)}</strong>
+                              / ${formatCurrency(item.initialBalance, item.currencyCode)}
                             </uui-table-cell>
                             <uui-table-cell>${new Date(item.dateCreated).toLocaleDateString()}</uui-table-cell>
                           </uui-table-row>
@@ -408,6 +504,13 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
             ></uui-input>
           </label>
         </div>
+        <div class="checkbox-row">
+          <uui-checkbox
+            label="Generate security PINs for each card"
+            .checked=${this._bulkGeneratePin}
+            @change=${(e: Event) => (this._bulkGeneratePin = (e.target as HTMLInputElement).checked)}
+          ></uui-checkbox>
+        </div>
         <div class="form-actions">
           <uui-button look="secondary" label="Cancel" @click=${() => (this._showBulkForm = false)}></uui-button>
           <uui-button
@@ -422,12 +525,25 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderDetailPanel(card: GiftCardDetailDto) {
+    const statusName = normalizeGiftCardStatus(card.status);
     return html`
       <uui-box headline="Gift Card ${card.maskedCode}">
+        ${this._oneTimePin
+          ? html`
+              <div class="pin-banner" role="status">
+                <strong>One-Time Security PIN:</strong> <code>${this._oneTimePin}</code>
+                <small>Record this PIN now — it is hashed and cannot be viewed again.</small>
+              </div>
+            `
+          : nothing}
         <div class="detail-meta">
           <div><strong>Full Code:</strong> <code>${card.code}</code></div>
-          <div><strong>Status:</strong> <uui-tag>${card.statusLabel}</uui-tag></div>
-          <div><strong>Current Balance:</strong> ${card.formattedCurrentBalance} (Initial: ${card.formattedInitialBalance})</div>
+          <div><strong>Status:</strong> <uui-tag>${card.statusLabel || statusName}</uui-tag></div>
+          <div>
+            <strong>Current Balance:</strong>
+            ${formatCurrency(card.currentBalance, card.currencyCode)}
+            (Initial: ${formatCurrency(card.initialBalance, card.currencyCode)})
+          </div>
           ${card.recipientEmail ? html`<div><strong>Recipient:</strong> ${card.recipientName ?? ""} (${card.recipientEmail})</div>` : nothing}
           ${card.expirationDate ? html`<div><strong>Expires:</strong> ${new Date(card.expirationDate).toLocaleDateString()}</div>` : nothing}
         </div>
@@ -435,13 +551,13 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
         ${this._canWrite
           ? html`
               <div class="detail-actions">
-                ${card.status === "Inactive" || card.status === "Suspended"
+                ${statusName === "Inactive" || statusName === "Suspended"
                   ? html`<uui-button look="primary" color="positive" label="Activate" ?disabled=${this._isBusy} @click=${() => void this._handleLifecycle("activate")}></uui-button>`
                   : nothing}
-                ${card.status === "Active"
+                ${statusName === "Active"
                   ? html`<uui-button look="secondary" label="Suspend" ?disabled=${this._isBusy} @click=${() => void this._handleLifecycle("suspend")}></uui-button>`
                   : nothing}
-                ${card.status !== "Cancelled"
+                ${statusName !== "Cancelled"
                   ? html`<uui-button look="secondary" color="danger" label="Cancel Card" ?disabled=${this._isBusy} @click=${() => void this._handleLifecycle("cancel")}></uui-button>`
                   : nothing}
               </div>
@@ -453,7 +569,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                   <uui-button look="secondary" label="Reload" ?disabled=${this._isBusy} @click=${() => void this._handleReload()}></uui-button>
                 </div>
                 <div class="row">
-                  <uui-input type="number" step="0.01" placeholder="+/- amount" .value=${this._adjustAmount} @input=${(e: Event) => (this._adjustAmount = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input type="number" step="0.01" placeholder="+/- delta amount" .value=${this._adjustAmount} @input=${(e: Event) => (this._adjustAmount = (e.target as HTMLInputElement).value)}></uui-input>
                   <uui-input placeholder="Adjustment reason" .value=${this._adjustReason} @input=${(e: Event) => (this._adjustReason = (e.target as HTMLInputElement).value)}></uui-input>
                   <uui-button look="secondary" label="Adjust" ?disabled=${this._isBusy} @click=${() => void this._handleAdjust()}></uui-button>
                 </div>
@@ -469,7 +585,10 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                 ${card.transactions.map(
                   (tx) => html`
                     <li>
-                      <span><strong>${tx.transactionType}</strong> (${tx.formattedAmount}) — Balance: ${tx.formattedBalanceAfter}</span>
+                      <span>
+                        <strong>${tx.transactionTypeLabel || String(tx.transactionType)}</strong>
+                        (${formatCurrency(tx.amount, card.currencyCode)}) — Balance: ${formatCurrency(tx.balanceAfter, card.currencyCode)}
+                      </span>
                       <small>${tx.description || ""} • ${new Date(tx.dateCreated).toLocaleString()}</small>
                     </li>
                   `,
@@ -486,7 +605,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
       .filters { display: flex; gap: 8px; align-items: center; }
       .filters select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
-      .actions, .form-actions, .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      .actions, .form-actions, .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
       .form-box { margin-bottom: 16px; }
       .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
       .grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; }
@@ -494,6 +613,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       .layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
       @media (min-width: 1100px) { .layout { grid-template-columns: 1.4fr 1fr; align-items: start; } }
       .clickable { cursor: pointer; }
+      .pin-banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--uui-color-positive-standalone); border-radius: var(--uui-border-radius); background: var(--uui-color-surface-alt); }
       .detail-meta { display: flex; flex-direction: column; gap: 6px; font-size: var(--uui-type-default-size); }
       .mini-form { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--uui-color-border); }
       .row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }

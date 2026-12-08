@@ -153,12 +153,19 @@ export class MerchelloCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
     const totalLabel =
-      s.basket.formattedDisplayTotal ||
-      formatCurrency(
-        s.basket.displayTotal,
-        s.basket.displayCurrencySymbol || s.basket.currencySymbol,
-        s.currencyDecimalPlaces,
-      );
+      s.appliedGiftCards.length > 0
+        ? s.formattedRemainingBalanceDue ||
+          formatCurrency(
+            s.remainingBalanceDue,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+          )
+        : s.basket.formattedDisplayTotal ||
+          formatCurrency(
+            s.basket.displayTotal,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+          );
     const showInterstitial = this.engine.showInterstitial;
     const showMobilePayBar = !showInterstitial && !this.engine.isWidgetOwnedSubmit;
 
@@ -308,7 +315,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
         ? html`
             <div class="checkout-sticky-actions lg:hidden">
               <div class="flex items-center justify-between mb-2">
-                <span class="text-sm text-gray-600">Total</span>
+                <span class="text-sm text-gray-600">
+                  ${s.appliedGiftCards.length > 0
+                    ? this.engine.t("checkout.remainingDue", "Remaining due")
+                    : this.engine.t("checkout.total", "Total")}
+                </span>
                 <span class="text-lg font-semibold text-gray-900">${totalLabel}</span>
               </div>
               <button
@@ -329,8 +340,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
                       </span>
                     `
                   : this.engine.isZeroTotalOrder
-                    ? html`<span>Complete Order</span>`
-                    : html`<span>Pay ${totalLabel}</span>`}
+                    ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
+                    : html`<span>${this.engine.t("checkout.pay", "Pay")} ${totalLabel}</span>`}
               </button>
             </div>
           `

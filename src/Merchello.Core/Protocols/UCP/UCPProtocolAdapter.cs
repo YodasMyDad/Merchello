@@ -2418,7 +2418,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 NoTracking = true
             }, ct);
 
-            if (product == null || !product.CanPurchase)
+            if (product == null || !product.CanPurchase ||
+                (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished()))
             {
                 transientMessages.Add(new CheckoutMessageState
                 {
@@ -3192,13 +3193,37 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         var subtotal = ToMinorUnits(invoice.SubTotal, currency);
         var discount = Math.Abs(ToMinorUnits(invoice.Discount, currency));
         var shipping = ToMinorUnits(invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m, currency);
+        var fee = ToMinorUnits(invoice.PaymentFee ?? 0m, currency);
         var tax = ToMinorUnits(invoice.Tax, currency);
         var total = ToMinorUnits(invoice.Total, currency);
 
-        var computed = subtotal - discount + shipping + tax;
+        var computed = subtotal - discount + shipping + fee + tax;
+        if (invoice.PricesIncludeTax && computed > total)
+        {
+            var excess = computed - total;
+            var reduceSubtotal = Math.Min(excess, subtotal);
+            subtotal -= reduceSubtotal;
+            excess -= reduceSubtotal;
+            if (excess > 0 && shipping > 0)
+            {
+                var reduceShipping = Math.Min(excess, shipping);
+                shipping -= reduceShipping;
+            }
+
+            computed = subtotal - discount + shipping + fee + tax;
+        }
+
         if (computed != total)
         {
-            total = Math.Max(0L, computed);
+            var drift = total - computed;
+            if (Math.Abs(drift) <= 2 && tax + drift >= 0)
+            {
+                tax += drift;
+            }
+            else
+            {
+                total = Math.Max(0L, computed);
+            }
         }
 
         var breakdown = new List<CheckoutTotalBreakdown>
@@ -3207,6 +3232,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         };
         if (discount > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "discount", Label = "Discount", Amount = -discount });
         if (shipping > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fulfillment", Label = "Shipping", Amount = shipping });
+        if (fee > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fee", Label = "Payment Fee", Amount = fee });
         if (tax > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "tax", Label = "Tax", Amount = tax });
         breakdown.Add(new CheckoutTotalBreakdown { Type = "total", Label = "Total", Amount = total });
 
@@ -3215,6 +3241,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             Subtotal = subtotal,
             Discount = discount,
             Fulfillment = shipping,
+            Fee = fee,
             Tax = tax,
             Total = total,
             Currency = currency,

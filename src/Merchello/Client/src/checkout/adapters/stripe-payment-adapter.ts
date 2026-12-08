@@ -280,6 +280,7 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
 
       if (paymentIntent) {
         const vault = getVaultSettings();
+        const consentCtx = getCustomerContext();
         const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -292,6 +293,8 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
             idempotencyKey: options.idempotencyKey,
             savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
             setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+            acceptedTerms: options.acceptedTerms ?? consentCtx?.acceptedTerms,
+            acceptedRecurringBilling: options.acceptedRecurringBilling ?? consentCtx?.acceptedRecurringBilling,
           }),
         });
 

@@ -9,6 +9,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import type {
   AnalyticsSummaryDto,
   TimeSeriesResultDto,
@@ -60,6 +61,13 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
   #isConnected = false;
   #loadRequestId = 0;
+  @state() private _activeStoreId: string | null = getActiveStoreId() ?? null;
+
+  #handleStoreChanged = (): void => {
+    this._activeStoreId = getActiveStoreId() ?? null;
+    void this._loadSettings();
+    void this._loadAllData();
+  };
 
   private _getDefaultDateRange(): DateRange {
     const end = new Date();
@@ -71,6 +79,8 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._activeStoreId = getActiveStoreId() ?? null;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadSettings();
     this._loadAllData();
   }
@@ -78,6 +88,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadSettings(): Promise<void> {
@@ -292,6 +303,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
                 ${this._renderKpiCards()}
                 ${this._renderCharts()}
                 <merchello-analytics-widgets-slot
+                  .storeId=${this._activeStoreId}
                   .timeframe=${{
                     startDate: this._formatDateForApi(this._dateRange.startDate),
                     endDate: this._formatDateForApi(this._dateRange.endDate),

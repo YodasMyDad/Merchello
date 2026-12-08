@@ -1,10 +1,15 @@
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -25,14 +30,26 @@ public class DraftOrderCheckoutController(
     ICheckoutSessionService checkoutSessionService,
     LineItemFactory lineItemFactory,
     ICurrencyService currencyService,
-    IOptions<MerchelloSettings> settings) : ControllerBase
+    IOptions<MerchelloSettings> settings,
+    IRateLimiter? rateLimiter = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
 {
+    private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
+    private const int MaxDraftLinkAttemptsPerMinute = 20;
+
     [HttpGet("api/merchello/checkout/draft/{token}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status410Gone)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetDraftPreview(string token, CancellationToken ct = default)
     {
+        if (!TryAcquireRateLimit("preview"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many requests. Please try again shortly." });
+        }
+
         var draft = await draftOrderService.GetByTokenAsync(token, ct);
         if (draft == null)
         {
@@ -41,7 +58,7 @@ public class DraftOrderCheckoutController(
 
         if (draft.Status == DraftOrderStatus.Completed)
         {
-            return StatusCode(StatusCodes.Status410Gone, new { error = "This draft order has already been paid.", invoiceId = draft.ConvertedInvoiceId });
+            return StatusCode(StatusCodes.Status410Gone, new { error = "This draft order has already been paid." });
         }
 
         if (draft.Status is DraftOrderStatus.Cancelled or DraftOrderStatus.Expired ||
@@ -63,7 +80,7 @@ public class DraftOrderCheckoutController(
             total = draft.Total,
             formattedTotal = currencyService.FormatWithSymbol(draft.Total, draft.CurrencySymbol),
             expiresAtUtc = draft.PaymentLinkExpiresAtUtc,
-            landingUrl = draft.PaymentLinkLandingUrl,
+            landingUrl = ResolveSafeLocalRedirect(draft.PaymentLinkLandingUrl),
             lineItems = draft.LineItems.OrderBy(li => li.SortOrder).Select(li => new
             {
                 li.Name,
@@ -79,8 +96,14 @@ public class DraftOrderCheckoutController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status410Gone)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> StartDraftCheckout(string token, CancellationToken ct = default)
     {
+        if (!TryAcquireRateLimit("start"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many requests. Please try again shortly." });
+        }
+
         var draft = await draftOrderService.GetByTokenAsync(token, ct);
         if (draft == null)
         {
@@ -93,23 +116,75 @@ public class DraftOrderCheckoutController(
             return StatusCode(StatusCodes.Status410Gone, new { error = "This payment link is no longer active." });
         }
 
+        var redirectUrl = ResolveSafeLocalRedirect(draft.PaymentLinkLandingUrl);
+
+        // Reuse an active basket already bound to this draft to prevent duplicate baskets on link prefetch/reload
+        var existingBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (existingBasket != null &&
+            existingBasket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var existingDraftId) &&
+            string.Equals(existingDraftId, draft.Id.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(new { success = true, basketId = existingBasket.Id, redirectUrl });
+        }
+
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var storeCurrencyCode = !string.IsNullOrWhiteSpace(draft.StoreCurrencyCode)
+            ? draft.StoreCurrencyCode
+            : runtime?.Merchello.StoreCurrencyCode ?? settings.Value.StoreCurrencyCode;
+        var isMultiCurrency = !string.Equals(draft.CurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+        decimal presentmentToStoreRate = 1m;
+        if (isMultiCurrency && exchangeRateCache != null)
+        {
+            var rate = await exchangeRateCache.GetRateAsync(draft.CurrencyCode, storeCurrencyCode, ct);
+            if (rate is > 0m)
+            {
+                presentmentToStoreRate = rate.Value;
+            }
+        }
+
+        decimal ToStoreAmount(decimal presentmentAmount) =>
+            isMultiCurrency
+                ? currencyService.Round(presentmentAmount * presentmentToStoreRate, storeCurrencyCode)
+                : presentmentAmount;
+
         var basket = checkoutService.CreateBasket(draft.CurrencyCode, draft.CurrencySymbol, draft.CustomerId);
         basket.BillingAddress = draft.BillingAddress;
         basket.ShippingAddress = draft.ShippingSameAsBilling ? draft.BillingAddress : draft.ShippingAddress;
+        var draftProtected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Core.Constants.ExtendedDataKeys.DraftOrderId] = draft.Id.ToString(),
+            [Core.Constants.ExtendedDataKeys.DraftOrderNumber] = draft.DraftNumber
+        };
+        if (draft.TaxExempt)
+        {
+            draftProtected[Core.Constants.ExtendedDataKeys.IsTaxExempt] = "true";
+        }
+        basket.SetProtectedExtendedData(draftProtected);
 
         foreach (var item in draft.LineItems.OrderBy(li => li.SortOrder))
         {
+            var storeUnitPrice = ToStoreAmount(item.UnitPrice);
+            var storeCost = ToStoreAmount(item.Cost);
             var li = LineItemFactory.CreateCustomLineItem(
                 Guid.Empty,
                 item.Name,
                 item.Sku ?? $"DRAFT-{item.SortOrder + 1}",
-                item.UnitPrice,
-                item.Cost,
+                storeUnitPrice,
+                storeCost,
                 item.Quantity,
                 item.IsTaxable && !draft.TaxExempt,
                 draft.TaxExempt ? 0m : item.TaxRate);
             li.ProductId = item.ProductId;
             li.LineItemType = item.LineItemType;
+            li.TaxGroupId = item.TaxGroupId;
+            if (isMultiCurrency)
+            {
+                li.PresentmentUnitPriceOverride = item.UnitPrice;
+            }
+
             li.ExtendedData[Core.Constants.ExtendedDataKeys.DraftOrderId] = draft.Id.ToString();
             li.ExtendedData[Core.Constants.ExtendedDataKeys.DraftOrderNumber] = draft.DraftNumber;
             basket.LineItems.Add(li);
@@ -120,7 +195,7 @@ public class DraftOrderCheckoutController(
             basket.LineItems.Add(lineItemFactory.CreateDiscountLineItem(
                 draft.DiscountDescription ?? "Quote Discount",
                 $"DRAFT-DISC-{draft.DraftNumber}",
-                -draft.DiscountAmount));
+                -ToStoreAmount(draft.DiscountAmount)));
         }
 
         await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
@@ -128,7 +203,7 @@ public class DraftOrderCheckoutController(
             Basket = basket,
             CountryCode = basket.ShippingAddress.CountryCode,
             RegionCode = basket.ShippingAddress.CountyState?.RegionCode,
-            ShippingAmountOverride = draft.ShippingAmount
+            ShippingAmountOverride = ToStoreAmount(draft.ShippingAmount)
         }, ct);
 
         await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
@@ -149,11 +224,6 @@ public class DraftOrderCheckoutController(
                 expires: DateTimeOffset.UtcNow.AddDays(7),
                 httpOnly: true));
 
-        var redirectUrl = !string.IsNullOrWhiteSpace(draft.PaymentLinkLandingUrl) &&
-                          Uri.IsWellFormedUriString(draft.PaymentLinkLandingUrl, UriKind.Relative)
-            ? draft.PaymentLinkLandingUrl
-            : "/checkout";
-
         return Ok(new { success = true, basketId = basket.Id, redirectUrl });
     }
 
@@ -170,11 +240,40 @@ public class DraftOrderCheckoutController(
         if (startResult is OkObjectResult ok && ok.Value != null)
         {
             var redirectProp = ok.Value.GetType().GetProperty("redirectUrl")?.GetValue(ok.Value)?.ToString();
-            return Redirect(string.IsNullOrWhiteSpace(redirectUrlOrDefault(redirectProp)) ? "/checkout" : redirectProp!);
+            return LocalRedirect(ResolveSafeLocalRedirect(redirectProp));
         }
 
         return startResult;
     }
 
-    private static string redirectUrlOrDefault(string? url) => string.IsNullOrWhiteSpace(url) ? "/checkout" : url;
+    private string ResolveSafeLocalRedirect(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return "/checkout";
+        }
+
+        var trimmed = candidate.Trim();
+        // Reject protocol-relative ("//evil.com"), backslash ("/\evil.com"), or absolute URLs
+        if (trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.StartsWith("/\\", StringComparison.Ordinal) ||
+            !trimmed.StartsWith("/", StringComparison.Ordinal))
+        {
+            return "/checkout";
+        }
+
+        return Url != null && !Url.IsLocalUrl(trimmed) ? "/checkout" : trimmed;
+    }
+
+    private bool TryAcquireRateLimit(string bucket)
+    {
+        if (rateLimiter == null)
+        {
+            return true;
+        }
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var res = rateLimiter.TryAcquire($"draft-link:{bucket}:{ip}", MaxDraftLinkAttemptsPerMinute, RateLimitWindow);
+        return res.IsAllowed;
+    }
 }

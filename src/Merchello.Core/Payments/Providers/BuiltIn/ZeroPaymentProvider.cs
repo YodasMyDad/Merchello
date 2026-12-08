@@ -47,7 +47,7 @@ public class ZeroPaymentProvider : PaymentProviderBase
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Amount > 0m)
+        if (request.Amount != 0m)
         {
             return Task.FromResult(PaymentSessionResult.Failed(
                 "Zero-value payment provider can only be used for orders with a zero total."));
@@ -68,7 +68,7 @@ public class ZeroPaymentProvider : PaymentProviderBase
         ProcessPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Amount is not null and not 0m)
+        if (!request.Amount.HasValue || request.Amount.Value != 0m)
         {
             return Task.FromResult(PaymentResult.Failed(
                 "Zero-value payment provider can only process orders with a total of 0."));

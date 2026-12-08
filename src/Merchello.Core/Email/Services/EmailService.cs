@@ -13,6 +13,7 @@ using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -45,7 +46,8 @@ public class EmailService(
     ILogger<EmailService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IOptionsMonitor<GlobalSettings>? globalSettings = null,
-    ICatalogLocalizationService? catalogLocalizationService = null) : IEmailService
+    ICatalogLocalizationService? catalogLocalizationService = null,
+    IStoreContext? storeContext = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
@@ -155,6 +157,7 @@ public class EmailService(
         var delivery = new OutboundDelivery
         {
             Id = deliveryId,
+            StoreId = config.StoreId ?? storeContext?.GetStampStoreId(),
             DeliveryType = OutboundDeliveryType.Email,
             ConfigurationId = config.Id,
             Topic = config.Topic,
@@ -699,6 +702,7 @@ public class EmailService(
         {
             var query = db.OutboundDeliveries
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Email);
 
             if (parameters.ConfigurationId.HasValue)
@@ -754,6 +758,7 @@ public class EmailService(
         {
             var delivery = await db.OutboundDeliveries
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .FirstOrDefaultAsync(
                     d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email,
                     ct);
@@ -786,6 +791,7 @@ public class EmailService(
             delivery = await scope.ExecuteWithContextAsync(async db =>
             {
                 var existing = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .FirstOrDefaultAsync(
                         d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email,
                         ct);
@@ -849,6 +855,7 @@ public class EmailService(
             {
                 // Recover stale Sending deliveries abandoned after a process crash/restart
                 var recoveredCount = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
                                 x.Status == OutboundDeliveryStatus.Sending &&
                                 x.DateSent.HasValue &&
@@ -865,6 +872,7 @@ public class EmailService(
 
                 return await db.OutboundDeliveries
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
                                 (x.Status == OutboundDeliveryStatus.Pending ||
                                  (x.Status == OutboundDeliveryStatus.Retrying && (!x.NextRetryUtc.HasValue || x.NextRetryUtc <= now))))
@@ -954,7 +962,7 @@ public class EmailService(
 
             try
             {
-                var (html, renderWarnings) = await templateRenderer.RenderWithWarningsAsync(config.TemplatePath, context.EmailModel, ct);
+                var (html, renderWarnings) = await RenderTemplateWithWarningsRuntimeAsync(config, context, ct);
                 result.Body = html;
                 foreach (var warning in renderWarnings)
                 {
@@ -1217,6 +1225,34 @@ public class EmailService(
         RuntimeEmailContext context,
         CancellationToken ct)
     {
+        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        if (inlineBody != null)
+        {
+            return inlineBody;
+        }
+
+        return await templateRenderer.RenderAsync(effectiveTemplatePath, context.EmailModel, ct);
+    }
+
+    private async Task<(string Html, IReadOnlyList<string> Warnings)> RenderTemplateWithWarningsRuntimeAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        CancellationToken ct)
+    {
+        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        if (inlineBody != null)
+        {
+            return (inlineBody, []);
+        }
+
+        return await templateRenderer.RenderWithWarningsAsync(effectiveTemplatePath, context.EmailModel, ct);
+    }
+
+    private async Task<(string? InlineBody, string EffectiveTemplatePath)> ResolveLocalizedTemplateAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        CancellationToken ct)
+    {
         var effectiveTemplatePath = config.TemplatePath;
         if (catalogLocalizationService != null && config.Id != Guid.Empty)
         {
@@ -1224,6 +1260,15 @@ public class EmailService(
             if (!string.IsNullOrWhiteSpace(targetCulture))
             {
                 var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.BodyTemplate))
+                {
+                    var renderedInline = ResolveTokensRuntime(
+                        emailTranslation.BodyTemplate,
+                        context.EmailModel,
+                        context.NotificationType);
+                    return (renderedInline, effectiveTemplatePath);
+                }
+
                 if (!string.IsNullOrWhiteSpace(emailTranslation?.TemplatePath))
                 {
                     effectiveTemplatePath = emailTranslation.TemplatePath;
@@ -1231,7 +1276,7 @@ public class EmailService(
             }
         }
 
-        return await templateRenderer.RenderAsync(effectiveTemplatePath, context.EmailModel, ct);
+        return (null, effectiveTemplatePath);
     }
 
     private static string? ExtractNotificationCulture(object? emailModel)

@@ -85,6 +85,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
             Code = code,
             Pin = pin,
             Amount = amount,
+            CurrencyCode = request.CurrencyCode,
             InvoiceId = request.InvoiceId,
             TransactionReference = $"gc-pay-{request.InvoiceId:N}-{code.Trim().ToUpperInvariant()}",
             Description = $"Checkout payment for invoice {request.InvoiceId}"

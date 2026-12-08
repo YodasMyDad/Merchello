@@ -14,8 +14,8 @@ export interface DraftOrderLineItemDto {
   isTaxable: boolean;
   taxGroupId?: string | null;
   taxRate: number;
-  lineItemType: string;
-  sortOrder: number;
+  lineItemType: number | string;
+  lineTotal: number;
 }
 
 export interface DraftOrderListItemDto {
@@ -97,7 +97,7 @@ export interface CreateDraftOrderDto {
   discountAmount?: number;
   discountDescription?: string | null;
   reserveInventory?: boolean;
-  reserveInventoryUntilUtc?: string | null;
+  reserveInventoryMinutes?: number | null;
   purchaseOrder?: string | null;
   notes?: string | null;
   lineItems: CreateDraftOrderLineItemDto[];
@@ -117,5 +117,5 @@ export interface DraftPaymentLinkResultDto {
 
 export interface ConvertDraftOrderDto {
   markAsPaid?: boolean;
-  paymentReference?: string | null;
+  paymentProviderAlias?: string | null;
 }

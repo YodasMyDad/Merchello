@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using Merchello.Core.Data;
+using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -13,7 +15,8 @@ namespace Merchello.Core.Search.Providers.BuiltIn;
 /// Aggregates prices and facets in memory to stay 100% compatible with Umbraco's SQLite provider (zero ef_min/ef_max).
 /// </summary>
 public class DatabaseSearchProvider(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : SearchProviderBase
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase
 {
     public const string ProviderKey = "database";
 
@@ -33,16 +36,49 @@ public class DatabaseSearchProvider(
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
 
+        HashSet<Guid>? allowedProductIds = null;
+        if (multiStoreService != null && query.StoreId.HasValue && query.StoreId.Value != Guid.Empty)
+        {
+            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+            if (allowedProductIds is { Count: 0 })
+            {
+                sw.Stop();
+                return new SearchResult
+                {
+                    ProviderKey = ProviderKey,
+                    TotalCount = 0,
+                    Page = page,
+                    PageSize = pageSize,
+                    DurationMs = sw.ElapsedMilliseconds,
+                    Hits = [],
+                    Facets = []
+                };
+            }
+        }
+
+        var normalizedCulture = string.IsNullOrWhiteSpace(query.Culture) ? null : query.Culture.Trim();
+        var neutralCulture = normalizedCulture?.Split('-')[0];
+
         List<ProductRoot> roots;
+        Dictionary<Guid, ProductRootTranslation> translationsByRoot = [];
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            roots = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
+            (roots, translationsByRoot) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                IQueryable<ProductRoot> q = db.RootProducts
                     .AsNoTracking()
                     .Where(pr => !pr.NoIndex &&
                                  pr.Status == ProductStatus.Active &&
                                  (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
+
+                if (allowedProductIds != null)
+                {
+                    var allowedList = allowedProductIds.ToList();
+                    q = q.Where(pr => allowedList.Contains(pr.Id));
+                }
+
+                var foundRoots = await q
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
                     .Include(pr => pr.Products)
@@ -51,7 +87,30 @@ public class DatabaseSearchProvider(
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
                     .AsSplitQuery()
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+
+                var trMap = new Dictionary<Guid, ProductRootTranslation>();
+                if (!string.IsNullOrWhiteSpace(normalizedCulture) && foundRoots.Count > 0)
+                {
+                    var rootIds = foundRoots.Select(r => r.Id).ToList();
+                    var trRows = await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => rootIds.Contains(t.ProductRootId) &&
+                                    (t.Culture == normalizedCulture ||
+                                     (neutralCulture != null &&
+                                      (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))))
+                        .ToListAsync(ct);
+
+                    foreach (var group in trRows.GroupBy(t => t.ProductRootId))
+                    {
+                        trMap[group.Key] = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                    }
+                }
+
+                return (foundRoots, trMap);
+            });
             scope.Complete();
         }
 
@@ -106,10 +165,12 @@ public class DatabaseSearchProvider(
                 continue;
             }
 
+            translationsByRoot.TryGetValue(root.Id, out var translation);
+
             double score = 1.0;
             if (tokens.Length > 0)
             {
-                score = ComputeMatchScore(root, tokens);
+                score = ComputeMatchScore(root, translation, tokens);
                 if (score <= 0)
                 {
                     continue;
@@ -123,9 +184,13 @@ public class DatabaseSearchProvider(
             {
                 ProductRootId = root.Id,
                 DefaultProductId = defaultVariant.Id,
-                Name = root.RootName ?? defaultVariant.Name ?? string.Empty,
+                Name = !string.IsNullOrWhiteSpace(translation?.RootName)
+                    ? translation.RootName
+                    : (root.RootName ?? defaultVariant.Name ?? string.Empty),
                 Sku = defaultVariant.Sku,
-                RootUrl = root.RootUrl,
+                RootUrl = !string.IsNullOrWhiteSpace(translation?.RootUrl)
+                    ? translation.RootUrl
+                    : root.RootUrl,
                 ImageUrl = imageUrl,
                 MinPrice = minPrice,
                 MaxPrice = maxPrice,
@@ -179,27 +244,72 @@ public class DatabaseSearchProvider(
             return [];
         }
 
+        HashSet<Guid>? allowedProductIds = null;
+        if (multiStoreService != null && storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeId.Value, ct);
+            if (allowedProductIds is { Count: 0 })
+            {
+                return [];
+            }
+        }
+
         var normalized = prefix.Trim().ToLowerInvariant();
         var limit = Math.Clamp(maxResults, 1, 20);
         var nowUtc = DateTime.UtcNow;
+        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+        var neutralCulture = normalizedCulture?.Split('-')[0];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var names = await scope.ExecuteWithContextAsync(async db =>
-            await db.RootProducts
+        {
+            var baseQuery = db.RootProducts
                 .AsNoTracking()
                 .Where(pr => !pr.NoIndex &&
                              pr.Status == ProductStatus.Active &&
                              (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                             (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
-                             pr.RootName != null &&
-                             pr.RootName.ToLower().Contains(normalized))
+                             (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
+
+            if (allowedProductIds != null)
+            {
+                var allowedList = allowedProductIds.ToList();
+                baseQuery = baseQuery.Where(pr => allowedList.Contains(pr.Id));
+            }
+
+            var rootMatches = await baseQuery
+                .Where(pr => pr.RootName != null && pr.RootName.ToLower().Contains(normalized))
                 .Select(pr => pr.RootName!)
                 .Distinct()
                 .Take(limit * 3)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+
+            if (!string.IsNullOrWhiteSpace(normalizedCulture))
+            {
+                var publishedRootIds = await baseQuery.Select(pr => pr.Id).ToListAsync(ct);
+                if (publishedRootIds.Count > 0)
+                {
+                    var trMatches = await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => publishedRootIds.Contains(t.ProductRootId) &&
+                                    (t.Culture == normalizedCulture ||
+                                     (neutralCulture != null &&
+                                      (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))) &&
+                                    t.RootName != null &&
+                                    t.RootName.ToLower().Contains(normalized))
+                        .Select(t => t.RootName!)
+                        .Distinct()
+                        .Take(limit * 3)
+                        .ToListAsync(ct);
+                    rootMatches.AddRange(trMatches);
+                }
+            }
+
+            return rootMatches;
+        });
         scope.Complete();
 
         return names
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(n => n.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase))
             .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
             .Take(limit)
@@ -232,10 +342,14 @@ public class DatabaseSearchProvider(
         };
     }
 
-    private static double ComputeMatchScore(ProductRoot root, string[] tokens)
+    private static double ComputeMatchScore(ProductRoot root, ProductRootTranslation? translation, string[] tokens)
     {
-        var name = root.RootName ?? string.Empty;
-        var description = root.Description ?? string.Empty;
+        var name = !string.IsNullOrWhiteSpace(translation?.RootName)
+            ? $"{translation.RootName} {root.RootName ?? string.Empty}"
+            : (root.RootName ?? string.Empty);
+        var description = !string.IsNullOrWhiteSpace(translation?.Description)
+            ? $"{translation.Description} {root.Description ?? string.Empty}"
+            : (root.Description ?? string.Empty);
         var skus = string.Join(' ', root.Products.Select(p => p.Sku ?? string.Empty));
         var variantNames = string.Join(' ', root.Products.Select(p => p.Name ?? string.Empty));
         var collections = string.Join(' ', root.Collections.Select(c => c.Name ?? string.Empty));

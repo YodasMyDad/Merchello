@@ -1,6 +1,7 @@
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,6 +110,8 @@ public class FulfilmentRetryJob(
         using var scope = serviceScopeFactory.CreateScope();
         var fulfilmentService = scope.ServiceProvider.GetRequiredService<IFulfilmentService>();
         var notificationPublisher = scope.ServiceProvider.GetRequiredService<IMerchelloNotificationPublisher>();
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
 
         // Get orders ready for retry
         var ordersToRetry = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
@@ -133,78 +136,93 @@ public class FulfilmentRetryJob(
 
             try
             {
-                logger.LogInformation("Retrying fulfilment submission for order {OrderId} (attempt {Attempt}/{MaxAttempts})",
-                    order.Id, order.FulfilmentRetryCount + 1, _settings.MaxRetryAttempts);
-
-                var result = await fulfilmentService.SubmitOrderAsync(order.Id, stoppingToken);
-
-                if (result.Success && !string.IsNullOrEmpty(result.ResultObject?.FulfilmentProviderReference))
+                IDisposable? storeScope = null;
+                if (storeContext != null && order.StoreId.HasValue)
                 {
-                    logger.LogInformation("Fulfilment retry successful for order {OrderId}. Reference: {Reference}",
-                        order.Id, result.ResultObject.FulfilmentProviderReference);
-
-                    // Resolve provider config for notification
-                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
-                        logger,
-                        $"resolve fulfilment provider for order {order.Id}",
-                        stoppingToken);
-
-                    if (providerConfig != null)
+                    var orderStore = multiStoreService != null
+                        ? await multiStoreService.GetStoreByIdAsync(order.StoreId.Value, stoppingToken)
+                        : null;
+                    if (orderStore != null)
                     {
-                        await notificationPublisher.PublishAsync(
-                            new FulfilmentSubmittedNotification(result.ResultObject, providerConfig),
-                            stoppingToken);
+                        storeScope = storeContext.BeginScope(orderStore.Id, orderStore.StoreKey, orderStore.IsDefault);
                     }
                 }
-                else if (result.ResultObject?.Status == Accounting.Models.OrderStatus.FulfilmentFailed)
+
+                using (storeScope)
                 {
-                    logger.LogError("Fulfilment retry failed for order {OrderId} after {RetryCount} attempts. Max retries exceeded.",
-                        order.Id, result.ResultObject.FulfilmentRetryCount);
+                    logger.LogInformation("Retrying fulfilment submission for order {OrderId} (attempt {Attempt}/{MaxAttempts})",
+                        order.Id, order.FulfilmentRetryCount + 1, _settings.MaxRetryAttempts);
 
-                    // Resolve provider config for notification
-                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
-                        logger,
-                        $"resolve fulfilment provider for order {order.Id}",
-                        stoppingToken);
+                    var result = await fulfilmentService.SubmitOrderAsync(order.Id, stoppingToken);
 
-                    if (providerConfig != null)
+                    if (result.Success && !string.IsNullOrEmpty(result.ResultObject?.FulfilmentProviderReference))
                     {
-                        await notificationPublisher.PublishAsync(
-                            new FulfilmentSubmissionFailedNotification(
-                                result.ResultObject,
-                                providerConfig,
-                                result.ResultObject.FulfilmentErrorMessage ?? "Unknown error"),
+                        logger.LogInformation("Fulfilment retry successful for order {OrderId}. Reference: {Reference}",
+                            order.Id, result.ResultObject.FulfilmentProviderReference);
+
+                        // Resolve provider config for notification
+                        var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                            logger,
+                            $"resolve fulfilment provider for order {order.Id}",
                             stoppingToken);
+
+                        if (providerConfig != null)
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new FulfilmentSubmittedNotification(result.ResultObject, providerConfig),
+                                stoppingToken);
+                        }
                     }
-                }
-                else if (result.ResultObject != null)
-                {
-                    logger.LogWarning(
-                        "Fulfilment retry attempt failed for order {OrderId} (attempt {Attempt}/{MaxAttempts}).",
-                        order.Id,
-                        result.ResultObject.FulfilmentRetryCount,
-                        _settings.MaxRetryAttempts);
-
-                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
-                        logger,
-                        $"resolve fulfilment provider for order {order.Id}",
-                        stoppingToken);
-
-                    if (providerConfig != null)
+                    else if (result.ResultObject?.Status == Accounting.Models.OrderStatus.FulfilmentFailed)
                     {
-                        await notificationPublisher.PublishAsync(
-                            new FulfilmentSubmissionAttemptFailedNotification(
-                                result.ResultObject,
-                                providerConfig,
-                                result.Messages.FirstOrDefault()?.Message
-                                    ?? result.ResultObject.FulfilmentErrorMessage
-                                    ?? "Unknown error",
-                                result.ResultObject.FulfilmentRetryCount,
-                                _settings.MaxRetryAttempts),
+                        logger.LogError("Fulfilment retry failed for order {OrderId} after {RetryCount} attempts. Max retries exceeded.",
+                            order.Id, result.ResultObject.FulfilmentRetryCount);
+
+                        // Resolve provider config for notification
+                        var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                            logger,
+                            $"resolve fulfilment provider for order {order.Id}",
                             stoppingToken);
+
+                        if (providerConfig != null)
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new FulfilmentSubmissionFailedNotification(
+                                    result.ResultObject,
+                                    providerConfig,
+                                    result.ResultObject.FulfilmentErrorMessage ?? "Unknown error"),
+                                stoppingToken);
+                        }
+                    }
+                    else if (result.ResultObject != null)
+                    {
+                        logger.LogWarning(
+                            "Fulfilment retry attempt failed for order {OrderId} (attempt {Attempt}/{MaxAttempts}).",
+                            order.Id,
+                            result.ResultObject.FulfilmentRetryCount,
+                            _settings.MaxRetryAttempts);
+
+                        var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                            logger,
+                            $"resolve fulfilment provider for order {order.Id}",
+                            stoppingToken);
+
+                        if (providerConfig != null)
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new FulfilmentSubmissionAttemptFailedNotification(
+                                    result.ResultObject,
+                                    providerConfig,
+                                    result.Messages.FirstOrDefault()?.Message
+                                        ?? result.ResultObject.FulfilmentErrorMessage
+                                        ?? "Unknown error",
+                                    result.ResultObject.FulfilmentRetryCount,
+                                    _settings.MaxRetryAttempts),
+                                stoppingToken);
+                        }
                     }
                 }
             }

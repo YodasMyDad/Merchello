@@ -41,6 +41,11 @@ public sealed class SearchCustomersTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Customers.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
         var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
         var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();

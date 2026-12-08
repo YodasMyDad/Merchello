@@ -28,8 +28,8 @@ public class PriceListDbMapping : IEntityTypeConfiguration<PriceList>
             .HasDatabaseName("IX_merchelloPriceLists_StoreId_Alias");
 
         builder.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3).HasDefaultValue("USD");
-        builder.Property(x => x.Priority).HasDefaultValue(1000);
-        builder.Property(x => x.IsActive).HasDefaultValue(true);
+        builder.Property(x => x.Priority).HasDefaultValue(1000).ValueGeneratedNever();
+        builder.Property(x => x.IsActive).HasDefaultValue(true).ValueGeneratedNever();
 
         builder.Property(x => x.StartsAtUtc)
             .HasConversion(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);

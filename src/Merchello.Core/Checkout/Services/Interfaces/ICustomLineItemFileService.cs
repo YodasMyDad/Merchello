@@ -18,4 +18,30 @@ public interface ICustomLineItemFileService
     Task<(byte[] Content, string ContentType, string FileName)?> ReadUploadAsync(
         string opaqueToken,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Validates whether a string is a structurally valid opaque upload token.
+    /// </summary>
+    bool IsValidToken(string? opaqueToken) => false;
+
+    /// <summary>
+    /// Returns the stored byte size of an uploaded file token, or null if not found.
+    /// </summary>
+    Task<long?> GetUploadSizeBytesAsync(string opaqueToken, CancellationToken ct = default) =>
+        Task.FromResult<long?>(null);
+
+    /// <summary>
+    /// Permanently deletes an uploaded file identified by its opaque token (used by GDPR erasure and orphan cleanup).
+    /// </summary>
+    Task<bool> DeleteUploadAsync(string opaqueToken, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
+    /// Deletes unreferenced uploaded files older than <paramref name="minAge"/>.
+    /// </summary>
+    Task<int> CleanupOrphanedUploadsAsync(
+        TimeSpan minAge,
+        IReadOnlySet<string> referencedTokens,
+        CancellationToken ct = default) =>
+        Task.FromResult(0);
 }

@@ -23,21 +23,24 @@ flowchart LR
 Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
 
 ```csharp
+using Merchello.Core.Discounts.Providers.Interfaces;
+using Merchello.Core.Discounts.Providers.Models;
+
 public sealed class TradeAccountDiscountRuleProvider : IDiscountRuleProvider
 {
     public string Alias => "trade-account-tier";
-    public string DisplayName => "Trade Account Minimum Credit";
+    public string DisplayName => "Trade Account Minimum Spend";
+    public string Description => "Matches orders meeting a minimum trade subtotal threshold.";
+    public IReadOnlyList<string> SettingKeys => ["minOrderTotal"];
 
-    public Task<DiscountRuleEvaluationResult> EvaluateAsync(
-        DiscountRuleEvaluationContext context,
-        CancellationToken ct = default)
+    public DiscountRuleEvaluationResult Evaluate(DiscountRuleEvaluationContext context)
     {
-        var required = context.Config.TryGetValue("minOrderTotal", out var raw)
-            && decimal.TryParse(raw?.ToString(), out var min) ? min : 500m;
+        var required = context.Settings.TryGetValue("minOrderTotal", out var raw)
+            && decimal.TryParse(raw, out var min) ? min : 500m;
 
-        return Task.FromResult(context.SubTotal >= required
-            ? DiscountRuleEvaluationResult.Pass()
-            : DiscountRuleEvaluationResult.Fail($"Trade discount requires at least {required:F2}."));
+        return context.DiscountContext.SubTotal >= required
+            ? DiscountRuleEvaluationResult.Match(context.CandidateLineItems)
+            : DiscountRuleEvaluationResult.Fail($"Trade discount requires at least {required:F2}.");
     }
 }
 ```
@@ -51,12 +54,18 @@ Auto-discovered by `ExtensionManager` and executed in priority order through `IP
 Replace or decorate the default DB-backed `IProductAdapter` and `IProductPricingResolver` in DI to hydrate product snapshots from Umbraco content nodes, an ERP/PIM API, or compute custom formula prices from customer personalization inputs (`CustomPropertiesJson`):
 
 ```csharp
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
+
 public sealed class BlindsFormulaPricingResolver(IProductPricingResolver inner) : IProductPricingResolver
 {
-    public async Task<decimal> ResolveUnitPriceAsync(
-        ProductPricingContext context,
+    public async Task<ResolvedProductPrice> ResolveUnitPriceAsync(
+        ProductPricingResolutionContext context,
         CancellationToken ct = default)
     {
+        var resolved = await inner.ResolveUnitPriceAsync(context, ct);
+
         if (context.CustomProperties is { } props &&
             props.TryGetValue("widthCm", out var wStr) &&
             props.TryGetValue("heightCm", out var hStr) &&
@@ -64,10 +73,21 @@ public sealed class BlindsFormulaPricingResolver(IProductPricingResolver inner) 
             decimal.TryParse(hStr, out var height))
         {
             var sqMeters = Math.Max(0.5m, (width * height) / 10000m);
-            return Math.Round(sqMeters * context.BaseUnitPrice, 2, MidpointRounding.AwayFromZero);
+            var formulaPrice = Math.Round(sqMeters * resolved.UnitPrice, 2, MidpointRounding.AwayFromZero);
+            return new ResolvedProductPrice
+            {
+                UnitPrice = formulaPrice,
+                CompareAtPrice = resolved.CompareAtPrice,
+                CurrencyCode = resolved.CurrencyCode,
+                IsFixedPresentmentOverride = resolved.IsFixedPresentmentOverride,
+                PriceListId = resolved.PriceListId,
+                MarketId = resolved.MarketId,
+                PricesIncludeTax = resolved.PricesIncludeTax,
+                Source = "BlindsFormula"
+            };
         }
 
-        return await inner.ResolveUnitPriceAsync(context, ct);
+        return resolved;
     }
 }
 ```

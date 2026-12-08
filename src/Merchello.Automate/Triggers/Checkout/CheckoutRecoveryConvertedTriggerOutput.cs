@@ -1,6 +1,7 @@
+using Merchello.Automate.Triggers.Base;
 namespace Merchello.Automate.Triggers.Checkout;
 
-public sealed class CheckoutRecoveryConvertedTriggerOutput
+public sealed class CheckoutRecoveryConvertedTriggerOutput : MerchelloTriggerOutputBase
 {
     public Guid AbandonedCheckoutId { get; init; }
     public Guid InvoiceId { get; init; }

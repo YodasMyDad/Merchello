@@ -67,6 +67,35 @@ public interface ICheckoutPaymentGuardService
     bool IsDigitalLineItem(LineItem lineItem);
 
     /// <summary>
+    /// Returns true if a line item represents a recurring subscription product.
+    /// </summary>
+    bool IsSubscriptionLineItem(LineItem lineItem) => false;
+
+    /// <summary>
+    /// Returns true if the basket contains any recurring subscription line items.
+    /// </summary>
+    bool BasketHasSubscriptionProducts(Basket? basket) =>
+        basket?.LineItems.Any(IsSubscriptionLineItem) == true;
+
+    /// <summary>
+    /// Returns true if the invoice contains any recurring subscription line items.
+    /// </summary>
+    bool InvoiceHasSubscriptionProducts(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
+
+    /// <summary>
+    /// Enforces authenticated member login for subscription products, recurring billing consent,
+    /// and required store order terms consent. Returns an error message or null when valid.
+    /// </summary>
+    Task<string?> ValidateSubscriptionAndConsentRequirementsAsync(
+        Basket? basket,
+        Invoice? invoice,
+        bool? acceptedTerms,
+        bool? acceptedRecurringBilling,
+        bool requireConsent = true,
+        CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Checks whether an existing unpaid invoice matches the express session's addresses, currency, and shipping cost.
     /// </summary>
     bool ExpressInvoiceMatchesSession(

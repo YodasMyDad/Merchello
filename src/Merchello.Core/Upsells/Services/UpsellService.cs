@@ -3,6 +3,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.UpsellNotifications;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -48,18 +49,7 @@ public class UpsellService(
         {
             var query = db.UpsellRules
                 .AsNoTracking()
-                .AsQueryable();
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(r => r.StoreId == null || r.StoreId == sf.StoreId)
-                        : query.Where(r => r.StoreId == sf.StoreId);
-                }
-            }
+                .ApplyStoreScope(storeContext, r => r.StoreId);
 
             if (parameters.Status.HasValue)
                 query = query.Where(r => r.Status == parameters.Status.Value);
@@ -109,6 +99,7 @@ public class UpsellService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.UpsellRules
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
                 .FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
         scope.Complete();
         return result;
@@ -198,7 +189,10 @@ public class UpsellService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             rule = await readScope.ExecuteWithContextAsync(async db =>
-                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+                await db.UpsellRules
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
             readScope.Complete();
         }
 
@@ -358,7 +352,10 @@ public class UpsellService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             rule = await readScope.ExecuteWithContextAsync(async db =>
-                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+                await db.UpsellRules
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
             readScope.Complete();
         }
 
@@ -456,6 +453,7 @@ public class UpsellService(
             {
                 // Transition Scheduled -> Active when StartsAt is reached
                 var scheduledToActivate = await db.UpsellRules
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
                     .Where(r => r.Status == UpsellStatus.Scheduled && r.StartsAt <= now)
                     .ToListAsync(ct);
 
@@ -476,6 +474,7 @@ public class UpsellService(
 
                 // Transition Active -> Expired when EndsAt is passed
                 var activeToExpire = await db.UpsellRules
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
                     .Where(r => r.Status == UpsellStatus.Active && r.EndsAt.HasValue && r.EndsAt <= now)
                     .ToListAsync(ct);
 
@@ -520,13 +519,29 @@ public class UpsellService(
     /// <inheritdoc />
     public async Task<List<UpsellRule>> GetActiveUpsellRulesAsync(CancellationToken ct = default)
     {
-        var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
-        var scopedKey = storeId == Guid.Empty
-            ? CacheKey
-            : StoreCacheKeyHelper.BuildKey(storeId, "upsells", "active");
-        string[] tags = storeId == Guid.Empty
-            ? [CacheTag]
-            : [CacheTag, StoreCacheKeyHelper.BuildStoreTag(storeId)];
+        var filter = storeContext?.GetScopeFilter();
+        if (filter is { IsAllStores: true, IsUnrestrictedAllStores: false })
+        {
+            return await LoadActiveUpsellRulesFromDatabaseAsync(ct);
+        }
+
+        string scopedKey;
+        string[] tags;
+        if (filter is { IsUnrestrictedAllStores: true })
+        {
+            scopedKey = $"{CacheKey}:all-stores";
+            tags = [CacheTag];
+        }
+        else
+        {
+            var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
+            scopedKey = storeId == Guid.Empty
+                ? CacheKey
+                : StoreCacheKeyHelper.BuildKey(storeId, "upsells", "active");
+            tags = storeId == Guid.Empty
+                ? [CacheTag]
+                : [CacheTag, StoreCacheKeyHelper.BuildStoreTag(storeId)];
+        }
 
         if (cacheService != null)
         {
@@ -553,18 +568,8 @@ public class UpsellService(
         {
             var query = db.UpsellRules
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
                 .Where(r => r.Status == UpsellStatus.Active);
-
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(r => r.StoreId == null || r.StoreId == sf.StoreId)
-                        : query.Where(r => r.StoreId == sf.StoreId);
-                }
-            }
 
             return await query
                 .OrderBy(r => r.Priority)
@@ -598,7 +603,10 @@ public class UpsellService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             rule = await readScope.ExecuteWithContextAsync(async db =>
-                await db.UpsellRules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
+                await db.UpsellRules
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct));
             readScope.Complete();
         }
 
@@ -773,6 +781,12 @@ public class UpsellService(
         }
 
         cache.Remove(CacheKey);
+        cache.Remove($"{CacheKey}:all-stores");
+        var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        if (storeId != Guid.Empty)
+        {
+            cache.Remove(StoreCacheKeyHelper.BuildKey(storeId, "upsells", "active"));
+        }
     }
 
     #endregion

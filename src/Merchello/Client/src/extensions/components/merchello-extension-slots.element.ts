@@ -1,6 +1,9 @@
 import { LitElement, css, html, nothing, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import type { PropertyValues } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { umbExtensionsRegistry } from "@umbraco-cms/backoffice/extension-registry";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import type {
   ManifestMerchelloAnalyticsWidget,
   ManifestMerchelloBulkAction,
@@ -30,11 +33,118 @@ export class MerchelloAnalyticsWidgetsSlotElement extends UmbElementMixin(LitEle
   @state()
   private _manifests: ManifestMerchelloAnalyticsWidget[] = [];
 
+  #mountedWidgets = new Map<string, HTMLElement>();
+  #loadingAliases = new Set<string>();
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.observe(umbExtensionsRegistry.byType("merchelloAnalyticsWidget"), (manifests) => {
-      this._manifests = sortExtensionManifests(manifests as ManifestMerchelloAnalyticsWidget[]);
+      const sorted = sortExtensionManifests(manifests as ManifestMerchelloAnalyticsWidget[]);
+      const activeAliases = new Set(sorted.map((m) => m.alias));
+      for (const alias of this.#mountedWidgets.keys()) {
+        if (!activeAliases.has(alias)) {
+          this.#mountedWidgets.delete(alias);
+        }
+      }
+      this._manifests = sorted;
     });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#mountedWidgets.clear();
+    this.#loadingAliases.clear();
+  }
+
+  protected override updated(_changedProperties: PropertyValues): void {
+    super.updated(_changedProperties);
+    for (const manifest of this._manifests) {
+      void this.#ensureWidgetMounted(manifest);
+    }
+    this.#syncWidgetProps();
+  }
+
+  #syncWidgetProps(): void {
+    for (const el of this.#mountedWidgets.values()) {
+      const widget = el as HTMLElement & {
+        storeId?: string | null;
+        timeframe?: MerchelloAnalyticsTimeframe;
+      };
+      widget.storeId = this.storeId;
+      widget.timeframe = this.timeframe;
+    }
+  }
+
+  #findWidgetHost(alias: string): HTMLElement | undefined {
+    return Array.from(this.renderRoot.querySelectorAll<HTMLElement>(".widget-host")).find(
+      (el) => el.dataset.widgetAlias === alias,
+    );
+  }
+
+  async #ensureWidgetMounted(manifest: ManifestMerchelloAnalyticsWidget): Promise<void> {
+    const alias = manifest.alias;
+    const host = this.#findWidgetHost(alias);
+    if (!host) return;
+
+    const existing = this.#mountedWidgets.get(alias);
+    if (existing) {
+      if (existing.parentElement !== host) {
+        host.replaceChildren(existing);
+      }
+      return;
+    }
+
+    if (this.#loadingAliases.has(alias)) return;
+    this.#loadingAliases.add(alias);
+
+    try {
+      let element: HTMLElement | null = null;
+      const manifestAny = manifest as unknown as {
+        element?: (() => Promise<unknown>) | (new () => HTMLElement);
+        js?: (() => Promise<unknown>) | string;
+        elementName?: string;
+      };
+
+      const loader =
+        typeof manifestAny.element === "function" && !manifestAny.element.prototype?.connectedCallback
+          ? (manifestAny.element as () => Promise<unknown>)
+          : typeof manifestAny.js === "function"
+            ? manifestAny.js
+            : null;
+
+      if (typeof manifestAny.element === "function" && manifestAny.element.prototype?.connectedCallback) {
+        const Ctor = manifestAny.element as new () => HTMLElement;
+        element = new Ctor();
+      } else if (loader) {
+        const mod = (await loader()) as { default?: new () => HTMLElement; element?: new () => HTMLElement } | null;
+        const Ctor = mod?.default ?? mod?.element;
+        if (typeof Ctor === "function") {
+          element = new Ctor();
+        }
+      }
+
+      if (!element && manifestAny.elementName) {
+        element = document.createElement(manifestAny.elementName);
+      }
+
+      if (!element || !this.isConnected) return;
+
+      const widget = element as HTMLElement & {
+        storeId?: string | null;
+        timeframe?: MerchelloAnalyticsTimeframe;
+      };
+      widget.storeId = this.storeId;
+      widget.timeframe = this.timeframe;
+      this.#mountedWidgets.set(alias, element);
+      const currentHost = this.#findWidgetHost(alias);
+      if (currentHost) {
+        currentHost.replaceChildren(element);
+      }
+    } catch {
+      // Isolate faulty third-party analytics widget extensions so the dashboard stays responsive
+    } finally {
+      this.#loadingAliases.delete(alias);
+    }
   }
 
   override render() {
@@ -51,6 +161,7 @@ export class MerchelloAnalyticsWidgetsSlotElement extends UmbElementMixin(LitEle
               class=${manifest.meta?.columnSpan === 2 ? "span-2" : ""}
               data-extension-alias=${manifest.alias}>
               ${manifest.meta?.description ? html`<p class="widget-desc">${manifest.meta.description}</p>` : nothing}
+              <div class="widget-host" data-widget-alias=${manifest.alias}></div>
               <slot name=${manifest.alias}></slot>
             </uui-box>
           `,
@@ -105,6 +216,15 @@ export class MerchelloOrderLineActionsSlotElement extends UmbElementMixin(LitEle
   @state()
   private _manifests: ManifestMerchelloOrderLineAction[] = [];
 
+  #notificationContext?: UmbNotificationContext;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
+      this.#notificationContext = ctx;
+    });
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.observe(umbExtensionsRegistry.byType("merchelloOrderLineAction"), (manifests) => {
@@ -122,17 +242,26 @@ export class MerchelloOrderLineActionsSlotElement extends UmbElementMixin(LitEle
       quantity: this.quantity,
     };
 
-    if (manifest.meta.onExecute) {
-      await manifest.meta.onExecute(context);
-    }
+    try {
+      if (manifest.meta.onExecute) {
+        await manifest.meta.onExecute(context);
+      }
 
-    this.dispatchEvent(
-      new CustomEvent("merchello-order-line-action", {
-        bubbles: true,
-        composed: true,
-        detail: { alias: manifest.alias, context },
-      }),
-    );
+      this.dispatchEvent(
+        new CustomEvent("merchello-order-line-action", {
+          bubbles: true,
+          composed: true,
+          detail: { alias: manifest.alias, context },
+        }),
+      );
+    } catch (err) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: `${manifest.meta.label} failed`,
+          message: err instanceof Error ? err.message : "Extension action threw an error.",
+        },
+      });
+    }
   }
 
   override render() {
@@ -290,6 +419,15 @@ export class MerchelloBulkActionsSlotElement extends UmbElementMixin(LitElement)
   @state()
   private _manifests: ManifestMerchelloBulkAction[] = [];
 
+  #notificationContext?: UmbNotificationContext;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
+      this.#notificationContext = ctx;
+    });
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.observe(umbExtensionsRegistry.byType("merchelloBulkAction"), (manifests) => {
@@ -304,17 +442,26 @@ export class MerchelloBulkActionsSlotElement extends UmbElementMixin(LitElement)
       storeId: this.storeId,
     };
 
-    if (manifest.meta.onExecute) {
-      await manifest.meta.onExecute(context);
-    }
+    try {
+      if (manifest.meta.onExecute) {
+        await manifest.meta.onExecute(context);
+      }
 
-    this.dispatchEvent(
-      new CustomEvent("merchello-bulk-action", {
-        bubbles: true,
-        composed: true,
-        detail: { alias: manifest.alias, context },
-      }),
-    );
+      this.dispatchEvent(
+        new CustomEvent("merchello-bulk-action", {
+          bubbles: true,
+          composed: true,
+          detail: { alias: manifest.alias, context },
+        }),
+      );
+    } catch (err) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: `${manifest.meta.label} failed`,
+          message: err instanceof Error ? err.message : "Bulk extension action threw an error.",
+        },
+      });
+    }
   }
 
   override render() {

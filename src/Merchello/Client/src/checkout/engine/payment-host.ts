@@ -157,6 +157,8 @@ export class PaymentHost implements PaymentHostApi {
       setAsDefaultMethod: options.setAsDefaultMethod ?? vaultSettings.setAsDefaultMethod,
       returnUrl: options.returnUrl,
       idempotencyKey: options.idempotencyKey,
+      acceptedTerms: options.acceptedTerms ?? customerContext.acceptedTerms,
+      acceptedRecurringBilling: options.acceptedRecurringBilling ?? customerContext.acceptedRecurringBilling,
     };
 
     return this.currentAdapter.submit(invoiceId, mergedOptions);
@@ -493,12 +495,15 @@ export class PaymentHost implements PaymentHostApi {
           }
           this.clearErrors();
           const formData = this.collectFormData(fields);
+          const ctx = this.getCustomerContext();
           return checkoutApi.processDirectPayment({
             invoiceId: invoiceId || session.invoiceId || null,
             providerAlias: session.providerAlias ?? "",
             methodAlias: session.methodAlias ?? null,
             formData,
             idempotencyKey: submitOptions?.idempotencyKey,
+            acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
+            acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
           });
         },
         teardown: () => {

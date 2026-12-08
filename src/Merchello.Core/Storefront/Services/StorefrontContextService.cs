@@ -36,7 +36,8 @@ public class StorefrontContextService(
     ITaxProviderManager taxProviderManager,
     IShippingOptionEligibilityService shippingOptionEligibilityService,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IShippingProviderManager? shippingProviderManager = null) : IStorefrontContextService
+    IShippingProviderManager? shippingProviderManager = null,
+    IProductBundleService? productBundleService = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
     private const string ShippingLocationCacheKey = "merchello:ShippingLocation";
@@ -240,11 +241,12 @@ public class StorefrontContextService(
     public async Task<int> GetAvailableStockForLocationAsync(GetStockForLocationParameters parameters, CancellationToken ct = default)
     {
         var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
-        return GetAvailableStockForLocation(
+        return await GetAvailableStockForLocationInternalAsync(
             parameters.Product,
             parameters.CountryCode,
             parameters.RegionCode,
-            providerCapabilities);
+            providerCapabilities,
+            ct);
     }
 
     public async Task<bool> CanShipToCustomerAsync(Product product, CancellationToken ct = default)
@@ -296,7 +298,7 @@ public class StorefrontContextService(
                 ShowStockLevels: await GetShowStockLevelsAsync(ct));
         }
 
-        var availableStock = GetAvailableStockForLocation(product, countryCode, regionCode, providerCapabilities);
+        var availableStock = await GetAvailableStockForLocationInternalAsync(product, countryCode, regionCode, providerCapabilities, ct);
         var hasUnlimitedStock = availableStock == int.MaxValue;
         var hasStock = hasUnlimitedStock || availableStock >= quantity;
 
@@ -345,6 +347,58 @@ public class StorefrontContextService(
         var hasAnyLiveRateProvider = usesLiveRatesLookup.Values.Any(v => v);
 
         return (enabledProviderKeys, usesLiveRatesLookup, hasAnyLiveRateProvider);
+    }
+
+    private async Task<int> GetAvailableStockForLocationInternalAsync(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities,
+        CancellationToken ct)
+    {
+        if (product.IsBundle &&
+            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+            productBundleService != null)
+        {
+            var eligibleWarehouses = product.ProductRoot?.ProductRootWarehouses
+                .Select(prw => prw.Warehouse)
+                .Where(w => w != null)
+                .Select(w => w!)
+                .DistinctBy(w => w.Id)
+                .ToList() ?? [];
+
+            if (eligibleWarehouses.Count == 0 && product.ProductWarehouses is { Count: > 0 })
+            {
+                eligibleWarehouses = product.ProductWarehouses
+                    .Select(pw => pw.Warehouse)
+                    .Where(w => w != null)
+                    .Select(w => w!)
+                    .DistinctBy(w => w.Id)
+                    .ToList();
+            }
+
+            var totalBundleStock = 0;
+            foreach (var warehouse in eligibleWarehouses)
+            {
+                if (!warehouse.CanServeRegion(countryCode, regionCode)) continue;
+                if (!CanWarehouseShipProductToLocation(product, warehouse, countryCode, regionCode, providerCapabilities)) continue;
+
+                var whFloor = await productBundleService.CalculateBundleAvailableStockAsync(product.Id, warehouse.Id, ct);
+                if (whFloor == int.MaxValue)
+                {
+                    return int.MaxValue;
+                }
+
+                if (whFloor > 0)
+                {
+                    totalBundleStock += whFloor;
+                }
+            }
+
+            return totalBundleStock;
+        }
+
+        return GetAvailableStockForLocation(product, countryCode, regionCode, providerCapabilities);
     }
 
     private int GetAvailableStockForLocation(
@@ -824,7 +878,7 @@ public class StorefrontContextService(
 
             if (!remainingStockByProductId.TryGetValue(productId, out var remainingStock))
             {
-                remainingStock = GetAvailableStockForLocation(product, location.CountryCode, location.RegionCode, providerCapabilities);
+                remainingStock = await GetAvailableStockForLocationInternalAsync(product, location.CountryCode, location.RegionCode, providerCapabilities, ct);
                 remainingStockByProductId[productId] = remainingStock;
             }
 

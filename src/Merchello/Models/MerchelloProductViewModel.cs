@@ -14,8 +14,16 @@ public class MerchelloProductViewModel : IContentModel
     public MerchelloProductViewModel(
         IPublishedContent content,
         ProductRoot productRoot,
+        Product selectedVariant)
+        : this(content, productRoot, selectedVariant, null, null, null)
+    {
+    }
+
+    public MerchelloProductViewModel(
+        IPublishedContent content,
+        ProductRoot productRoot,
         Product selectedVariant,
-        string? culture = null,
+        string? culture,
         ProductRootTranslationDto? translation = null,
         IReadOnlyList<ProductAlternateUrl>? alternateUrls = null)
     {

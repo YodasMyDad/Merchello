@@ -8,8 +8,8 @@
     <Product>Merchello Deploy</Product>
     <PackageId>Umbraco.Community.Merchello.Deploy</PackageId>
     <Title>Merchello Deploy</Title>
-    <Description>Umbraco Cloud / Deploy UDI artifact connector for Merchello ecommerce on Umbraco v17+. Registers umb://merchello-store-config UDIs and transfers deterministic, zero-PII, zero-secret store configuration artifacts across environments.</Description>
-    <PackageTags>umbraco;umbraco-deploy;umbraco-cloud;umbraco-marketplace;ecommerce;commerce;merchello;devops</PackageTags>
+    <Description>Programmatic UDI artifact connector for Merchello ecommerce on Umbraco v17+. Registers umb://merchello-store-config UDIs and transfers deterministic, zero-PII, zero-secret store configuration artifacts across environments.</Description>
+    <PackageTags>umbraco;umbraco-deploy;umbraco-cloud;ecommerce;commerce;merchello;devops</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>
   </PropertyGroup>

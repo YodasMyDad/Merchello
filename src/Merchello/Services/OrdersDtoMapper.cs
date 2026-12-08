@@ -183,6 +183,38 @@ public class OrdersDtoMapper(
                 paymentDetails.Status))
             .ToList();
 
+        var mergedExtendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        if (invoice.ExtendedData != null)
+        {
+            foreach (var kvp in invoice.ExtendedData)
+            {
+                if (kvp.Value != null)
+                {
+                    mergedExtendedData[kvp.Key] = kvp.Value.UnwrapJsonElement() ?? kvp.Value;
+                }
+            }
+        }
+
+        var mergedProtectedData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var order in orders)
+        {
+            if (order.ExtendedData != null)
+            {
+                foreach (var kvp in order.ExtendedData)
+                {
+                    if (kvp.Value != null && !mergedExtendedData.ContainsKey(kvp.Key))
+                    {
+                        mergedExtendedData[kvp.Key] = kvp.Value.UnwrapJsonElement() ?? kvp.Value;
+                    }
+                }
+            }
+
+            foreach (var kvp in order.GetProtectedExtendedData())
+            {
+                mergedProtectedData[kvp.Key] = kvp.Value;
+            }
+        }
+
         return new OrderDetailDto
         {
             Id = invoice.Id,
@@ -276,7 +308,9 @@ public class OrdersDtoMapper(
                 SourceName = invoice.Source.SourceName,
                 ProtocolVersion = invoice.Source.ProtocolVersion,
                 SessionId = invoice.Source.SessionId
-            } : null
+            } : null,
+            ExtendedData = mergedExtendedData,
+            ProtectedExtendedData = mergedProtectedData
         };
     }
 

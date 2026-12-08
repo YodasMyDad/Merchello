@@ -42,6 +42,11 @@ public sealed class GetDiscountsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Discounts.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         DiscountStatus? statusFilter = null;
         if (!string.IsNullOrWhiteSpace(args.Status))
         {

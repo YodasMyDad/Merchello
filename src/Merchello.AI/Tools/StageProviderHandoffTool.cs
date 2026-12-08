@@ -47,6 +47,11 @@ public sealed class StageProviderHandoffTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Providers.Manage);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var proposalService = scope.ServiceProvider.GetRequiredService<IMcpProposalService>();
         var (userKey, userName) = authorizer.GetCurrentUser();
         var req = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext?.Request;

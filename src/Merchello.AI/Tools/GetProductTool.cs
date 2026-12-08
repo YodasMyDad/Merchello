@@ -36,6 +36,11 @@ public sealed class GetProductTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         if (args.ProductRootId == Guid.Empty)
         {
             return MerchelloAIToolResults.InvalidArgument("productRootId must be a valid non-empty GUID.");

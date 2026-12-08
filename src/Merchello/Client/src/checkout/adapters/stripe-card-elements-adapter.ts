@@ -338,6 +338,8 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
             idempotencyKey: options.idempotencyKey,
             savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
             setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+            acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
+            acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
           }),
         });
 

@@ -38,6 +38,17 @@ public interface ISubscriptionPaymentProvider
         CancellationToken ct = default) =>
         Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support updating subscription quantity."));
 
+    /// <summary>
+    /// Updates seat/unit quantity on a remote subscription, supplying the per-unit price for gateways
+    /// (such as Braintree) that store total recurring price rather than a separate quantity field.
+    /// </summary>
+    Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        decimal? unitAmount,
+        CancellationToken ct = default) =>
+        UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, ct);
+
     Task<ProviderSubscriptionResult> GetProviderSubscriptionAsync(
         string providerSubscriptionId,
         CancellationToken ct = default) =>

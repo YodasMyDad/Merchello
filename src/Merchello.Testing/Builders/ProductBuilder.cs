@@ -1,4 +1,5 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Subscriptions.Models;
@@ -18,13 +19,28 @@ public class ProductBuilder
         var rootId = GuidExtensions.NewSequentialGuid;
         var productId = GuidExtensions.NewSequentialGuid;
 
+        var taxGroupId = GuidExtensions.NewSequentialGuid;
+        var productTypeId = GuidExtensions.NewSequentialGuid;
+
+        var taxGroup = TestEntityFactory.CreateTaxGroup();
+        taxGroup.Id = taxGroupId;
+        taxGroup.Name = $"Standard Tax {taxGroupId.ToString("N")[..6]}";
+        taxGroup.TaxPercentage = 0m;
+
+        var productType = TestEntityFactory.CreateProductType();
+        productType.Id = productTypeId;
+        productType.Name = $"Default Type {productTypeId.ToString("N")[..6]}";
+        productType.Alias = $"default-type-{productTypeId.ToString("N")[..6]}";
+
         _root = TestEntityFactory.CreateProductRoot();
         _root.Id = rootId;
         _root.RootName = "Test Product";
         _root.RootUrl = $"test-product-{rootId.ToString("N")[..8]}";
         _root.Status = ProductStatus.Active;
-        _root.TaxGroupId = GuidExtensions.NewSequentialGuid;
-        _root.ProductTypeId = GuidExtensions.NewSequentialGuid;
+        _root.TaxGroupId = taxGroupId;
+        _root.TaxGroup = taxGroup;
+        _root.ProductTypeId = productTypeId;
+        _root.ProductType = productType;
 
         _product = TestEntityFactory.CreateProduct();
         _product.Id = productId;
@@ -94,12 +110,28 @@ public class ProductBuilder
     public ProductBuilder WithTaxGroupId(Guid taxGroupId)
     {
         _root.TaxGroupId = taxGroupId;
+        _root.TaxGroup = null!;
+        return this;
+    }
+
+    public ProductBuilder WithTaxGroup(TaxGroup taxGroup)
+    {
+        _root.TaxGroupId = taxGroup.Id;
+        _root.TaxGroup = taxGroup;
         return this;
     }
 
     public ProductBuilder WithProductTypeId(Guid productTypeId)
     {
         _root.ProductTypeId = productTypeId;
+        _root.ProductType = null!;
+        return this;
+    }
+
+    public ProductBuilder WithProductType(ProductType productType)
+    {
+        _root.ProductTypeId = productType.Id;
+        _root.ProductType = productType;
         return this;
     }
 

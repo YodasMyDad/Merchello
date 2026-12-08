@@ -1,8 +1,12 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Email.Models;
+using Merchello.Core.ExchangeRates.Providers.Interfaces;
+using Merchello.Core.Fulfilment.Providers.Interfaces;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
@@ -11,7 +15,10 @@ using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -23,7 +30,8 @@ public class MerchelloMultiStoreService(
     MerchelloStoreFactory storeFactory,
     ICacheService cacheService,
     IOptionsMonitor<MerchelloSettings> settingsMonitor,
-    ILogger<MerchelloMultiStoreService> logger) : IMerchelloMultiStoreService
+    ILogger<MerchelloMultiStoreService> logger,
+    IServiceProvider? serviceProvider = null) : IMerchelloMultiStoreService
 {
     private const string DirectoryCacheKey = $"{Constants.CacheKeys.StoreDirectoryPrefix}directory";
     private static readonly TimeSpan DirectoryTtl = TimeSpan.FromMinutes(10);
@@ -724,9 +732,47 @@ public class MerchelloMultiStoreService(
             scope.Complete();
         }
 
+        RefreshProviderManagerCache(providerType);
         await InvalidateStoreCachesAsync(storeId, ct);
         result.ResultObject = true;
         return result;
+    }
+
+    private void RefreshProviderManagerCache(string providerType)
+    {
+        if (serviceProvider == null)
+        {
+            return;
+        }
+
+        try
+        {
+            switch (providerType.Trim().ToLowerInvariant())
+            {
+                case ProviderConfigurationTypes.Payment:
+                    serviceProvider.GetService<IPaymentProviderManager>()?.RefreshCache();
+                    break;
+                case ProviderConfigurationTypes.Shipping:
+                    serviceProvider.GetService<IShippingProviderManager>()?.ClearCache();
+                    break;
+                case ProviderConfigurationTypes.Fulfilment:
+                    serviceProvider.GetService<IFulfilmentProviderManager>()?.ClearCache();
+                    break;
+                case ProviderConfigurationTypes.Tax:
+                    serviceProvider.GetService<ITaxProviderManager>()?.RefreshCache();
+                    break;
+                case ProviderConfigurationTypes.ExchangeRate:
+                    serviceProvider.GetService<IExchangeRateProviderManager>()?.RefreshCache();
+                    break;
+                case ProviderConfigurationTypes.AddressLookup:
+                    serviceProvider.GetService<IAddressLookupProviderManager>()?.RefreshCache();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to refresh provider manager cache after reverting override for {ProviderType}.", providerType);
+        }
     }
 
     public async Task<HashSet<Guid>?> GetAllowedProductRootIdsAsync(Guid storeId, CancellationToken ct = default)
@@ -750,7 +796,7 @@ public class MerchelloMultiStoreService(
             tags: [Constants.CacheTags.StoreDirectory, StoreCacheKeyHelper.BuildStoreTag(storeId)],
             cancellationToken: ct);
 
-        return ids.Count == 0 ? null : ids.ToHashSet();
+        return ids.ToHashSet();
     }
 
     public async Task<HashSet<Guid>?> GetAllowedWarehouseIdsAsync(Guid storeId, CancellationToken ct = default)
@@ -774,7 +820,7 @@ public class MerchelloMultiStoreService(
             tags: [Constants.CacheTags.StoreDirectory, StoreCacheKeyHelper.BuildStoreTag(storeId)],
             cancellationToken: ct);
 
-        return ids.Count == 0 ? null : ids.ToHashSet();
+        return ids.ToHashSet();
     }
 
     private async Task<List<MerchelloStore>> GetCachedDirectoryAsync(CancellationToken ct)

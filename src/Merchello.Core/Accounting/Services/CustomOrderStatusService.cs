@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -37,17 +38,9 @@ public partial class CustomOrderStatusService(
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.CustomOrderStatuses.AsNoTracking().AsQueryable();
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
-                        : query.Where(s => s.StoreId == sf.StoreId);
-                }
-            }
+            var query = db.CustomOrderStatuses
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId);
 
             return await query
                 .OrderBy(s => s.SortOrder)
@@ -65,6 +58,7 @@ public partial class CustomOrderStatusService(
         var item = await scope.ExecuteWithContextAsync(async db =>
             await db.CustomOrderStatuses
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId)
                 .FirstOrDefaultAsync(s => s.Id == id, ct));
         scope.Complete();
         return item;
@@ -82,17 +76,10 @@ public partial class CustomOrderStatusService(
         using var scope = efCoreScopeProvider.CreateScope();
         var item = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.CustomOrderStatuses.AsNoTracking().Where(s => s.Alias == normalized);
-            if (storeContext != null)
-            {
-                var sf = storeContext.GetScopeFilter();
-                if (!sf.IsAllStores)
-                {
-                    query = sf.IsDefaultStore
-                        ? query.Where(s => s.StoreId == null || s.StoreId == sf.StoreId)
-                        : query.Where(s => s.StoreId == sf.StoreId);
-                }
-            }
+            var query = db.CustomOrderStatuses
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Where(s => s.Alias == normalized);
 
             return await query.FirstOrDefaultAsync(ct);
         });

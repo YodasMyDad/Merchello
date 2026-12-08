@@ -299,6 +299,28 @@ public class PaymentWebhookController(
 
                     if (existingPayment == null)
                     {
+                        // Verify store isolation on store-scoped webhooks: reject cross-store invoice targeting
+                        if (storeContext != null && !storeContext.IsAllStoresScope)
+                        {
+                            var targetInvoice = await invoiceService.GetInvoiceAsync(result.InvoiceId.Value, cancellationToken);
+                            if (targetInvoice != null)
+                            {
+                                var sf = storeContext.GetScopeFilter();
+                                var belongsToStore = sf.IsDefaultStore
+                                    ? targetInvoice.StoreId == null || targetInvoice.StoreId == sf.StoreId
+                                    : targetInvoice.StoreId == sf.StoreId;
+                                if (!belongsToStore)
+                                {
+                                    logger.LogWarning(
+                                        "Rejected cross-store payment webhook for InvoiceId={InvoiceId} (Invoice.StoreId={InvoiceStoreId}) under active store {ActiveStoreId}",
+                                        targetInvoice.Id,
+                                        targetInvoice.StoreId,
+                                        sf.StoreId);
+                                    return null;
+                                }
+                            }
+                        }
+
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
@@ -518,55 +540,75 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionPaymentFailed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
-                    await subscriptionService.ProcessPaymentFailedWebhookAsync(
+                    var failedResult = await subscriptionService.ProcessPaymentFailedWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
                         result.Reason,
                         cancellationToken);
+                    if (!failedResult.Success)
+                    {
+                        return failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.";
+                    }
                 }
                 break;
 
             case WebhookEventType.SubscriptionCancelled:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
-                    await subscriptionService.ProcessStatusWebhookAsync(
+                    var cancelResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Cancelled,
                         cancellationToken);
+                    if (!cancelResult.Success)
+                    {
+                        return cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.";
+                    }
                 }
                 break;
 
             case WebhookEventType.SubscriptionPaused:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
-                    await subscriptionService.ProcessStatusWebhookAsync(
+                    var pauseResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Paused,
                         cancellationToken);
+                    if (!pauseResult.Success)
+                    {
+                        return pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.";
+                    }
                 }
                 break;
 
             case WebhookEventType.SubscriptionResumed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
-                    await subscriptionService.ProcessStatusWebhookAsync(
+                    var resumeResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Active,
                         cancellationToken);
+                    if (!resumeResult.Success)
+                    {
+                        return resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.";
+                    }
                 }
                 break;
 
             case WebhookEventType.SubscriptionEnded:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
-                    await subscriptionService.ProcessStatusWebhookAsync(
+                    var endedResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Ended,
                         cancellationToken);
+                    if (!endedResult.Success)
+                    {
+                        return endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.";
+                    }
                 }
                 break;
 

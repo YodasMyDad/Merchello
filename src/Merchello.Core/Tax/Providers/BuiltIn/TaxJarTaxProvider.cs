@@ -311,14 +311,6 @@ public class TaxJarTaxProvider(
             return TaxCalculationResult.Failed("Shipping address country code is required for TaxJar calculation.");
         }
 
-        if (request.PricesIncludeTax || request.ShippingPricesIncludeTax)
-        {
-            _logger?.LogWarning(
-                "TaxJar API v2 expects tax-exclusive prices, but PricesIncludeTax={PricesIncludeTax} / ShippingPricesIncludeTax={ShippingPricesIncludeTax} was requested.",
-                request.PricesIncludeTax,
-                request.ShippingPricesIncludeTax);
-        }
-
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
         var taxableLineItems = new List<TaxJarLineItemRequest>();
 
@@ -330,6 +322,33 @@ public class TaxJarTaxProvider(
                 continue;
             }
 
+            var unitPrice = item.Amount;
+            if (request.PricesIncludeTax)
+            {
+                decimal? embeddedRate = null;
+                if (item.TaxGroupId.HasValue &&
+                    request.HomeTaxRatesByGroup != null &&
+                    request.HomeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate))
+                {
+                    embeddedRate = groupRate;
+                }
+                else if (request.HomeTaxRate.HasValue)
+                {
+                    embeddedRate = request.HomeTaxRate.Value;
+                }
+
+                if (embeddedRate is > 0m)
+                {
+                    unitPrice = _currencyService.Round(unitPrice / (1m + (embeddedRate.Value / 100m)), currencyCode);
+                }
+                else
+                {
+                    _logger?.LogWarning(
+                        "TaxJar API v2 expects tax-exclusive prices, but PricesIncludeTax=true was requested without a home tax rate for SKU {Sku}.",
+                        item.Sku);
+                }
+            }
+
             var explicitTaxCode = NullIfWhiteSpace(item.TaxCode);
             var productTaxCode = GetTaxCodeForTaxGroup(item.TaxGroupId) ?? explicitTaxCode ?? _defaultTaxCode;
 
@@ -337,13 +356,27 @@ public class TaxJarTaxProvider(
             {
                 Id = i.ToString(CultureInfo.InvariantCulture),
                 Quantity = item.Quantity,
-                UnitPrice = item.Amount,
+                UnitPrice = unitPrice,
                 ProductTaxCode = productTaxCode
             });
         }
 
-        var roundedShipping = request.ShippingAmount > 0m
-            ? _currencyService.Round(request.ShippingAmount, currencyCode)
+        var shippingForTaxJar = request.ShippingAmount;
+        if (request.ShippingPricesIncludeTax && shippingForTaxJar > 0m)
+        {
+            if (request.HomeTaxRate is > 0m)
+            {
+                shippingForTaxJar = shippingForTaxJar / (1m + (request.HomeTaxRate.Value / 100m));
+            }
+            else
+            {
+                _logger?.LogWarning(
+                    "TaxJar API v2 expects tax-exclusive shipping, but ShippingPricesIncludeTax=true was requested without a home tax rate.");
+            }
+        }
+
+        var roundedShipping = shippingForTaxJar > 0m
+            ? _currencyService.Round(shippingForTaxJar, currencyCode)
             : 0m;
 
         if (taxableLineItems.Count == 0 && roundedShipping <= 0m)

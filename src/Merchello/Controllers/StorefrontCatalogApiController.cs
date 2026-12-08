@@ -219,10 +219,29 @@ public class StorefrontCatalogApiController(
             return explicitCulture.Trim();
         }
 
-        var acceptLanguage = Request?.Headers.AcceptLanguage.FirstOrDefault();
+        var acceptLanguage = Request?.Headers.AcceptLanguage.ToString();
         if (string.IsNullOrWhiteSpace(acceptLanguage))
         {
             return null;
+        }
+
+        if (Microsoft.Net.Http.Headers.StringWithQualityHeaderValue.TryParseList(
+                acceptLanguage.Split(',', StringSplitOptions.RemoveEmptyEntries),
+                out var parsed) &&
+            parsed.Count > 0)
+        {
+            var best = parsed
+                .Where(p => p.Value.HasValue &&
+                            !string.IsNullOrWhiteSpace(p.Value.Value) &&
+                            p.Value.Value.Trim() != "*" &&
+                            (p.Quality ?? 1.0) > 0.0)
+                .OrderByDescending(p => p.Quality ?? 1.0)
+                .FirstOrDefault();
+
+            if (best?.Value.HasValue == true)
+            {
+                return best.Value.Value.Trim();
+            }
         }
 
         var primary = acceptLanguage.Split(',')[0].Split(';')[0].Trim();

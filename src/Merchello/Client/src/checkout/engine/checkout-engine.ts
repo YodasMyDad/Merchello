@@ -265,7 +265,8 @@ export class CheckoutEngine extends EventTarget {
       isSigningIn: false,
       signInError: "",
       showForgotPasswordHint: false,
-      createAccount: dto.hasDigitalProducts && !dto.isLoggedIn,
+      createAccount:
+        (dto.hasDigitalProducts || dto.basket.lineItems.some((li) => Boolean(li.isSubscription))) && !dto.isLoggedIn,
       newAccountPassword: "",
       isValidatingPassword: false,
       isPasswordValid: false,
@@ -503,7 +504,7 @@ export class CheckoutEngine extends EventTarget {
     if (!isValidEmail(s.email)) {
       return false;
     }
-    if (s.hasDigitalProducts && !s.isLoggedIn) {
+    if ((s.hasDigitalProducts || this.hasSubscriptionItems) && !s.isLoggedIn) {
       if (!s.newAccountPassword || !s.isPasswordValid) {
         return false;
       }
@@ -741,7 +742,7 @@ export class CheckoutEngine extends EventTarget {
         savePaymentMethod: false,
         setAsDefaultMethod: false,
         isCreditLimitExceeded: false,
-        createAccount: this._state.hasDigitalProducts,
+        createAccount: this._state.hasDigitalProducts || this.hasSubscriptionItems,
       });
       await this.refreshStateFromServer();
       this.announce("Signed out.");
@@ -751,7 +752,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setCreateAccount(enabled: boolean): void {
-    if (this._state.hasDigitalProducts && !this._state.isLoggedIn) {
+    if ((this._state.hasDigitalProducts || this.hasSubscriptionItems) && !this._state.isLoggedIn) {
       this._patch({ createAccount: true });
       return;
     }
@@ -1415,6 +1416,28 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  public async refreshAppliedGiftCards(): Promise<void> {
+    if (this._state.appliedGiftCards.length === 0) {
+      return;
+    }
+    try {
+      const response = await this._api.getAppliedGiftCards();
+      if (!this._isDisposed && response.success) {
+        this._patch({
+          appliedGiftCards: response.appliedGiftCards ?? [],
+          giftCardTotal: response.giftCardTotal ?? 0,
+          formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
+          remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
+          formattedRemainingBalanceDue:
+            response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+          isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+        });
+      }
+    } catch {
+      // Non-fatal: server recalculates gift card coverage authoritatively on checkout submission
+    }
+  }
+
   public async loadSavedAddresses(): Promise<void> {
     if (!this._state.isLoggedIn) {
       return;
@@ -1519,6 +1542,7 @@ export class CheckoutEngine extends EventTarget {
       });
 
       this._syncExpressConfigAmounts();
+      await this.refreshAppliedGiftCards();
       this._invalidatePaymentSessionAndScheduleReinit();
 
       const discountValue = response.discountDelta ?? this._state.basket.displayDiscount;
@@ -1683,6 +1707,7 @@ export class CheckoutEngine extends EventTarget {
       });
       if (updatedBasket && typeof updatedBasket.total === "number") {
         this._patch({ basket: updatedBasket });
+        await this.refreshAppliedGiftCards();
       }
     } catch {
       // Non-fatal: server will still calculate authoritatively when creating invoice.
@@ -1775,6 +1800,8 @@ export class CheckoutEngine extends EventTarget {
         returnUrl: getReturnUrl(),
         cancelUrl: getCancelUrl(),
         savePaymentMethod: this._state.savePaymentMethod,
+        acceptedTerms: this._state.acceptedTerms,
+        acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       });
 
       if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
@@ -2132,9 +2159,11 @@ export class CheckoutEngine extends EventTarget {
       errors.email = "Please enter a valid email address.";
     }
 
-    if (s.hasDigitalProducts && !s.isLoggedIn) {
+    if ((s.hasDigitalProducts || this.hasSubscriptionItems) && !s.isLoggedIn) {
       if (!s.newAccountPassword) {
-        errors.password = "An account password is required for digital products.";
+        errors.password = this.hasSubscriptionItems
+          ? "An account password is required to manage recurring subscriptions."
+          : "An account password is required for digital products.";
       } else if (!s.isPasswordValid) {
         errors.password = s.passwordErrors[0] || "Please enter a password that meets all requirements.";
       }
@@ -2244,7 +2273,7 @@ export class CheckoutEngine extends EventTarget {
     try {
       const passwordToCreate =
         !this._state.isLoggedIn &&
-        (this._state.createAccount || this._state.hasDigitalProducts) &&
+        (this._state.createAccount || this._state.hasDigitalProducts || this.hasSubscriptionItems) &&
         this._state.newAccountPassword &&
         this._state.isPasswordValid
           ? this._state.newAccountPassword
@@ -2280,7 +2309,11 @@ export class CheckoutEngine extends EventTarget {
       // 2.5. Zero-value order completion (server verifies total === 0 authoritatively)
       if (this.isZeroTotalOrder) {
         inPaymentStage = true;
-        const freeResult = await this._api.completeFreeOrder();
+        const freeResult = await this._api.completeFreeOrder({
+          idempotencyKey: createIdempotencyKey("free"),
+          acceptedTerms: this._state.acceptedTerms,
+          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+        });
         if (freeResult.invoiceId) {
           this._patch({ invoiceId: freeResult.invoiceId });
         }
@@ -2304,6 +2337,8 @@ export class CheckoutEngine extends EventTarget {
           invoiceId: this._state.invoiceId ?? undefined,
           savedPaymentMethodId: savedMethod.id,
           idempotencyKey,
+          acceptedTerms: this._state.acceptedTerms,
+          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
         });
 
         if (savedResult.invoiceId) {
@@ -2342,6 +2377,8 @@ export class CheckoutEngine extends EventTarget {
           returnUrl: getReturnUrl(),
           cancelUrl: getCancelUrl(),
           savePaymentMethod: this._state.savePaymentMethod,
+          acceptedTerms: this._state.acceptedTerms,
+          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
         });
         if (!session.success) {
           throw new Error(session.errorMessage || "Unable to initiate payment.");
@@ -2367,6 +2404,8 @@ export class CheckoutEngine extends EventTarget {
       const paymentResult = await this._paymentHost.submitPayment(invoiceId, {
         returnUrl: `${getReturnUrl()}?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(method.providerAlias)}`,
         idempotencyKey: createIdempotencyKey("pay"),
+        acceptedTerms: this._state.acceptedTerms,
+        acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       });
 
       if (!paymentResult.success) {
@@ -2516,10 +2555,14 @@ export class CheckoutEngine extends EventTarget {
         selectedPaymentMethodKey,
         expressConfig: dto.expressConfig ?? this._state.expressConfig,
         upsells: dto.upsells ?? this._state.upsells,
-        createAccount: dto.hasDigitalProducts && !dto.isLoggedIn ? true : this._state.createAccount,
+        createAccount:
+          (dto.hasDigitalProducts || dto.basket.lineItems.some((li) => Boolean(li.isSubscription))) && !dto.isLoggedIn
+            ? true
+            : this._state.createAccount,
       });
 
       this._syncExpressConfigAmounts();
+      await this.refreshAppliedGiftCards();
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
       if (
@@ -2556,6 +2599,8 @@ export class CheckoutEngine extends EventTarget {
       isDigitalOnly: s.isDigitalOnly,
       storeName: s.storeName,
       billingPhoneRequired: s.isBillingPhoneRequired,
+      acceptedTerms: s.acceptedTerms,
+      acceptedRecurringBilling: s.acceptedRecurringBilling,
     };
   }
 
@@ -2632,6 +2677,8 @@ export class CheckoutEngine extends EventTarget {
         paymentToken,
         customerData,
         providerData,
+        acceptedTerms: this._state.acceptedTerms,
+        acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       });
 
       if (requestId !== this._expressRequestId) {
@@ -2696,6 +2743,7 @@ export class CheckoutEngine extends EventTarget {
       });
 
       this._syncExpressConfigAmounts();
+      await this.refreshAppliedGiftCards();
       const nextCurrency = response.basket
         ? response.basket.displayCurrencyCode || response.basket.currency
         : previousCurrency;
