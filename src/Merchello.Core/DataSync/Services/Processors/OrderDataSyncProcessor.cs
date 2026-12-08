@@ -174,8 +174,9 @@ public class OrderDataSyncProcessor(
             ct.ThrowIfCancellationRequested();
             var batch = orderGroups.Skip(batchStart).Take(BatchSize).ToList();
 
-            using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                await scope.ExecuteWithContextAsync(async db =>
             {
                 foreach (var group in batch)
                 {
@@ -590,8 +591,9 @@ public class OrderDataSyncProcessor(
 
                 await db.SaveChangesAsync(ct);
                 return true;
-            });
-            scope.Complete();
+                });
+                scope.Complete();
+            }
 
             result.ItemsProcessed = Math.Min(batchStart + batch.Count, orderGroups.Count);
 

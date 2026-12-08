@@ -12,7 +12,7 @@ namespace Merchello.Core.SqlServer;
 /// Handles executing EF Core migrations for SQL Server databases.
 /// </summary>
 public class SqlServerMigrationProvider(
-    IOptions<ConnectionStrings> connectionStrings,
+    IOptionsMonitor<ConnectionStrings> connectionStrings,
     ILogger<SqlServerMigrationProvider>? logger = null)
     : IMerchelloMigrationProvider
 {
@@ -22,9 +22,15 @@ public class SqlServerMigrationProvider(
     {
         try
         {
+            var connectionString = ResolveConnectionString();
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                return [];
+            }
+
             var optionsBuilder = new DbContextOptionsBuilder<MerchelloDbContext>();
             optionsBuilder.UseSqlServer(
-                connectionStrings.Value.ConnectionString,
+                connectionString,
                 x => x.MigrationsAssembly(GetType().Assembly.FullName));
 
             await using var context = new MerchelloDbContext(optionsBuilder.Options);
@@ -46,13 +52,26 @@ public class SqlServerMigrationProvider(
 
     public async Task MigrateAsync(CancellationToken cancellationToken = default)
     {
+        var connectionString = ResolveConnectionString();
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            logger?.LogWarning("SQL Server connection string is empty; skipping Merchello migrations.");
+            return;
+        }
+
         // Create a DbContext with the correct MigrationsAssembly setting
         var optionsBuilder = new DbContextOptionsBuilder<MerchelloDbContext>();
         optionsBuilder.UseSqlServer(
-            connectionStrings.Value.ConnectionString,
+            connectionString,
             x => x.MigrationsAssembly(GetType().Assembly.FullName));
 
         await using var context = new MerchelloDbContext(optionsBuilder.Options);
         await context.Database.MigrateAsync(cancellationToken);
+    }
+
+    private string? ResolveConnectionString()
+    {
+        var raw = connectionStrings.CurrentValue.ConnectionString;
+        return string.IsNullOrWhiteSpace(raw) ? raw : MerchelloDbContext.ResolveDataDirectory(raw);
     }
 }

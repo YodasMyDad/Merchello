@@ -185,7 +185,7 @@ public class ProductCollectionService(
     /// </summary>
     public async Task<List<ProductCollection>> GetCollectionsByIds(IEnumerable<Guid> collectionIds, CancellationToken cancellationToken = default)
     {
-        var idList = collectionIds.ToList();
+        var idList = collectionIds.Distinct().ToList();
         if (idList.Count == 0)
         {
             return [];
@@ -193,10 +193,28 @@ public class ProductCollectionService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductCollections
-                .AsNoTracking()
-                .Where(c => idList.Contains(c.Id))
-                .ToListAsync(cancellationToken));
+        {
+            if (idList.Count <= 500)
+            {
+                return await db.ProductCollections
+                    .AsNoTracking()
+                    .Where(c => idList.Contains(c.Id))
+                    .ToListAsync(cancellationToken);
+            }
+
+            List<ProductCollection> loaded = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductCollections
+                    .AsNoTracking()
+                    .Where(c => chunkIds.Contains(c.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }

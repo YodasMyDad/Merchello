@@ -129,7 +129,8 @@ public class RunMerchMigrationTests
         Mock<ILogger<RunMerchMigration>> logger,
         IUpgradeStateStore? upgradeStateStore = null)
     {
-        var connectionStrings = Options.Create(new ConnectionStrings
+        var connectionStrings = new Mock<IOptionsMonitor<ConnectionStrings>>();
+        connectionStrings.SetupGet(x => x.CurrentValue).Returns(new ConnectionStrings
         {
             ProviderName = providerName
         });
@@ -139,7 +140,7 @@ public class RunMerchMigrationTests
 
         return new RunMerchMigration(
             migrationProviders,
-            connectionStrings,
+            connectionStrings.Object,
             runtimeState.Object,
             logger.Object,
             upgradeStateStore);

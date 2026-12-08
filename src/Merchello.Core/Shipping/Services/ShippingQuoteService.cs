@@ -531,23 +531,26 @@ public class ShippingQuoteService(
 
         var productIds = lineItems.Select(item => item.ProductId!.Value).Distinct().ToList();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var products = await scope.ExecuteWithContextAsync(async db =>
-            await db.Products
-                .Include(product => product.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses)
-                        .ThenInclude(prw => prw.Warehouse)
-                            .ThenInclude(w => w!.ShippingOptions)
-                .Include(product => product.ShippingOptions)
-                    .ThenInclude(option => option.Warehouse)
-                .Include(product => product.AllowedShippingOptions)
-                    .ThenInclude(option => option.Warehouse)
-                .Include(product => product.ExcludedShippingOptions)
-                .AsSplitQuery()
-                .AsNoTracking()
-                .Where(product => productIds.Contains(product.Id))
-                .ToDictionaryAsync(product => product.Id, cancellationToken));
-        scope.Complete();
+        Dictionary<Guid, Product> products;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            products = await scope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .Include(product => product.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses)
+                            .ThenInclude(prw => prw.Warehouse)
+                                .ThenInclude(w => w!.ShippingOptions)
+                    .Include(product => product.ShippingOptions)
+                        .ThenInclude(option => option.Warehouse)
+                    .Include(product => product.AllowedShippingOptions)
+                        .ThenInclude(option => option.Warehouse)
+                    .Include(product => product.ExcludedShippingOptions)
+                    .AsSplitQuery()
+                    .AsNoTracking()
+                    .Where(product => productIds.Contains(product.Id))
+                    .ToDictionaryAsync(product => product.Id, cancellationToken));
+            scope.Complete();
+        }
 
         List<ShippingQuoteItem> items = [];
         List<ShipmentPackage> packages = [];

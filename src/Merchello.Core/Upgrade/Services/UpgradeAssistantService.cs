@@ -97,32 +97,34 @@ public sealed class UpgradeAssistantService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            hasPersistedStore = await scope.ExecuteWithContextAsync(async db =>
-                await db.MerchelloStores.AsNoTracking().AnyAsync(ct));
+            (hasPersistedStore,
+                warehouseCount,
+                supplierCount,
+                productCount,
+                hasDigitalProducts,
+                invoiceCurrencies,
+                legacyUnpaidInvoices,
+                providerConfigs,
+                paymentProviderSettings,
+                webhooks,
+                suppliers,
+                plaintextSigningKeysCount) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var persistedStore = await db.MerchelloStores.AsNoTracking().AnyAsync(ct);
+                var warehouses = await db.Warehouses.AsNoTracking().CountAsync(ct);
+                var supplierCnt = await db.Suppliers.AsNoTracking().CountAsync(ct);
+                var products = await db.RootProducts.AsNoTracking().CountAsync(ct);
+                var digitalProducts = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct);
 
-            warehouseCount = await scope.ExecuteWithContextAsync(async db =>
-                await db.Warehouses.AsNoTracking().CountAsync(ct));
-
-            supplierCount = await scope.ExecuteWithContextAsync(async db =>
-                await db.Suppliers.AsNoTracking().CountAsync(ct));
-
-            productCount = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts.AsNoTracking().CountAsync(ct));
-
-            hasDigitalProducts = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct));
-
-            invoiceCurrencies = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
+                var currencies = await db.Invoices
                     .AsNoTracking()
                     .Where(i => !i.IsDeleted && i.CurrencyCode != null && i.CurrencyCode != "")
                     .Select(i => i.CurrencyCode)
                     .Distinct()
                     .Take(25)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            var rawUnpaidCandidates = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
+                var rawUnpaidCandidates = await db.Invoices
                     .AsNoTracking()
                     .Include(i => i.Payments)
                     .Include(i => i.Orders!)
@@ -142,14 +144,13 @@ public sealed class UpgradeAssistantService(
                         ExtendedData = i.ExtendedData,
                         OrderStatuses = i.Orders != null ? i.Orders.Select(o => o.Status).ToList() : new List<OrderStatus>(),
                     })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            legacyUnpaidInvoices = rawUnpaidCandidates
-                .Where(IsEligibleForUnpaidExpiration)
-                .ToList();
+                var eligibleUnpaid = rawUnpaidCandidates
+                    .Where(IsEligibleForUnpaidExpiration)
+                    .ToList();
 
-            providerConfigs = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
+                var providers = await db.ProviderConfigurations
                     .AsNoTracking()
                     .Select(c => new ProviderConfigProjection
                     {
@@ -159,16 +160,14 @@ public sealed class UpgradeAssistantService(
                         IsEnabled = c.IsEnabled,
                         SettingsJson = c.SettingsJson,
                     })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            paymentProviderSettings = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
+                var paymentSettings = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
                     .AsNoTracking()
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            webhooks = await scope.ExecuteWithContextAsync(async db =>
-                await db.WebhookSubscriptions
+                var webhookRows = await db.WebhookSubscriptions
                     .AsNoTracking()
                     .Select(w => new WebhookProjection
                     {
@@ -181,10 +180,9 @@ public sealed class UpgradeAssistantService(
                         AuthHeaderValue = w.AuthHeaderValue,
                         Headers = w.Headers,
                     })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            suppliers = await scope.ExecuteWithContextAsync(async db =>
-                await db.Suppliers
+                var supplierRows = await db.Suppliers
                     .AsNoTracking()
                     .Select(s => new SupplierProjection
                     {
@@ -192,16 +190,30 @@ public sealed class UpgradeAssistantService(
                         Name = s.Name,
                         ExtendedData = s.ExtendedData,
                     })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            var signingKeyPems = await scope.ExecuteWithContextAsync(async db =>
-                await db.SigningKeys
+                var signingKeyPems = await db.SigningKeys
                     .AsNoTracking()
                     .Select(k => k.PrivateKeyPem)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
 
-            plaintextSigningKeysCount = signingKeyPems.Count(pem =>
-                !string.IsNullOrWhiteSpace(pem) && !_settingsProtector.IsProtected(pem));
+                var plaintextKeys = signingKeyPems.Count(pem =>
+                    !string.IsNullOrWhiteSpace(pem) && !_settingsProtector.IsProtected(pem));
+
+                return (
+                    persistedStore,
+                    warehouses,
+                    supplierCnt,
+                    products,
+                    digitalProducts,
+                    currencies,
+                    eligibleUnpaid,
+                    providers,
+                    paymentSettings,
+                    webhookRows,
+                    supplierRows,
+                    plaintextKeys);
+            });
 
             scope.Complete();
         }

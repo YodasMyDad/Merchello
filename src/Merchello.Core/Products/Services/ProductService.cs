@@ -62,118 +62,157 @@ public class ProductService(
         UpdateVariantStockParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        const int maxRetryAttempts = 3;
         var result = new CrudResult<bool>();
-        using var scope = efCoreScopeProvider.CreateScope();
-
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
-            var productWarehouse = await db.ProductWarehouses
-                .Include(pw => pw.Product)
-                .FirstOrDefaultAsync(pw => pw.ProductId == parameters.VariantId && pw.WarehouseId == parameters.WarehouseId, cancellationToken);
+            result = new CrudResult<bool>();
+            shouldCheckDefaultReassignment = false;
+            productRootId = null;
 
-            if (productWarehouse == null)
+            try
             {
-                // Need to check the product separately for new warehouse assignments
-                var product = await db.Products.FirstOrDefaultAsync(p => p.Id == parameters.VariantId, cancellationToken);
-
-                productWarehouse = new ProductWarehouse
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    ProductId = parameters.VariantId,
-                    WarehouseId = parameters.WarehouseId,
-                    Stock = parameters.Stock,
-                    ReorderPoint = parameters.ReorderPoint,
-                    TrackStock = parameters.TrackStock
-                };
-                db.ProductWarehouses.Add(productWarehouse);
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .Include(pw => pw.Product)
+                            .FirstOrDefaultAsync(pw => pw.ProductId == parameters.VariantId && pw.WarehouseId == parameters.WarehouseId, cancellationToken);
 
-                if (parameters.TrackStock && parameters.Stock > 0)
-                {
-                    db.InventoryMovements.Add(_movementFactory.Create(
-                        parameters.VariantId,
-                        parameters.WarehouseId,
-                        InventoryMovementType.ManualSet,
-                        stockBefore: 0,
-                        stockAfter: parameters.Stock,
-                        reservedBefore: 0,
-                        reservedAfter: 0,
-                        reason: "Variant stock initialized",
-                        referenceType: "VariantUpdate"));
+                        if (productWarehouse == null)
+                        {
+                            // Need to check the product separately for new warehouse assignments
+                            var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == parameters.VariantId, cancellationToken);
+
+                            productWarehouse = new ProductWarehouse
+                            {
+                                ProductId = parameters.VariantId,
+                                WarehouseId = parameters.WarehouseId,
+                                Stock = parameters.Stock,
+                                ReorderPoint = parameters.ReorderPoint,
+                                TrackStock = parameters.TrackStock
+                            };
+                            db.ProductWarehouses.Add(productWarehouse);
+
+                            if (parameters.TrackStock && parameters.Stock > 0)
+                            {
+                                db.InventoryMovements.Add(_movementFactory.Create(
+                                    parameters.VariantId,
+                                    parameters.WarehouseId,
+                                    InventoryMovementType.ManualSet,
+                                    stockBefore: 0,
+                                    stockAfter: parameters.Stock,
+                                    reservedBefore: 0,
+                                    reservedAfter: 0,
+                                    reason: "Variant stock initialized",
+                                    referenceType: "VariantUpdate"));
+                            }
+
+                            if (product != null && parameters.TrackStock)
+                            {
+                                // Check if this is setting a default variant to 0 stock
+                                if (product.Default && parameters.Stock == 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                                // Check if a non-default variant is becoming available (new record with stock > 0)
+                                else if (!product.Default && parameters.Stock > 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = product.ProductRootId;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            var oldStock = productWarehouse.Stock;
+                            var oldAvailable = oldStock - productWarehouse.ReservedStock;
+
+                            productWarehouse.Stock = parameters.Stock;
+                            productWarehouse.ReorderPoint = parameters.ReorderPoint;
+                            productWarehouse.TrackStock = parameters.TrackStock;
+
+                            if (parameters.TrackStock && oldStock != parameters.Stock)
+                            {
+                                db.InventoryMovements.Add(_movementFactory.Create(
+                                    parameters.VariantId,
+                                    parameters.WarehouseId,
+                                    InventoryMovementType.ManualSet,
+                                    stockBefore: oldStock,
+                                    stockAfter: parameters.Stock,
+                                    reservedBefore: productWarehouse.ReservedStock,
+                                    reservedAfter: productWarehouse.ReservedStock,
+                                    reason: "Variant stock updated",
+                                    referenceType: "VariantUpdate"));
+                            }
+
+                            if (parameters.TrackStock && productWarehouse.Product != null)
+                            {
+                                var newAvailable = parameters.Stock - productWarehouse.ReservedStock;
+
+                                // Check if default variant becoming unavailable (stock going to 0)
+                                if (productWarehouse.Product.Default && newAvailable <= 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = productWarehouse.Product.ProductRootId;
+                                }
+                                // Check if non-default variant becoming available (was 0, now > 0)
+                                else if (!productWarehouse.Product.Default && oldAvailable <= 0 && newAvailable > 0)
+                                {
+                                    shouldCheckDefaultReassignment = true;
+                                    productRootId = productWarehouse.Product.ProductRootId;
+                                }
+                            }
+                        }
+
+                        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+
+                        logger.LogDebug(
+                            "UpdateVariantStock: Variant {VariantId}, Warehouse {WarehouseId}, Stock {Stock}, TrackStock {TrackStock}",
+                            parameters.VariantId, parameters.WarehouseId, parameters.Stock, parameters.TrackStock);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+
+                    scope.Complete();
                 }
 
-                if (product != null && parameters.TrackStock)
-                {
-                    // Check if this is setting a default variant to 0 stock
-                    if (product.Default && parameters.Stock == 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                    // Check if a non-default variant is becoming available (new record with stock > 0)
-                    else if (!product.Default && parameters.Stock > 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = product.ProductRootId;
-                    }
-                }
+                break;
             }
-            else
+            catch (DbUpdateConcurrencyException ex) when (attempt < maxRetryAttempts)
             {
-                var oldStock = productWarehouse.Stock;
-                var oldAvailable = oldStock - productWarehouse.ReservedStock;
+                logger.LogWarning(
+                    ex,
+                    "Concurrency conflict while updating stock for variant {VariantId} in warehouse {WarehouseId}. Attempt {Attempt}/{MaxAttempts}. Retrying.",
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    attempt,
+                    maxRetryAttempts);
 
-                productWarehouse.Stock = parameters.Stock;
-                productWarehouse.ReorderPoint = parameters.ReorderPoint;
-                productWarehouse.TrackStock = parameters.TrackStock;
-
-                if (parameters.TrackStock && oldStock != parameters.Stock)
-                {
-                    db.InventoryMovements.Add(_movementFactory.Create(
-                        parameters.VariantId,
-                        parameters.WarehouseId,
-                        InventoryMovementType.ManualSet,
-                        stockBefore: oldStock,
-                        stockAfter: parameters.Stock,
-                        reservedBefore: productWarehouse.ReservedStock,
-                        reservedAfter: productWarehouse.ReservedStock,
-                        reason: "Variant stock updated",
-                        referenceType: "VariantUpdate"));
-                }
-
-                if (parameters.TrackStock && productWarehouse.Product != null)
-                {
-                    var newAvailable = parameters.Stock - productWarehouse.ReservedStock;
-
-                    // Check if default variant becoming unavailable (stock going to 0)
-                    if (productWarehouse.Product.Default && newAvailable <= 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = productWarehouse.Product.ProductRootId;
-                    }
-                    // Check if non-default variant becoming available (was 0, now > 0)
-                    else if (!productWarehouse.Product.Default && oldAvailable <= 0 && newAvailable > 0)
-                    {
-                        shouldCheckDefaultReassignment = true;
-                        productRootId = productWarehouse.Product.ProductRootId;
-                    }
-                }
+                await Task.Delay(10 * attempt, cancellationToken);
             }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Concurrency conflict persisted while updating stock for variant {VariantId} in warehouse {WarehouseId} after {MaxAttempts} attempts.",
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    maxRetryAttempts);
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                result.Messages.Clear();
+                result.AddErrorMessage("Stock update failed due to concurrent updates. Please try again.");
+                return result;
+            }
+        }
 
-            logger.LogDebug(
-                "UpdateVariantStock: Variant {VariantId}, Warehouse {WarehouseId}, Stock {Stock}, TrackStock {TrackStock}",
-                parameters.VariantId, parameters.WarehouseId, parameters.Stock, parameters.TrackStock);
-
-            result.ResultObject = true;
-            return true;
-        });
-
-        scope.Complete();
-
-        // After scope completes, check if we need to reassign default
+        // After scope disposes, check if we need to reassign default
         if (shouldCheckDefaultReassignment && productRootId.HasValue)
         {
             await EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
@@ -298,18 +337,39 @@ public class ProductService(
     /// </summary>
     public async Task<List<ProductRoot>> GetProductRootsByIds(IEnumerable<Guid> productRootIds, CancellationToken cancellationToken = default)
     {
-        var ids = productRootIds.ToList();
+        var ids = productRootIds.Distinct().ToList();
         if (ids.Count == 0) return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.RootProducts
-                .AsNoTracking()
-                .Include(pr => pr.Collections)
-                .Include(pr => pr.ProductType)
-                .Include(pr => pr.TaxGroup)
-                .Where(pr => ids.Contains(pr.Id))
-                .ToListAsync(cancellationToken));
+        {
+            if (ids.Count <= 500)
+            {
+                return await db.RootProducts
+                    .AsNoTracking()
+                    .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductType)
+                    .Include(pr => pr.TaxGroup)
+                    .Where(pr => ids.Contains(pr.Id))
+                    .ToListAsync(cancellationToken);
+            }
+
+            List<ProductRoot> loaded = [];
+            foreach (var chunk in ids.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.RootProducts
+                    .AsNoTracking()
+                    .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductType)
+                    .Include(pr => pr.TaxGroup)
+                    .Where(pr => chunkIds.Contains(pr.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }
@@ -1601,11 +1661,12 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
             if (taxGroup == null)
             {
                 result.AddErrorMessage("Tax group not found");
@@ -1794,14 +1855,19 @@ public class ProductService(
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
             return result.Success;
-        });
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         result.ResultObject = productRoot;
 
         // Publish "After" notification
@@ -1828,11 +1894,12 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            productRoot = await db.RootProducts
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                productRoot = await db.RootProducts
                 .Include(pr => pr.Collections)
                 .Include(pr => pr.ProductRootWarehouses)
                 .Include(pr => pr.Products)
@@ -2090,14 +2157,19 @@ public class ProductService(
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
             return result.Success;
-        });
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
 
         if (!saved || !result.Success)
         {
             return result;
         }
 
-        scope.Complete();
         result.ResultObject = productRoot;
 
         // Publish "After" notification
@@ -2118,54 +2190,59 @@ public class ProductService(
     {
         var result = new CrudResult<bool>();
         string? productName = null;
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+        bool deleted;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var productRoot = await db.RootProducts
-                .Include(pr => pr.Products)
-                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
-
-            if (productRoot == null)
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Product root not found");
-                return false;
-            }
+                var productRoot = await db.RootProducts
+                    .Include(pr => pr.Products)
+                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
-            // Capture name for notification before deletion
-            productName = productRoot.RootName;
+                if (productRoot == null)
+                {
+                    result.AddErrorMessage("Product root not found");
+                    return false;
+                }
 
-            // Publish "Before" notification - handlers can cancel
-            var deletingNotification = new ProductDeletingNotification(productRoot);
-            if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+                // Capture name for notification before deletion
+                productName = productRoot.RootName;
+
+                // Publish "Before" notification - handlers can cancel
+                var deletingNotification = new ProductDeletingNotification(productRoot);
+                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Product deletion cancelled");
+                    return false;
+                }
+
+                // Remove all products (variants)
+                foreach (var product in productRoot.Products.ToList())
+                {
+                    db.Products.Remove(product);
+                }
+
+                db.RootProducts.Remove(productRoot);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
+
+                result.ResultObject = true;
+                return true;
+            });
+
+            if (deleted && result.Success)
             {
-                result.AddErrorMessage(deletingNotification.CancelReason ?? "Product deletion cancelled");
-                return false;
+                scope.Complete();
             }
-
-            // Remove all products (variants)
-            foreach (var product in productRoot.Products.ToList())
-            {
-                db.Products.Remove(product);
-            }
-
-            db.RootProducts.Remove(productRoot);
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            if (!result.Success)
-            {
-                return false;
-            }
-
-            result.ResultObject = true;
-            return true;
-        });
+        }
 
         if (!deleted || !result.Success)
         {
             return result;
         }
-
-        scope.Complete();
 
         // Publish "After" notification
         if (result.ResultObject)
@@ -2214,14 +2291,16 @@ public class ProductService(
             var result = new CrudResult<Product>();
             Product? variant = null;
             var shouldCheckDefaultReassignment = false;
-            using var scope = efCoreScopeProvider.CreateScope();
 
             try
             {
-                var saveCompleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+                bool saveCompleted;
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    variant = await db.Products
-                        .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
+                    saveCompleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        variant = await db.Products
+                            .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
 
                     if (variant == null)
                     {
@@ -2401,14 +2480,18 @@ public class ProductService(
 
                     await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                     return result.Success;
-                });
+                    });
+
+                    if (saveCompleted && result.Success)
+                    {
+                        scope.Complete();
+                    }
+                }
 
                 if (!saveCompleted || !result.Success)
                 {
                     return result;
                 }
-
-                scope.Complete();
 
                 if (shouldCheckDefaultReassignment)
                 {
@@ -2416,6 +2499,31 @@ public class ProductService(
                 }
 
                 result.ResultObject = variant;
+                return result;
+            }
+            catch (DbUpdateConcurrencyException ex) when (attempt < maxRetryAttempts)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrency conflict while updating variant {VariantId} for product {ProductRootId}. Attempt {Attempt}/{MaxAttempts}. Retrying.",
+                    variantId,
+                    productRootId,
+                    attempt,
+                    maxRetryAttempts);
+
+                await Task.Delay(10 * attempt, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Concurrency conflict persisted while updating variant {VariantId} for product {ProductRootId} after {MaxAttempts} attempts.",
+                    variantId,
+                    productRootId,
+                    maxRetryAttempts);
+
+                result.Messages.Clear();
+                result.AddErrorMessage("Variant update failed due to concurrent stock updates. Please try again.");
                 return result;
             }
             catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < maxRetryAttempts)
@@ -2488,12 +2596,12 @@ public class ProductService(
         List<ProductOption> savedOptions = [];
         VariantChangeDescriptor changeDescriptor = new();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var productRoot = await db.RootProducts
-                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var productRoot = await db.RootProducts
+                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
             if (productRoot == null)
             {
@@ -2638,9 +2746,10 @@ public class ProductService(
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
             return true;
-        });
+            });
 
-        scope.Complete();
+            scope.Complete();
+        }
         result.ResultObject = savedOptions;
 
         // Update variants based on the classified change type
@@ -3483,36 +3592,44 @@ public class ProductService(
     /// </summary>
     public async Task<List<Product>> GetVariantsByIds(IEnumerable<Guid> variantIds, CancellationToken cancellationToken = default)
     {
-        var idList = variantIds.ToList();
+        var idList = variantIds.Distinct().ToList();
         if (idList.Count == 0) return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Products
-                .AsNoTracking()
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductType)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.Collections)
-                .Include(p => p.Filters)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
-                        .ThenInclude(prw => prw.Warehouse)
-                            
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr!.ProductRootWarehouses)
-                        .ThenInclude(prw => prw.Warehouse)
+        {
+            List<Product> loaded = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.Products
+                    .AsNoTracking()
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductType)
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.Collections)
+                    .Include(p => p.Filters)
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses.OrderBy(prw => prw.PriorityOrder))
+                            .ThenInclude(prw => prw.Warehouse)
+                    .Include(p => p.ProductRoot)
+                        .ThenInclude(pr => pr!.ProductRootWarehouses)
+                            .ThenInclude(prw => prw.Warehouse)
+                                .ThenInclude(w => w!.ShippingOptions)
+                    .Include(p => p.ProductWarehouses)
+                        .ThenInclude(pw => pw.Warehouse)
                             .ThenInclude(w => w!.ShippingOptions)
-                                
-                .Include(p => p.ProductWarehouses)
-                    .ThenInclude(pw => pw.Warehouse)
-                        .ThenInclude(w => w!.ShippingOptions)
-                .Include(p => p.ShippingOptions)
-                .Include(p => p.AllowedShippingOptions)
-                .Include(p => p.ExcludedShippingOptions)
-                .AsSplitQuery()
-                .Where(p => idList.Contains(p.Id))
-                .ToListAsync(cancellationToken));
+                    .Include(p => p.ShippingOptions)
+                    .Include(p => p.AllowedShippingOptions)
+                    .Include(p => p.ExcludedShippingOptions)
+                    .AsSplitQuery()
+                    .Where(p => chunkIds.Contains(p.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }
@@ -3523,16 +3640,25 @@ public class ProductService(
         var idList = variantIds.ToList();
         if (idList.Count == 0) return [];
 
+        var distinctIds = idList.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var variants = await db.Products
-                .Include(p => p.ProductRoot)
-                .AsNoTracking()
-                .Where(p => idList.Contains(p.Id))
-                .ToListAsync(cancellationToken);
+            var variantMap = new Dictionary<Guid, Product>();
+            foreach (var chunk in distinctIds.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var variants = await db.Products
+                    .Include(p => p.ProductRoot)
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.Id))
+                    .ToListAsync(cancellationToken);
 
-            var variantMap = variants.ToDictionary(v => v.Id);
+                foreach (var variant in variants)
+                {
+                    variantMap[variant.Id] = variant;
+                }
+            }
 
             return idList.Select(requestedId =>
             {
@@ -3686,22 +3812,30 @@ public class ProductService(
     /// </summary>
     public async Task<Dictionary<Guid, string?>> GetProductImagesAsync(IEnumerable<Guid> productIds, CancellationToken cancellationToken = default)
     {
-        var ids = productIds.ToList();
+        var ids = productIds.Distinct().ToList();
         if (ids.Count == 0)
             return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var products = await db.Products
-                .Include(p => p.ProductRoot)
-                .Where(p => ids.Contains(p.Id))
-                .Select(p => new { p.Id, p.Images, RootImages = p.ProductRoot!.RootImages })
-                .ToListAsync(cancellationToken);
+            Dictionary<Guid, string?> images = [];
+            foreach (var chunk in ids.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var products = await db.Products
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.Id))
+                    .Select(p => new { p.Id, p.Images, RootImages = p.ProductRoot!.RootImages })
+                    .ToListAsync(cancellationToken);
 
-            return products.ToDictionary(
-                p => p.Id,
-                p => p.Images.FirstOrDefault() ?? p.RootImages.FirstOrDefault());
+                foreach (var p in products)
+                {
+                    images[p.Id] = p.Images.FirstOrDefault() ?? p.RootImages.FirstOrDefault();
+                }
+            }
+
+            return images;
         });
         scope.Complete();
         return result;
@@ -3709,22 +3843,30 @@ public class ProductService(
 
     public async Task<Dictionary<Guid, string>> GetProductNamesByIdsAsync(IEnumerable<Guid> productIds, CancellationToken cancellationToken = default)
     {
-        var ids = productIds.ToList();
+        var ids = productIds.Distinct().ToList();
         if (ids.Count == 0)
             return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var products = await db.Products
-                .Include(p => p.ProductRoot)
-                .Where(p => ids.Contains(p.Id))
-                .Select(p => new { p.Id, p.Sku, RootName = p.ProductRoot!.RootName })
-                .ToListAsync(cancellationToken);
+            Dictionary<Guid, string> names = [];
+            foreach (var chunk in ids.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var products = await db.Products
+                    .AsNoTracking()
+                    .Where(p => chunkIds.Contains(p.Id))
+                    .Select(p => new { p.Id, p.Sku, RootName = p.ProductRoot!.RootName })
+                    .ToListAsync(cancellationToken);
 
-            return products.ToDictionary(
-                p => p.Id,
-                p => p.RootName ?? p.Sku ?? "Unknown Product");
+                foreach (var p in products)
+                {
+                    names[p.Id] = p.RootName ?? p.Sku ?? "Unknown Product";
+                }
+            }
+
+            return names;
         });
         scope.Complete();
         return result;

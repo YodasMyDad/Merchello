@@ -105,6 +105,14 @@ public class InvoiceDiscountCalculationTests : IClassFixture<ServiceTestFixture>
                 var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
 
                 scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))
+                    .Returns(new InvocationFunc(invocation =>
+                    {
+                        var del = (Delegate)invocation.Arguments[0]!;
+                        return del.DynamicInvoke(dbContext)!;
+                    }));
+
+                scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<InvoiceForEditDto?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<InvoiceForEditDto?>> func) => func(dbContext));
 

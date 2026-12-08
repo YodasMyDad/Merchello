@@ -57,23 +57,36 @@ public class InvoiceReminderJob(
         {
             if (seedDataInstallationState.IsInstalling)
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
                 continue;
             }
 
-            var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-            var checkInterval = TimeSpan.FromHours(Math.Max(1, effectiveSettings.CheckIntervalHours));
+            var checkInterval = TimeSpan.FromHours(Math.Max(1, _settings.CheckIntervalHours));
 
             try
             {
                 if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(InvoiceReminderJob)))
                 {
+                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                    checkInterval = TimeSpan.FromHours(Math.Max(1, effectiveSettings.CheckIntervalHours));
+
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => ProcessInvoiceRemindersAsync(effectiveSettings, stoppingToken),
                         logger,
                         "invoice reminder processing",
                         stoppingToken);
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

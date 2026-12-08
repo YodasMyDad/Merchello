@@ -148,6 +148,7 @@ public class ProductFilterService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.ProductFilterGroups
+                .AsNoTracking()
                 .Include(fg => fg.Filters)
                 .FirstOrDefaultAsync(fg => fg.Id == filterGroupId, cancellationToken));
         scope.Complete();
@@ -289,6 +290,7 @@ public class ProductFilterService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.ProductFilters
+                .AsNoTracking()
                 .FirstOrDefaultAsync(f => f.Id == filterId, cancellationToken));
         scope.Complete();
         return result;
@@ -466,6 +468,7 @@ public class ProductFilterService(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var product = await db.Products
+                .AsNoTracking()
                 .Include(p => p.Filters)
                 .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
 
@@ -480,15 +483,35 @@ public class ProductFilterService(
     /// </summary>
     public async Task<List<ProductFilterGroup>> GetFilterGroupsByIds(IEnumerable<Guid> filterGroupIds, CancellationToken cancellationToken = default)
     {
-        var idList = filterGroupIds.ToList();
+        var idList = filterGroupIds.Distinct().ToList();
         if (idList.Count == 0) return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductFilterGroups
-                .Include(g => g.Filters)
-                .Where(g => idList.Contains(g.Id))
-                .ToListAsync(cancellationToken));
+        {
+            if (idList.Count <= 500)
+            {
+                return await db.ProductFilterGroups
+                    .AsNoTracking()
+                    .Include(g => g.Filters)
+                    .Where(g => idList.Contains(g.Id))
+                    .ToListAsync(cancellationToken);
+            }
+
+            List<ProductFilterGroup> loaded = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductFilterGroups
+                    .AsNoTracking()
+                    .Include(g => g.Filters)
+                    .Where(g => chunkIds.Contains(g.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }
@@ -498,15 +521,35 @@ public class ProductFilterService(
     /// </summary>
     public async Task<List<ProductFilter>> GetFiltersByIds(IEnumerable<Guid> filterIds, CancellationToken cancellationToken = default)
     {
-        var idList = filterIds.ToList();
+        var idList = filterIds.Distinct().ToList();
         if (idList.Count == 0) return [];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductFilters
-                .Include(f => f.ParentGroup)
-                .Where(f => idList.Contains(f.Id))
-                .ToListAsync(cancellationToken));
+        {
+            if (idList.Count <= 500)
+            {
+                return await db.ProductFilters
+                    .AsNoTracking()
+                    .Include(f => f.ParentGroup)
+                    .Where(f => idList.Contains(f.Id))
+                    .ToListAsync(cancellationToken);
+            }
+
+            List<ProductFilter> loaded = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductFilters
+                    .AsNoTracking()
+                    .Include(f => f.ParentGroup)
+                    .Where(f => chunkIds.Contains(f.Id))
+                    .ToListAsync(cancellationToken);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
         scope.Complete();
         return result;
     }
@@ -526,11 +569,25 @@ public class ProductFilterService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var counts = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductFilters
-                .AsNoTracking()
-                .Where(f => idList.Contains(f.Id))
-                .Select(f => new { f.Id, Count = f.Products.Count })
-                .ToDictionaryAsync(x => x.Id, x => x.Count, cancellationToken));
+        {
+            Dictionary<Guid, int> totals = [];
+            foreach (var chunk in idList.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductFilters
+                    .AsNoTracking()
+                    .Where(f => chunkIds.Contains(f.Id))
+                    .Select(f => new { f.Id, Count = f.Products.Count })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var row in batch)
+                {
+                    totals[row.Id] = row.Count;
+                }
+            }
+
+            return totals;
+        });
         scope.Complete();
         return counts;
     }

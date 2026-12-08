@@ -1,0 +1,709 @@
+using System.Data;
+using System.Data.Common;
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Factories;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Locality.Factories;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.ProductFeeds.Models;
+using Merchello.Core.ProductFeeds.Services;
+using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.Services.Interfaces;
+using Merchello.Core.Protocols.Webhooks;
+using Merchello.Core.Protocols.Webhooks.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
+using Shouldly;
+using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+using Xunit;
+
+namespace Merchello.Tests.Data;
+
+/// <summary>
+/// Regression tests verifying fixes from the Merchello EF Core &amp; Umbraco EFCoreScope audit:
+/// wrapped SQLite connections without custom ef_* functions, automatic concurrency token rotation,
+/// atomic Id-scoped idempotency replacement, >1,000-ID IN-clause chunking, local-to-UTC discount
+/// date conversion, housekeeping sweeps when key rotation is disabled, and |DataDirectory| resolution.
+/// </summary>
+public class EfCoreAuditRegressionTests
+{
+    [Fact]
+    public async Task WrappedSqliteConnection_WithoutEfCustomFunctions_SupportsProductFeedCustomerGiftCardsAndStatementSorting()
+    {
+        // Simulate Umbraco's SqlitePreferDeferredTransactionsConnection wrapper, which does NOT derive
+        // from SqliteConnection, so EF Core cannot register custom SQLite functions (ef_compare, ef_mul, etc.).
+        using var innerSqlite = new SqliteConnection("Data Source=:memory:");
+        await innerSqlite.OpenAsync();
+        using var wrappedConnection = new NonSqliteWrapperConnection(innerSqlite);
+
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(wrappedConnection)
+            .Options;
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+
+            // Prove ef_compare is genuinely absent on this wrapped connection
+            await Should.ThrowAsync<SqliteException>(async () =>
+                await setupDb.Database.ExecuteSqlRawAsync("SELECT ef_compare('1', '2')"));
+
+            var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };
+            var productType = new ProductType { Name = "Physical", Alias = "physical" };
+            var root = new ProductRoot
+            {
+                Id = GuidExtensions.NewSequentialGuid,
+                RootName = "Audit Widget",
+                TaxGroupId = taxGroup.Id,
+                ProductTypeId = productType.Id,
+                IsDigitalProduct = false
+            };
+            var onSaleProduct = new Product
+            {
+                ProductRootId = root.Id,
+                Name = "Audit Widget - Sale",
+                Sku = "AUDIT-SALE-1",
+                Price = 25.00m,
+                PreviousPrice = 40.00m,
+                OnSale = true,
+                AvailableForPurchase = true,
+                CanPurchase = true
+            };
+            var fullPriceProduct = new Product
+            {
+                ProductRootId = root.Id,
+                Name = "Audit Widget - Full",
+                Sku = "AUDIT-FULL-1",
+                Price = 120.00m,
+                OnSale = false,
+                AvailableForPurchase = true,
+                CanPurchase = true
+            };
+
+            var customer = new Customer
+            {
+                Email = "giftcard-holder@example.com",
+                FirstName = "Ada",
+                LastName = "Lovelace",
+                HasAccountTerms = true
+            };
+            var giftCard = new GiftCard
+            {
+                Code = "GC-AUDIT-001",
+                InitialBalance = 50m,
+                CurrentBalance = 35.50m,
+                CurrencyCode = "USD",
+                Status = GiftCardStatus.Active,
+                IssuedToCustomerId = customer.Id
+            };
+
+            var invoice1 = new Invoice
+            {
+                CustomerId = customer.Id,
+                InvoiceNumber = "INV-AUDIT-001",
+                CurrencyCode = "USD",
+                StoreCurrencyCode = "USD",
+                Total = 150.00m,
+                TotalInStoreCurrency = 150.00m
+            };
+            var invoice2 = new Invoice
+            {
+                CustomerId = customer.Id,
+                InvoiceNumber = "INV-AUDIT-002",
+                CurrencyCode = "EUR",
+                StoreCurrencyCode = "USD",
+                Total = 200.00m,
+                PricingExchangeRate = 1.25m,
+                TotalInStoreCurrency = null // exercises PricingExchangeRate multiplication branch in SQL
+            };
+
+            setupDb.TaxGroups.Add(taxGroup);
+            setupDb.ProductTypes.Add(productType);
+            setupDb.RootProducts.Add(root);
+            setupDb.Products.AddRange(onSaleProduct, fullPriceProduct);
+            setupDb.Customers.Add(customer);
+            setupDb.GiftCards.Add(giftCard);
+            setupDb.Invoices.AddRange(invoice1, invoice2);
+            await setupDb.SaveChangesAsync();
+        }
+
+        var scopeProvider = CreateScopeProvider(() => new MerchelloDbContext(options));
+
+        // 1. ProductFeedCatalogPipeline: OnlyOnSale + MinPrice + MaxPrice (previously emitted ef_compare)
+        var pipeline = new ProductFeedCatalogPipeline(
+            scopeProvider,
+            Mock.Of<IExchangeRateCache>(),
+            Mock.Of<ITaxService>(),
+            Mock.Of<IProductFeedResolverRegistry>(),
+            Mock.Of<IProductFeedMediaUrlResolver>(),
+            Mock.Of<IShippingOptionEligibilityService>(),
+            Mock.Of<IShippingProviderManager>(),
+            Mock.Of<IHttpContextAccessor>(),
+            Mock.Of<ICurrencyService>(),
+            Options.Create(new MerchelloSettings()),
+            Mock.Of<ILogger>());
+
+        var filteredProducts = await pipeline.QueryProductBatchAsync(
+            new ProductFeedFilterConfig
+            {
+                OnlyOnSale = true,
+                MinPrice = 10m,
+                MaxPrice = 50m
+            },
+            lastProductId: null,
+            batchSize: 50,
+            CancellationToken.None);
+
+        filteredProducts.Count.ShouldBe(1);
+        filteredProducts[0].Sku.ShouldBe("AUDIT-SALE-1");
+
+        // 2. CustomerService.DeleteAsync: GiftCard CurrentBalance > 0 blocker check (previously emitted ef_compare)
+        Guid customerId;
+        await using (var lookupDb = new MerchelloDbContext(options))
+        {
+            customerId = await lookupDb.Customers.Select(c => c.Id).FirstAsync();
+        }
+
+        var customerService = new CustomerService(
+            scopeProvider,
+            new CustomerFactory(),
+            Mock.Of<IMerchelloNotificationPublisher>(),
+            Mock.Of<ILogger<CustomerService>>());
+
+        var deleteResult = await customerService.DeleteAsync(customerId, CancellationToken.None);
+        deleteResult.Success.ShouldBeFalse();
+        deleteResult.Messages.ShouldContain(m =>
+            m.Message != null && m.Message.Contains("gift card", StringComparison.OrdinalIgnoreCase));
+
+        // 3. StatementService.GetOutstandingInvoicesPagedAsync with SortBy = "total" (previously emitted ef_compare + ef_mul)
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(p => p.CalculatePaymentStatus(It.IsAny<CalculatePaymentStatusParameters>()))
+            .Returns<CalculatePaymentStatusParameters>(p => new PaymentStatusDetails
+            {
+                Status = InvoicePaymentStatus.Unpaid,
+                StatusDisplay = "Unpaid",
+                BalanceDue = p.InvoiceTotal,
+                BalanceDueInStoreCurrency = p.InvoiceTotalInStoreCurrency ?? p.InvoiceTotal
+            });
+
+        var statementService = new StatementService(
+            scopeProvider,
+            paymentServiceMock.Object,
+            new CurrencyService(Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" })),
+            Mock.Of<IPdfService>(),
+            Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" }));
+
+        var sortedDesc = await statementService.GetOutstandingInvoicesPagedAsync(
+            new OutstandingInvoicesQueryParameters
+            {
+                Page = 1,
+                PageSize = 10,
+                SortBy = "total",
+                SortDirection = "desc"
+            },
+            CancellationToken.None);
+
+        var sortedItems = sortedDesc.Items.ToList();
+        sortedItems.Count.ShouldBe(2);
+        sortedItems[0].InvoiceNumber.ShouldBe("INV-AUDIT-002"); // 200 * 1.25 = 250 > 150
+        sortedItems[1].InvoiceNumber.ShouldBe("INV-AUDIT-001");
+    }
+
+    [Fact]
+    public async Task MerchelloDbContext_RotatesConcurrencyTokens_OnBasketProtocolSessionAndProductWarehouse()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        var basketId = GuidExtensions.NewSequentialGuid;
+        var sessionId = GuidExtensions.NewSequentialGuid;
+        var productId = GuidExtensions.NewSequentialGuid;
+        var warehouseId = GuidExtensions.NewSequentialGuid;
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+
+            var taxGroup = new TaxGroup { Name = "Std", TaxPercentage = 10m };
+            var productType = new ProductType { Name = "Goods", Alias = "goods" };
+            var root = new ProductRoot { Id = GuidExtensions.NewSequentialGuid, RootName = "Item", TaxGroupId = taxGroup.Id, ProductTypeId = productType.Id };
+            var product = new Product { Id = productId, ProductRootId = root.Id, Name = "V1", Sku = "SKU-CONC-1", Price = 10m };
+            var warehouse = new Warehouse { Id = warehouseId, Name = "Main", Code = "MAIN" };
+            var pw = new ProductWarehouse { ProductId = productId, WarehouseId = warehouseId, Stock = 10, TrackStock = true };
+            var basket = new Basket { Id = basketId, Currency = "USD", CurrencySymbol = "$" };
+            var protocolSession = new ProtocolSession
+            {
+                Id = sessionId,
+                Protocol = "ucp",
+                AgentId = "https://agent.example.com/profile",
+                Status = "incomplete",
+                ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1)
+            };
+
+            setupDb.TaxGroups.Add(taxGroup);
+            setupDb.ProductTypes.Add(productType);
+            setupDb.RootProducts.Add(root);
+            setupDb.Products.Add(product);
+            setupDb.Warehouses.Add(warehouse);
+            setupDb.ProductWarehouses.Add(pw);
+            setupDb.Baskets.Add(basket);
+            setupDb.ProtocolSessions.Add(protocolSession);
+            await setupDb.SaveChangesAsync();
+        }
+
+        // Concurrent Basket update -> second save must throw DbUpdateConcurrencyException
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var b1 = await db1.Baskets.FirstAsync(b => b.Id == basketId);
+            var b2 = await db2.Baskets.FirstAsync(b => b.Id == basketId);
+            var initialStamp = b1.ConcurrencyStamp;
+
+            b1.SubTotal = 42m;
+            await db1.SaveChangesAsync();
+            b1.ConcurrencyStamp.ShouldNotBe(initialStamp);
+
+            b2.SubTotal = 99m;
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+
+        // Concurrent ProtocolSession update -> second save must throw DbUpdateConcurrencyException
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var s1 = await db1.ProtocolSessions.FirstAsync(s => s.Id == sessionId);
+            var s2 = await db2.ProtocolSessions.FirstAsync(s => s.Id == sessionId);
+            var initialStamp = s1.ConcurrencyStamp;
+
+            s1.Status = "ready_for_complete";
+            await db1.SaveChangesAsync();
+            s1.ConcurrencyStamp.ShouldNotBe(initialStamp);
+
+            s2.Status = "canceled";
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+
+        // Concurrent ProductWarehouse update -> second save must throw DbUpdateConcurrencyException
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var pw1 = await db1.ProductWarehouses.FirstAsync(x => x.ProductId == productId && x.WarehouseId == warehouseId);
+            var pw2 = await db2.ProductWarehouses.FirstAsync(x => x.ProductId == productId && x.WarehouseId == warehouseId);
+            var initialVersion = pw1.RowVersion.ToArray();
+
+            pw1.Stock = 8;
+            await db1.SaveChangesAsync();
+            pw1.RowVersion.ShouldNotBe(initialVersion);
+
+            pw2.Stock = 5;
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    public async Task UcpIdempotencyStore_AcquireAsync_ReplacesExpiredRowAndPreservesLiveRowOnConcurrentReplay()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+        }
+
+        var scopeProvider = CreateScopeProvider(() => new MerchelloDbContext(options));
+        var store = new UcpIdempotencyStore(scopeProvider, Mock.Of<ILogger<UcpIdempotencyStore>>());
+
+        // Seed an expired record for key "idem-1"
+        var firstAcquire = await store.AcquireAsync("ucp", "agent-1", "POST", "/sessions", "idem-1", "hash-old");
+        firstAcquire.Outcome.ShouldBe(IdempotencyAcquireOutcome.Acquired);
+        firstAcquire.CompositeKeyHash.ShouldNotBeNull();
+        await store.CompleteAsync(firstAcquire.CompositeKeyHash!, 200, "application/json", "{\"ok\":1}");
+
+        // Force expiration on the stored row
+        await using (var expireDb = new MerchelloDbContext(options))
+        {
+            var row = await expireDb.ProtocolIdempotencyRecords.FirstAsync();
+            row.ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5);
+            await expireDb.SaveChangesAsync();
+        }
+
+        // Re-acquiring should delete expired row by Id and insert a fresh live row
+        var reacquire = await store.AcquireAsync("ucp", "agent-1", "POST", "/sessions", "idem-1", "hash-new");
+        reacquire.Outcome.ShouldBe(IdempotencyAcquireOutcome.Acquired);
+        reacquire.CompositeKeyHash.ShouldNotBeNull();
+
+        // Concurrent caller with the same key sees InProgress (live row is NOT deleted)
+        var concurrent = await store.AcquireAsync("ucp", "agent-1", "POST", "/sessions", "idem-1", "hash-new");
+        concurrent.Outcome.ShouldBe(IdempotencyAcquireOutcome.InProgress);
+
+        // ReleaseInProgressAsync via ExecuteDeleteAsync cleans it up cleanly even if called twice
+        await store.ReleaseInProgressAsync(reacquire.CompositeKeyHash!);
+        await store.ReleaseInProgressAsync(reacquire.CompositeKeyHash!);
+
+        await using (var verifyDb = new MerchelloDbContext(options))
+        {
+            (await verifyDb.ProtocolIdempotencyRecords.CountAsync()).ShouldBe(0);
+        }
+    }
+
+    [Fact]
+    public async Task CustomerPrivacyService_HandlesMoreThan1000InvoicesWithoutExceedingSqliteParameterLimit()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        var customerId = GuidExtensions.NewSequentialGuid;
+        const int invoiceCount = 1050; // Exceeds SQLite's 999 parameter cap without chunking
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+
+            var customer = new Customer
+            {
+                Id = customerId,
+                Email = "high-volume@example.com",
+                FirstName = "Grace",
+                LastName = "Hopper"
+            };
+            setupDb.Customers.Add(customer);
+
+            for (var i = 0; i < invoiceCount; i++)
+            {
+                setupDb.Invoices.Add(new Invoice
+                {
+                    CustomerId = customerId,
+                    InvoiceNumber = $"INV-HV-{i:D4}",
+                    CurrencyCode = "USD",
+                    StoreCurrencyCode = "USD",
+                    Total = 10m,
+                    TotalInStoreCurrency = 10m
+                });
+            }
+
+            await setupDb.SaveChangesAsync();
+        }
+
+        var scopeProvider = CreateScopeProvider(() => new MerchelloDbContext(options));
+        var privacyService = new CustomerPrivacyService(
+            scopeProvider,
+            new AddressFactory(),
+            new AuditTrailEntryFactory(),
+            Mock.Of<IMerchelloNotificationPublisher>(),
+            Mock.Of<ILogger<CustomerPrivacyService>>());
+
+        var summaryResult = await privacyService.GetPrivacySummaryAsync(customerId, CancellationToken.None);
+        summaryResult.Success.ShouldBeTrue();
+        summaryResult.ResultObject.ShouldNotBeNull();
+        summaryResult.ResultObject.InvoiceCount.ShouldBe(invoiceCount);
+
+        var eraseResult = await privacyService.EraseCustomerAsync(
+            new EraseCustomerParameters
+            {
+                CustomerId = customerId,
+                ConfirmationEmail = "high-volume@example.com",
+                Reason = "GDPR test"
+            },
+            CancellationToken.None);
+
+        eraseResult.Success.ShouldBeTrue();
+        eraseResult.ResultObject.ShouldNotBeNull();
+        eraseResult.ResultObject.InvoicesPreservedAndScrubbed.ShouldBe(invoiceCount);
+    }
+
+    [Fact]
+    public async Task UcpSigningKeyRotationJob_StillPrunesExpiredRecords_WhenKeyRotationDaysIsZero()
+    {
+        var signingKeyStore = new Mock<ISigningKeyStore>();
+        var idempotencyStore = new Mock<IUcpIdempotencyStore>();
+        idempotencyStore.Setup(x => x.PruneExpiredAsync(It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        var sessionStore = new Mock<IProtocolSessionStore>();
+        sessionStore.Setup(x => x.PruneExpiredAsync(It.IsAny<CancellationToken>())).ReturnsAsync(2);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(signingKeyStore.Object);
+        services.AddSingleton(idempotencyStore.Object);
+        services.AddSingleton(sessionStore.Object);
+        await using var serviceProvider = services.BuildServiceProvider();
+
+        var job = new UcpSigningKeyRotationJob(
+            serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            Mock.Of<ISeedDataInstallationState>(),
+            Options.Create(new ProtocolSettings
+            {
+                Ucp = new UcpSettings { SigningKeyRotationDays = 0 }
+            }),
+            Mock.Of<IRuntimeState>(),
+            Mock.Of<ILogger<UcpSigningKeyRotationJob>>());
+
+        await job.RotateIfDueAsync(CancellationToken.None);
+
+        signingKeyStore.Verify(x => x.RotateKeysIfDueAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        idempotencyStore.Verify(x => x.PruneExpiredAsync(It.IsAny<CancellationToken>()), Times.Once);
+        sessionStore.Verify(x => x.PruneExpiredAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DiscountDbMapping_ConvertsLocalDateTimeToUtcInsteadOfMislabellingKind()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        var localStart = new DateTime(2026, 6, 15, 14, 30, 0, DateTimeKind.Local);
+        var expectedUtcStart = localStart.ToUniversalTime();
+        var discountId = GuidExtensions.NewSequentialGuid;
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+
+            setupDb.Discounts.Add(new Discount
+            {
+                Id = discountId,
+                Name = "Summer Local Time Test",
+                StartsAt = localStart,
+                EndsAt = localStart.AddDays(5)
+            });
+            await setupDb.SaveChangesAsync();
+        }
+
+        await using (var verifyDb = new MerchelloDbContext(options))
+        {
+            var loaded = await verifyDb.Discounts.AsNoTracking().FirstAsync(d => d.Id == discountId);
+            loaded.StartsAt.Kind.ShouldBe(DateTimeKind.Utc);
+            loaded.StartsAt.ShouldBe(expectedUtcStart);
+            loaded.EndsAt.ShouldNotBeNull();
+            loaded.EndsAt.Value.Kind.ShouldBe(DateTimeKind.Utc);
+            loaded.EndsAt.Value.ShouldBe(localStart.AddDays(5).ToUniversalTime());
+        }
+    }
+
+    [Theory]
+    [InlineData("Data Source=|DataDirectory|/Umbraco.sqlite.db;Cache=Shared;Foreign Keys=True;Pooling=True")]
+    [InlineData("Data Source=|datadirectory|/Umbraco.sqlite.db;Cache=Shared;Foreign Keys=True;Pooling=True")]
+    [InlineData("Data Source=|DATADIRECTORY|/Umbraco.sqlite.db;Cache=Shared;Foreign Keys=True;Pooling=True")]
+    public void MerchelloDbContext_ResolveDataDirectory_ExpandsTokenCaseInsensitively(string rawConnectionString)
+    {
+        var previousDataDir = AppDomain.CurrentDomain.GetData("DataDirectory");
+        try
+        {
+            AppDomain.CurrentDomain.SetData("DataDirectory", @"C:\Temp\UmbracoData");
+
+            var resolved = MerchelloDbContext.ResolveDataDirectory(rawConnectionString);
+
+            resolved.ShouldNotContain("|DataDirectory|", Case.Insensitive);
+            resolved.ShouldContain(@"C:\Temp\UmbracoData");
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.SetData("DataDirectory", previousDataDir);
+        }
+    }
+
+    private static IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(Func<MerchelloDbContext> dbFactory)
+    {
+        var providerMock = new Mock<IEFCoreScopeProvider<MerchelloDbContext>>();
+        providerMock
+            .Setup(p => p.CreateScope(
+                It.IsAny<Umbraco.Cms.Core.Scoping.RepositoryCacheMode>(),
+                It.IsAny<bool?>()))
+            .Returns(() =>
+            {
+                var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))
+                    .Returns(new InvocationFunc(invocation =>
+                    {
+                        var returnType = invocation.Method.GetGenericArguments()[0];
+                        var del = (Delegate)invocation.Arguments[0]!;
+                        var helper = typeof(EfCoreAuditRegressionTests)
+                            .GetMethod(nameof(InvokeWithFreshContextAsync), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                            .MakeGenericMethod(returnType);
+                        return helper.Invoke(null, [dbFactory, del])!;
+                    }));
+                scopeMock.Setup(s => s.Complete()).Returns(true);
+                return scopeMock.Object;
+            });
+
+        return providerMock.Object;
+    }
+
+    private static async Task<T> InvokeWithFreshContextAsync<T>(
+        Func<MerchelloDbContext> dbFactory,
+        Func<MerchelloDbContext, Task<T>> action)
+    {
+        await using var db = dbFactory();
+        return await action(db);
+    }
+
+    /// <summary>
+    /// Wraps a <see cref="SqliteConnection"/> inside a non-SqliteConnection <see cref="DbConnection"/>
+    /// subclass, matching Umbraco's <c>SqlitePreferDeferredTransactionsConnection</c> where EF Core
+    /// cannot register custom <c>ef_compare</c> / <c>ef_mul</c> / <c>ef_sum</c> SQLite functions.
+    /// </summary>
+    private sealed class NonSqliteWrapperConnection(SqliteConnection inner) : DbConnection
+    {
+        [System.Diagnostics.CodeAnalysis.AllowNull]
+        public override string ConnectionString
+        {
+            get => inner.ConnectionString;
+            set => inner.ConnectionString = value;
+        }
+
+        public override string Database => inner.Database;
+        public override string DataSource => inner.DataSource;
+        public override string ServerVersion => inner.ServerVersion;
+        public override ConnectionState State => inner.State;
+
+        public override void ChangeDatabase(string databaseName) => inner.ChangeDatabase(databaseName);
+        public override void Close() => inner.Close();
+        public override void Open() => inner.Open();
+        public override Task OpenAsync(CancellationToken cancellationToken) => inner.OpenAsync(cancellationToken);
+
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) =>
+            new WrappedDbTransaction(inner.BeginTransaction(isolationLevel), this);
+
+        protected override DbCommand CreateDbCommand() => new WrappedDbCommand(inner.CreateCommand(), this);
+
+        private sealed class WrappedDbTransaction(SqliteTransaction innerTx, NonSqliteWrapperConnection owner) : DbTransaction
+        {
+            public SqliteTransaction Inner => innerTx;
+            public override IsolationLevel IsolationLevel => innerTx.IsolationLevel;
+            protected override DbConnection DbConnection => owner;
+            public override void Commit() => innerTx.Commit();
+            public override void Rollback() => innerTx.Rollback();
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    innerTx.Dispose();
+                }
+
+                base.Dispose(disposing);
+            }
+        }
+
+        private sealed class WrappedDbCommand(SqliteCommand innerCommand, NonSqliteWrapperConnection owner) : DbCommand
+        {
+            [System.Diagnostics.CodeAnalysis.AllowNull]
+            public override string CommandText
+            {
+                get => innerCommand.CommandText;
+                set => innerCommand.CommandText = value;
+            }
+
+            public override int CommandTimeout
+            {
+                get => innerCommand.CommandTimeout;
+                set => innerCommand.CommandTimeout = value;
+            }
+
+            public override CommandType CommandType
+            {
+                get => innerCommand.CommandType;
+                set => innerCommand.CommandType = value;
+            }
+
+            public override bool DesignTimeVisible
+            {
+                get => innerCommand.DesignTimeVisible;
+                set => innerCommand.DesignTimeVisible = value;
+            }
+
+            public override UpdateRowSource UpdatedRowSource
+            {
+                get => innerCommand.UpdatedRowSource;
+                set => innerCommand.UpdatedRowSource = value;
+            }
+
+            protected override DbConnection? DbConnection
+            {
+                get => owner;
+                set { }
+            }
+
+            protected override DbParameterCollection DbParameterCollection => innerCommand.Parameters;
+
+            protected override DbTransaction? DbTransaction
+            {
+                get => _transaction;
+                set
+                {
+                    _transaction = value;
+                    innerCommand.Transaction = value is WrappedDbTransaction wrapped
+                        ? wrapped.Inner
+                        : value as SqliteTransaction;
+                }
+            }
+
+            private DbTransaction? _transaction;
+
+            public override void Cancel() => innerCommand.Cancel();
+            public override int ExecuteNonQuery() => innerCommand.ExecuteNonQuery();
+            public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) => innerCommand.ExecuteNonQueryAsync(cancellationToken);
+            public override object? ExecuteScalar() => innerCommand.ExecuteScalar();
+            public override Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken) => innerCommand.ExecuteScalarAsync(cancellationToken);
+            public override void Prepare() => innerCommand.Prepare();
+            protected override DbParameter CreateDbParameter() => innerCommand.CreateParameter();
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => innerCommand.ExecuteReader(behavior);
+            protected override async Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken) =>
+                await innerCommand.ExecuteReaderAsync(behavior, cancellationToken);
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    innerCommand.Dispose();
+                }
+
+                base.Dispose(disposing);
+            }
+        }
+    }
+}

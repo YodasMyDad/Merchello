@@ -71,12 +71,12 @@ public class ProductFeedRefreshJob(
                 }
                 else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductFeedRefreshJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RefreshEnabledFeedsAsync(stoppingToken),
-                        logger,
-                        "product feed refresh",
-                        stoppingToken);
+                    await RefreshEnabledFeedsAsync(stoppingToken);
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
@@ -105,7 +105,11 @@ public class ProductFeedRefreshJob(
         using var scope = serviceScopeFactory.CreateScope();
         var productFeedService = scope.ServiceProvider.GetRequiredService<IProductFeedService>();
 
-        var feeds = await productFeedService.GetFeedsAsync(cancellationToken);
+        var feeds = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => productFeedService.GetFeedsAsync(cancellationToken),
+            logger,
+            "load enabled product feeds",
+            cancellationToken);
         var enabledFeeds = feeds.Where(x => x.IsEnabled).ToList();
         if (enabledFeeds.Count == 0)
         {
@@ -120,19 +124,36 @@ public class ProductFeedRefreshJob(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var rebuild = await productFeedService.RebuildAsync(feed.Id, cancellationToken);
-            if (rebuild is { Success: true })
+            try
             {
-                successCount++;
-                continue;
-            }
+                var rebuild = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => productFeedService.RebuildAsync(feed.Id, cancellationToken),
+                    logger,
+                    $"rebuild product feed {feed.Id}",
+                    cancellationToken);
 
-            failureCount++;
-            logger.LogWarning(
-                "Scheduled product feed refresh failed for feed {FeedId} ({FeedName}): {Error}",
-                feed.Id,
-                feed.Name,
-                rebuild?.Error ?? "Unknown error");
+                if (rebuild is { Success: true })
+                {
+                    successCount++;
+                    continue;
+                }
+
+                failureCount++;
+                logger.LogWarning(
+                    "Scheduled product feed refresh failed for feed {FeedId} ({FeedName}): {Error}",
+                    feed.Id,
+                    feed.Name,
+                    rebuild?.Error ?? "Unknown error");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failureCount++;
+                logger.LogError(ex, "Scheduled product feed refresh threw an error for feed {FeedId} ({FeedName})", feed.Id, feed.Name);
+            }
         }
 
         logger.LogInformation(

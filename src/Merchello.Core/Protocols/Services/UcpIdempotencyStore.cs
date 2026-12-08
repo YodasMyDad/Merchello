@@ -46,7 +46,7 @@ public class UcpIdempotencyStore(
 
                 if (isExpired || isStaleInProgress)
                 {
-                    await DeleteByHashAsync(compositeKeyHash, ct);
+                    await DeleteByIdAsync(existing.Id, ct);
                 }
                 else
                 {
@@ -186,17 +186,10 @@ public class UcpIdempotencyStore(
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var record = await db.ProtocolIdempotencyRecords
-                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash && x.State == StateInProgress, ct);
-            if (record != null)
-            {
-                db.ProtocolIdempotencyRecords.Remove(record);
-                await db.SaveChangesAsync(ct);
-            }
-            return true;
-        });
+        await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolIdempotencyRecords
+                .Where(x => x.CompositeKeyHash == compositeKeyHash && x.State == StateInProgress)
+                .ExecuteDeleteAsync(ct));
         scope.Complete();
     }
 
@@ -252,20 +245,13 @@ public class UcpIdempotencyStore(
         return record;
     }
 
-    private async Task DeleteByHashAsync(string compositeKeyHash, CancellationToken ct)
+    private async Task DeleteByIdAsync(Guid id, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var record = await db.ProtocolIdempotencyRecords
-                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash, ct);
-            if (record != null)
-            {
-                db.ProtocolIdempotencyRecords.Remove(record);
-                await db.SaveChangesAsync(ct);
-            }
-            return true;
-        });
+        await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolIdempotencyRecords
+                .Where(x => x.Id == id)
+                .ExecuteDeleteAsync(ct));
         scope.Complete();
     }
 

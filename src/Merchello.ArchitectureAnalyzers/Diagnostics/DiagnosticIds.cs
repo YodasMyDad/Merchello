@@ -29,4 +29,6 @@ internal static class DiagnosticIds
     public const string RequireSplitQueryForMultipleCollectionIncludes = "MERCH025";
     public const string NoSyncStoreSettingsInAsyncContext = "MERCH026";
     public const string NoInMemoryPagingAfterToListAsync = "MERCH027";
+    public const string NoMultipleExecuteWithContextOnSameScope = "MERCH028";
+    public const string NoAwaitAfterEfCoreScopeComplete = "MERCH029";
 }

@@ -291,21 +291,41 @@ internal sealed class ProductFeedCatalogPipeline(
                 query = query.Where(p => !p.ProductRoot.NoIndex);
             }
 
+            var isSqlite = db.Database.IsSqlite();
+
             if (filterConfig.OnlyOnSale)
             {
-                query = query.Where(p => p.OnSale && p.PreviousPrice != null && p.PreviousPrice > p.Price);
+                query = isSqlite
+                    ? query.Where(p => p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice > (double)p.Price)
+                    : query.Where(p => p.OnSale && p.PreviousPrice != null && p.PreviousPrice > p.Price);
             }
 
             if (filterConfig.MinPrice.HasValue)
             {
-                var minPrice = filterConfig.MinPrice.Value;
-                query = query.Where(p => p.Price >= minPrice);
+                if (isSqlite)
+                {
+                    var minPrice = (double)filterConfig.MinPrice.Value;
+                    query = query.Where(p => (double)p.Price >= minPrice);
+                }
+                else
+                {
+                    var minPrice = filterConfig.MinPrice.Value;
+                    query = query.Where(p => p.Price >= minPrice);
+                }
             }
 
             if (filterConfig.MaxPrice.HasValue)
             {
-                var maxPrice = filterConfig.MaxPrice.Value;
-                query = query.Where(p => p.Price <= maxPrice);
+                if (isSqlite)
+                {
+                    var maxPrice = (double)filterConfig.MaxPrice.Value;
+                    query = query.Where(p => (double)p.Price <= maxPrice);
+                }
+                else
+                {
+                    var maxPrice = filterConfig.MaxPrice.Value;
+                    query = query.Where(p => p.Price <= maxPrice);
+                }
             }
 
             foreach (var group in filterConfig.FilterValueGroups)

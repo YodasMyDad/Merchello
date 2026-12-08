@@ -16,6 +16,8 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -271,6 +273,7 @@ public class MerchelloStoreSettingsService(
 
                         // Ensure any physical products missing a warehouse link are attached to the managed default warehouse.
                         var unlinkedRoots = await db.RootProducts
+                            .AsNoTracking()
                             .AsSplitQuery()
                             .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
                             .Include(pr => pr.Products)
@@ -534,7 +537,7 @@ public class MerchelloStoreSettingsService(
             scope.Complete();
             return persisted;
         }
-        catch (DbUpdateException ex) when (isNew)
+        catch (DbUpdateException ex) when (isNew && IsUniqueConstraintViolation(ex))
         {
             logger.LogWarning(
                 ex,
@@ -569,7 +572,6 @@ public class MerchelloStoreSettingsService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var shouldComplete = false;
             var outcome = await scope.ExecuteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
@@ -593,18 +595,13 @@ public class MerchelloStoreSettingsService(
                 }
 
                 await db.SaveChangesAsync(ct);
-                shouldComplete = true;
                 return (Store: step.Store, HasInvoices: step.HasInvoices);
             });
 
-            if (shouldComplete)
-            {
-                scope.Complete();
-            }
-
+            scope.Complete();
             return outcome;
         }
-        catch (DbUpdateException ex) when (isNew)
+        catch (DbUpdateException ex) when (isNew && IsUniqueConstraintViolation(ex))
         {
             logger.LogWarning(
                 ex,
@@ -612,7 +609,6 @@ public class MerchelloStoreSettingsService(
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var shouldComplete = false;
             var outcome = await retryScope.ExecuteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
@@ -628,17 +624,32 @@ public class MerchelloStoreSettingsService(
                 }
 
                 await db.SaveChangesAsync(ct);
-                shouldComplete = true;
                 return (Store: step.Store, HasInvoices: step.HasInvoices);
             });
 
-            if (shouldComplete)
-            {
-                retryScope.Complete();
-            }
-
+            retryScope.Complete();
             return outcome;
         }
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        for (Exception? current = ex.InnerException; current != null; current = current.InnerException)
+        {
+            if (current is SqliteException sqliteEx &&
+                (sqliteEx.SqliteErrorCode == 19 ||
+                 sqliteEx.SqliteExtendedErrorCode is 1555 or 2067))
+            {
+                return true;
+            }
+
+            if (current is SqlException sqlEx && sqlEx.Number is 2601 or 2627)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void PreserveAutoDetectedStoreState(MerchelloStore store, MerchelloStore resolvedStore, DateTime now)

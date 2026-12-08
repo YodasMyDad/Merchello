@@ -49,7 +49,7 @@ public class CheckoutProtocolStateService(
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             basket = await scope.ExecuteWithContextAsync(async db =>
-                await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+                await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
             scope.Complete();
         }
 

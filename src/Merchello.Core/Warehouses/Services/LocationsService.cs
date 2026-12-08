@@ -30,12 +30,15 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
 
     private async Task<IReadOnlyCollection<CountryAvailability>> LoadAvailableCountriesAsync(CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var warehouses = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
-                .AsNoTracking()
-                .ToListAsync(ct));
-        scope.Complete();
+        List<Warehouse> warehouses;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            warehouses = await scope.ExecuteWithContextAsync(async db =>
+                await db.Warehouses
+                    .AsNoTracking()
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
 
         if (warehouses.Count == 0)
         {
@@ -89,12 +92,15 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return Array.Empty<RegionAvailability>();
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var warehouses = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
-                .AsNoTracking()
-                .ToListAsync(ct));
-        scope.Complete();
+        List<Warehouse> warehouses;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            warehouses = await scope.ExecuteWithContextAsync(async db =>
+                await db.Warehouses
+                    .AsNoTracking()
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
 
         if (warehouses.Count == 0)
         {
@@ -116,12 +122,15 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
         CancellationToken ct = default)
     {
         var warehouseId = parameters.WarehouseId;
-        using var scope = efCoreScopeProvider.CreateScope();
-        var warehouse = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
-                .AsNoTracking()
-                .FirstOrDefaultAsync(w => w.Id == warehouseId, ct));
-        scope.Complete();
+        Warehouse? warehouse;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            warehouse = await scope.ExecuteWithContextAsync(async db =>
+                await db.Warehouses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, ct));
+            scope.Complete();
+        }
 
         if (warehouse == null)
         {

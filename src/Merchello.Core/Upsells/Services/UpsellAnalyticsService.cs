@@ -153,7 +153,7 @@ public class UpsellAnalyticsService(
         var bufferedCount = Interlocked.Increment(ref _bufferedCount);
 
         if (bufferedCount >= FlushBatchSize)
-            return FlushAsync(_shutdownCts.Token);
+            return HostedServiceRuntimeGate.RunIsolatedAsync(FlushAsync, _shutdownCts.Token);
 
         return Task.CompletedTask;
     }
@@ -879,7 +879,9 @@ public class UpsellAnalyticsService(
         {
             try
             {
-                Task.Run(() => FlushCoreAsync(CancellationToken.None, waitForLock: true, allowWhenDisposed: true))
+                HostedServiceRuntimeGate.RunIsolatedAsync(
+                        ct => FlushCoreAsync(ct, waitForLock: true, allowWhenDisposed: true),
+                        CancellationToken.None)
                     .Wait(TimeSpan.FromSeconds(5));
             }
             catch (Exception ex)

@@ -19,7 +19,7 @@ namespace Merchello.Core.Data.Handlers;
 /// </summary>
 public class RunMerchMigration(
     IEnumerable<IMerchelloMigrationProvider> migrationProviders,
-    IOptions<ConnectionStrings> connectionStrings,
+    IOptionsMonitor<ConnectionStrings> connectionStrings,
     IRuntimeState runtimeState,
     ILogger<RunMerchMigration> logger,
     IUpgradeStateStore? upgradeStateStore = null)
@@ -33,7 +33,7 @@ public class RunMerchMigration(
             return;
         }
 
-        var providerName = connectionStrings.Value.ProviderName;
+        var providerName = connectionStrings.CurrentValue.ProviderName;
         var providers = migrationProviders.ToList();
 
         logger.LogInformation("Merchello migration: ProviderName={ProviderName}, Available providers: {Providers}",

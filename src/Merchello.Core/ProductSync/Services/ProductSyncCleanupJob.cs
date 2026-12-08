@@ -69,14 +69,21 @@ public class ProductSyncCleanupJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductSyncCleanupJob)))
                 {
-                    using var scope = serviceScopeFactory.CreateScope();
-                    var productSyncService = scope.ServiceProvider.GetRequiredService<IProductSyncService>();
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => productSyncService.CleanupRunsAsync(stoppingToken),
+                        async () =>
+                        {
+                            using var scope = serviceScopeFactory.CreateScope();
+                            var productSyncService = scope.ServiceProvider.GetRequiredService<IProductSyncService>();
+                            await productSyncService.CleanupRunsAsync(stoppingToken);
+                        },
                         logger,
                         "product sync cleanup",
                         stoppingToken);
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

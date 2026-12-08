@@ -19,6 +19,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Webhooks.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -95,14 +96,18 @@ public class CustomerPrivacyService(
                     .Select(i => i.Id)
                     .ToList();
 
-                var openOrderInvoiceIds = activeInvoiceIds.Count > 0
-                    ? await db.Orders.AsNoTracking()
-                        .Where(o => activeInvoiceIds.Contains(o.InvoiceId) &&
+                var openOrderInvoiceIds = new List<Guid>();
+                foreach (var chunk in activeInvoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Orders.AsNoTracking()
+                        .Where(o => chunkIds.Contains(o.InvoiceId) &&
                                     o.Status != OrderStatus.Completed &&
                                     o.Status != OrderStatus.Cancelled)
                         .Select(o => o.InvoiceId)
-                        .ToListAsync(ct)
-                    : [];
+                        .ToListAsync(ct);
+                    openOrderInvoiceIds.AddRange(batch);
+                }
 
                 var invoiceNumberLookup = invoices.ToDictionary(i => i.Id, i => i.InvoiceNumber);
                 var openOrderInvoiceNumbers = openOrderInvoiceIds
@@ -110,19 +115,27 @@ public class CustomerPrivacyService(
                     .Select(id => invoiceNumberLookup.GetValueOrDefault(id) ?? id.ToString("D"))
                     .ToList();
 
-                var orderIds = invoiceIds.Count > 0
-                    ? await db.Orders.AsNoTracking()
-                        .Where(o => invoiceIds.Contains(o.InvoiceId))
+                var orderIds = new List<Guid>();
+                foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Orders.AsNoTracking()
+                        .Where(o => chunkIds.Contains(o.InvoiceId))
                         .Select(o => o.Id)
-                        .ToListAsync(ct)
-                    : [];
+                        .ToListAsync(ct);
+                    orderIds.AddRange(batch);
+                }
 
-                var shipmentIds = orderIds.Count > 0
-                    ? await db.Shipments.AsNoTracking()
-                        .Where(s => orderIds.Contains(s.OrderId))
+                var shipmentIds = new List<Guid>();
+                foreach (var chunk in orderIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Shipments.AsNoTracking()
+                        .Where(s => chunkIds.Contains(s.OrderId))
                         .Select(s => s.Id)
-                        .ToListAsync(ct)
-                    : [];
+                        .ToListAsync(ct);
+                    shipmentIds.AddRange(batch);
+                }
 
                 var addressCount = await db.CustomerAddresses.AsNoTracking()
                     .CountAsync(a => a.CustomerId == customerId, ct);
@@ -135,8 +148,24 @@ public class CustomerPrivacyService(
                 var abandonedCount = await db.AbandonedCheckouts.AsNoTracking()
                     .CountAsync(a => a.CustomerId == customerId ||
                                      (a.Email != null && a.Email.ToLower() == normalizedEmail), ct);
-                var downloadLinkCount = await db.DownloadLinks.AsNoTracking()
-                    .CountAsync(d => d.CustomerId == customerId || invoiceIds.Contains(d.InvoiceId), ct);
+                var downloadLinkIds = (await db.DownloadLinks.AsNoTracking()
+                        .Where(d => d.CustomerId == customerId)
+                        .Select(d => d.Id)
+                        .ToListAsync(ct))
+                    .ToHashSet();
+                foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.DownloadLinks.AsNoTracking()
+                        .Where(d => chunkIds.Contains(d.InvoiceId))
+                        .Select(d => d.Id)
+                        .ToListAsync(ct);
+                    foreach (var id in batch)
+                    {
+                        downloadLinkIds.Add(id);
+                    }
+                }
+                var downloadLinkCount = downloadLinkIds.Count;
                 var returnCount = await db.Returns.AsNoTracking()
                     .CountAsync(r => r.CustomerId == customerId, ct);
 
@@ -159,13 +188,16 @@ public class CustomerPrivacyService(
                 var discountUsageCount = await db.DiscountUsages.AsNoTracking()
                     .CountAsync(du => du.CustomerId == customerId, ct);
 
-                var outboundCount = await db.OutboundDeliveries.AsNoTracking()
-                    .CountAsync(d =>
-                        (d.EntityType == "Customer" && d.EntityId == customerId) ||
-                        (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
-                        (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
-                        (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
-                        (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail)), ct);
+                var matchingOutboundIds = await GetMatchingOutboundDeliveryIdsAsync(
+                    db,
+                    customerId,
+                    invoiceIds,
+                    orderIds,
+                    shipmentIds,
+                    normalizedEmail,
+                    emailOnly: false,
+                    ct);
+                var outboundCount = matchingOutboundIds.Count;
 
                 List<string> hardDeleteBlockers = [];
                 if (invoices.Count > 0) hardDeleteBlockers.Add($"{invoices.Count} invoice(s)");
@@ -514,9 +546,9 @@ public class CustomerPrivacyService(
                     })
                     .ToListAsync(ct);
 
-                var downloadLinks = await db.DownloadLinks.AsNoTracking()
-                    .Where(d => d.CustomerId == customer.Id || invoiceIds.Contains(d.InvoiceId))
-                    .OrderByDescending(d => d.DateCreated)
+                var downloadLinkById = new Dictionary<Guid, DsarDownloadLinkDto>();
+                var customerLinks = await db.DownloadLinks.AsNoTracking()
+                    .Where(d => d.CustomerId == customer.Id)
                     .Select(d => new DsarDownloadLinkDto
                     {
                         Id = d.Id,
@@ -529,6 +561,37 @@ public class CustomerPrivacyService(
                         DateCreatedUtc = d.DateCreated
                     })
                     .ToListAsync(ct);
+                foreach (var link in customerLinks)
+                {
+                    downloadLinkById[link.Id] = link;
+                }
+
+                foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var invoiceLinks = await db.DownloadLinks.AsNoTracking()
+                        .Where(d => chunkIds.Contains(d.InvoiceId))
+                        .Select(d => new DsarDownloadLinkDto
+                        {
+                            Id = d.Id,
+                            InvoiceId = d.InvoiceId,
+                            FileName = d.FileName,
+                            DownloadCount = d.DownloadCount,
+                            MaxDownloads = d.MaxDownloads,
+                            ExpiresUtc = d.ExpiresUtc,
+                            LastDownloadUtc = d.LastDownloadUtc,
+                            DateCreatedUtc = d.DateCreated
+                        })
+                        .ToListAsync(ct);
+                    foreach (var link in invoiceLinks)
+                    {
+                        downloadLinkById[link.Id] = link;
+                    }
+                }
+
+                var downloadLinks = downloadLinkById.Values
+                    .OrderByDescending(d => d.DateCreatedUtc)
+                    .ToList();
 
                 var returns = await db.Returns.AsNoTracking()
                     .Where(r => r.CustomerId == customer.Id)
@@ -641,25 +704,38 @@ public class CustomerPrivacyService(
                 List<DsarOutboundCommunicationDto> communications = [];
                 if (parameters.IncludeOperationalLogs)
                 {
-                    communications = await db.OutboundDeliveries.AsNoTracking()
-                        .Where(d => d.DeliveryType == OutboundDeliveryType.Email &&
-                                    ((d.EntityType == "Customer" && d.EntityId == customer.Id) ||
-                                     (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
-                                     (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
-                                     (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
-                                     (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))))
-                        .OrderByDescending(d => d.DateCreated)
-                        .Select(d => new DsarOutboundCommunicationDto
-                        {
-                            Id = d.Id,
-                            Topic = d.Topic,
-                            Status = d.Status.ToString(),
-                            Recipient = d.EmailRecipients,
-                            Subject = d.EmailSubject,
-                            DateCreatedUtc = d.DateCreated,
-                            DateSentUtc = d.DateSent
-                        })
-                        .ToListAsync(ct);
+                    var matchingEmailIds = await GetMatchingOutboundDeliveryIdsAsync(
+                        db,
+                        customer.Id,
+                        invoiceIds,
+                        orderIds,
+                        shipmentIds,
+                        normalizedEmail,
+                        emailOnly: true,
+                        ct);
+
+                    foreach (var chunk in matchingEmailIds.Chunk(SqlInClauseChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var batch = await db.OutboundDeliveries.AsNoTracking()
+                            .Where(d => chunkIds.Contains(d.Id))
+                            .Select(d => new DsarOutboundCommunicationDto
+                            {
+                                Id = d.Id,
+                                Topic = d.Topic,
+                                Status = d.Status.ToString(),
+                                Recipient = d.EmailRecipients,
+                                Subject = d.EmailSubject,
+                                DateCreatedUtc = d.DateCreated,
+                                DateSentUtc = d.DateSent
+                            })
+                            .ToListAsync(ct);
+                        communications.AddRange(batch);
+                    }
+
+                    communications = communications
+                        .OrderByDescending(d => d.DateCreatedUtc)
+                        .ToList();
                 }
 
                 return new CustomerDsarExportDto
@@ -968,8 +1044,10 @@ public class CustomerPrivacyService(
         CustomerErasureResultDto? erasureResult = null;
 
         // 2. Single atomic EFCoreScope transaction scrubbing all 24 customer-touching tables
-        using var scope = efCoreScopeProvider.CreateScope();
-        var txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+        bool txSucceeded;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            txSucceeded = await scope.ExecuteWithContextAsync(async db =>
         {
             var trackedCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
             if (trackedCustomer == null)
@@ -1044,10 +1122,24 @@ public class CustomerPrivacyService(
                 .Select(a => a.BasketId!.Value)
                 .ToHashSet();
 
-            var customerBaskets = await db.Baskets
-                .Where(b => b.CustomerId == trackedCustomer.Id || basketIdsToDelete.Contains(b.Id))
-                .ToListAsync(ct);
+            var customerBasketsById = (await db.Baskets
+                    .Where(b => b.CustomerId == trackedCustomer.Id)
+                    .ToListAsync(ct))
+                .ToDictionary(b => b.Id);
 
+            foreach (var chunk in basketIdsToDelete.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var linkedBaskets = await db.Baskets
+                    .Where(b => chunkIds.Contains(b.Id))
+                    .ToListAsync(ct);
+                foreach (var basket in linkedBaskets)
+                {
+                    customerBasketsById.TryAdd(basket.Id, basket);
+                }
+            }
+
+            var customerBaskets = customerBasketsById.Values.ToList();
             foreach (var basket in customerBaskets)
             {
                 basketIdsToDelete.Add(basket.Id);
@@ -1056,12 +1148,16 @@ public class CustomerPrivacyService(
             // Also detach any other abandoned checkout pointing at those basket IDs
             if (basketIdsToDelete.Count > 0)
             {
-                var otherLinkedAbandoned = await db.AbandonedCheckouts
-                    .Where(a => a.BasketId.HasValue && basketIdsToDelete.Contains(a.BasketId.Value))
-                    .ToListAsync(ct);
-                foreach (var a in otherLinkedAbandoned)
+                foreach (var chunk in basketIdsToDelete.Chunk(SqlInClauseChunkSize))
                 {
-                    a.BasketId = null;
+                    var chunkIds = chunk.ToList();
+                    var otherLinkedAbandoned = await db.AbandonedCheckouts
+                        .Where(a => a.BasketId.HasValue && chunkIds.Contains(a.BasketId.Value))
+                        .ToListAsync(ct);
+                    foreach (var a in otherLinkedAbandoned)
+                    {
+                        a.BasketId = null;
+                    }
                 }
             }
 
@@ -1214,9 +1310,23 @@ public class CustomerPrivacyService(
             }
 
             // (11) Hard-delete merchelloDownloadLinks
-            var downloadLinks = await db.DownloadLinks
-                .Where(d => d.CustomerId == trackedCustomer.Id || invoiceIds.Contains(d.InvoiceId))
-                .ToListAsync(ct);
+            var downloadLinksById = (await db.DownloadLinks
+                    .Where(d => d.CustomerId == trackedCustomer.Id)
+                    .ToListAsync(ct))
+                .ToDictionary(d => d.Id);
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.DownloadLinks
+                    .Where(d => chunkIds.Contains(d.InvoiceId))
+                    .ToListAsync(ct);
+                foreach (var link in batch)
+                {
+                    downloadLinksById.TryAdd(link.Id, link);
+                }
+            }
+
+            var downloadLinks = downloadLinksById.Values.ToList();
             if (downloadLinks.Count > 0)
             {
                 db.DownloadLinks.RemoveRange(downloadLinks);
@@ -1242,14 +1352,25 @@ public class CustomerPrivacyService(
             }
 
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup
-            var deliveries = await db.OutboundDeliveries
-                .Where(d =>
-                    (d.EntityType == "Customer" && d.EntityId == trackedCustomer.Id) ||
-                    (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
-                    (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
-                    (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
-                    (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedOriginalEmail)))
-                .ToListAsync(ct);
+            var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
+                db,
+                trackedCustomer.Id,
+                invoiceIds,
+                orderIds,
+                shipmentIds,
+                normalizedOriginalEmail,
+                emailOnly: false,
+                ct);
+
+            var deliveries = new List<OutboundDelivery>();
+            foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.OutboundDeliveries
+                    .Where(d => chunkIds.Contains(d.Id))
+                    .ToListAsync(ct);
+                deliveries.AddRange(batch);
+            }
 
             foreach (var delivery in deliveries)
             {
@@ -1284,10 +1405,23 @@ public class CustomerPrivacyService(
             }
 
             // (15) Delete merchelloProtocolSessions & scrub merchelloProtocolIdempotencyRecords
-            var protocolSessions = await db.ProtocolSessions
-                .Where(ps => (ps.InvoiceId.HasValue && invoiceIds.Contains(ps.InvoiceId.Value)) ||
-                             ps.StateJson.ToLower().Contains(normalizedOriginalEmail))
-                .ToListAsync(ct);
+            var protocolSessionsById = (await db.ProtocolSessions
+                    .Where(ps => ps.StateJson.ToLower().Contains(normalizedOriginalEmail))
+                    .ToListAsync(ct))
+                .ToDictionary(ps => ps.Id);
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProtocolSessions
+                    .Where(ps => ps.InvoiceId.HasValue && chunkIds.Contains(ps.InvoiceId.Value))
+                    .ToListAsync(ct);
+                foreach (var ps in batch)
+                {
+                    protocolSessionsById.TryAdd(ps.Id, ps);
+                }
+            }
+
+            var protocolSessions = protocolSessionsById.Values.ToList();
             if (protocolSessions.Count > 0)
             {
                 db.ProtocolSessions.RemoveRange(protocolSessions);
@@ -1301,28 +1435,46 @@ public class CustomerPrivacyService(
                 rec.ResponseBody = RedactedPlaceholder;
             }
 
-            // (16) Scrub merchelloFulfilmentWebhookLogs
-            var fulfilmentLogs = await db.FulfilmentWebhookLogs
-                .Where(l => l.Payload != null && l.Payload.ToLower().Contains(normalizedOriginalEmail))
-                .ToListAsync(ct);
-            foreach (var log in fulfilmentLogs)
-            {
-                log.Payload = RedactedPlaceholder;
-            }
+            // (16) Scrub merchelloFulfilmentWebhookLogs (filter server-side to avoid full-table tracked loads)
+            var matchedFulfilmentLogIds = (await db.FulfilmentWebhookLogs.AsNoTracking()
+                    .Where(l => l.Payload != null &&
+                                l.Payload != RedactedPlaceholder &&
+                                l.Payload.ToLower().Contains(normalizedOriginalEmail))
+                    .Select(l => l.Id)
+                    .ToListAsync(ct))
+                .ToHashSet();
 
             if (fulfilmentRefs.Count > 0)
             {
-                var distinctRefs = fulfilmentRefs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var candidateLogs = await db.FulfilmentWebhookLogs
-                    .Where(l => l.Payload != null && l.Payload != RedactedPlaceholder)
-                    .ToListAsync(ct);
-                foreach (var log in candidateLogs)
+                var distinctRefs = fulfilmentRefs
+                    .Where(r => !string.IsNullOrWhiteSpace(r))
+                    .Select(r => r.Trim().ToLowerInvariant())
+                    .Distinct()
+                    .ToList();
+                foreach (var loweredRef in distinctRefs)
                 {
-                    if (log.Payload != null &&
-                        distinctRefs.Any(r => log.Payload.Contains(r, StringComparison.OrdinalIgnoreCase)))
+                    var refLogIds = await db.FulfilmentWebhookLogs.AsNoTracking()
+                        .Where(l => l.Payload != null &&
+                                    l.Payload != RedactedPlaceholder &&
+                                    l.Payload.ToLower().Contains(loweredRef))
+                        .Select(l => l.Id)
+                        .ToListAsync(ct);
+                    foreach (var logId in refLogIds)
                     {
-                        log.Payload = RedactedPlaceholder;
+                        matchedFulfilmentLogIds.Add(logId);
                     }
+                }
+            }
+
+            foreach (var chunk in matchedFulfilmentLogIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var logsToScrub = await db.FulfilmentWebhookLogs
+                    .Where(l => chunkIds.Contains(l.Id))
+                    .ToListAsync(ct);
+                foreach (var log in logsToScrub)
+                {
+                    log.Payload = RedactedPlaceholder;
                 }
             }
 
@@ -1488,14 +1640,14 @@ public class CustomerPrivacyService(
             };
 
             return true;
-        });
+            });
+            scope.Complete();
+        }
 
         if (!txSucceeded || erasureResult == null)
         {
             return result;
         }
-
-        scope.Complete();
 
         // 3. Delete disk email attachment folders after DB transaction commits
         var attachmentFoldersDeleted = 0;
@@ -1560,6 +1712,65 @@ public class CustomerPrivacyService(
             erasureResult.LinkedMemberDeleted);
 
         return result;
+    }
+
+    private const int SqlInClauseChunkSize = 500;
+
+    private static async Task<HashSet<Guid>> GetMatchingOutboundDeliveryIdsAsync(
+        MerchelloDbContext db,
+        Guid customerId,
+        List<Guid> invoiceIds,
+        List<Guid> orderIds,
+        List<Guid> shipmentIds,
+        string normalizedEmail,
+        bool emailOnly,
+        CancellationToken ct)
+    {
+        IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
+        if (emailOnly)
+        {
+            baseQuery = baseQuery.Where(d => d.DeliveryType == OutboundDeliveryType.Email);
+        }
+
+        var matchingIds = (await baseQuery
+                .Where(d =>
+                    (d.EntityType == "Customer" && d.EntityId == customerId) ||
+                    (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail)))
+                .Select(d => d.Id)
+                .ToListAsync(ct))
+            .ToHashSet();
+
+        foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var ids = await baseQuery
+                .Where(d => d.EntityType == "Invoice" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
+                .Select(d => d.Id)
+                .ToListAsync(ct);
+            foreach (var id in ids) matchingIds.Add(id);
+        }
+
+        foreach (var chunk in orderIds.Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var ids = await baseQuery
+                .Where(d => d.EntityType == "Order" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
+                .Select(d => d.Id)
+                .ToListAsync(ct);
+            foreach (var id in ids) matchingIds.Add(id);
+        }
+
+        foreach (var chunk in shipmentIds.Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var ids = await baseQuery
+                .Where(d => d.EntityType == "Shipment" && d.EntityId.HasValue && chunkIds.Contains(d.EntityId.Value))
+                .Select(d => d.Id)
+                .ToListAsync(ct);
+            foreach (var id in ids) matchingIds.Add(id);
+        }
+
+        return matchingIds;
     }
 
     private static string BuildAnonymizedEmail(Guid customerId) =>

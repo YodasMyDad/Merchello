@@ -492,7 +492,7 @@ public class CheckoutService(
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
                     basket = await loadScope.ExecuteWithContextAsync(async db =>
-                        await db.Baskets.FirstOrDefaultAsync(b => b.Id == existingBasketId.Value, cancellationToken));
+                        await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == existingBasketId.Value, cancellationToken));
                     loadScope.Complete();
                 }
                 else
@@ -808,7 +808,7 @@ public class CheckoutService(
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
                     basket = await loadScope.ExecuteWithContextAsync(async db =>
-                        await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+                        await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
                     loadScope.Complete();
                 }
 
@@ -1015,7 +1015,7 @@ public class CheckoutService(
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
                     basket = await loadScope.ExecuteWithContextAsync(async db =>
-                        await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+                        await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
                     loadScope.Complete();
                 }
 
@@ -1158,29 +1158,42 @@ public class CheckoutService(
     /// </summary>
     public async Task DeleteBasket(Guid basketId, CancellationToken cancellationToken = default)
     {
-        Basket? deletedBasket = null;
-
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        Basket? basketToDelete;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var basketToDelete = await db.Baskets
-                .FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+            basketToDelete = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+            readScope.Complete();
+        }
 
-            if (basketToDelete != null)
+        if (basketToDelete == null)
+        {
+            return;
+        }
+
+        var clearingNotification = new BasketClearingNotification(basketToDelete);
+        if (await notificationPublisher.PublishCancelableAsync(clearingNotification, cancellationToken))
+        {
+            return;
+        }
+
+        Basket? deletedBasket;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            deletedBasket = await writeScope.ExecuteWithContextAsync(async db =>
             {
-                var clearingNotification = new BasketClearingNotification(basketToDelete);
-                if (await notificationPublisher.PublishCancelableAsync(clearingNotification, cancellationToken))
+                var tracked = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+                if (tracked == null)
                 {
-                    return false;
+                    return null;
                 }
 
-                db.Baskets.Remove(basketToDelete);
+                db.Baskets.Remove(tracked);
                 await db.SaveChangesAsync(cancellationToken);
-                deletedBasket = basketToDelete;
-            }
-            return true;
-        });
-        scope.Complete();
+                return tracked;
+            });
+            writeScope.Complete();
+        }
 
         // Publish notification and clear cookie/per-request cache AFTER scope completion
         if (deletedBasket != null)
@@ -1446,7 +1459,6 @@ public class CheckoutService(
 
         for (var attempt = 0; attempt < maxRetries; attempt++)
         {
-            using var scope = efCoreScopeProvider.CreateScope();
             Basket? updatedBasket = null;
             var hasEarlyResult = false;
 
@@ -1454,49 +1466,69 @@ public class CheckoutService(
             {
                 result.Messages.Clear();
 
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                Basket? candidateBasket;
+                using (var readScope = efCoreScopeProvider.CreateScope())
                 {
-                    updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
-                    if (updatedBasket == null)
+                    candidateBasket = await readScope.ExecuteWithContextAsync(async db =>
+                        await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+                    readScope.Complete();
+                }
+
+                if (candidateBasket == null)
+                {
+                    result.Messages.Add(new ResultMessage
                     {
-                        result.Messages.Add(new ResultMessage
-                        {
-                            Message = "Basket not found",
-                            ResultMessageType = ResultMessageType.Error
-                        });
-                        hasEarlyResult = true;
-                        return false;
-                    }
+                        Message = "Basket not found",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return result;
+                }
 
-                    // Publish "Before" notification - handlers can cancel
-                    var changingNotification = new BasketCurrencyChangingNotification(
-                        updatedBasket, storeCurrencyCode, newCurrencyCode, rate.Value);
+                // Publish "Before" notification outside DB scope - handlers can cancel
+                var changingNotification = new BasketCurrencyChangingNotification(
+                    candidateBasket, storeCurrencyCode, newCurrencyCode, rate.Value);
 
-                    if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
+                if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
+                {
+                    result.Messages.Add(new ResultMessage
                     {
-                        result.Messages.Add(new ResultMessage
+                        Message = changingNotification.CancelReason ?? "Currency change cancelled.",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return result;
+                }
+
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+                        if (updatedBasket == null)
                         {
-                            Message = changingNotification.CancelReason ?? "Currency change cancelled.",
-                            ResultMessageType = ResultMessageType.Error
-                        });
-                        hasEarlyResult = true;
-                        return false;
-                    }
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = "Basket not found",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            hasEarlyResult = true;
+                            return false;
+                        }
 
-                    // NOTE: We intentionally do NOT modify basket amounts here.
-                    // Basket amounts always stay in store currency.
-                    // Display conversion happens at render time using DisplayCurrencyExtensions.
+                        // NOTE: We intentionally do NOT modify basket amounts here.
+                        // Basket amounts always stay in store currency.
+                        // Display conversion happens at render time using DisplayCurrencyExtensions.
 
-                    // Update display preference only - NO amount conversion (Shopify approach)
-                    updatedBasket.Currency = newCurrencyCode;
-                    updatedBasket.CurrencySymbol = currencySymbol;
-                    updatedBasket.DateUpdated = DateTime.UtcNow;
+                        // Update display preference only - NO amount conversion (Shopify approach)
+                        updatedBasket.Currency = newCurrencyCode;
+                        updatedBasket.CurrencySymbol = currencySymbol;
+                        updatedBasket.DateUpdated = DateTime.UtcNow;
 
-                    updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                    await db.SaveChangesAsync(cancellationToken);
-                    return true;
-                });
-                scope.Complete();
+                        updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                        await db.SaveChangesAsync(cancellationToken);
+                        return true;
+                    });
+                    scope.Complete();
+                }
 
                 if (hasEarlyResult)
                 {
@@ -1515,7 +1547,7 @@ public class CheckoutService(
 
                 if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
 
-                // Publish "After" notification (rate provided for notification handlers that need it)
+                // Publish "After" notification AFTER scope disposal
                 await notificationPublisher.PublishAsync(
                     new BasketCurrencyChangedNotification(updatedBasket, storeCurrencyCode, newCurrencyCode, rate.Value),
                     cancellationToken);
@@ -1556,41 +1588,43 @@ public class CheckoutService(
 
             for (var attempt = 0; attempt < maxRetries; attempt++)
             {
-                using var scope = efCoreScopeProvider.CreateScope();
                 Basket? updatedBasket = null;
                 var basketCreated = false;
 
                 try
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
-                        if (updatedBasket == null)
+                        await scope.ExecuteWithContextAsync<bool>(async db =>
                         {
-                            updatedBasket = parameters.Basket;
+                            updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+                            if (updatedBasket == null)
+                            {
+                                updatedBasket = parameters.Basket;
+                                updatedBasket.Currency = parameters.CurrencyCode;
+                                updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
+                                updatedBasket.DateUpdated = DateTime.UtcNow;
+                                updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                                db.Baskets.Add(updatedBasket);
+                                await db.SaveChangesAsync(cancellationToken);
+                                basketCreated = true;
+                                return true;
+                            }
+
+                            if (string.Equals(updatedBasket.Currency, parameters.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return true;
+                            }
+
                             updatedBasket.Currency = parameters.CurrencyCode;
                             updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
                             updatedBasket.DateUpdated = DateTime.UtcNow;
                             updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                            db.Baskets.Add(updatedBasket);
                             await db.SaveChangesAsync(cancellationToken);
-                            basketCreated = true;
                             return true;
-                        }
-
-                        if (string.Equals(updatedBasket.Currency, parameters.CurrencyCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return true;
-                        }
-
-                        updatedBasket.Currency = parameters.CurrencyCode;
-                        updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
-                        updatedBasket.DateUpdated = DateTime.UtcNow;
-                        updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                        await db.SaveChangesAsync(cancellationToken);
-                        return true;
-                    });
-                    scope.Complete();
+                        });
+                        scope.Complete();
+                    }
 
                     if (updatedBasket != null)
                     {
@@ -1621,6 +1655,13 @@ public class CheckoutService(
                         "Basket {BasketId} concurrency conflict persisted after {MaxRetries} attempts in EnsureBasketCurrencyAsync.",
                         basketId, maxRetries);
                     throw;
+                }
+                catch (DbUpdateException ex) when (attempt < maxRetries - 1 && !IsTransientSqliteLockException(ex))
+                {
+                    logger.LogWarning(ex,
+                        "Basket {BasketId} concurrent insert race during EnsureBasketCurrencyAsync (attempt {Attempt}). Retrying.",
+                        basketId, attempt + 1);
+                    continue;
                 }
             }
         }
@@ -2303,30 +2344,32 @@ public class CheckoutService(
 
         for (var attempt = 0; attempt < maxRetries; attempt++)
         {
-            using var scope = efCoreScopeProvider.CreateScope();
             var basketCreated = false;
             try
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
-                    if (freshBasket != null)
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
                     {
-                        db.Entry(freshBasket).CurrentValues.SetValues(basket);
-                        freshBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                        await db.SaveChangesAsync(cancellationToken);
-                        basket.ConcurrencyStamp = freshBasket.ConcurrencyStamp;
-                    }
-                    else
-                    {
-                        basket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                        db.Baskets.Add(basket);
-                        await db.SaveChangesAsync(cancellationToken);
-                        basketCreated = true;
-                    }
-                    return true;
-                });
-                scope.Complete();
+                        var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
+                        if (freshBasket != null)
+                        {
+                            db.Entry(freshBasket).CurrentValues.SetValues(basket);
+                            freshBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                            await db.SaveChangesAsync(cancellationToken);
+                            basket.ConcurrencyStamp = freshBasket.ConcurrencyStamp;
+                        }
+                        else
+                        {
+                            basket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                            db.Baskets.Add(basket);
+                            await db.SaveChangesAsync(cancellationToken);
+                            basketCreated = true;
+                        }
+                        return true;
+                    });
+                    scope.Complete();
+                }
 
                 if (basketCreated)
                 {
@@ -2349,6 +2392,11 @@ public class CheckoutService(
 
                 logger.LogError(ex, "Basket {BasketId} concurrency conflict persisted after {MaxRetries} attempts.", basket.Id, maxRetries);
                 throw;
+            }
+            catch (DbUpdateException ex) when (attempt < maxRetries - 1 && !IsTransientSqliteLockException(ex))
+            {
+                logger.LogWarning(ex, "Basket {BasketId} concurrent insert race in SaveBasketAsync (attempt {Attempt}). Retrying.", basket.Id, attempt + 1);
+                continue;
             }
         }
     }
@@ -2430,7 +2478,7 @@ public class CheckoutService(
                     using var loadScope = efCoreScopeProvider.CreateScope();
                     await loadScope.ExecuteWithContextAsync<bool>(async db =>
                     {
-                        updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+                        updatedBasket = await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                         return updatedBasket != null;
                     });
                     loadScope.Complete();
@@ -3356,7 +3404,7 @@ public class CheckoutService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var basket = await scope.ExecuteWithContextAsync(async db =>
-            await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+            await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
         scope.Complete();
         return basket;
     }

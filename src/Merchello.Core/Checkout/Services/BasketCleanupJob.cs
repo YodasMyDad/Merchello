@@ -66,11 +66,26 @@ public class BasketCleanupJob(
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(BasketCleanupJob)))
                 {
                     var maxAge = TimeSpan.FromDays(_settings.AnonymousBasketRetentionDays);
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RunCleanupCycleAsync(maxAge, stoppingToken),
-                        logger,
-                        "anonymous basket cleanup cycle",
-                        stoppingToken);
+                    try
+                    {
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => RunCleanupCycleAsync(maxAge, stoppingToken),
+                            logger,
+                            "anonymous basket cleanup cycle",
+                            stoppingToken);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogDebug("Database not ready yet, skipping anonymous basket cleanup cycle.");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Error in anonymous basket cleanup cycle.");
+                    }
                 }
 
                 await Task.Delay(interval, stoppingToken);
@@ -84,24 +99,9 @@ public class BasketCleanupJob(
 
     private async Task RunCleanupCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var cleanupService = scope.ServiceProvider.GetRequiredService<IBasketCleanupService>();
-            await cleanupService.CleanupExpiredAnonymousBasketsAsync(maxAge, ct);
-        }
-        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-        {
-            throw;
-        }
-        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
-        {
-            logger.LogDebug("Database not ready yet, skipping anonymous basket cleanup cycle.");
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error in anonymous basket cleanup cycle.");
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var cleanupService = scope.ServiceProvider.GetRequiredService<IBasketCleanupService>();
+        await cleanupService.CleanupExpiredAnonymousBasketsAsync(maxAge, ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

@@ -64,12 +64,12 @@ public class FulfilmentRetryJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(FulfilmentRetryJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => ProcessRetryQueueAsync(stoppingToken),
-                        logger,
-                        "fulfilment retry processing",
-                        stoppingToken);
+                    await ProcessRetryQueueAsync(stoppingToken);
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {
@@ -111,7 +111,11 @@ public class FulfilmentRetryJob(
         var notificationPublisher = scope.ServiceProvider.GetRequiredService<IMerchelloNotificationPublisher>();
 
         // Get orders ready for retry
-        var ordersToRetry = await fulfilmentService.GetOrdersReadyForRetryAsync(stoppingToken);
+        var ordersToRetry = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => fulfilmentService.GetOrdersReadyForRetryAsync(stoppingToken),
+            logger,
+            "load fulfilment retry queue",
+            stoppingToken);
 
         if (ordersToRetry.Count == 0)
         {
@@ -140,8 +144,11 @@ public class FulfilmentRetryJob(
                         order.Id, result.ResultObject.FulfilmentProviderReference);
 
                     // Resolve provider config for notification
-                    var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(
-                        order.WarehouseId, stoppingToken);
+                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                        logger,
+                        $"resolve fulfilment provider for order {order.Id}",
+                        stoppingToken);
 
                     if (providerConfig != null)
                     {
@@ -156,8 +163,11 @@ public class FulfilmentRetryJob(
                         order.Id, result.ResultObject.FulfilmentRetryCount);
 
                     // Resolve provider config for notification
-                    var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(
-                        order.WarehouseId, stoppingToken);
+                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                        logger,
+                        $"resolve fulfilment provider for order {order.Id}",
+                        stoppingToken);
 
                     if (providerConfig != null)
                     {
@@ -177,8 +187,10 @@ public class FulfilmentRetryJob(
                         result.ResultObject.FulfilmentRetryCount,
                         _settings.MaxRetryAttempts);
 
-                    var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(
-                        order.WarehouseId,
+                    var providerConfig = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, stoppingToken),
+                        logger,
+                        $"resolve fulfilment provider for order {order.Id}",
                         stoppingToken);
 
                     if (providerConfig != null)
@@ -196,9 +208,9 @@ public class FulfilmentRetryJob(
                     }
                 }
             }
-            catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                throw;
+                break;
             }
             catch (Exception ex)
             {

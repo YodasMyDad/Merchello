@@ -248,4 +248,22 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Materializing entire core entity tables (Invoices, Products, RootProducts, Customers, Orders) via ToListAsync() before Skip/Take causes unbounded memory growth.");
+
+    public static readonly DiagnosticDescriptor NoMultipleExecuteWithContextOnSameScope = new(
+        id: DiagnosticIds.NoMultipleExecuteWithContextOnSameScope,
+        title: "Do not call ExecuteWithContextAsync multiple times on the same EFCoreScope",
+        messageFormat: "EFCoreScope '{0}' invokes ExecuteWithContextAsync more than once. Combine queries into a single ExecuteWithContextAsync call or use separate braced scopes.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Calling ExecuteWithContextAsync multiple times on the same EFCoreScope across I/O or nested scopes causes SQLite deferred transaction lock escalation ('SQLite Error 5: database is locked') and stale DbContext tracking.");
+
+    public static readonly DiagnosticDescriptor NoAwaitAfterEfCoreScopeComplete = new(
+        id: DiagnosticIds.NoAwaitAfterEfCoreScopeComplete,
+        title: "Do not await asynchronous work after EFCoreScope.Complete() while the scope is still undisposed",
+        messageFormat: "Asynchronous 'await' runs after '{0}.Complete()' while the EFCoreScope is still open. Close the scope in a braced 'using (var {0} = ...)' block before awaiting notifications, cache invalidation, I/O, or nested services.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Umbraco EFCoreScope.Complete() only marks the scope completed; commit, DbContext pool return, and SQLite write-lock release happen in Dispose(). Awaiting while an undisposed scope remains open keeps transactions and locks active and can deadlock.");
 }

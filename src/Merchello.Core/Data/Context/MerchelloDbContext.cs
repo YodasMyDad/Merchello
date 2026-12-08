@@ -172,17 +172,17 @@ public class MerchelloDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        UpdateProductWarehouseRowVersions();
+        UpdateConcurrencyTokens();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        UpdateProductWarehouseRowVersions();
+        UpdateConcurrencyTokens();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private void UpdateProductWarehouseRowVersions()
+    private void UpdateConcurrencyTokens()
     {
         foreach (var entry in ChangeTracker.Entries<ProductWarehouse>())
         {
@@ -193,6 +193,38 @@ public class MerchelloDbContext : DbContext
             else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
             {
                 entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Basket>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString();
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString();
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<ProtocolSession>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
             }
         }
     }
@@ -238,7 +270,7 @@ public class MerchelloDbContext : DbContext
         return optionsBuilder.Options;
     }
 
-    private static string ResolveDataDirectory(string connectionString)
+    public static string ResolveDataDirectory(string connectionString)
     {
         var dataDirectory = AppDomain.CurrentDomain.GetData(Umbraco.Cms.Core.Constants.System.DataDirectoryName)?.ToString();
         if (string.IsNullOrWhiteSpace(dataDirectory))
@@ -246,7 +278,10 @@ public class MerchelloDbContext : DbContext
             return connectionString;
         }
 
-        return connectionString.Replace(Umbraco.Cms.Core.Constants.System.DataDirectoryPlaceholder, dataDirectory);
+        return connectionString.Replace(
+            Umbraco.Cms.Core.Constants.System.DataDirectoryPlaceholder,
+            dataDirectory,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ProviderNameMatches(string configuredProviderName, string activeProviderName)

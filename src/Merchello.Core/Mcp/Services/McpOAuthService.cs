@@ -1005,6 +1005,7 @@ public class McpOAuthService(
             replayedGrant = await scope.ExecuteWithContextAsync(async db =>
             {
                 var reused = await db.McpOAuthGrants
+                    .AsNoTracking()
                     .FirstOrDefaultAsync(g => g.PreviousRefreshTokenHash == refreshHash, ct);
                 if (reused == null)
                 {

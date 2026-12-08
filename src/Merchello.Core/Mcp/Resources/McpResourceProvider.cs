@@ -12,6 +12,7 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Warehouses.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -319,22 +320,38 @@ public class McpResourceProvider(
         using var scope = efCoreScopeProvider.CreateScope();
         var data = await scope.ExecuteWithContextAsync(async db =>
         {
-            var warehouses = await db.Warehouses
+            var warehouseRows = await db.Warehouses
                 .AsNoTracking()
                 .OrderBy(w => w.Name)
                 .Select(w => new
                 {
-                    id = w.Id,
-                    name = w.Name,
-                    code = w.Code,
-                    serviceRegions = w.ServiceRegions.Select(r => new
-                    {
-                        countryCode = r.CountryCode,
-                        regionCode = r.RegionCode,
-                        isExcluded = r.IsExcluded
-                    }).ToList()
+                    w.Id,
+                    w.Name,
+                    w.Code,
+                    w.ServiceRegionsJson
                 })
                 .ToListAsync(ct);
+
+            var warehouses = warehouseRows
+                .Select(w =>
+                {
+                    var regions = string.IsNullOrEmpty(w.ServiceRegionsJson)
+                        ? []
+                        : JsonSerializer.Deserialize<List<WarehouseServiceRegion>>(w.ServiceRegionsJson) ?? [];
+                    return new
+                    {
+                        id = w.Id,
+                        name = w.Name,
+                        code = w.Code,
+                        serviceRegions = regions.Select(r => new
+                        {
+                            countryCode = r.CountryCode,
+                            regionCode = r.RegionCode,
+                            isExcluded = r.IsExcluded
+                        }).ToList()
+                    };
+                })
+                .ToList();
 
             var shippingOptions = await db.ShippingOptions
                 .AsNoTracking()
@@ -353,7 +370,6 @@ public class McpResourceProvider(
 
             var taxGroups = await db.TaxGroups
                 .AsNoTracking()
-                .Include(t => t.Rates)
                 .OrderBy(t => t.Name)
                 .Select(t => new
                 {

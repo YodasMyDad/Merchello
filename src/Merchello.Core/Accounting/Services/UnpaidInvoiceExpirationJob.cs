@@ -78,18 +78,37 @@ public class UnpaidInvoiceExpirationJob(
 
                 _loggedUpgradePause = false;
 
-                var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
+                var checkInterval = TimeSpan.FromMinutes(Math.Max(5, _settings.UnpaidInvoiceExpirationIntervalMinutes));
 
-                if (effectiveSettings.UnpaidInvoiceExpirationHours > 0 &&
-                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
+                if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
                 {
-                    var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RunExpirationCycleAsync(maxAge, stoppingToken),
-                        logger,
-                        "unpaid checkout invoice expiration cycle",
-                        stoppingToken);
+                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                    checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
+
+                    if (effectiveSettings.UnpaidInvoiceExpirationHours > 0)
+                    {
+                        var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
+                        try
+                        {
+                            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                                () => RunExpirationCycleAsync(maxAge, stoppingToken),
+                                logger,
+                                "unpaid checkout invoice expiration cycle",
+                                stoppingToken);
+                        }
+                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                        {
+                            break;
+                        }
+                        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                        {
+                            logger.LogDebug("Database not ready yet, skipping unpaid checkout invoice expiration cycle.");
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
+                        }
+                    }
                 }
 
                 await Task.Delay(checkInterval, stoppingToken);
@@ -103,20 +122,17 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task RunExpirationCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
-            await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
-        }
-        catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
+        await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private async Task<CheckoutSettings> GetEffectiveSettingsAsync(CancellationToken ct)
