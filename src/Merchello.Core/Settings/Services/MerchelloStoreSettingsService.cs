@@ -569,6 +569,12 @@ public class MerchelloStoreSettingsService(
                     store.DateCreatedUtc = DateTime.UtcNow;
                     db.MerchelloStores.Add(store);
                 }
+                else if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+                         !store.IsDefault &&
+                         !await db.MerchelloStores.AnyAsync(x => x.IsDefault, ct))
+                {
+                    store.IsDefault = true;
+                }
 
                 await mutateAsync(db, store);
                 await db.SaveChangesAsync(ct);
@@ -621,6 +627,12 @@ public class MerchelloStoreSettingsService(
                     isNew = true;
                     store = CreateDefaultStore(normalizedStoreKey);
                     store.DateCreatedUtc = DateTime.UtcNow;
+                }
+                else if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+                         !store.IsDefault &&
+                         !await db.MerchelloStores.AnyAsync(x => x.IsDefault, ct))
+                {
+                    store.IsDefault = true;
                 }
 
                 var step = await mutateAsync(db, store);
@@ -1970,9 +1982,14 @@ public class MerchelloStoreSettingsService(
 
     private static MerchelloStore CreateUnpersistedPlaceholder(string storeKey)
     {
+        var normalizedKey = NormalizeStoreKey(storeKey);
+        var isDefault = string.Equals(normalizedKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
         var store = new MerchelloStore
         {
-            StoreKey = NormalizeStoreKey(storeKey),
+            StoreKey = normalizedKey,
+            DisplayName = isDefault ? "Default Store" : normalizedKey,
+            IsDefault = isDefault,
+            IsActive = true,
             IsPersistedInDatabase = false
         };
         EnsureStoreSections(store);
@@ -1981,6 +1998,8 @@ public class MerchelloStoreSettingsService(
 
     private MerchelloStore CreateDefaultStore(string storeKey)
     {
+        var normalizedKey = NormalizeStoreKey(storeKey);
+        var isDefault = string.Equals(normalizedKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
         var baseMerchello = merchelloOptions.CurrentValue ?? new MerchelloSettings();
         var baseStore = baseMerchello.Store ?? new StoreSettings();
         var baseCheckout = checkoutOptions.CurrentValue ?? new CheckoutSettings();
@@ -1992,10 +2011,16 @@ public class MerchelloStoreSettingsService(
 
         var initialTermsUrl = NullIfWhiteSpace(baseStore.TermsUrl);
         var initialPrivacyUrl = NullIfWhiteSpace(baseStore.PrivacyUrl);
+        var initialStoreName = NullIfWhiteSpace(baseStore.Name) ?? string.Empty;
 
         var store = new MerchelloStore
         {
-            StoreKey = NormalizeStoreKey(storeKey),
+            StoreKey = normalizedKey,
+            DisplayName = string.IsNullOrWhiteSpace(initialStoreName)
+                ? (isDefault ? "Default Store" : normalizedKey)
+                : initialStoreName,
+            IsDefault = isDefault,
+            IsActive = true,
             IsPersistedInDatabase = false,
             StoreCurrencyCode = NormalizeCurrencyCode(baseMerchello.StoreCurrencyCode),
             DefaultShippingCountry = NormalizeCountryCode(baseMerchello.DefaultShippingCountry),

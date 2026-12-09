@@ -526,6 +526,7 @@ export interface ProductListParams {
   stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock";
   sortBy?: string;
   sortDir?: string;
+  ignoreStoreCatalogFilter?: boolean;
 }
 
 export interface ProductTypeDto {

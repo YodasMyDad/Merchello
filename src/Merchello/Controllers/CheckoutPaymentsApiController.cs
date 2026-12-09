@@ -4,6 +4,7 @@ using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Filters;
+using Merchello.Routing;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -47,17 +48,25 @@ public class CheckoutPaymentsApiController(
 
     [HttpGet("return")]
     [ProducesResponseType<PaymentReturnResultDto>(StatusCodes.Status200OK)]
-    public Task<PaymentReturnResultDto> HandleReturn(
+    public async Task<PaymentReturnResultDto> HandleReturn(
         [FromQuery] PaymentReturnQueryDto query,
-        CancellationToken cancellationToken = default) =>
-        checkoutPaymentsOrchestrationService.HandleReturnAsync(query, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        var result = await checkoutPaymentsOrchestrationService.HandleReturnAsync(query, cancellationToken);
+        result.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, result.RedirectUrl);
+        return result;
+    }
 
     [HttpGet("cancel")]
     [ProducesResponseType<PaymentReturnResultDto>(StatusCodes.Status200OK)]
-    public Task<PaymentReturnResultDto> HandleCancel(
+    public async Task<PaymentReturnResultDto> HandleCancel(
         [FromQuery] PaymentReturnQueryDto query,
-        CancellationToken cancellationToken = default) =>
-        checkoutPaymentsOrchestrationService.HandleCancelAsync(query, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        var result = await checkoutPaymentsOrchestrationService.HandleCancelAsync(query, cancellationToken);
+        result.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, result.RedirectUrl);
+        return result;
+    }
 
     [HttpPost("pay")]
     [ProducesResponseType<PaymentSessionResultDto>(StatusCodes.Status200OK)]
@@ -260,6 +269,31 @@ public class CheckoutPaymentsApiController(
             request,
             cancellationToken));
 
-    private IActionResult ToActionResult(CheckoutApiResult result) =>
-        StatusCode(result.StatusCode, result.Payload);
+    private IActionResult ToActionResult(CheckoutApiResult result)
+    {
+        ApplyStoreCheckoutPrefix(result.Payload);
+        return StatusCode(result.StatusCode, result.Payload);
+    }
+
+    private void ApplyStoreCheckoutPrefix(object? payload)
+    {
+        switch (payload)
+        {
+            case ProcessPaymentResultDto p:
+                p.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, p.RedirectUrl);
+                break;
+            case PaymentSessionResultDto s:
+                s.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, s.RedirectUrl);
+                break;
+            case ExpressCheckoutResponseDto e:
+                e.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, e.RedirectUrl);
+                break;
+            case CaptureWidgetOrderResultDto c:
+                c.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, c.RedirectUrl);
+                break;
+            case PaymentReturnResultDto r:
+                r.RedirectUrl = StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, r.RedirectUrl);
+                break;
+        }
+    }
 }

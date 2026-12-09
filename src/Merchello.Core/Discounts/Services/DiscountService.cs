@@ -1245,7 +1245,10 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var exists = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.Discounts.AsNoTracking().Where(d => d.Code == normalizedCode);
+            var query = db.Discounts
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
+                .Where(d => d.Code == normalizedCode);
             if (excludeDiscountId.HasValue)
             {
                 query = query.Where(d => d.Id != excludeDiscountId.Value);
@@ -1256,7 +1259,10 @@ public class DiscountService(
                 return true;
             }
 
-            var poolQuery = db.DiscountCouponCodes.AsNoTracking().Where(c => c.Code == normalizedCode);
+            var poolQuery = db.DiscountCouponCodes
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, c => c.StoreId)
+                .Where(c => c.Code == normalizedCode);
             if (excludeDiscountId.HasValue)
             {
                 poolQuery = poolQuery.Where(c => c.DiscountId != excludeDiscountId.Value);
@@ -2410,11 +2416,13 @@ public class DiscountService(
         {
             var existingDiscountCodes = await db.Discounts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Where(d => d.Code != null)
                 .Select(d => d.Code!)
                 .ToListAsync(ct);
             var existingPoolCodes = await db.DiscountCouponCodes
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Select(c => c.Code)
                 .ToListAsync(ct);
 

@@ -905,13 +905,36 @@ public class ProductService(
     /// </summary>
     public async Task<(decimal MinPrice, decimal MaxPrice)> GetPriceRangeForCollection(Guid collectionId, CancellationToken cancellationToken = default)
     {
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(
+                storeContext.CurrentStoreId,
+                cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return (0m, 1000m);
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var prices = await db.Products
+            var query = db.Products
                 .Where(p => p.ProductRoot.Collections.Any(c => c.Id == collectionId))
                 .Where(p => p.AvailableForPurchase && p.CanPurchase)
-                .Where(p => p.Default) // Only default variants for consistency
+                .Where(p => p.Default); // Only default variants for consistency
+
+            if (allowedProductRootIds != null)
+            {
+                var allowedList = allowedProductRootIds.ToList();
+                query = query.Where(p => allowedList.Contains(p.ProductRootId));
+            }
+
+            var prices = await query
                 .Select(p => p.Price)
                 .ToListAsync(cancellationToken);
 

@@ -8,6 +8,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Site.Shared.Controllers;
+using Merchello.Site.Shared.Helpers;
 using Merchello.Site.Shared.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -114,10 +115,12 @@ public class BasketController(
                             product.ProductRoot?.ProductType?.Name);
                     }
 
+                    var pathPrefix = StorefrontSiteHelper.GetStorePathPrefix(HttpContext, model.Root());
                     var productUrl = product.ProductRoot?.RootUrl != null
-                        ? (!product.Default && !string.IsNullOrEmpty(product.Url)
-                            ? $"/{product.ProductRoot.RootUrl}/{product.Url}"
-                            : $"/{product.ProductRoot.RootUrl}")
+                        ? StorefrontSiteHelper.BuildProductUrl(
+                            pathPrefix,
+                            product.ProductRoot.RootUrl,
+                            !product.Default && !string.IsNullOrEmpty(product.Url) ? product.Url : null)
                         : null;
 
                     itemMetaBySku[product.Sku] = new

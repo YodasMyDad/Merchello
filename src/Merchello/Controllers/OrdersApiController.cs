@@ -62,7 +62,8 @@ public class OrdersApiController(
     IOrderDocumentRenderer? orderDocumentRenderer = null,
     IOrderExportRenderer? orderExportRenderer = null,
     Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -79,6 +80,27 @@ public class OrdersApiController(
 
         // Map to DTOs
         var items = result.Items.Select(ordersDtoMapper.MapToListItem).ToList();
+
+        // Populate store badges when multiple stores exist so All Stores views clearly identify each order's store
+        if (multiStoreService != null && items.Count > 0)
+        {
+            var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (stores.Count > 1)
+            {
+                var storeById = stores.ToDictionary(s => s.Id);
+                var defaultStore = stores.FirstOrDefault(s => s.IsDefault) ?? stores[0];
+                foreach (var item in items)
+                {
+                    var owner = item.StoreId.HasValue && storeById.TryGetValue(item.StoreId.Value, out var matched)
+                        ? matched
+                        : defaultStore;
+                    item.StoreKey = owner.StoreKey;
+                    item.StoreName = !string.IsNullOrWhiteSpace(owner.DisplayName)
+                        ? owner.DisplayName
+                        : (!string.IsNullOrWhiteSpace(owner.StoreName) ? owner.StoreName : owner.StoreKey);
+                }
+            }
+        }
 
         // Batch-check credit limits for account customers
         var customerIds = result.Items

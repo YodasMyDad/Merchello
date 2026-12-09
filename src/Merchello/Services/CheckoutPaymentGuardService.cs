@@ -16,6 +16,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Merchello.Routing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -45,7 +46,8 @@ public class CheckoutPaymentGuardService(
     IDataProtectionProvider? dataProtectionProvider = null,
     ICurrencyService? currencyService = null,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutPaymentGuardService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -557,7 +559,7 @@ public class CheckoutPaymentGuardService(
     {
         if (string.IsNullOrWhiteSpace(providerAlias))
         {
-            return $"/checkout/confirmation/{invoiceId}";
+            return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoiceId}");
         }
 
         try
@@ -573,7 +575,7 @@ public class CheckoutPaymentGuardService(
 
             if (initResult.Success && initResult.Data)
             {
-                return $"/checkout/post-purchase/{invoiceId}";
+                return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"post-purchase/{invoiceId}");
             }
         }
         catch (Exception ex)
@@ -583,7 +585,7 @@ public class CheckoutPaymentGuardService(
                 invoiceId);
         }
 
-        return $"/checkout/confirmation/{invoiceId}";
+        return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoiceId}");
     }
 
     /// <inheritdoc />
@@ -599,7 +601,7 @@ public class CheckoutPaymentGuardService(
 
         var token = ConfirmationTokenHelper.CreateToken(dataProtectionProvider, invoiceId);
         CurrentHttpContext.Response.Cookies.Append(
-            Constants.Cookies.ConfirmationToken,
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.ConfirmationToken, storeContext),
             token,
             StorefrontCookieHelper.BuildAppendOptions(
                 merchelloSettings?.Value.Cookies,
@@ -613,7 +615,7 @@ public class CheckoutPaymentGuardService(
     public void ClearBasketCookieAndSession()
     {
         CurrentHttpContext.Response.Cookies.Delete(
-            Constants.Cookies.BasketId,
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
             StorefrontCookieHelper.BuildDeleteOptions(
                 merchelloSettings?.Value.Cookies,
                 CurrentHttpContext,

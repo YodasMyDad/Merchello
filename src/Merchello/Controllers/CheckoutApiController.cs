@@ -81,10 +81,14 @@ public class CheckoutApiController(
     IInvoiceService? invoiceService = null,
     IUpsellEngine? upsellEngine = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    ICustomerAddressService? customerAddressService = null) : ControllerBase
+    ICustomerAddressService? customerAddressService = null,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
+    private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
 
     private const int MaxRecoveryAttemptsPerMinute = 10;
     private const int MaxCaptureAttemptsPerMinute = 30;
@@ -157,7 +161,7 @@ public class CheckoutApiController(
         Response.Headers["Pragma"] = "no-cache";
         Response.Headers["Expires"] = "0";
 
-        var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+        var confirmationToken = Request.Cookies[ConfirmationTokenCookieName];
         var hasValidToken = dataProtectionProvider != null &&
             ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId);
 
@@ -249,12 +253,12 @@ public class CheckoutApiController(
 
         // Defensively clear the basket cookie only if it still references the completed invoice's basket
         if (invoice?.BasketId is Guid completedBasketId &&
-            Request.Cookies.TryGetValue(Core.Constants.Cookies.BasketId, out var basketCookie) &&
+            Request.Cookies.TryGetValue(BasketCookieName, out var basketCookie) &&
             Guid.TryParse(basketCookie, out var cookieBasketId) &&
             cookieBasketId == completedBasketId)
         {
             Response.Cookies.Delete(
-                Core.Constants.Cookies.BasketId,
+                BasketCookieName,
                 StorefrontCookieHelper.BuildDeleteOptions(
                     _settings.Cookies,
                     HttpContext,
@@ -1367,14 +1371,14 @@ public class CheckoutApiController(
     {
         await checkoutMemberService.SignOutAsync(ct);
         Response.Cookies.Delete(
-            Core.Constants.Cookies.ConfirmationToken,
+            ConfirmationTokenCookieName,
             StorefrontCookieHelper.BuildDeleteOptions(
                 _settings.Cookies,
                 HttpContext,
                 httpOnly: true,
                 defaultSameSite: SameSiteMode.Strict));
         Response.Cookies.Delete(
-            Core.Constants.Cookies.BasketId,
+            BasketCookieName,
             StorefrontCookieHelper.BuildDeleteOptions(
                 _settings.Cookies,
                 HttpContext,
@@ -1859,7 +1863,7 @@ public class CheckoutApiController(
         // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
         // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
-            Core.Constants.Cookies.BasketId,
+            BasketCookieName,
             basket.Id.ToString(),
             StorefrontCookieHelper.BuildAppendOptions(
                 _settings.Cookies,

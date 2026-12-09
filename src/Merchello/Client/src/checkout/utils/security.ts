@@ -68,7 +68,8 @@ export function safeRedirect(
   url: string | null | undefined,
   options: { fallback?: string; allowExternal?: boolean } = {},
 ): void {
-  const fallback = options.fallback ?? "/checkout";
+  const defaultFallback = window.MerchelloPayment?.checkoutBaseUrl?.trim() || "/checkout";
+  const fallback = options.fallback ?? defaultFallback;
   if (url && isValidRedirectUrl(url, { allowExternal: options.allowExternal })) {
     window.location.assign(url);
     return;

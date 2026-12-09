@@ -157,7 +157,10 @@ export class MerchelloAccountPortalElement extends LitElement {
   public loginUrl = "/login";
 
   @property({ type: String, attribute: "checkout-url" })
-  public checkoutUrl = "/checkout";
+  public checkoutUrl = "";
+
+  @property({ type: String, attribute: "store-key" })
+  public storeKey = "";
 
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
@@ -198,6 +201,40 @@ export class MerchelloAccountPortalElement extends LitElement {
     void this.refresh();
   }
 
+  private _resolveStoreKey(): string | null {
+    const explicit = this.storeKey?.trim();
+    if (explicit) return explicit;
+    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
+    if (fromWindow) return fromWindow;
+    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
+    if (fromMeta) return fromMeta;
+    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
+    return fromQuery || null;
+  }
+
+  private _resolveCheckoutUrl(): string {
+    const explicit = this.checkoutUrl?.trim();
+    if (explicit) return explicit;
+    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
+    return fromWindow || "/checkout";
+  }
+
+  private _buildRequestInit(init: RequestInit = {}): RequestInit {
+    const storeKey = this._resolveStoreKey();
+    const requestInit: RequestInit = {
+      credentials: this.credentials,
+      ...init,
+    };
+    if (storeKey) {
+      const headers: Record<string, string> = {
+        ...((init.headers as Record<string, string> | undefined) ?? {}),
+        "X-Merchello-Store": storeKey,
+      };
+      requestInit.headers = headers;
+    }
+    return requestInit;
+  }
+
   private _url(path: string): string {
     return `${this.apiBase.replace(/\/+$/, "")}${path}`;
   }
@@ -206,7 +243,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._loading = true;
     this._errorMessage = "";
     try {
-      const profileRes = await fetch(this._url("/profile"), { credentials: this.credentials });
+      const profileRes = await fetch(this._url("/profile"), this._buildRequestInit());
       if (profileRes.status === 401) {
         this._unauthenticated = true;
         this._loading = false;
@@ -241,7 +278,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _loadOrders(): Promise<void> {
-    const res = await fetch(this._url("/orders?page=1&pageSize=25"), { credentials: this.credentials });
+    const res = await fetch(this._url("/orders?page=1&pageSize=25"), this._buildRequestInit());
     if (res.ok) {
       const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
       this._orders = data.orders ?? data.items ?? [];
@@ -251,7 +288,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   private async _loadOrderDetail(invoiceId: string): Promise<void> {
     this._errorMessage = "";
     try {
-      const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), { credentials: this.credentials });
+      const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), this._buildRequestInit());
       if (!res.ok) {
         this._errorMessage = "Unable to load order details.";
         return;
@@ -265,10 +302,10 @@ export class MerchelloAccountPortalElement extends LitElement {
   private async _handleReorder(invoiceId: string): Promise<void> {
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`), {
-      method: "POST",
-      credentials: this.credentials,
-    });
+    const res = await fetch(
+      this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`),
+      this._buildRequestInit({ method: "POST" }),
+    );
     const data = (await res.json().catch(() => ({}))) as {
       success?: boolean;
       addedItemCount?: number;
@@ -283,35 +320,35 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _loadAddresses(): Promise<void> {
-    const res = await fetch(this._url("/addresses"), { credentials: this.credentials });
+    const res = await fetch(this._url("/addresses"), this._buildRequestInit());
     if (res.ok) {
       this._addresses = (await res.json()) as PortalAddress[];
     }
   }
 
   private async _loadGiftCards(): Promise<void> {
-    const res = await fetch(this._url("/gift-cards"), { credentials: this.credentials });
+    const res = await fetch(this._url("/gift-cards"), this._buildRequestInit());
     if (res.ok) {
       this._giftCards = (await res.json()) as PortalGiftCard[];
     }
   }
 
   private async _loadDownloads(): Promise<void> {
-    const res = await fetch(this._url("/downloads"), { credentials: this.credentials });
+    const res = await fetch(this._url("/downloads"), this._buildRequestInit());
     if (res.ok) {
       this._downloads = (await res.json()) as PortalDownload[];
     }
   }
 
   private async _loadPaymentMethods(): Promise<void> {
-    const res = await fetch(this._url("/payment-methods"), { credentials: this.credentials });
+    const res = await fetch(this._url("/payment-methods"), this._buildRequestInit());
     if (res.ok) {
       this._paymentMethods = (await res.json()) as PortalSavedMethod[];
     }
   }
 
   private async _loadSubscriptions(): Promise<void> {
-    const res = await fetch(this._url("/subscriptions"), { credentials: this.credentials });
+    const res = await fetch(this._url("/subscriptions"), this._buildRequestInit());
     if (res.ok) {
       this._subscriptions = (await res.json()) as PortalSubscription[];
     }
@@ -320,12 +357,14 @@ export class MerchelloAccountPortalElement extends LitElement {
   private async _subscriptionAction(id: string, action: "pause" | "resume" | "cancel"): Promise<void> {
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`), {
-      method: "POST",
-      credentials: this.credentials,
-      headers: { "Content-Type": "application/json" },
-      body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
-    });
+    const res = await fetch(
+      this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`),
+      this._buildRequestInit({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
+      }),
+    );
     if (!res.ok) {
       this._errorMessage = `Unable to ${action} subscription.`;
       return;
@@ -341,12 +380,14 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private async _openBillingPortal(id: string): Promise<void> {
     this._errorMessage = "";
-    const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/portal`), {
-      method: "POST",
-      credentials: this.credentials,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ returnUrl: window.location.href }),
-    });
+    const res = await fetch(
+      this._url(`/subscriptions/${encodeURIComponent(id)}/portal`),
+      this._buildRequestInit({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ returnUrl: window.location.href }),
+      }),
+    );
     if (!res.ok) {
       this._errorMessage = "Billing portal is not available for this payment provider.";
       return;
@@ -362,16 +403,18 @@ export class MerchelloAccountPortalElement extends LitElement {
     e.preventDefault();
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(this._url("/profile"), {
-      method: "PUT",
-      credentials: this.credentials,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        firstName: this._firstName.trim(),
-        lastName: this._lastName.trim(),
-        acceptsMarketing: this._acceptsMarketing,
+    const res = await fetch(
+      this._url("/profile"),
+      this._buildRequestInit({
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName: this._firstName.trim(),
+          lastName: this._lastName.trim(),
+          acceptsMarketing: this._acceptsMarketing,
+        }),
       }),
-    });
+    );
     if (!res.ok) {
       this._errorMessage = "Unable to update profile.";
       return;
@@ -425,12 +468,11 @@ export class MerchelloAccountPortalElement extends LitElement {
     const isEdit = Boolean(this._editingAddressId);
     const res = await fetch(
       isEdit ? this._url(`/addresses/${encodeURIComponent(this._editingAddressId!)}`) : this._url("/addresses"),
-      {
+      this._buildRequestInit({
         method: isEdit ? "PUT" : "POST",
-        credentials: this.credentials,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      },
+      }),
     );
     if (!res.ok) {
       this._errorMessage = isEdit ? "Unable to update address." : "Unable to save address.";
@@ -446,10 +488,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._statusMessage = "";
     this._errorMessage = "";
     try {
-      const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}`), {
-        method: "DELETE",
-        credentials: this.credentials,
-      });
+      const res = await fetch(
+        this._url(`/addresses/${encodeURIComponent(id)}`),
+        this._buildRequestInit({ method: "DELETE" }),
+      );
       if (!res.ok) {
         this._errorMessage = "Unable to delete address.";
         return;
@@ -465,10 +507,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._statusMessage = "";
     this._errorMessage = "";
     try {
-      const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}/set-default`), {
-        method: "POST",
-        credentials: this.credentials,
-      });
+      const res = await fetch(
+        this._url(`/addresses/${encodeURIComponent(id)}/set-default`),
+        this._buildRequestInit({ method: "POST" }),
+      );
       if (!res.ok) {
         this._errorMessage = "Unable to set default address.";
         return;
@@ -580,7 +622,7 @@ export class MerchelloAccountPortalElement extends LitElement {
             <button type="button" class="btn primary" @click=${() => void this._handleReorder(o.id ?? o.invoiceId ?? "")}>
               Reorder Items
             </button>
-            <a class="btn" href=${this.checkoutUrl}>Go to Checkout</a>
+            <a class="btn" href=${this._resolveCheckoutUrl()}>Go to Checkout</a>
           </div>
         </div>
       `;

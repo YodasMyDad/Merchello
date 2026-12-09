@@ -45,6 +45,8 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { calculateGrossVatPreview } from "@markets/types/market.types.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -84,6 +86,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _isSaving = false;
 
   #permissions = new MerchelloPermissionsController(this);
+  #storeController = new MerchelloActiveStoreController(this);
 
   @state()
   private _errorMessage: string | null = null;
@@ -128,6 +131,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
+  #loadGeneration = 0;
+  #loadedDataTypeKey: string | null = null;
 
   constructor() {
     super();
@@ -245,6 +250,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _loadConfiguration(): Promise<void> {
+    const generation = ++this.#loadGeneration;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -255,7 +261,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getCurrencies(),
       MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected) return;
+    if (!this.isConnected || generation !== this.#loadGeneration) return;
 
     if (smtpResult.data) {
       this._smtpStatus = smtpResult.data;
@@ -282,10 +288,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isDirty = false;
     this.#dispatchSaveState();
 
-    if (editorSettingsResult.data?.dataTypeKey) {
-      await this._loadDataTypeConfig(editorSettingsResult.data.dataTypeKey);
-      if (!this.isConnected) return;
-    } else {
+    const dataTypeKey = editorSettingsResult.data?.dataTypeKey ?? null;
+    if (dataTypeKey) {
+      if (this.#loadedDataTypeKey !== dataTypeKey || !this._descriptionEditorConfig) {
+        this.#loadedDataTypeKey = dataTypeKey;
+        await this._loadDataTypeConfig(dataTypeKey);
+        if (!this.isConnected || generation !== this.#loadGeneration) return;
+      }
+    } else if (!this._descriptionEditorConfig) {
       this._setFallbackEditorConfig();
     }
 
@@ -1230,22 +1240,34 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ? "Currency is locked because orders already exist in this store."
             : "Store currency used for product prices, basket storage, and accounting reports."}>
           <div slot="editor">
-            <uui-select
-              label="Base Currency"
-              ?disabled=${store.isCurrencyLocked}
-              .options=${currencyOptions}
-              @change=${(e: Event) => {
-                if (!this._configuration) return;
-                const code = (e.target as HTMLSelectElement).value;
-                this._configuration = {
-                  ...this._configuration,
-                  store: {
-                    ...this._configuration.store,
-                    storeCurrencyCode: code,
-                  },
-                };
-              }}>
-            </uui-select>
+            ${store.isCurrencyLocked
+              ? html`
+                  <div class="locked-field-value" aria-label="Base Currency (locked)">
+                    <uui-icon name="icon-lock"></uui-icon>
+                    <span>
+                      ${currencyOptions.find((o) => o.selected)?.name ??
+                        (store.storeCurrencyCode ?? "USD").toUpperCase()}
+                    </span>
+                    <uui-tag look="secondary">Locked</uui-tag>
+                  </div>
+                `
+              : html`
+                  <uui-select
+                    label="Base Currency"
+                    .options=${currencyOptions}
+                    @change=${(e: Event) => {
+                      if (!this._configuration) return;
+                      const code = (e.target as HTMLSelectElement).value;
+                      this._configuration = {
+                        ...this._configuration,
+                        store: {
+                          ...this._configuration.store,
+                          storeCurrencyCode: code,
+                        },
+                      };
+                    }}>
+                  </uui-select>
+                `}
           </div>
         </umb-property-layout>
 
@@ -2176,7 +2198,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       `;
     }
 
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const isAllStores = (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const activeStore = this.#storeController.activeStore;
+
     return html`
+      ${isMultiStore && activeStore
+        ? html`
+            <div class="store-context-banner" role="status">
+              <uui-icon name="icon-globe-alt"></uui-icon>
+              <span>
+                ${isAllStores
+                  ? html`All Stores selected — editing <strong>${activeStore.displayName}</strong> (${activeStore.storeCurrencyCode}). Switch stores in the sidebar to configure another store.`
+                  : html`Configuring store: <strong>${activeStore.displayName}</strong> (<code>${activeStore.storeKey}</code> · ${activeStore.storeCurrencyCode})`}
+              </span>
+            </div>
+          `
+        : nothing}
       ${this._renderErrorBanner()}
       ${this._isDirty
         ? html`
@@ -2300,6 +2338,19 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       min-height: 2rem;
     }
 
+    .store-context-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
     .unsaved-banner {
       display: flex;
       align-items: center;
@@ -2345,6 +2396,29 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     umb-property-layout uui-select {
       width: 100%;
+    }
+
+    .locked-field-value {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      min-height: var(--uui-size-11, 33px);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-default-size);
+      box-sizing: border-box;
+    }
+
+    .locked-field-value uui-icon {
+      color: var(--uui-color-text-alt);
+      flex-shrink: 0;
+    }
+
+    .locked-field-value uui-tag {
+      margin-left: auto;
     }
 
     .box-hint {

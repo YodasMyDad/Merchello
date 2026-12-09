@@ -103,6 +103,23 @@ export interface UpdateProductStoresDto {
   storeIds: string[];
 }
 
+export interface StoreUserGroupOptionDto {
+  key: string;
+  alias: string;
+  name: string;
+}
+
+export interface StoreUmbracoRootOptionDto {
+  key: string;
+  name: string;
+  url: string | null;
+}
+
+export interface StoreManagementOptionsDto {
+  userGroups: StoreUserGroupOptionDto[];
+  umbracoRoots: StoreUmbracoRootOptionDto[];
+}
+
 export function isAdvancedStoreMode(mode: StoreModeNumericOrString | null | undefined): boolean {
   if (mode === 1) return true;
   if (typeof mode === "string") {

@@ -541,6 +541,9 @@ export interface CheckoutInitialPayload {
   storeName: string;
   storeEmail?: string | null;
   storePhone?: string | null;
+  storeKey?: string | null;
+  checkoutBaseUrl?: string | null;
+  storeHomeUrl?: string | null;
   culture?: string | null;
   strings?: Record<string, string> | null;
 }

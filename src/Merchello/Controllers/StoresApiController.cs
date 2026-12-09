@@ -12,6 +12,9 @@ using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Security.Authorization;
+using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Web;
+using Umbraco.Extensions;
 
 namespace Merchello.Controllers;
 
@@ -25,7 +28,10 @@ public class StoresApiController(
     IMerchelloPermissionEvaluator permissionEvaluator,
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
     ICurrencyService currencyService,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IUserGroupService? userGroupService = null,
+    IContentService? contentService = null,
+    IUmbracoContextFactory? umbracoContextFactory = null) : MerchelloApiControllerBase
 {
     private IUser? GetCurrentBackOfficeUser()
     {
@@ -93,6 +99,10 @@ public class StoresApiController(
     [ProducesResponseType<List<StoreSummaryDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStores([FromQuery] bool includeInactive = true, CancellationToken ct = default)
     {
+        // Always ensure the default store exists so single-store installs see their default store
+        // and can configure domains or clone settings when adding a second store.
+        await multiStoreService.EnsureDefaultStoreExistsAsync(ct);
+
         var stores = await multiStoreService.GetAllStoresAsync(includeInactive, ct);
         var currentUser = GetCurrentBackOfficeUser();
         if (currentUser == null)
@@ -103,6 +113,67 @@ public class StoresApiController(
         stores = permissionEvaluator.FilterAccessibleStores(currentUser, stores).ToList();
 
         return Ok(stores.Select(MapSummary).ToList());
+    }
+
+    /// <summary>
+    /// Returns Umbraco User Groups and Umbraco root content nodes for friendly pickers in Store management.
+    /// </summary>
+    [HttpGet("stores/options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<StoreManagementOptionsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStoreManagementOptions(CancellationToken ct = default)
+    {
+        var dto = new StoreManagementOptionsDto();
+
+        if (userGroupService != null)
+        {
+            var groupsPage = await userGroupService.GetAllAsync(0, 200);
+            dto.UserGroups = groupsPage.Items
+                .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new StoreUserGroupOptionDto
+                {
+                    Key = g.Key,
+                    Alias = g.Alias,
+                    Name = string.IsNullOrWhiteSpace(g.Name) ? g.Alias : g.Name
+                })
+                .ToList();
+        }
+
+        if (contentService != null)
+        {
+            var rootContent = contentService.GetRootContent()
+                .Where(c => !c.Trashed)
+                .OrderBy(c => c.SortOrder)
+                .ToList();
+
+            if (rootContent.Count > 0)
+            {
+                Umbraco.Cms.Core.UmbracoContextReference? contextRef = null;
+                try
+                {
+                    contextRef = umbracoContextFactory?.EnsureUmbracoContext();
+                    var publishedCache = contextRef?.UmbracoContext.Content;
+                    dto.UmbracoRoots = rootContent
+                        .Select(c =>
+                        {
+                            var published = publishedCache?.GetById(c.Key);
+                            return new StoreUmbracoRootOptionDto
+                            {
+                                Key = c.Key,
+                                Name = string.IsNullOrWhiteSpace(c.Name) ? c.Key.ToString() : c.Name,
+                                Url = published?.Url()
+                            };
+                        })
+                        .ToList();
+                }
+                finally
+                {
+                    contextRef?.Dispose();
+                }
+            }
+        }
+
+        return Ok(dto);
     }
 
     [HttpGet("stores/{storeId:guid}")]
@@ -492,7 +563,11 @@ public class StoresApiController(
             StoreKey = s.StoreKey,
             DisplayName = !string.IsNullOrWhiteSpace(s.DisplayName)
                 ? s.DisplayName
-                : (!string.IsNullOrWhiteSpace(s.StoreName) ? s.StoreName : s.StoreKey),
+                : (!string.IsNullOrWhiteSpace(s.StoreName)
+                    ? s.StoreName
+                    : (s.IsDefault || string.Equals(s.StoreKey, Core.Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase)
+                        ? "Default Store"
+                        : s.StoreKey)),
             StoreCurrencyCode = currencyCode,
             StoreCurrencySymbol = currencyInfo.Symbol,
             DefaultShippingCountry = s.DefaultShippingCountry,

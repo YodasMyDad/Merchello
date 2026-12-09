@@ -17,6 +17,17 @@
     const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
     const ALLOWED_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted', 'double']);
 
+    function buildHeaders(extra) {
+        const headers = Object.assign({}, extra || {});
+        const storeKey = (window.MerchelloPayment && window.MerchelloPayment.storeKey)
+            || document.querySelector('meta[name="merchello-store"]')?.getAttribute('content')
+            || '';
+        if (storeKey && !headers['X-Merchello-Store']) {
+            headers['X-Merchello-Store'] = storeKey;
+        }
+        return headers;
+    }
+
     let savedMethod = null;
     let timeRemainingSeconds = 0;
     let deadlineMs = 0;
@@ -115,14 +126,16 @@
         if (!Array.isArray(events) || events.length === 0) return;
         fetch('/api/merchello/storefront/upsells/events', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: buildHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ events })
         }).catch(() => {});
     }
 
     async function loadUpsells() {
         try {
-            const response = await fetch(`/api/merchello/checkout/post-purchase/${invoiceId}`);
+            const response = await fetch(`/api/merchello/checkout/post-purchase/${invoiceId}`, {
+                headers: buildHeaders()
+            });
 
             if (!response.ok) {
                 showMessageOnly(
@@ -788,14 +801,19 @@
     }
 
     function redirectToConfirmation() {
-        const fallbackUrl = `/checkout/confirmation/${encodeURIComponent(invoiceId)}`;
+        const checkoutBase = (window.MerchelloPayment && window.MerchelloPayment.checkoutBaseUrl) || '/checkout';
+        const normalizedBase = checkoutBase.replace(/\/+$/, '') || '/checkout';
+        const fallbackUrl = `${normalizedBase}/confirmation/${encodeURIComponent(invoiceId)}`;
         let safeTarget = fallbackUrl;
         try {
             const parsed = new URL(confirmationUrl, window.location.origin);
             const isSafeProtocol = parsed.protocol === 'https:' ||
                 (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
             const isSafePath = parsed.origin === window.location.origin &&
-                (parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/'));
+                (parsed.pathname === normalizedBase ||
+                 parsed.pathname.startsWith(`${normalizedBase}/`) ||
+                 parsed.pathname === '/checkout' ||
+                 parsed.pathname.startsWith('/checkout/'));
             if (isSafeProtocol && isSafePath) {
                 safeTarget = confirmationUrl;
             }
@@ -829,7 +847,7 @@
         try {
             await fetch(`/api/merchello/checkout/post-purchase/${invoiceId}/skip`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: buildHeaders({ 'Content-Type': 'application/json' })
             });
         } catch (error) {
             console.warn('Skip request failed:', error);
@@ -902,7 +920,7 @@
         try {
             const response = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify(body)
             });
 

@@ -87,7 +87,7 @@ public class HomeController(
         var collectionsWithCounts = await productCollectionService.GetProductCollectionsWithCounts(cancellationToken);
         var countsById = collectionsWithCounts.ToDictionary(c => c.Id, c => c.ProductCount);
 
-        var root = model.Parent();
+        var root = model.Parent() ?? model.Root();
         var categoryNodes = root?.Children()
             .Where(x => x.ContentType.Alias == "category")
             .ToList() ?? [];

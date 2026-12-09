@@ -6,36 +6,53 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Factories;
 using Merchello.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.Routing;
+using Umbraco.Cms.Core.Web;
 
 namespace Merchello.Routing;
 
 /// <summary>
 /// Content finder that intercepts product URLs and creates virtual IPublishedContent for Merchello products.
 /// Registered after Umbraco's default ContentFinderByUrl so Umbraco content is checked first.
-/// Supports both root-level URLs ("/black-belt-ryujin") and multi-segment URLs ("/products/black-belt-ryujin")
-/// as well as "{rootUrl}/{variantUrl}" paths.
+/// Supports both root-level URLs ("/black-belt-ryujin"), store-prefixed URLs ("/uk/black-belt-ryujin"),
+/// and multi-segment URLs ("/products/black-belt-ryujin") as well as "{rootUrl}/{variantUrl}" paths.
 /// </summary>
 public class ProductContentFinder(
     IServiceScopeFactory scopeFactory,
-    ILogger<ProductContentFinder> logger) : IContentFinder
+    ILogger<ProductContentFinder> logger,
+    IHttpContextAccessor? httpContextAccessor = null,
+    IUmbracoContextAccessor? umbracoContextAccessor = null) : IContentFinder
 {
     /// <summary>
     /// Attempts to find content for the request by matching product URLs.
     /// </summary>
     public async Task<bool> TryFindContent(IPublishedRequestBuilder request)
     {
-        var path = request.AbsolutePathDecoded.Trim('/');
-        if (string.IsNullOrEmpty(path)) return false;
+        var rawPath = request.AbsolutePathDecoded.Trim('/');
+        if (string.IsNullOrEmpty(rawPath)) return false;
 
         // Create scope to access scoped services (IProductService and MerchelloPublishedElementFactory use DbContext)
         using var scope = scopeFactory.CreateScope();
         var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
         var elementFactory = scope.ServiceProvider.GetRequiredService<MerchelloPublishedElementFactory>();
         var localizationService = scope.ServiceProvider.GetService<ICatalogLocalizationService>();
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+
+        // Resolve active store & optional path prefix (e.g. "/uk") during UseRouting before MerchelloStoreContextMiddleware runs
+        var (resolvedStore, _, storePathPrefix) = await StoreRoutingHelper.ResolveForContentFinderAsync(
+            request,
+            httpContextAccessor?.HttpContext,
+            umbracoContextAccessor,
+            multiStoreService,
+            storeContext);
+
+        var path = StoreRoutingHelper.StripPathPrefix(rawPath, storePathPrefix);
+        if (string.IsNullOrEmpty(path)) return false;
 
         var requestedCulture = !string.IsNullOrWhiteSpace(request.Culture)
             ? request.Culture
@@ -114,14 +131,13 @@ public class ProductContentFinder(
         }
 
         // Enforce multi-store catalog restriction (if active store restricts catalog to assigned products)
-        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
-        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
-        if (storeContext != null && multiStoreService != null && storeContext.CurrentStoreId != Guid.Empty)
+        var effectiveStoreId = resolvedStore?.Id ?? storeContext?.CurrentStoreId ?? Guid.Empty;
+        if (multiStoreService != null && effectiveStoreId != Guid.Empty)
         {
-            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId);
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(effectiveStoreId);
             if (allowedProductIds != null && !allowedProductIds.Contains(productRoot.Id))
             {
-                logger.LogDebug("ProductRoot {ProductRootId} is not assigned to active store {StoreId}", productRoot.Id, storeContext.CurrentStoreId);
+                logger.LogDebug("ProductRoot {ProductRootId} is not assigned to active store {StoreId}", productRoot.Id, effectiveStoreId);
                 return false;
             }
         }
@@ -212,7 +228,8 @@ public class ProductContentFinder(
             selectedVariant,
             requestedCulture,
             translation,
-            alternateUrls);
+            alternateUrls,
+            storePathPrefix);
 
         // Update the published product's view model (need to create a new instance since ViewModel is init-only)
         publishedProduct = new MerchelloPublishedProduct(productRoot, viewModel, element);

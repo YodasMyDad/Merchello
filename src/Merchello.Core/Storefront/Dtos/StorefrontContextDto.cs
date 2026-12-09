@@ -18,4 +18,5 @@ public class StorefrontContextDto
     public string? MemberEmail { get; set; }
     public string? Culture { get; set; }
     public Guid? MarketId { get; set; }
+    public StorefrontStoreDto? Store { get; set; }
 }

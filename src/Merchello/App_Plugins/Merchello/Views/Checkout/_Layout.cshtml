@@ -35,6 +35,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>@(store.Name ?? "Checkout") - @Model.Step</title>
 
+    @if (!string.IsNullOrWhiteSpace(Model.StoreKey))
+    {
+        <meta name="merchello-store" content="@Model.StoreKey" />
+    }
+    <script>
+        window.MerchelloPayment = Object.assign(window.MerchelloPayment || {}, {
+            storeKey: @Html.Raw(JsonSerializer.Serialize(Model.StoreKey)),
+            checkoutBaseUrl: @Html.Raw(JsonSerializer.Serialize(Model.CheckoutBaseUrl)),
+            storeHomeUrl: @Html.Raw(JsonSerializer.Serialize(Model.StoreHomeUrl))
+        });
+    </script>
+
     @if (Model.Step != CheckoutStep.Confirmation && Model.Step != CheckoutStep.PostPurchase && Model.Step != CheckoutStep.PaymentCancelled)
     {
         <!-- Self-hosted compiled TypeScript + Light-DOM Lit checkout app (zero external CDN) -->
@@ -82,7 +94,7 @@
             <div class="flex items-center @Model.LogoPositionClass">
                 @if (!string.IsNullOrEmpty(store.LogoUrl))
                 {
-                    <a href="/" class="block">
+                    <a href="@Model.StoreHomeUrl" class="block">
                         <img src="@store.LogoUrl"
                              alt="@(store.Name ?? "Store")"
                              style="max-width: @(settings.LogoMaxWidth)px;"
@@ -91,13 +103,13 @@
                 }
                 else if (!string.IsNullOrEmpty(store.Name))
                 {
-                    <a href="/" class="font-heading text-xl font-semibold text-gray-900 hover:text-gray-700">
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold text-gray-900 hover:text-gray-700">
                         @store.Name
                     </a>
                 }
                 else
                 {
-                    <a href="/" class="block">
+                    <a href="@Model.StoreHomeUrl" class="block">
                         <img src="/App_Plugins/Merchello/img/merchello-tag.png"
                              alt="Powered by Merchello"
                              class="h-8 w-auto" />

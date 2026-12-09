@@ -323,6 +323,15 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
           </uui-table-cell>
         `;
 
+      case "store":
+        return html`
+          <uui-table-cell>
+            ${order.storeName
+              ? html`<uui-tag look="secondary" color="default">${order.storeName}</uui-tag>`
+              : html`<span class="muted">—</span>`}
+          </uui-table-cell>
+        `;
+
       case "date":
         return html`
           <uui-table-cell title=${formatDateTime(order.dateCreated)}>

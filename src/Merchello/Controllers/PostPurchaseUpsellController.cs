@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
@@ -31,7 +33,8 @@ public class PostPurchaseUpsellController(
     IInvoiceService invoiceService,
     ICustomerService customerService,
     IMemberManager memberManager,
-    ILogger<PostPurchaseUpsellController> logger) : ControllerBase
+    ILogger<PostPurchaseUpsellController> logger,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     /// <summary>
     /// Get available post-purchase upsells for an invoice.
@@ -115,7 +118,7 @@ public class PostPurchaseUpsellController(
 
     private async Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, bool requireAuthenticatedOwner, CancellationToken ct)
     {
-        var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+        var confirmationToken = Request.Cookies[StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext)];
         if (!ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId))
         {
             logger.LogWarning(

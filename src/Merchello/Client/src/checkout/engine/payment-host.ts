@@ -37,6 +37,10 @@ export interface PaymentHostCallbacks {
 
 export class PaymentHost implements PaymentHostApi {
   public readonly IntegrationType = { ...IntegrationType };
+  public apiBaseUrl?: string;
+  public storeKey?: string | null;
+  public checkoutBaseUrl?: string | null;
+  public storeHomeUrl?: string | null;
   public currentSession: PaymentSessionResultDto | null = null;
   public currentAdapter: IMerchelloPaymentAdapter | null = null;
   public invoiceId: string | null = null;
@@ -523,6 +527,13 @@ export class PaymentHost implements PaymentHostApi {
 }
 
 export function installGlobalPaymentHost(host: PaymentHost): void {
+  const existing = window.MerchelloPayment;
+  if (existing && existing !== host) {
+    if (!host.apiBaseUrl && existing.apiBaseUrl) host.apiBaseUrl = existing.apiBaseUrl;
+    if (!host.storeKey && existing.storeKey) host.storeKey = existing.storeKey;
+    if (!host.checkoutBaseUrl && existing.checkoutBaseUrl) host.checkoutBaseUrl = existing.checkoutBaseUrl;
+    if (!host.storeHomeUrl && existing.storeHomeUrl) host.storeHomeUrl = existing.storeHomeUrl;
+  }
   window.MerchelloPayment = host;
   window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
   window.MerchelloExpressAdapters = window.MerchelloExpressAdapters || {};

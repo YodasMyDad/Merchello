@@ -35,7 +35,10 @@ export class MerchelloMiniCartElement extends LitElement {
   public apiBase = "/api/merchello/storefront";
 
   @property({ type: String, attribute: "checkout-url" })
-  public checkoutUrl = "/checkout";
+  public checkoutUrl = "";
+
+  @property({ type: String, attribute: "store-key" })
+  public storeKey = "";
 
   @property({ type: Boolean, attribute: "show-trigger" })
   public showTrigger = true;
@@ -56,6 +59,34 @@ export class MerchelloMiniCartElement extends LitElement {
     }
     void this.refresh();
   };
+
+  private _resolveStoreKey(): string | null {
+    const explicit = this.storeKey?.trim();
+    if (explicit) return explicit;
+    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
+    if (fromWindow) return fromWindow;
+    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
+    if (fromMeta) return fromMeta;
+    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
+    return fromQuery || null;
+  }
+
+  private _resolveCheckoutUrl(): string {
+    const explicit = this.checkoutUrl?.trim();
+    if (explicit) return explicit;
+    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
+    return fromWindow || "/checkout";
+  }
+
+  private _buildHeaders(extra?: Record<string, string>): Record<string, string> | undefined {
+    const storeKey = this._resolveStoreKey();
+    if (!storeKey && !extra) return undefined;
+    const headers: Record<string, string> = { ...(extra ?? {}) };
+    if (storeKey) {
+      headers["X-Merchello-Store"] = storeKey;
+    }
+    return headers;
+  }
 
   private _checkoutApiUrl(path: string): string {
     const base = this.apiBase.replace(/\/+$/, "");
@@ -96,7 +127,11 @@ export class MerchelloMiniCartElement extends LitElement {
   public async refresh(): Promise<void> {
     this._loading = true;
     try {
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, { credentials: this.credentials });
+      const headers = this._buildHeaders();
+      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
+        credentials: this.credentials,
+        ...(headers ? { headers } : {}),
+      });
       if (res.ok) {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
@@ -135,7 +170,7 @@ export class MerchelloMiniCartElement extends LitElement {
       const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
         method: "POST",
         credentials: this.credentials,
-        headers: { "Content-Type": "application/json" },
+        headers: this._buildHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ lineItemId, quantity }),
       });
       if (!res.ok) {
@@ -153,9 +188,11 @@ export class MerchelloMiniCartElement extends LitElement {
   private async _removeItem(lineItemId: string): Promise<void> {
     this._message = "";
     try {
+      const headers = this._buildHeaders();
       const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
         method: "DELETE",
         credentials: this.credentials,
+        ...(headers ? { headers } : {}),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
@@ -178,7 +215,7 @@ export class MerchelloMiniCartElement extends LitElement {
       const res = await fetch(this._checkoutApiUrl("/discount/apply"), {
         method: "POST",
         credentials: this.credentials,
-        headers: { "Content-Type": "application/json" },
+        headers: this._buildHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ code }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -275,7 +312,7 @@ export class MerchelloMiniCartElement extends LitElement {
                         <span>Total</span>
                         <strong>${this._basket.formattedDisplayTotal || this._basket.formattedTotal || ""}</strong>
                       </div>
-                      <a class="checkout-btn" href=${this.checkoutUrl}>Proceed to Checkout</a>
+                      <a class="checkout-btn" href=${this._resolveCheckoutUrl()}>Proceed to Checkout</a>
                     </footer>
                   `
                 : nothing}

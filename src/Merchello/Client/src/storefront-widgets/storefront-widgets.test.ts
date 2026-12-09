@@ -255,4 +255,40 @@ describe("Drop-in storefront web components", () => {
       }),
     );
   });
+
+  it("merchello-mini-cart and merchello-account-portal propagate X-Merchello-Store when store-key is set", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [], itemCount: 0, isEmpty: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ error: "Sign in required." }), { status: 401 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const miniCart = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    miniCart.setAttribute("store-key", "uk");
+    document.body.appendChild(miniCart);
+    await miniCart.refresh();
+
+    const portal = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    portal.setAttribute("store-key", "uk");
+    document.body.appendChild(portal);
+    await portal.refresh();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/basket",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Merchello-Store": "uk" }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/account/profile",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Merchello-Store": "uk" }),
+      }),
+    );
+  });
 });

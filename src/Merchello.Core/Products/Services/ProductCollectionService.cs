@@ -3,6 +3,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +15,9 @@ namespace Merchello.Core.Products.Services;
 public class ProductCollectionService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ProductCollectionFactory productCollectionFactory,
-    ILogger<ProductCollectionService> logger) : IProductCollectionService
+    ILogger<ProductCollectionService> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IProductCollectionService
 {
     /// <summary>
     /// Creates a new ProductCollection
@@ -150,18 +153,48 @@ public class ProductCollectionService(
     /// </summary>
     public async Task<List<ProductCollectionDto>> GetProductCollectionsWithCounts(CancellationToken cancellationToken = default)
     {
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(
+                storeContext.CurrentStoreId,
+                cancellationToken);
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductCollections
+        {
+            if (allowedProductRootIds == null)
+            {
+                return await db.ProductCollections
+                    .AsNoTracking()
+                    .OrderBy(pc => pc.Name)
+                    .Select(pc => new ProductCollectionDto
+                    {
+                        Id = pc.Id,
+                        Name = pc.Name ?? string.Empty,
+                        ProductCount = pc.Products.Count
+                    })
+                    .ToListAsync(cancellationToken);
+            }
+
+            var allowedList = allowedProductRootIds.ToList();
+            return await db.ProductCollections
                 .AsNoTracking()
                 .OrderBy(pc => pc.Name)
                 .Select(pc => new ProductCollectionDto
                 {
                     Id = pc.Id,
                     Name = pc.Name ?? string.Empty,
-                    ProductCount = pc.Products.Count
+                    ProductCount = allowedList.Count == 0
+                        ? 0
+                        : pc.Products.Count(p => allowedList.Contains(p.Id))
                 })
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+        });
         scope.Complete();
         return result;
     }

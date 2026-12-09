@@ -25,4 +25,9 @@ public class ProductQueryDto
     public string? SortBy { get; set; }
 
     public string? SortDir { get; set; }
+
+    /// <summary>
+    /// When true, bypasses the active store's catalog restriction so Backoffice pickers can browse the full shared catalog.
+    /// </summary>
+    public bool IgnoreStoreCatalogFilter { get; set; }
 }

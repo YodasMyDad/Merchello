@@ -221,6 +221,8 @@ public static class Constants
         public const string AllStoresScopeToken = "all";
         public const string DefaultStoreKey = "default";
         public const string StorePickerPropertyAlias = "merchelloStorePicker";
+        public const string StorePathPrefixHttpContextItemKey = "Merchello.Routing.StorePathPrefix";
+        public const string StoreUmbracoRootKeyHttpContextItemKey = "Merchello.Routing.UmbracoRootKey";
     }
 
     public static class PaymentProviders

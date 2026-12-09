@@ -116,30 +116,46 @@ public class MerchelloMultiStoreService(
             }
         }
 
-        // 3. Hostname (+ longest matching optional PathPrefix) binding
+        // 3. Hostname (+ longest matching optional PathPrefix) or path-prefix-only binding
+        var normalizedPath = string.IsNullOrWhiteSpace(path) ? "/" : path.Trim();
         if (!string.IsNullOrWhiteSpace(host))
         {
             var normalizedHost = host.Trim().ToLowerInvariant();
             var hostWithoutPort = normalizedHost.Contains(':')
                 ? normalizedHost.Split(':')[0]
                 : normalizedHost;
-            var normalizedPath = string.IsNullOrWhiteSpace(path) ? "/" : path.Trim();
 
-            var hostCandidates = activeStores
+            var hostCandidate = activeStores
                 .SelectMany(s => s.Domains.Select(d => (Store: s, Domain: d)))
                 .Where(x => !string.IsNullOrWhiteSpace(x.Domain.Hostname) &&
+                            !string.Equals(x.Domain.Hostname.Trim(), "*", StringComparison.Ordinal) &&
                             (string.Equals(x.Domain.Hostname, normalizedHost, StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(x.Domain.Hostname, hostWithoutPort, StringComparison.OrdinalIgnoreCase)))
-                .Where(x => string.IsNullOrWhiteSpace(x.Domain.PathPrefix) ||
-                            normalizedPath.StartsWith(x.Domain.PathPrefix, StringComparison.OrdinalIgnoreCase))
+                .Where(x => MatchesPathPrefix(normalizedPath, x.Domain.PathPrefix))
                 .OrderByDescending(x => x.Domain.PathPrefix?.Length ?? 0)
                 .ThenByDescending(x => x.Domain.IsPrimary)
                 .FirstOrDefault();
 
-            if (hostCandidates.Store != null)
+            if (hostCandidate.Store != null)
             {
-                return (hostCandidates.Store, isMultiStore);
+                return (hostCandidate.Store, isMultiStore);
             }
+        }
+
+        // 3b. Host-agnostic PathPrefix binding (blank or '*' hostname so /uk, /eu work across localhost, staging, and prod)
+        var prefixCandidate = activeStores
+            .SelectMany(s => s.Domains.Select(d => (Store: s, Domain: d)))
+            .Where(x => (string.IsNullOrWhiteSpace(x.Domain.Hostname) ||
+                         string.Equals(x.Domain.Hostname.Trim(), "*", StringComparison.Ordinal)) &&
+                        !string.IsNullOrWhiteSpace(x.Domain.PathPrefix) &&
+                        MatchesPathPrefix(normalizedPath, x.Domain.PathPrefix))
+            .OrderByDescending(x => x.Domain.PathPrefix!.Length)
+            .ThenByDescending(x => x.Domain.IsPrimary)
+            .FirstOrDefault();
+
+        if (prefixCandidate.Store != null)
+        {
+            return (prefixCandidate.Store, isMultiStore);
         }
 
         // 4. Fallback to Default store
@@ -228,7 +244,9 @@ public class MerchelloMultiStoreService(
 
                 db.MerchelloStores.Add(store);
 
-                if (parameters.UmbracoRootKey.HasValue || !string.IsNullOrWhiteSpace(parameters.Hostname))
+                if (parameters.UmbracoRootKey.HasValue ||
+                    !string.IsNullOrWhiteSpace(parameters.Hostname) ||
+                    !string.IsNullOrWhiteSpace(parameters.PathPrefix))
                 {
                     var domain = storeFactory.CreateDomain(
                         store.Id,
@@ -415,7 +433,9 @@ public class MerchelloMultiStoreService(
                 }
 
                 var validInputs = domains
-                    .Where(d => d.UmbracoRootKey.HasValue || !string.IsNullOrWhiteSpace(d.Hostname))
+                    .Where(d => d.UmbracoRootKey.HasValue ||
+                                !string.IsNullOrWhiteSpace(d.Hostname) ||
+                                !string.IsNullOrWhiteSpace(d.PathPrefix))
                     .ToList();
 
                 var otherStoreDomains = await db.MerchelloStoreDomains
@@ -698,7 +718,7 @@ public class MerchelloMultiStoreService(
                     {
                         ProviderType = providerType,
                         ProviderKey = providerKey,
-                        DisplayName = effective?.DisplayName ?? providerKey,
+                        DisplayName = FormatProviderDisplayName(effective?.DisplayName, providerKey),
                         HasGlobalConfiguration = globalRow != null,
                         HasStoreOverride = overrideRow != null,
                         GlobalConfigurationId = globalRow?.Id,
@@ -849,6 +869,9 @@ public class MerchelloMultiStoreService(
         return ids.ToHashSet();
     }
 
+    public Task EnsureDefaultStoreExistsAsync(CancellationToken ct = default) =>
+        EnsureDefaultStorePersistedAsync(ct);
+
     private async Task<List<MerchelloStore>> GetCachedDirectoryAsync(CancellationToken ct)
     {
         return await cacheService.GetOrCreateAsync(
@@ -866,6 +889,39 @@ public class MerchelloMultiStoreService(
                         .ThenBy(s => s.DisplayName)
                         .ToListAsync(token));
                 scope.Complete();
+
+                // Self-heal legacy default store rows created before IsDefault was explicitly stamped
+                if (stores.Count > 0 && !stores.Any(s => s.IsDefault))
+                {
+                    var fallbackDefault = stores.FirstOrDefault(s =>
+                            string.Equals(s.StoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+                        ?? stores.FirstOrDefault(s => s.IsActive)
+                        ?? stores[0];
+                    fallbackDefault.IsDefault = true;
+                    if (string.IsNullOrWhiteSpace(fallbackDefault.DisplayName))
+                    {
+                        fallbackDefault.DisplayName = string.IsNullOrWhiteSpace(fallbackDefault.StoreName)
+                            ? "Default Store"
+                            : fallbackDefault.StoreName;
+                    }
+
+                    stores = stores
+                        .OrderByDescending(s => s.IsDefault)
+                        .ThenBy(s => s.SortOrder)
+                        .ThenBy(s => s.DisplayName)
+                        .ToList();
+                }
+
+                foreach (var store in stores)
+                {
+                    if (store.IsDefault && string.IsNullOrWhiteSpace(store.DisplayName))
+                    {
+                        store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName)
+                            ? "Default Store"
+                            : store.StoreName;
+                    }
+                }
+
                 return stores;
             },
             DirectoryTtl,
@@ -875,17 +931,33 @@ public class MerchelloMultiStoreService(
 
     private async Task EnsureDefaultStorePersistedAsync(CancellationToken ct)
     {
-        bool added;
+        bool changed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            added = await scope.ExecuteWithContextAsync(async db =>
+            changed = await scope.ExecuteWithContextAsync(async db =>
             {
-                var hasDefault = await db.MerchelloStores.AnyAsync(
-                    s => s.IsDefault || s.StoreKey == Constants.MultiStore.DefaultStoreKey,
-                    ct);
-                if (hasDefault)
+                var existingDefault = await db.MerchelloStores
+                    .FirstOrDefaultAsync(s => s.IsDefault, ct);
+                if (existingDefault != null)
                 {
                     return false;
+                }
+
+                var keyDefault = await db.MerchelloStores
+                    .FirstOrDefaultAsync(s => s.StoreKey == Constants.MultiStore.DefaultStoreKey, ct);
+                if (keyDefault != null)
+                {
+                    keyDefault.IsDefault = true;
+                    keyDefault.IsActive = true;
+                    if (string.IsNullOrWhiteSpace(keyDefault.DisplayName))
+                    {
+                        keyDefault.DisplayName = string.IsNullOrWhiteSpace(keyDefault.StoreName)
+                            ? "Default Store"
+                            : keyDefault.StoreName;
+                    }
+                    keyDefault.DateUpdatedUtc = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return true;
                 }
 
                 var configured = settingsMonitor.CurrentValue;
@@ -905,9 +977,10 @@ public class MerchelloMultiStoreService(
             scope.Complete();
         }
 
-        if (added)
+        if (changed)
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         }
     }
 
@@ -970,24 +1043,28 @@ public class MerchelloMultiStoreService(
             return true;
         }
 
-        if (!string.IsNullOrWhiteSpace(candidate.Hostname))
+        if (!string.IsNullOrWhiteSpace(candidate.Hostname) || !string.IsNullOrWhiteSpace(candidate.PathPrefix))
         {
-            var candidateHost = candidate.Hostname.Trim().ToLowerInvariant();
+            var candidateHost = string.IsNullOrWhiteSpace(candidate.Hostname)
+                ? string.Empty
+                : candidate.Hostname.Trim().ToLowerInvariant();
             var candidatePrefix = string.IsNullOrWhiteSpace(candidate.PathPrefix)
                 ? string.Empty
                 : candidate.PathPrefix.Trim().ToLowerInvariant();
 
             if (otherDomains.Any(d =>
-                    !string.IsNullOrWhiteSpace(d.Hostname) &&
-                    string.Equals(d.Hostname.Trim(), candidateHost, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(
+                        string.IsNullOrWhiteSpace(d.Hostname) ? string.Empty : d.Hostname.Trim(),
+                        candidateHost,
+                        StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(
                         string.IsNullOrWhiteSpace(d.PathPrefix) ? string.Empty : d.PathPrefix.Trim(),
                         candidatePrefix,
                         StringComparison.OrdinalIgnoreCase)))
             {
-                var scopeDesc = string.IsNullOrEmpty(candidatePrefix)
-                    ? candidateHost
-                    : $"{candidateHost}{candidatePrefix}";
+                var scopeDesc = string.IsNullOrEmpty(candidateHost)
+                    ? candidatePrefix
+                    : (string.IsNullOrEmpty(candidatePrefix) ? candidateHost : $"{candidateHost}{candidatePrefix}");
                 errorMessage = $"Domain binding '{scopeDesc}' is already assigned to another store.";
                 return true;
             }
@@ -995,6 +1072,46 @@ public class MerchelloMultiStoreService(
 
         errorMessage = string.Empty;
         return false;
+    }
+
+    private static bool MatchesPathPrefix(string normalizedPath, string? pathPrefix)
+    {
+        if (string.IsNullOrWhiteSpace(pathPrefix))
+        {
+            return true;
+        }
+
+        var trimmedPrefix = "/" + pathPrefix.Trim().Trim('/');
+        if (trimmedPrefix == "/")
+        {
+            return true;
+        }
+
+        if (normalizedPath.Equals(trimmedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return normalizedPath.StartsWith(trimmedPrefix + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatProviderDisplayName(string? displayName, string providerKey)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : providerKey.Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return providerKey;
+        }
+
+        // Convert raw lowercase/hyphenated provider aliases (e.g. "frankfurter", "manual", "gift-card") into readable titles
+        if (candidate.Equals(providerKey, StringComparison.OrdinalIgnoreCase) &&
+            candidate.All(c => char.IsLower(c) || char.IsDigit(c) || c == '-' || c == '_'))
+        {
+            var words = candidate.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
+            return string.Join(' ', words.Select(w => char.ToUpperInvariant(w[0]) + (w.Length > 1 ? w[1..] : string.Empty)));
+        }
+
+        return candidate;
     }
 
     private async Task InvalidateStoreCachesAsync(Guid? storeId, CancellationToken ct)

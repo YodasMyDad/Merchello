@@ -26,9 +26,11 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Middleware;
+using Merchello.Routing;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -692,6 +694,234 @@ public class MultiStoreIntegrationTests : IClassFixture<ServiceTestFixture>
         observedStoreId.ShouldBe(ukStore.Id);
         // Scope restored after request completes
         storeContext.CurrentStoreId.ShouldBe(Guid.Empty);
+    }
+
+    [Fact]
+    public async Task DefaultStoreCreatedViaSettingsService_SetsIsDefaultAndPreservesLegacyStoreIdNullRecords()
+    {
+        var settingsService = _fixture.GetService<IMerchelloStoreSettingsService>();
+        var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var discountService = _fixture.GetService<IDiscountService>();
+
+        // Simulate clicking "Skip for now" on a fresh install before any second store exists
+        await settingsService.MarkSetupSkippedAsync();
+
+        // Seed a legacy discount record with StoreId == null (e.g. from sample data or pre-multi-store)
+        var legacyDiscount = await discountService.CreateAsync(new CreateDiscountParameters
+        {
+            Name = "Legacy Welcome",
+            Method = DiscountMethod.Code,
+            Code = "LEGACY10",
+            ValueType = DiscountValueType.Percentage,
+            Value = 10m
+        });
+        legacyDiscount.Success.ShouldBeTrue();
+
+        // Now create a second store
+        var ukRes = await multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            DisplayName = "UK Flagship",
+            StoreKey = "uk",
+            StoreCurrencyCode = "GBP",
+            DefaultShippingCountry = "GB"
+        });
+        ukRes.Success.ShouldBeTrue();
+
+        var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true);
+        var defaultStore = stores.First(s => s.StoreKey == Constants.MultiStore.DefaultStoreKey);
+        defaultStore.IsDefault.ShouldBeTrue();
+        defaultStore.DisplayName.ShouldNotBeNullOrWhiteSpace();
+
+        // Legacy StoreId == null records MUST remain visible when scoped to default store
+        using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, defaultStore.IsDefault))
+        {
+            var page = await discountService.QueryAsync(new DiscountQueryParameters { Page = 1, PageSize = 20 });
+            page.Items.Select(d => d.Code).ShouldContain("LEGACY10");
+        }
+    }
+
+    [Fact]
+    public async Task EnsureDefaultStoreExistsAsync_RepairsLegacyDefaultStoreMissingIsDefaultFlag()
+    {
+        var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
+        var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+
+        // Simulate a corrupted pre-fix DB where "default" exists with IsDefault = false and empty DisplayName
+        var defaultId = Guid.NewGuid();
+        using (var scope = scopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.MerchelloStores.Add(new MerchelloStore
+                {
+                    Id = defaultId,
+                    StoreKey = Constants.MultiStore.DefaultStoreKey,
+                    DisplayName = string.Empty,
+                    IsDefault = false,
+                    IsActive = true
+                });
+                await db.SaveChangesAsync();
+                return true;
+            });
+            scope.Complete();
+        }
+
+        await multiStoreService.EnsureDefaultStoreExistsAsync();
+
+        var repaired = await multiStoreService.GetStoreByIdAsync(defaultId);
+        repaired.ShouldNotBeNull();
+        repaired.IsDefault.ShouldBeTrue();
+        repaired.DisplayName.ShouldBe("Default Store");
+    }
+
+    [Fact]
+    public async Task DiscountService_AllowsSameDiscountCodeAcrossDistinctStores_BlocksDuplicateInSameStore()
+    {
+        var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var discountService = _fixture.GetService<IDiscountService>();
+
+        var ukRes = await multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            DisplayName = "UK Flagship",
+            StoreKey = "uk",
+            StoreCurrencyCode = "GBP"
+        });
+        ukRes.Success.ShouldBeTrue();
+        var ukStore = ukRes.ResultObject!;
+        var defaultStore = (await multiStoreService.GetAllStoresAsync(false))
+            .First(s => s.StoreKey == Constants.MultiStore.DefaultStoreKey);
+
+        using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, defaultStore.IsDefault))
+        {
+            var usDiscount = await discountService.CreateAsync(new CreateDiscountParameters
+            {
+                Name = "US Welcome",
+                Method = DiscountMethod.Code,
+                Code = "WELCOME10",
+                ValueType = DiscountValueType.Percentage,
+                Value = 10m
+            });
+            usDiscount.Success.ShouldBeTrue();
+        }
+
+        using (storeContext.BeginScope(ukStore.Id, ukStore.StoreKey, ukStore.IsDefault))
+        {
+            // Same code WELCOME10 MUST be allowed in a distinct store
+            var ukDiscount = await discountService.CreateAsync(new CreateDiscountParameters
+            {
+                Name = "UK Welcome",
+                Method = DiscountMethod.Code,
+                Code = "WELCOME10",
+                ValueType = DiscountValueType.Percentage,
+                Value = 15m
+            });
+            ukDiscount.Success.ShouldBeTrue();
+
+            // Duplicate in the SAME store MUST still be rejected
+            var ukDuplicate = await discountService.CreateAsync(new CreateDiscountParameters
+            {
+                Name = "UK Duplicate",
+                Method = DiscountMethod.Code,
+                Code = "WELCOME10",
+                ValueType = DiscountValueType.Percentage,
+                Value = 20m
+            });
+            ukDuplicate.Success.ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task HostAgnosticPathPrefix_ResolvesOnAnyHost_DetectsConflicts_AndRespectsSegmentBoundaries()
+    {
+        var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
+
+        // Create store with blank hostname + /eu path prefix (works on localhost, staging, and prod)
+        var euRes = await multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            DisplayName = "EU B2B",
+            StoreKey = "eu",
+            StoreCurrencyCode = "EUR",
+            Hostname = null,
+            PathPrefix = "/eu"
+        });
+        euRes.Success.ShouldBeTrue();
+        var euStore = euRes.ResultObject!;
+
+        // Resolves on any host with /eu or /eu/checkout
+        var (fromLocalhost, _) = await multiStoreService.ResolveStoreAsync(null, null, "localhost:46091", "/eu");
+        fromLocalhost?.Id.ShouldBe(euStore.Id);
+
+        var (fromStaging, _) = await multiStoreService.ResolveStoreAsync(null, null, "staging.example.com", "/eu/checkout");
+        fromStaging?.Id.ShouldBe(euStore.Id);
+
+        // Segment boundary: /europe must NOT match /eu!
+        var (nonMatchingSegment, _) = await multiStoreService.ResolveStoreAsync(null, null, "localhost:46091", "/europe");
+        nonMatchingSegment?.Id.ShouldNotBe(euStore.Id);
+
+        // Duplicate host-agnostic /eu binding on another store MUST be blocked
+        var secondRes = await multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            DisplayName = "EU Duplicate",
+            StoreKey = "eu2",
+            StoreCurrencyCode = "EUR"
+        });
+        secondRes.Success.ShouldBeTrue();
+
+        var conflictRes = await multiStoreService.SetStoreDomainsAsync(
+            secondRes.ResultObject!.Id,
+            [
+                new StoreDomainInput { Hostname = null, PathPrefix = "/eu", IsPrimary = true }
+            ]);
+        conflictRes.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void StorefrontCookieHelper_And_StoreRoutingHelper_IsolateNonDefaultStoreCookiesAndPaths()
+    {
+        var storeContext = new StoreContext();
+
+        // Single-store / unset context preserves exact legacy cookie names
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, null)
+            .ShouldBe(Constants.Cookies.BasketId);
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)
+            .ShouldBe(Constants.Cookies.BasketId);
+
+        // Default store in multi-store mode preserves legacy cookie names
+        storeContext.SetStore(Guid.NewGuid(), "default", isDefaultStore: true, isMultiStoreActive: true);
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)
+            .ShouldBe(Constants.Cookies.BasketId);
+
+        // Non-default store gets an isolated per-store cookie name
+        storeContext.SetStore(Guid.NewGuid(), "uk-flagship", isDefaultStore: false, isMultiStoreActive: true);
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)
+            .ShouldBe($"{Constants.Cookies.BasketId}_uk-flagship");
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.Currency, storeContext)
+            .ShouldBe($"{Constants.Cookies.Currency}_uk-flagship");
+
+        // StoreRoutingHelper path prefix stripping & URL building
+        StoreRoutingHelper.StripPathPrefix("uk/canvas-tote-bag", "/uk").ShouldBe("canvas-tote-bag");
+        StoreRoutingHelper.StripPathPrefix("ukraine/canvas-tote-bag", "/uk").ShouldBe("ukraine/canvas-tote-bag");
+
+        var ukHttpContext = new DefaultHttpContext();
+        ukHttpContext.Items[StoreRoutingHelper.StashedPathPrefixItemKey] = "/uk";
+        StoreRoutingHelper.BuildCheckoutUrl(ukHttpContext, "confirmation/abc").ShouldBe("/uk/checkout/confirmation/abc");
+        StoreRoutingHelper.BuildStoreHomeUrl(ukHttpContext).ShouldBe("/uk/");
+        StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(ukHttpContext, "/checkout/confirmation/abc")
+            .ShouldBe("/uk/checkout/confirmation/abc");
+        StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(ukHttpContext, "/uk/checkout/confirmation/abc")
+            .ShouldBe("/uk/checkout/confirmation/abc");
+        StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(ukHttpContext, "/checkout/post-purchase/abc")
+            .ShouldBe("/uk/checkout/post-purchase/abc");
+        StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(ukHttpContext, "https://checkout.stripe.com/session/123")
+            .ShouldBe("https://checkout.stripe.com/session/123");
+
+        var defaultHttpContext = new DefaultHttpContext();
+        StoreRoutingHelper.BuildCheckoutUrl(defaultHttpContext, "confirmation/abc").ShouldBe("/checkout/confirmation/abc");
+        StoreRoutingHelper.BuildStoreHomeUrl(defaultHttpContext).ShouldBe("/");
+        StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(defaultHttpContext, "/checkout/confirmation/abc")
+            .ShouldBe("/checkout/confirmation/abc");
     }
 
     private static IUser BuildMockUser(bool isAdmin, Guid[] groupKeys)

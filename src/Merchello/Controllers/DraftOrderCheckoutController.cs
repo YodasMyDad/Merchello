@@ -33,7 +33,8 @@ public class DraftOrderCheckoutController(
     IOptions<MerchelloSettings> settings,
     IRateLimiter? rateLimiter = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxDraftLinkAttemptsPerMinute = 20;
@@ -216,7 +217,7 @@ public class DraftOrderCheckoutController(
         }, ct);
 
         Response.Cookies.Append(
-            Core.Constants.Cookies.BasketId,
+            StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext),
             basket.Id.ToString(),
             StorefrontCookieHelper.BuildAppendOptions(
                 settings.Value.Cookies,

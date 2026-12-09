@@ -1,6 +1,7 @@
 @model MerchelloProductViewModel
 @using System.Text.Json
 @using Merchello.Extensions
+@using Merchello.Site.Shared.Helpers
 @using Merchello.Site.Shared.Services
 @using Umbraco.Cms.Core.Strings
 @inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
@@ -25,11 +26,12 @@
     ViewData["MetaDescription"] = viewModel.MetaDescription;
 
     // Match the product's primary collection to an Umbraco category node for breadcrumb navigation
+    var siteRoot = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model.Content);
+    var homeUrl = StorefrontSiteHelper.ResolveHomeUrl(Context, siteRoot);
     IPublishedContent? primaryCategoryNode = null;
     var productCollectionIds = productRoot.Collections.Select(c => c.Id).ToHashSet();
     if (productCollectionIds.Count > 0)
     {
-        var siteRoot = Umbraco.ContentAtRoot().FirstOrDefault();
         primaryCategoryNode = siteRoot?.Children()
             .Where(x => x.ContentType.Alias == "category")
             .FirstOrDefault(cat =>
@@ -314,7 +316,7 @@
 
     <nav aria-label="Breadcrumb" class="site-breadcrumb-nav">
         <ol class="breadcrumb site-breadcrumb mb-0">
-            <li class="breadcrumb-item"><a href="/">Home</a></li>
+            <li class="breadcrumb-item"><a href="@homeUrl">Home</a></li>
             @if (primaryCategoryNode != null)
             {
                 <li class="breadcrumb-item"><a href="@primaryCategoryNode.Url()">@primaryCategoryNode.Name</a></li>
