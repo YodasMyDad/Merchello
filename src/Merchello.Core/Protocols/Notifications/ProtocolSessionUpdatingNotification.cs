@@ -22,6 +22,11 @@ public class ProtocolSessionUpdatingNotification : MerchelloCancelableNotificati
     }
 
     /// <summary>
+    /// The incoming checkout session update request payload.
+    /// </summary>
+    public object Request => Entity;
+
+    /// <summary>
     /// The session being updated.
     /// </summary>
     public string SessionId { get; }

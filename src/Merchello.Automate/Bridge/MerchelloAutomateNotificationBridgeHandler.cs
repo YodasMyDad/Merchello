@@ -495,8 +495,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
 
             var origin = automationOriginAccessor?.Current;
             using var scope = serviceScopeFactory.CreateScope();
-            Invoice? invoice = null;
-            if (notification.InvoiceId.HasValue && notification.InvoiceId.Value != Guid.Empty)
+            var invoice = notification.Invoice;
+            if (invoice is null && notification.InvoiceId.HasValue && notification.InvoiceId.Value != Guid.Empty)
             {
                 invoice = await ResolveInvoiceAsync(scope.ServiceProvider, null, notification.InvoiceId.Value, cancellationToken);
             }
@@ -754,7 +754,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             notification.BasketTotal,
             notification.CurrencyCode,
             notification.FormattedTotal,
-            0,
+            notification.ItemCount,
             notification.RecoveryLink,
             cancellationToken);
 

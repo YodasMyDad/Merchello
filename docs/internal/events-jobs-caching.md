@@ -11,7 +11,7 @@ Canonical internal registry verified against `src/Merchello/DependencyInjection/
 | `MerchelloCancelableNotification<T>` | Pre-event validation/mutation | Yes (`CancelOperation(reason)`) | Yes |
 | `MerchelloSimpleCancelableNotification` | Pre-event without single entity (e.g. stock ops) | Yes | No |
 
-All notifications carry `State` (`Dictionary<string, object>`) for passing data across priority tiers.
+All notifications carry `State` (`Dictionary<string, object>`) for passing data across priority tiers on a single notification instance (never copied from `*Saving` to `*Saved`). `MerchelloNotificationPublisher` (Singleton) resolves **both** `INotificationAsyncHandler<T>` and synchronous `INotificationHandler<T>` inside `CreateAsyncScope()`, runs them in unified `[NotificationHandlerPriority]` order (stable DI registration order on ties), propagates caller `OperationCanceledException` in `PublishCancelableAsync`, and short-circuits whenever `notification.Cancel` is set (including before a handler throws). `NotificationDiscoveryService` (Singleton, instance-scoped cache) inspects `NotificationServiceDescriptors` for both async and sync handlers without fabricating unregistered handlers, maps `<= 500` to Validation, and categorizes `ExchangeRates`. `MERCH017` and `MERCH020` analyze both async and sync handlers.
 
 ### Handler Priority Registry (`[NotificationHandlerPriority(N)]`, lower first, default `1000`)
 
@@ -19,25 +19,25 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
 | 1000 | *(default / startup)* | Business logic + startup/security/cache (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
-| 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification` (download links, auto-completes digital-only orders) |
-| 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
+| 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (download links, auto-completes digital-only orders) |
+| 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
 | 1500 | `DraftOrderCheckoutCompletionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (completes `DraftOrder` & revokes payment link token) |
 | 1550 | `GiftCardPurchaseFulfilmentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (activates/issues purchased `LineItemType.GiftCard` cards) |
 | 1550 | `SubscriptionCheckoutHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (idempotently provisions `Subscription` rows for recurring items) |
 | 1600 | `PaymentDisputeOrderHoldHandler` | `PaymentDisputeOpenedNotification` (places unshipped orders `Pending`/`ReadyToFulfill`/`Processing` into `OnHold`) |
 | 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment; ignores `"Post-purchase upsell"`) |
-| 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
+| 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
 | 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (best-effort 3PL cancel) |
 | 1850 | `TaxTransactionLifecycleHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceCancelledNotification`, `PaymentRefundedNotification` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s) |
 | 1900 | `FulfilmentAutoShipmentHandler` | `FulfilmentSubmittedNotification` (creates `Preparing` shipment for internal/Supplier Direct) |
-| 1900 | `PaymentLinkLifecycleHandler` | `InvoiceCancelledNotification`, `PaymentCreatedNotification` (deactivates external payment links) |
-| 2000 | `InvoiceTimelineHandler` | `OrderStatusChanged`, `ShipmentCreated`, `Payment{Created,Captured,Voided,Refunded,Failed,DisputeOpened,DisputeResolved}` |
+| 1900 | `PaymentLinkLifecycleHandler` | `InvoiceCancelledNotification`, `PaymentCreatedNotification`, `PaymentCapturedNotification` (deactivates external payment links) |
+| 2000 | `InvoiceTimelineHandler` | `OrderStatusChanged`, `OrderCustomStatusChanged`, `ShipmentCreated`, `Payment{Created,Captured,Voided,Refunded,Failed,DisputeOpened,DisputeResolved}` |
 | 2000 | `FulfilmentTimelineHandler` | `Fulfilment{Submitted,SubmissionFailed,SubmissionAttemptFailed}` |
-| 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreated`, `InvoiceSaved`, `PaymentCreated` (attaches `State["UpsellSuggestions"]`) |
-| 2100 | `EmailNotificationHandler` | **30** notifications across **34** topics / **10** categories; inline dispatch (5s budget); catches/logs, never rethrows |
+| 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreated`, `InvoiceSaved`, `PaymentCreated`, `PaymentCaptured` (attaches `State["UpsellSuggestions"]`) |
+| 2100 | `EmailNotificationHandler` | **30** notifications across **34** topics / **10** categories; inline dispatch (5s budget); sets `State["EmailsQueued"]` + `State["LastEmailDeliveryId"]`; catches/logs, never rethrows |
 | 2150 | `SearchIndexNotificationHandler` | `Product{Created,Saved,Deleted}` (incremental active `ISearchProvider` index updates) |
-| 2200 | `WebhookNotificationHandler` | **56** registered topics across **13** categories (`WebhookTopicRegistry.cs`); catches/logs, never rethrows |
+| 2200 | `WebhookNotificationHandler` | **60** notifications across **56** registered topics / **13** categories (`WebhookTopicRegistry.cs`); sets `State["WebhooksQueued"]` + `State["LastWebhookDeliveryId"]`; catches/logs, never rethrows |
 | 2200 | `UpsellConversionHandler` | `OrderCreatedNotification` (attributes conversions from `MerchelloUpsellImpressions`) |
 | 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (tracks customer-removed auto-add items before `2300`) |
 | 2250 | `MerchelloAutomateNotificationBridgeHandler` | Optional `Merchello.Automate` bridge (36 triggers); short-circuits on `!Enabled`, `IsInstalling`, `IsSuppressed`, or `!HasSubscribersAsync`; never rethrows |
@@ -47,10 +47,10 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 ### Notification Families (`src/Merchello.Core/Notifications/`)
 Authoritative classes live under `src/Merchello.Core/Notifications/` (`✓` = cancelable; standard CRUD = `Creating✓/Created`, `Saving✓/Saved`, `Deleting✓/Deleted`):
 - **Full CRUD:** `Product`, `Customer` (+`PasswordResetRequested`, `CustomersMerging✓/Merged`, `CustomerDataExporting✓/Exported`, `CustomerErasing✓/Erased` — zero PII, skips `CustomerSaved/Deleted`), `CustomerSegment`, `Discount` (+`StatusChanging✓/Changed`), `UpsellRule` (+`StatusChanging✓/Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption`.
-- **Orders, Payments & Commerce:** `Invoice` (`Saving✓/Saved`, `Deleting✓/Deleted`, `Cancelling✓/Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating✓/Created`, `Saving✓/Saved`, `StatusChanging✓/Changed`, `CustomStatusChanged`), `Shipment` (`Creating✓/Created`, `Saving✓/Saved`, `StatusChanging✓/Changed`), `Payment` (`Creating✓/Created`, `Capturing✓/Captured`, `Voiding✓/Voided`, `Refunding✓/Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating✓/Created`, `Deleting✓/Deleted`).
-- **Gift Cards, Draft Orders & Subscriptions:** `GiftCard` (13 classes: CRUD, `Activating✓/Activated`, `Redeeming✓/Redeemed`, `Reloading✓/Reloaded`, `Refunding✓/Refunded`, `StatusChanged`, `Expiring`, `Expired`), `DraftOrder` (`Creating✓/Created`, `PaymentLinkSent`, `Converted`, `Expired`), `Subscription` (9 classes: `Creating✓/Created`, `Renewed`, `PaymentFailed`, `Paused`, `Resumed`, `Cancelling✓/Cancelled`, `Ended`).
+- **Orders, Payments & Commerce:** `Invoice` (`Saving✓/Saved`, `Deleting✓/Deleted`, `Cancelling✓/Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating✓/Created`, `Saving✓/Saved`, `StatusChanging✓/Changed`, `OrderCustomStatusChanging✓/Changed`), `Shipment` (`Creating✓/Created`, `Saving✓/Saved`, `StatusChanging✓/Changed`), `Payment` (`Creating✓/Created`, `Capturing✓/Captured`, `Voiding✓/Voided`, `Refunding✓/Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating✓/Created`, `Deleting✓/Deleted`).
+- **Gift Cards, Draft Orders & Subscriptions:** `GiftCard` (13 classes: `Creating✓/Created`, `Activating✓/Activated`, `Redeeming✓/Redeemed`, `Reloading✓/Reloaded`, `BalanceAdjusted`, `Suspended`, `Cancelled`, `Expiring`, `Expired`), `DraftOrder` (4 classes: `Created`, `LinkSent`, `Converted`, `Expired`), `Subscription` (9 classes: `Creating✓/Created`, `Renewed`, `PaymentFailed`, `Paused`, `Resumed`, `Cancelling✓/Cancelled`, `Ended`).
 - **Basket, Checkout & Recovery:** `BasketCreated`, `BasketClearing✓/Cleared`, `BasketItem{Adding✓/Added,Removing✓/Removed,QuantityChanging✓/Changed}`, `BasketCurrencyChanging✓/Changed`, `CheckoutAddressesChanging✓/Changed`, `DiscountCode{Applying✓/Applied/Removed}`, `ShippingSelectionChanging✓/Changed`, `StockValidationFailedAtCheckout`, `OrderGroupingModifying✓/OrderGrouping`, `Checkout{Abandoned,AbandonedFirst,AbandonedReminder,AbandonedFinal,Recovered,RecoveryConverted}`.
-- **Inventory, Fulfilment, Digital, FX, UCP, Cache:** `Stock{Reserving✓/Reserved,Releasing✓/Released,Allocating✓/Allocated,Adjusted}`, `LowStock`, `Fulfilment{Submitting✓/Submitted,SubmissionAttemptFailed,SubmissionFailed,InventoryUpdated,ProductSynced}`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` (`ConsecutiveFailureCount`), `AgentAuthenticating✓/Authenticated`, `Protocol{Cart,Session}*`, `ProtocolWebhookSending✓/Sent`, `MerchelloCacheRefresherNotification`.
+- **Inventory, Fulfilment, Digital, FX, UCP, Cache:** `Stock{Reserving✓/Reserved,Releasing✓/Released,Allocating✓/Allocated,Adjusted}`, `LowStock`, `Fulfilment{Submitting✓/Submitted,SubmissionAttemptFailed,SubmissionFailed,InventoryUpdated,ProductSynced}`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` (`ConsecutiveFailureCount`), `AgentAuthenticating✓/Authenticated`, `ProtocolCart{Creating✓,Created,Updating✓,Updated,Canceled}` (published by `UCPProtocolAdapter`), `ProtocolSession{Creating✓,Created,Updating✓,Updated,Completing✓,Completed}`, `ProtocolWebhookSending✓/Sent`, `MerchelloCacheRefresherNotification`.
 
 ## 2. Outbound Delivery Bridges (Webhooks & Email)
 
@@ -59,7 +59,7 @@ Shared entity `OutboundDelivery` (`DeliveryType`: `Webhook=0`, `Email=1`), retri
 ### Shared Runtime Bridge Mappings
 - `BasketCreated` → `basket.created` webhook; `BasketItem{Added,Removed,QuantityChanged}/Cleared` → `basket.updated` webhook; `CustomerSaved` → `customer.updated` (Email & Webhook).
 - `ShipmentCreated` → `shipment.created` always + `shipment.preparing` when `Status == Preparing` (+ `shipment.created` webhook); `ShipmentStatusChanged` → `shipment.{shipped,delivered,cancelled}` emails + `shipment.status_changed` webhook.
-- `PaymentCreated` → `payment.created` & `invoice.paid` emails + `invoice.paid` webhook; `PaymentCaptured` → `invoice.paid` email; `PaymentFailed` → `payment.failed` email; `PaymentRefunded` → `payment.refunded` & `invoice.refunded` emails + `invoice.refunded` webhook.
+- `PaymentCreated` → `payment.created` & `invoice.paid` emails + `invoice.paid` webhook; `PaymentCaptured` → `invoice.paid` email & webhook; `PaymentFailed` → `payment.failed` email; `PaymentRefunded` → `payment.refunded` & `invoice.refunded` emails + `invoice.refunded` webhook.
 
 ### Webhooks (`IWebhookService`, `IWebhookDispatcher`, `IWebhookTopicRegistry`)
 - **Flow:** `WebhookNotificationHandler (2200)` → `QueueDeliveryAsync()` → persist `Pending` rows → bounded inline dispatch (5s shared budget; requeues without burning an attempt if subscriber timeout >5s) → atomic claim (`Pending`/`Retrying` → `Sending`) → `SendAsync()` → `Succeeded`/`Retrying`/`Failed` (`test.ping`)/`Abandoned`.

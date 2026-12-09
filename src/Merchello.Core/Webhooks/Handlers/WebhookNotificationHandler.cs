@@ -1,6 +1,7 @@
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
@@ -33,7 +34,9 @@ namespace Merchello.Core.Webhooks.Handlers;
 [NotificationHandlerPriority(2200)]
 public class WebhookNotificationHandler(
     IWebhookService webhookService,
+#pragma warning disable CS9113 // Retained for binary/DI constructor compatibility
     IOptions<WebhookSettings> options,
+#pragma warning restore CS9113
     ILogger<WebhookNotificationHandler> logger,
     IPaymentService? paymentService = null,
     IOptions<MerchelloSettings>? merchelloSettings = null,
@@ -99,12 +102,13 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<SubscriptionResumedNotification>,
       INotificationAsyncHandler<SubscriptionEndedNotification>
 {
-    private readonly WebhookSettings _settings = options.Value;
+    private const string WebhooksQueuedStateKey = "WebhooksQueued";
+    private const string LastWebhookDeliveryIdStateKey = "LastWebhookDeliveryId";
 
     #region Orders
 
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.OrderCreated, new
+        => DispatchAsync(Constants.WebhookTopics.OrderCreated, notification, new
         {
             notification.Order.Id,
             notification.Order.InvoiceId,
@@ -113,7 +117,7 @@ public class WebhookNotificationHandler(
         }, notification.Order.Id, "Order", ct);
 
     public Task HandleAsync(OrderSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.OrderUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.OrderUpdated, notification, new
         {
             notification.Order.Id,
             notification.Order.InvoiceId,
@@ -122,7 +126,7 @@ public class WebhookNotificationHandler(
         }, notification.Order.Id, "Order", ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.OrderStatusChanged, new
+        => DispatchAsync(Constants.WebhookTopics.OrderStatusChanged, notification, new
         {
             Order = new
             {
@@ -162,13 +166,13 @@ public class WebhookNotificationHandler(
             notification.Reason
         };
 
-        await DispatchAsync(Constants.WebhookTopics.OrderCustomStatusChanged, payload, notification.Order.Id, "Order", ct);
+        await DispatchAsync(Constants.WebhookTopics.OrderCustomStatusChanged, notification, payload, notification.Order.Id, "Order", ct);
 
         var customTopic = notification.NewStatus?.TriggerWebhookTopic;
         if (!string.IsNullOrWhiteSpace(customTopic) &&
             !string.Equals(customTopic, Constants.WebhookTopics.OrderCustomStatusChanged, StringComparison.OrdinalIgnoreCase))
         {
-            await DispatchAsync(customTopic, payload, notification.Order.Id, "Order", ct);
+            await DispatchAsync(customTopic, notification, payload, notification.Order.Id, "Order", ct);
         }
     }
 
@@ -177,7 +181,7 @@ public class WebhookNotificationHandler(
     #region Invoices
 
     public Task HandleAsync(InvoiceSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InvoiceCreated, new
+        => DispatchAsync(Constants.WebhookTopics.InvoiceCreated, notification, new
         {
             notification.Invoice.Id,
             notification.Invoice.InvoiceNumber,
@@ -190,14 +194,14 @@ public class WebhookNotificationHandler(
         }, notification.Invoice.Id, "Invoice", ct);
 
     public Task HandleAsync(InvoiceDeletedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InvoiceDeleted, new
+        => DispatchAsync(Constants.WebhookTopics.InvoiceDeleted, notification, new
         {
             notification.Invoice.Id,
             notification.Invoice.InvoiceNumber
         }, notification.Invoice.Id, "Invoice", ct);
 
     public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.OrderCancelled, new
+        => DispatchAsync(Constants.WebhookTopics.OrderCancelled, notification, new
         {
             notification.Invoice.Id,
             notification.Invoice.InvoiceNumber,
@@ -209,12 +213,12 @@ public class WebhookNotificationHandler(
     #region Payments
 
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
-        => HandlePaymentSettledWebhookAsync(notification.Payment, ct);
+        => HandlePaymentSettledWebhookAsync(notification, notification.Payment, ct);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
-        => HandlePaymentSettledWebhookAsync(notification.Payment, ct);
+        => HandlePaymentSettledWebhookAsync(notification, notification.Payment, ct);
 
-    private async Task HandlePaymentSettledWebhookAsync(Accounting.Models.Payment payment, CancellationToken ct)
+    private async Task HandlePaymentSettledWebhookAsync(MerchelloNotification notification, Accounting.Models.Payment payment, CancellationToken ct)
     {
         if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
@@ -238,7 +242,7 @@ public class WebhookNotificationHandler(
             }
         }
 
-        await DispatchAsync(Constants.WebhookTopics.InvoicePaid, new
+        await DispatchAsync(Constants.WebhookTopics.InvoicePaid, notification, new
         {
             payment.Id,
             payment.InvoiceId,
@@ -251,7 +255,7 @@ public class WebhookNotificationHandler(
     }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InvoiceRefunded, new
+        => DispatchAsync(Constants.WebhookTopics.InvoiceRefunded, notification, new
         {
             notification.RefundPayment.Id,
             notification.RefundPayment.InvoiceId,
@@ -266,21 +270,21 @@ public class WebhookNotificationHandler(
     #region Products
 
     public Task HandleAsync(ProductCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ProductCreated, new
+        => DispatchAsync(Constants.WebhookTopics.ProductCreated, notification, new
         {
             notification.Product.Id,
             Name = notification.Product.RootName
         }, notification.Product.Id, "ProductRoot", ct);
 
     public Task HandleAsync(ProductSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ProductUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.ProductUpdated, notification, new
         {
             notification.Product.Id,
             Name = notification.Product.RootName
         }, notification.Product.Id, "ProductRoot", ct);
 
     public Task HandleAsync(ProductDeletedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ProductDeleted, new
+        => DispatchAsync(Constants.WebhookTopics.ProductDeleted, notification, new
         {
             Id = notification.ProductId,
             Name = notification.ProductName
@@ -291,7 +295,7 @@ public class WebhookNotificationHandler(
     #region Customers
 
     public Task HandleAsync(CustomerCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CustomerCreated, new
+        => DispatchAsync(Constants.WebhookTopics.CustomerCreated, notification, new
         {
             notification.Customer.Id,
             notification.Customer.Email,
@@ -301,7 +305,7 @@ public class WebhookNotificationHandler(
         }, notification.Customer.Id, "Customer", ct);
 
     public Task HandleAsync(CustomerSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CustomerUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.CustomerUpdated, notification, new
         {
             notification.Customer.Id,
             notification.Customer.Email,
@@ -311,14 +315,14 @@ public class WebhookNotificationHandler(
         }, notification.Customer.Id, "Customer", ct);
 
     public Task HandleAsync(CustomerDeletedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CustomerDeleted, new
+        => DispatchAsync(Constants.WebhookTopics.CustomerDeleted, notification, new
         {
             notification.Customer.Id,
             notification.Customer.Email
         }, notification.Customer.Id, "Customer", ct);
 
     public Task HandleAsync(CustomersMergedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CustomerMerged, new
+        => DispatchAsync(Constants.WebhookTopics.CustomerMerged, notification, new
         {
             notification.SourceCustomerId,
             TargetCustomerId = notification.TargetCustomer.Id,
@@ -327,7 +331,7 @@ public class WebhookNotificationHandler(
         }, notification.TargetCustomer.Id, "Customer", ct);
 
     public Task HandleAsync(CustomerErasedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CustomerErased, new
+        => DispatchAsync(Constants.WebhookTopics.CustomerErased, notification, new
         {
             notification.CustomerId,
             notification.AnonymizedAtUtc,
@@ -340,7 +344,7 @@ public class WebhookNotificationHandler(
     #region Shipments
 
     public Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ShipmentCreated, new
+        => DispatchAsync(Constants.WebhookTopics.ShipmentCreated, notification, new
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
@@ -354,7 +358,7 @@ public class WebhookNotificationHandler(
         }, notification.Shipment.Id, "Shipment", ct);
 
     public Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ShipmentUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.ShipmentUpdated, notification, new
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
@@ -368,7 +372,7 @@ public class WebhookNotificationHandler(
         }, notification.Shipment.Id, "Shipment", ct);
 
     public Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.ShipmentStatusChanged, new
+        => DispatchAsync(Constants.WebhookTopics.ShipmentStatusChanged, notification, new
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
@@ -387,7 +391,7 @@ public class WebhookNotificationHandler(
     #region Discounts
 
     public Task HandleAsync(DiscountCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DiscountCreated, new
+        => DispatchAsync(Constants.WebhookTopics.DiscountCreated, notification, new
         {
             notification.Discount.Id,
             notification.Discount.Name,
@@ -397,7 +401,7 @@ public class WebhookNotificationHandler(
         }, notification.Discount.Id, "Discount", ct);
 
     public Task HandleAsync(DiscountSavedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DiscountUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.DiscountUpdated, notification, new
         {
             notification.Discount.Id,
             notification.Discount.Name,
@@ -407,7 +411,7 @@ public class WebhookNotificationHandler(
         }, notification.Discount.Id, "Discount", ct);
 
     public Task HandleAsync(DiscountDeletedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DiscountDeleted, new
+        => DispatchAsync(Constants.WebhookTopics.DiscountDeleted, notification, new
         {
             notification.Discount.Id,
             notification.Discount.Name,
@@ -419,7 +423,7 @@ public class WebhookNotificationHandler(
     #region Inventory
 
     public Task HandleAsync(StockAdjustedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InventoryAdjusted, new
+        => DispatchAsync(Constants.WebhookTopics.InventoryAdjusted, notification, new
         {
             notification.ProductId,
             notification.WarehouseId,
@@ -429,7 +433,7 @@ public class WebhookNotificationHandler(
         }, notification.ProductId, "Product", ct);
 
     public Task HandleAsync(LowStockNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InventoryLowStock, new
+        => DispatchAsync(Constants.WebhookTopics.InventoryLowStock, notification, new
         {
             notification.ProductId,
             notification.WarehouseId,
@@ -438,7 +442,7 @@ public class WebhookNotificationHandler(
         }, notification.ProductId, "Product", ct);
 
     public Task HandleAsync(StockReservedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InventoryReserved, new
+        => DispatchAsync(Constants.WebhookTopics.InventoryReserved, notification, new
         {
             notification.ProductId,
             notification.WarehouseId,
@@ -447,7 +451,7 @@ public class WebhookNotificationHandler(
         }, notification.ProductId, "Product", ct);
 
     public Task HandleAsync(StockAllocatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InventoryAllocated, new
+        => DispatchAsync(Constants.WebhookTopics.InventoryAllocated, notification, new
         {
             notification.ProductId,
             notification.WarehouseId,
@@ -460,7 +464,7 @@ public class WebhookNotificationHandler(
     #region Baskets
 
     public Task HandleAsync(BasketCreatedNotification notification, CancellationToken ct)
-        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketCreated, storeCurrencyCode => new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketCreated, notification, storeCurrencyCode => new
         {
             notification.Basket.Id,
             notification.Basket.CustomerId,
@@ -473,7 +477,7 @@ public class WebhookNotificationHandler(
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemAddedNotification notification, CancellationToken ct)
-        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, notification, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.added",
@@ -493,7 +497,7 @@ public class WebhookNotificationHandler(
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemRemovedNotification notification, CancellationToken ct)
-        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, notification, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.removed",
@@ -513,7 +517,7 @@ public class WebhookNotificationHandler(
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemQuantityChangedNotification notification, CancellationToken ct)
-        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, notification, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.quantity_changed",
@@ -536,6 +540,7 @@ public class WebhookNotificationHandler(
 
     private async Task DispatchWithStoreCurrencyAsync<T>(
         string topic,
+        MerchelloNotification notification,
         Func<string?, T> payloadFactory,
         Guid entityId,
         string entityType,
@@ -544,7 +549,7 @@ public class WebhookNotificationHandler(
         try
         {
             var storeCurrencyCode = await ResolveStoreCurrencyCodeAsync(ct);
-            await DispatchAsync(topic, payloadFactory(storeCurrencyCode), entityId, entityType, ct);
+            await DispatchAsync(topic, notification, payloadFactory(storeCurrencyCode), entityId, entityType, ct);
         }
         catch (Exception ex)
         {
@@ -553,7 +558,7 @@ public class WebhookNotificationHandler(
     }
 
     public Task HandleAsync(BasketClearedNotification notification, CancellationToken ct)
-        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, notification, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "basket.cleared",
@@ -571,7 +576,7 @@ public class WebhookNotificationHandler(
     #region Checkout
 
     public Task HandleAsync(CheckoutAbandonedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandoned, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandoned, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.BasketId,
@@ -582,7 +587,7 @@ public class WebhookNotificationHandler(
         }, notification.AbandonedCheckoutId, "AbandonedCheckout", ct);
 
     public Task HandleAsync(CheckoutAbandonedFirstNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedFirst, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedFirst, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.BasketId,
@@ -596,7 +601,7 @@ public class WebhookNotificationHandler(
         }, notification.AbandonedCheckoutId, "AbandonedCheckout", ct);
 
     public Task HandleAsync(CheckoutAbandonedReminderNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedReminder, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedReminder, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.BasketId,
@@ -610,7 +615,7 @@ public class WebhookNotificationHandler(
         }, notification.AbandonedCheckoutId, "AbandonedCheckout", ct);
 
     public Task HandleAsync(CheckoutAbandonedFinalNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedFinal, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutAbandonedFinal, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.BasketId,
@@ -624,7 +629,7 @@ public class WebhookNotificationHandler(
         }, notification.AbandonedCheckoutId, "AbandonedCheckout", ct);
 
     public Task HandleAsync(CheckoutRecoveredNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutRecovered, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutRecovered, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.BasketId,
@@ -635,7 +640,7 @@ public class WebhookNotificationHandler(
         }, notification.AbandonedCheckoutId, "AbandonedCheckout", ct);
 
     public Task HandleAsync(CheckoutRecoveryConvertedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.CheckoutConverted, new
+        => DispatchAsync(Constants.WebhookTopics.CheckoutConverted, notification, new
         {
             notification.AbandonedCheckoutId,
             notification.InvoiceId,
@@ -651,7 +656,7 @@ public class WebhookNotificationHandler(
     #region Digital Products
 
     public Task HandleAsync(DigitalProductDeliveredNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DigitalDelivered, new
+        => DispatchAsync(Constants.WebhookTopics.DigitalDelivered, notification, new
         {
             InvoiceId = notification.Invoice.Id,
             InvoiceNumber = notification.Invoice.InvoiceNumber,
@@ -672,7 +677,7 @@ public class WebhookNotificationHandler(
     #region Fulfilment
 
     public Task HandleAsync(FulfilmentSubmittedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.FulfilmentSubmitted, new
+        => DispatchAsync(Constants.WebhookTopics.FulfilmentSubmitted, notification, new
         {
             OrderId = notification.Order.Id,
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
@@ -681,7 +686,7 @@ public class WebhookNotificationHandler(
         }, notification.Order.Id, "Order", ct);
 
     public Task HandleAsync(FulfilmentSubmissionFailedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.FulfilmentFailed, new
+        => DispatchAsync(Constants.WebhookTopics.FulfilmentFailed, notification, new
         {
             OrderId = notification.Order.Id,
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
@@ -690,7 +695,7 @@ public class WebhookNotificationHandler(
         }, notification.Order.Id, "Order", ct);
 
     public Task HandleAsync(FulfilmentInventoryUpdatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.FulfilmentInventoryUpdated, new
+        => DispatchAsync(Constants.WebhookTopics.FulfilmentInventoryUpdated, notification, new
         {
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
             notification.SyncLog.ItemsProcessed,
@@ -700,7 +705,7 @@ public class WebhookNotificationHandler(
         }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", ct);
 
     public Task HandleAsync(FulfilmentProductSyncedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.FulfilmentProductSynced, new
+        => DispatchAsync(Constants.WebhookTopics.FulfilmentProductSynced, notification, new
         {
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
             notification.SyncLog.ItemsProcessed,
@@ -714,7 +719,7 @@ public class WebhookNotificationHandler(
     #region Gift Cards
 
     public Task HandleAsync(GiftCardCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.GiftCardCreated, new
+        => DispatchAsync(Constants.WebhookTopics.GiftCardCreated, notification, new
         {
             notification.GiftCard.Id,
             MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
@@ -726,7 +731,7 @@ public class WebhookNotificationHandler(
         }, notification.GiftCard.Id, "GiftCard", ct);
 
     public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.GiftCardActivated, new
+        => DispatchAsync(Constants.WebhookTopics.GiftCardActivated, notification, new
         {
             notification.GiftCard.Id,
             MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
@@ -736,7 +741,7 @@ public class WebhookNotificationHandler(
         }, notification.GiftCard.Id, "GiftCard", ct);
 
     public Task HandleAsync(GiftCardRedeemedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.GiftCardRedeemed, new
+        => DispatchAsync(Constants.WebhookTopics.GiftCardRedeemed, notification, new
         {
             notification.GiftCard.Id,
             MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
@@ -748,7 +753,7 @@ public class WebhookNotificationHandler(
         }, notification.GiftCard.Id, "GiftCard", ct);
 
     public Task HandleAsync(GiftCardReloadedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.GiftCardReloaded, new
+        => DispatchAsync(Constants.WebhookTopics.GiftCardReloaded, notification, new
         {
             notification.GiftCard.Id,
             MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
@@ -759,7 +764,7 @@ public class WebhookNotificationHandler(
         }, notification.GiftCard.Id, "GiftCard", ct);
 
     public Task HandleAsync(GiftCardExpiredNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.GiftCardExpired, new
+        => DispatchAsync(Constants.WebhookTopics.GiftCardExpired, notification, new
         {
             notification.GiftCard.Id,
             MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
@@ -775,7 +780,7 @@ public class WebhookNotificationHandler(
     #region Draft Orders
 
     public Task HandleAsync(DraftOrderCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DraftOrderCreated, new
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderCreated, notification, new
         {
             notification.DraftOrder.Id,
             notification.DraftOrder.DraftNumber,
@@ -786,7 +791,7 @@ public class WebhookNotificationHandler(
         }, notification.DraftOrder.Id, "DraftOrder", ct);
 
     public Task HandleAsync(DraftOrderLinkSentNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DraftOrderLinkSent, new
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderLinkSent, notification, new
         {
             notification.DraftOrder.Id,
             notification.DraftOrder.DraftNumber,
@@ -795,7 +800,7 @@ public class WebhookNotificationHandler(
         }, notification.DraftOrder.Id, "DraftOrder", ct);
 
     public Task HandleAsync(DraftOrderConvertedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DraftOrderConverted, new
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderConverted, notification, new
         {
             notification.DraftOrder.Id,
             notification.DraftOrder.DraftNumber,
@@ -804,7 +809,7 @@ public class WebhookNotificationHandler(
         }, notification.DraftOrder.Id, "DraftOrder", ct);
 
     public Task HandleAsync(DraftOrderExpiredNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.DraftOrderExpired, new
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderExpired, notification, new
         {
             notification.DraftOrder.Id,
             notification.DraftOrder.DraftNumber,
@@ -816,7 +821,7 @@ public class WebhookNotificationHandler(
     #region Subscriptions
 
     public Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionCreated, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCreated, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -829,7 +834,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionRenewed, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionRenewed, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -841,7 +846,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaymentFailed, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaymentFailed, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -851,7 +856,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionCancelled, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCancelled, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -862,7 +867,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaused, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaused, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -871,7 +876,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionResumed, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionResumed, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -880,7 +885,7 @@ public class WebhookNotificationHandler(
         }, notification.Subscription.Id, "Subscription", ct);
 
     public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.SubscriptionEnded, new
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionEnded, notification, new
         {
             notification.Subscription.Id,
             notification.Subscription.PlanName,
@@ -909,6 +914,7 @@ public class WebhookNotificationHandler(
 
     private async Task DispatchAsync<T>(
         string topic,
+        MerchelloNotification notification,
         T payload,
         Guid entityId,
         string entityType,
@@ -916,7 +922,15 @@ public class WebhookNotificationHandler(
     {
         try
         {
-            await webhookService.QueueDeliveryAsync(topic, payload, entityId, entityType, ct);
+            var deliveryId = await webhookService.QueueDeliveryAsync(topic, payload, entityId, entityType, ct);
+            if (deliveryId != Guid.Empty)
+            {
+                var queuedCount = notification.State.TryGetValue(WebhooksQueuedStateKey, out var existingObj) && existingObj is int existingCount
+                    ? existingCount
+                    : 0;
+                notification.State[WebhooksQueuedStateKey] = queuedCount + 1;
+                notification.State[LastWebhookDeliveryIdStateKey] = deliveryId;
+            }
         }
         catch (Exception ex)
         {

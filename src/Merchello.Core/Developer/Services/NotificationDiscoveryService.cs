@@ -12,46 +12,57 @@ using Umbraco.Cms.Core.Notifications;
 namespace Merchello.Core.Developer.Services;
 
 /// <summary>
-/// Discovers notification types and their registered handlers via reflection and DI.
-/// Results are cached since notification registration is static at runtime.
+/// Discovers notification types and their registered async and sync handlers via reflection and DI.
+/// Results are cached per service instance since notification registration is static at runtime.
 /// </summary>
 public class NotificationDiscoveryService(
     IServiceProvider serviceProvider,
-    ILogger<NotificationDiscoveryService>? logger = null) : INotificationDiscoveryService
+    ILogger<NotificationDiscoveryService>? logger = null,
+    NotificationServiceDescriptors? serviceDescriptors = null) : INotificationDiscoveryService, IDisposable
 {
-    private static volatile NotificationDiscoveryResultDto? _cachedResult;
-    private static readonly object CacheLock = new();
     private static readonly ConcurrentDictionary<Type, int> PriorityCache = new();
+    private readonly SemaphoreSlim _cacheLock = new(1, 1);
+    private volatile NotificationDiscoveryResultDto? _cachedResult;
 
-    public Task<NotificationDiscoveryResultDto> GetNotificationMetadataAsync(CancellationToken ct = default)
+    public async Task<NotificationDiscoveryResultDto> GetNotificationMetadataAsync(CancellationToken ct = default)
     {
         var cached = _cachedResult;
         if (cached != null)
         {
-            return Task.FromResult(cached);
+            return cached;
         }
 
-        lock (CacheLock)
+        await _cacheLock.WaitAsync(ct);
+        try
         {
             cached = _cachedResult;
             if (cached != null)
             {
-                return Task.FromResult(cached);
+                return cached;
             }
 
-            var discovered = DiscoverNotifications(out var hadResolutionFailure);
+            var (discovered, hadResolutionFailure) = await DiscoverNotificationsAsync(ct);
             if (!hadResolutionFailure)
             {
                 _cachedResult = discovered;
             }
 
-            return Task.FromResult(discovered);
+            return discovered;
+        }
+        finally
+        {
+            _cacheLock.Release();
         }
     }
 
-    private NotificationDiscoveryResultDto DiscoverNotifications(out bool hadResolutionFailure)
+    public void Dispose()
     {
-        hadResolutionFailure = false;
+        _cacheLock.Dispose();
+    }
+
+    private async Task<(NotificationDiscoveryResultDto Result, bool HadResolutionFailure)> DiscoverNotificationsAsync(CancellationToken ct)
+    {
+        var hadResolutionFailure = false;
 
         // Find all MerchelloNotification subclasses across Merchello, plugins, and host assemblies
         var coreAssemblyName = typeof(MerchelloNotification).Assembly.GetName().Name;
@@ -73,11 +84,12 @@ public class NotificationDiscoveryService(
 
         foreach (var notificationType in notificationTypes)
         {
+            ct.ThrowIfCancellationRequested();
+
             var domain = ExtractDomain(notificationType);
-            var handlers = FindHandlersForNotification(
+            var (handlers, notificationHadFailure) = await FindHandlersForNotificationAsync(
                 notificationType,
-                () => candidateHandlersByInterface ??= BuildCandidateHandlerMap(loadedAssemblies),
-                out var notificationHadFailure);
+                () => candidateHandlersByInterface ??= BuildCandidateHandlerMap(loadedAssemblies));
 
             if (notificationHadFailure)
             {
@@ -109,12 +121,14 @@ public class NotificationDiscoveryService(
             group.Notifications.Add(notificationInfo);
         }
 
-        return new NotificationDiscoveryResultDto
+        var result = new NotificationDiscoveryResultDto
         {
             Domains = groups.Values.OrderBy(g => g.Domain).ToList(),
             TotalNotifications = notificationTypes.Count,
             TotalHandlers = totalHandlers
         };
+
+        return (result, hadResolutionFailure);
     }
 
     private static bool IsCandidateNotificationAssembly(Assembly assembly, string? coreAssemblyName)
@@ -201,8 +215,14 @@ public class NotificationDiscoveryService(
 
                 foreach (var iface in interfaces)
                 {
-                    if (!iface.IsGenericType ||
-                        iface.GetGenericTypeDefinition() != typeof(INotificationAsyncHandler<>))
+                    if (!iface.IsGenericType)
+                    {
+                        continue;
+                    }
+
+                    var genericDef = iface.GetGenericTypeDefinition();
+                    if (genericDef != typeof(INotificationAsyncHandler<>) &&
+                        genericDef != typeof(INotificationHandler<>))
                     {
                         continue;
                     }
@@ -223,25 +243,7 @@ public class NotificationDiscoveryService(
 
     private static bool IsNotificationType(Type type)
     {
-        // Check if type inherits from MerchelloNotification (directly or indirectly)
-        var baseType = type.BaseType;
-        while (baseType != null)
-        {
-            if (baseType == typeof(MerchelloNotification))
-                return true;
-
-            // Check for generic base type MerchelloCancelableNotification<T>
-            if (baseType.IsGenericType &&
-                baseType.GetGenericTypeDefinition() == typeof(MerchelloCancelableNotification<>))
-                return true;
-
-            if (baseType == typeof(MerchelloSimpleCancelableNotification))
-                return true;
-
-            baseType = baseType.BaseType;
-        }
-
-        return false;
+        return typeof(MerchelloNotification).IsAssignableFrom(type);
     }
 
     private static bool IsCancelableNotification(Type type)
@@ -249,88 +251,104 @@ public class NotificationDiscoveryService(
         return typeof(ICancelableNotification).IsAssignableFrom(type);
     }
 
-    private List<NotificationHandlerInfoDto> FindHandlersForNotification(
+    private async Task<(List<NotificationHandlerInfoDto> Handlers, bool HadResolutionFailure)> FindHandlersForNotificationAsync(
         Type notificationType,
-        Func<Dictionary<Type, List<Type>>> getCandidateHandlersByInterface,
-        out bool hadResolutionFailure)
+        Func<Dictionary<Type, List<Type>>> getCandidateHandlersByInterface)
     {
-        hadResolutionFailure = false;
+        var hadResolutionFailure = false;
 
-        // Build the INotificationAsyncHandler<TNotification> type
-        var handlerInterfaceType = typeof(INotificationAsyncHandler<>).MakeGenericType(notificationType);
+        // Match MerchelloNotificationPublisher's resolution order: async handlers first, then sync handlers,
+        // before stable-sorting by [NotificationHandlerPriority].
+        var handlerInterfaceTypes = new[]
+        {
+            typeof(INotificationAsyncHandler<>).MakeGenericType(notificationType),
+            typeof(INotificationHandler<>).MakeGenericType(notificationType)
+        };
+
         var handlerTypes = new List<Type>();
 
-        // Tier 1: If IServiceCollection is available in DI, inspect descriptors directly
-        // without failing all handlers when one handler cannot be constructed.
-        var serviceCollection = serviceProvider.GetService<IServiceCollection>();
+        // Tier 1: Inspect DI service descriptors directly (via NotificationServiceDescriptors or IServiceCollection)
+        // without instantiating handlers or failing all handlers when one handler cannot be constructed.
+        var serviceCollection = serviceDescriptors?.Services ?? serviceProvider.GetService<IServiceCollection>();
         if (serviceCollection != null)
         {
-            using var scope = serviceProvider.CreateScope();
-            foreach (var descriptor in serviceCollection.Where(d => d.ServiceType == handlerInterfaceType))
+            AsyncServiceScope? probeScope = null;
+            try
             {
-                if (descriptor.ImplementationType != null)
+                foreach (var handlerInterfaceType in handlerInterfaceTypes)
                 {
-                    handlerTypes.Add(descriptor.ImplementationType);
-                }
-                else if (descriptor.ImplementationInstance != null)
-                {
-                    handlerTypes.Add(descriptor.ImplementationInstance.GetType());
-                }
-                else if (descriptor.ImplementationFactory != null)
-                {
-                    try
+                    foreach (var descriptor in serviceCollection.Where(d => d.ServiceType == handlerInterfaceType))
                     {
-                        var instance = descriptor.ImplementationFactory(scope.ServiceProvider);
-                        if (instance != null)
+                        if (descriptor.ImplementationType != null)
                         {
+                            handlerTypes.Add(descriptor.ImplementationType);
+                        }
+                        else if (descriptor.ImplementationInstance != null)
+                        {
+                            handlerTypes.Add(descriptor.ImplementationInstance.GetType());
+                        }
+                        else if (descriptor.ImplementationFactory != null)
+                        {
+                            probeScope ??= serviceProvider.CreateAsyncScope();
                             try
                             {
-                                handlerTypes.Add(instance.GetType());
-                            }
-                            finally
-                            {
-                                if (instance is IDisposable disposable)
+                                var instance = descriptor.ImplementationFactory(probeScope.Value.ServiceProvider);
+                                if (instance != null)
                                 {
+                                    var instanceType = instance.GetType();
                                     try
                                     {
-                                        disposable.Dispose();
+                                        handlerTypes.Add(instanceType);
                                     }
-                                    catch
+                                    finally
                                     {
-                                        // Ignore disposal errors from probe instance
+                                        if (descriptor.Lifetime != ServiceLifetime.Singleton &&
+                                            !IsRegisteredAsSingleton(serviceCollection, instance, instanceType))
+                                        {
+                                            await SafeDisposeProbeAsync(instance);
+                                        }
                                     }
                                 }
                             }
+                            catch (Exception ex)
+                            {
+                                hadResolutionFailure = true;
+                                logger?.LogWarning(
+                                    ex,
+                                    "Failed to evaluate notification handler factory for {NotificationType}.",
+                                    notificationType.FullName ?? notificationType.Name);
+                            }
                         }
                     }
-                    catch (Exception ex)
+                }
+            }
+            finally
+            {
+                if (probeScope.HasValue)
+                {
+                    await probeScope.Value.DisposeAsync();
+                }
+            }
+
+            return (BuildHandlerDtos(handlerTypes), hadResolutionFailure);
+        }
+
+        // Tier 2: Resolve all registered handlers from DI in a short-lived async scope.
+        try
+        {
+            await using var scope = serviceProvider.CreateAsyncScope();
+            foreach (var handlerInterfaceType in handlerInterfaceTypes)
+            {
+                foreach (var handler in scope.ServiceProvider.GetServices(handlerInterfaceType))
+                {
+                    if (handler != null)
                     {
-                        hadResolutionFailure = true;
-                        logger?.LogWarning(
-                            ex,
-                            "Failed to evaluate notification handler factory for {NotificationType}.",
-                            notificationType.FullName ?? notificationType.Name);
+                        handlerTypes.Add(handler.GetType());
                     }
                 }
             }
 
-            return BuildHandlerDtos(handlerTypes);
-        }
-
-        // Tier 2: Resolve all registered handlers from DI in a short-lived scope.
-        try
-        {
-            using var scope = serviceProvider.CreateScope();
-            var handlers = scope.ServiceProvider.GetServices(handlerInterfaceType).ToList();
-            foreach (var handler in handlers)
-            {
-                if (handler != null)
-                {
-                    handlerTypes.Add(handler.GetType());
-                }
-            }
-
-            return BuildHandlerDtos(handlerTypes);
+            return (BuildHandlerDtos(handlerTypes), false);
         }
         catch (Exception ex)
         {
@@ -341,57 +359,67 @@ public class NotificationDiscoveryService(
                 notificationType.FullName ?? notificationType.Name);
         }
 
-        // Tier 3: Isolate handler resolution failures individually so one broken handler
-        // does not hide all other valid handlers for this notification.
+        // Tier 3: Isolate handler resolution failures individually without fabricating unregistered handlers.
         var candidateMap = getCandidateHandlersByInterface();
-        if (!candidateMap.TryGetValue(handlerInterfaceType, out var candidates))
-        {
-            return [];
-        }
+        await using var fallbackScope = serviceProvider.CreateAsyncScope();
 
-        using var fallbackScope = serviceProvider.CreateScope();
-        foreach (var candidateType in candidates)
+        foreach (var handlerInterfaceType in handlerInterfaceTypes)
         {
-            try
+            if (!candidateMap.TryGetValue(handlerInterfaceType, out var candidates))
             {
-                var resolved = fallbackScope.ServiceProvider.GetService(candidateType);
-                if (resolved != null)
-                {
-                    handlerTypes.Add(resolved.GetType());
-                    continue;
-                }
+                continue;
+            }
 
-                var created = ActivatorUtilities.CreateInstance(fallbackScope.ServiceProvider, candidateType);
+            foreach (var candidateType in candidates)
+            {
                 try
                 {
-                    handlerTypes.Add(created.GetType());
-                }
-                finally
-                {
-                    if (created is IDisposable disposable)
+                    var resolved = fallbackScope.ServiceProvider.GetService(candidateType);
+                    if (resolved != null)
                     {
-                        try
-                        {
-                            disposable.Dispose();
-                        }
-                        catch
-                        {
-                            // Ignore disposal errors from probe instance
-                        }
+                        handlerTypes.Add(resolved.GetType());
                     }
                 }
-            }
-            catch (Exception candidateEx)
-            {
-                logger?.LogWarning(
-                    candidateEx,
-                    "Skipped notification handler {HandlerType} for {NotificationType} due to construction failure.",
-                    candidateType.FullName ?? candidateType.Name,
-                    notificationType.FullName ?? notificationType.Name);
+                catch (Exception candidateEx)
+                {
+                    logger?.LogWarning(
+                        candidateEx,
+                        "Skipped notification handler {HandlerType} for {NotificationType} due to construction failure.",
+                        candidateType.FullName ?? candidateType.Name,
+                        notificationType.FullName ?? notificationType.Name);
+                }
             }
         }
 
-        return BuildHandlerDtos(handlerTypes);
+        return (BuildHandlerDtos(handlerTypes), hadResolutionFailure);
+    }
+
+    private static bool IsRegisteredAsSingleton(IServiceCollection serviceCollection, object instance, Type instanceType)
+    {
+        return serviceCollection.Any(d =>
+            d.Lifetime == ServiceLifetime.Singleton &&
+            (ReferenceEquals(d.ImplementationInstance, instance) ||
+             d.ServiceType == instanceType ||
+             d.ImplementationType == instanceType));
+    }
+
+    private static async Task SafeDisposeProbeAsync(object instance)
+    {
+        try
+        {
+            if (instance is IAsyncDisposable asyncDisposable)
+            {
+                await asyncDisposable.DisposeAsync();
+            }
+            else if (instance is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+        catch
+        {
+            // Ignore disposal errors from probe instance
+        }
     }
 
     private static List<NotificationHandlerInfoDto> BuildHandlerDtos(IEnumerable<Type> handlerTypes)
@@ -480,6 +508,7 @@ public class NotificationDiscoveryService(
         {
             ("Fulfilment", "Fulfilment"),
             ("DigitalProducts", "DigitalProducts"),
+            ("ExchangeRates", "ExchangeRates"),
             ("Protocols", "Protocols"),
             ("Checkout", "Checkout"),
             ("Basket", "Basket")
@@ -514,7 +543,7 @@ public class NotificationDiscoveryService(
     {
         return priority switch
         {
-            < 500 => "Validation",
+            <= 500 => "Validation",
             < 1000 => "Early Processing",
             1000 => "Default",
             < 1500 => "Core Processing",

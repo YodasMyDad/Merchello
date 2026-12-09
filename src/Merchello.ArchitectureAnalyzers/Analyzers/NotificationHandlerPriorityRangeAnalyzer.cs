@@ -41,9 +41,9 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
             return;
         }
 
-        // Check if implements INotificationAsyncHandler<T>
+        // Check if implements INotificationAsyncHandler<T> or INotificationHandler<T>
         var isHandler = classSymbol.AllInterfaces
-            .Any(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType);
+            .Any(i => (i.Name == "INotificationAsyncHandler" || i.Name == "INotificationHandler") && i.IsGenericType);
 
         if (!isHandler)
         {
