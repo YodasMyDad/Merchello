@@ -52,6 +52,7 @@ public class EuropeanPaymentProvidersTests
     [Fact]
     public async Task Buckaroo_SessionWebhookValidationAndRefund_WorkEndToEnd()
     {
+        var invoiceId = Guid.NewGuid();
         var seenAuthHeaders = new List<string>();
         var httpFactory = CreateMockHttpClientFactory(req =>
         {
@@ -62,12 +63,13 @@ public class EuropeanPaymentProvidersTests
 
             if (req.RequestUri!.AbsoluteUri.Contains("Transaction/Status/", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { Key = "BRQ-TX-1", AmountDebit = 49.50m, Status = new { Code = new { Code = 190 } } });
+                return JsonResponse(new { Key = "BRQ-TX-1", Invoice = invoiceId.ToString("N"), Currency = "EUR", AmountDebit = 49.50m, Status = new { Code = new { Code = 190 } } });
             }
 
             return JsonResponse(new
             {
                 Key = "BRQ-TX-1",
+                Status = new { Code = new { Code = 190 } },
                 RequiredAction = new { RedirectURL = "https://testcheckout.buckaroo.nl/html/redirect/123" }
             });
         });
@@ -86,7 +88,6 @@ public class EuropeanPaymentProvidersTests
             ["secretKey"] = "SUPERSECRET"
         }));
 
-        var invoiceId = Guid.NewGuid();
         var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,

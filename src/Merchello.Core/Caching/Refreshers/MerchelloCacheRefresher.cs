@@ -109,6 +109,14 @@ public sealed class MerchelloCacheRefresher(
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:catalog:allowed-products");
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:warehouses:allowed-warehouses");
         }
+        else if (string.Equals(tag, Constants.CacheTags.ShippingQuotes, StringComparison.OrdinalIgnoreCase))
+        {
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:shipping-quote:");
+        }
+        else if (string.Equals(tag, "locations", StringComparison.OrdinalIgnoreCase))
+        {
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:locations:");
+        }
     }
 
     private static void ClearStorePartitionedRegex(IAppPolicyCache runtimeCache, string candidate)

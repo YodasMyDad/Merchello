@@ -110,7 +110,9 @@ export class MerchelloAnalyticsWidgetsSlotElement extends UmbElementMixin(LitEle
           ? (manifestAny.element as () => Promise<unknown>)
           : typeof manifestAny.js === "function"
             ? manifestAny.js
-            : null;
+            : typeof manifestAny.js === "string" && manifestAny.js.trim().length > 0
+              ? () => import(/* @vite-ignore */ manifestAny.js as string)
+              : null;
 
       if (typeof manifestAny.element === "function" && manifestAny.element.prototype?.connectedCallback) {
         const Ctor = manifestAny.element as new () => HTMLElement;

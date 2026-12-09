@@ -29,19 +29,36 @@ flowchart LR
 ## Developer Customization (C#)
 
 ```csharp
-var draft = await draftOrderService.CreateAsync(new CreateDraftOrderParameters
+using Merchello.Core.DraftOrders.Dtos;
+using Merchello.Core.DraftOrders.Services.Parameters;
+
+var draft = await draftOrderService.CreateAsync(new CreateDraftOrderDto
 {
     CustomerId = customer.Id,
     CurrencyCode = "GBP",
-    ExpiresAtUtc = DateTime.UtcNow.AddDays(14),
     Notes = "Q3 Wholesale Quote",
     LineItems =
     [
-        new DraftOrderLineItemInput { ProductId = product.Id, Quantity = 25, UnitPriceOverride = 18.50m }
+        new CreateDraftOrderLineItemDto
+        {
+            ProductId = product.Id,
+            Name = product.Name ?? "Wholesale Item",
+            Quantity = 25,
+            UnitPrice = 18.50m
+        }
     ]
-}, cancellationToken);
+}, createdBy: "sales@store.example", ct: cancellationToken);
 
-// Convert approved draft to a live Merchello Invoice
+// Optional: generate a time-limited checkout payment link (e.g., 14 days)
+var paymentLink = await draftOrderService.GeneratePaymentLinkAsync(
+    new GenerateDraftPaymentLinkParameters
+    {
+        DraftOrderId = draft.ResultObject!.Id,
+        ExpiryMinutes = 14 * 24 * 60
+    },
+    cancellationToken);
+
+// Or convert the approved draft directly to a live Merchello Invoice
 var converted = await draftOrderService.ConvertToInvoiceAsync(
     new ConvertDraftOrderParameters { DraftOrderId = draft.ResultObject!.Id },
     cancellationToken);

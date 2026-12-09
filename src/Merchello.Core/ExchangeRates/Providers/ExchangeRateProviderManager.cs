@@ -247,10 +247,17 @@ public class ExchangeRateProviderManager(
 
                 if (target == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<ExchangeRateProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     target = new ExchangeRateProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
+                        SettingsJson = inheritedGlobal?.SettingsJson,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -320,12 +327,18 @@ public class ExchangeRateProviderManager(
 
                 if (existing == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<ExchangeRateProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     db.ProviderConfigurations.Add(new ExchangeRateProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         SettingsJson = protectedJson,
-                        IsEnabled = false,
+                        IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     });

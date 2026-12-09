@@ -56,6 +56,11 @@ public sealed class GetOrderTool(
             return MerchelloAIToolResults.NotFound($"Invoice '{args.InvoiceId}' was not found.");
         }
 
+        if (!await MerchelloAIToolResults.HasEntityStoreAccessAsync(scope.ServiceProvider, authorizer, invoice.StoreId, cancellationToken))
+        {
+            return MerchelloAIToolResults.NotFound($"Invoice '{args.InvoiceId}' was not found.");
+        }
+
         var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
             Payments = invoice.Payments ?? [],

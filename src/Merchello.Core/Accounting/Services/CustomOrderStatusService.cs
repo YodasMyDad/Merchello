@@ -156,6 +156,7 @@ public partial class CustomOrderStatusService(
         var updated = await scope.ExecuteWithContextAsync(async db =>
         {
             var entity = await db.CustomOrderStatuses
+                .ApplyStoreScope(storeContext, s => s.StoreId)
                 .FirstOrDefaultAsync(s => s.Id == parameters.Id, ct);
             if (entity == null)
             {
@@ -164,6 +165,7 @@ public partial class CustomOrderStatusService(
             }
 
             var duplicate = await db.CustomOrderStatuses
+                .ApplyStoreScope(storeContext, s => s.StoreId)
                 .AnyAsync(s => s.Alias == normalizedAlias && s.Id != parameters.Id, ct);
             if (duplicate)
             {
@@ -207,6 +209,7 @@ public partial class CustomOrderStatusService(
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
             var entity = await db.CustomOrderStatuses
+                .ApplyStoreScope(storeContext, s => s.StoreId)
                 .FirstOrDefaultAsync(s => s.Id == id, ct);
             if (entity == null)
             {
@@ -252,6 +255,7 @@ public partial class CustomOrderStatusService(
             {
                 var order = await db.Orders
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.CustomOrderStatus)
                     .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
                 if (order == null)
@@ -264,6 +268,7 @@ public partial class CustomOrderStatusService(
                 {
                     target = await db.CustomOrderStatuses
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
                         .FirstOrDefaultAsync(s => s.Id == parameters.CustomOrderStatusId.Value, ct);
                 }
                 else if (!string.IsNullOrWhiteSpace(parameters.CustomOrderStatusAlias))
@@ -271,6 +276,7 @@ public partial class CustomOrderStatusService(
                     var normalizedAlias = parameters.CustomOrderStatusAlias.Trim().ToLowerInvariant();
                     target = await db.CustomOrderStatuses
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
                         .FirstOrDefaultAsync(s => s.Alias == normalizedAlias, ct);
                 }
 

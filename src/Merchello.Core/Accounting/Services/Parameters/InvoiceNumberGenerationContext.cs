@@ -22,6 +22,11 @@ public class InvoiceNumberGenerationContext
     public string StoreKey { get; init; } = "default";
 
     /// <summary>
+    /// Optional explicit store ID used to scope sequential invoice numbers per store.
+    /// </summary>
+    public Guid? StoreId { get; init; }
+
+    /// <summary>
     /// Sequence number (used by sequential generators and template previews).
     /// </summary>
     public long Sequence { get; init; } = 1;

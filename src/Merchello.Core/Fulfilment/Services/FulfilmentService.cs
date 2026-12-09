@@ -14,6 +14,8 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -36,7 +38,8 @@ public class FulfilmentService(
     ILogger<FulfilmentService> logger,
     IInventoryService? inventoryService = null,
     IMerchelloNotificationPublisher? notificationPublisher = null,
-    IOrderStatusHandler? statusHandler = null) : IFulfilmentService
+    IOrderStatusHandler? statusHandler = null,
+    IStoreContext? storeContext = null) : IFulfilmentService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
 
@@ -454,6 +457,7 @@ public class FulfilmentService(
             order = await scope.ExecuteWithContextAsync(async db =>
             {
                 var tracked = await db.Orders
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
                     .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken);
 
@@ -462,6 +466,7 @@ public class FulfilmentService(
                     // Some providers emit our internal order ID in webhooks instead of the provider reference.
                     // Fallback so those events still resolve to the correct order.
                     tracked = await db.Orders
+                        .ApplyStoreScope(storeContext, o => o.StoreId)
                         .Include(o => o.Invoice)
                         .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
                 }
@@ -573,8 +578,9 @@ public class FulfilmentService(
         {
             (order, shipment) = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Find the order
+                // Find the order within active store scope
                 var foundOrder = await db.Orders
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
                     .Include(o => o.Shipments)
                     .Include(o => o.LineItems)
@@ -584,6 +590,7 @@ public class FulfilmentService(
                 if (foundOrder == null && Guid.TryParse(update.ProviderReference, out var orderId))
                 {
                     foundOrder = await db.Orders
+                        .ApplyStoreScope(storeContext, o => o.StoreId)
                         .Include(o => o.Invoice)
                         .Include(o => o.Shipments)
                         .Include(o => o.LineItems)
@@ -767,6 +774,7 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId)
                 .Where(o => o.Status == OrderStatus.Processing ||
                             o.Status == OrderStatus.PartiallyShipped ||
@@ -872,7 +880,7 @@ public class FulfilmentService(
             .ToList();
 
         // Preload ExplodeComponents bundles so 3PL fulfilment payloads contain exact pickable component SKUs
-        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle)>> explodedBundles = [];
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
         if (shippableProductIds.Count > 0)
         {
             var bundleProducts = await db.Products
@@ -921,12 +929,12 @@ public class FulfilmentService(
                     var leafMeta = await db.Products
                         .AsNoTracking()
                         .Where(p => leafIds.Contains(p.Id))
-                        .Select(p => new { p.Id, p.Sku, p.Name })
+                        .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
                         .ToDictionaryAsync(p => p.Id, cancellationToken);
 
                     explodedBundles[bundleId] = leafQuantities
                         .Where(kvp => leafMeta.ContainsKey(kvp.Key))
-                        .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value))
+                        .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
                         .ToList();
                 }
             }
@@ -937,8 +945,48 @@ public class FulfilmentService(
         {
             if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0)
             {
-                foreach (var comp in comps)
+                // Allocate the bundle's unit price proportionally across component SKUs for 3PL customs/commercial invoices
+                var bundleStoreUnitPrice = li.AmountInStoreCurrency ?? (
+                    invoice != null &&
+                    !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                    !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                    !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                    invoice.PricingExchangeRate is > 0m
+                        ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
+                        : li.Amount);
+
+                var totalWeight = comps.Sum(c => Math.Max(0m, c.ComponentRetailPrice) * Math.Max(1, c.QtyPerBundle));
+                var totalUnits = comps.Sum(c => Math.Max(1, c.QtyPerBundle));
+                var remainingBundleValue = li.Amount;
+                var remainingStoreValue = bundleStoreUnitPrice;
+
+                for (var idx = 0; idx < comps.Count; idx++)
                 {
+                    var comp = comps[idx];
+                    var compQtyPerBundle = Math.Max(1, comp.QtyPerBundle);
+                    var isLast = idx == comps.Count - 1;
+
+                    decimal allocatedValuePerBundle;
+                    decimal allocatedStoreValuePerBundle;
+                    if (isLast)
+                    {
+                        allocatedValuePerBundle = Math.Max(0m, remainingBundleValue);
+                        allocatedStoreValuePerBundle = Math.Max(0m, remainingStoreValue);
+                    }
+                    else
+                    {
+                        var share = totalWeight > 0m
+                            ? (Math.Max(0m, comp.ComponentRetailPrice) * compQtyPerBundle) / totalWeight
+                            : (decimal)compQtyPerBundle / Math.Max(1, totalUnits);
+                        allocatedValuePerBundle = Math.Min(remainingBundleValue, Math.Round(li.Amount * share, 2, MidpointRounding.AwayFromZero));
+                        allocatedStoreValuePerBundle = Math.Min(remainingStoreValue, Math.Round(bundleStoreUnitPrice * share, 2, MidpointRounding.AwayFromZero));
+                        remainingBundleValue -= allocatedValuePerBundle;
+                        remainingStoreValue -= allocatedStoreValuePerBundle;
+                    }
+
+                    var compUnitPrice = Math.Round(allocatedValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
+                    var compStoreUnitPrice = Math.Round(allocatedStoreValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
+
                     var compExt = new Dictionary<string, object>(li.ExtendedData)
                     {
                         ["ParentBundleLineItemId"] = li.Id.ToString(),
@@ -952,9 +1000,9 @@ public class FulfilmentService(
                         LineItemId = li.Id,
                         Sku = comp.Sku,
                         Name = comp.Name,
-                        Quantity = comp.QtyPerBundle * Math.Max(1, li.Quantity),
-                        UnitPrice = 0m,
-                        UnitPriceInStoreCurrency = 0m,
+                        Quantity = compQtyPerBundle * Math.Max(1, li.Quantity),
+                        UnitPrice = compUnitPrice,
+                        UnitPriceInStoreCurrency = compStoreUnitPrice,
                         ExtendedData = compExt
                     });
                 }

@@ -291,7 +291,7 @@ public class GiftCardService(
                     using var scope = efCoreScopeProvider.CreateScope();
                     updated = await scope.ExecuteWithContextAsync(async db =>
                     {
-                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                         if (tracked == null)
                         {
                             return null;
@@ -376,7 +376,7 @@ public class GiftCardService(
                     using var scope = efCoreScopeProvider.CreateScope();
                     updated = await scope.ExecuteWithContextAsync(async db =>
                     {
-                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                         if (tracked == null)
                         {
                             result.AddErrorMessage("Gift card not found.");
@@ -456,7 +456,7 @@ public class GiftCardService(
                     using var scope = efCoreScopeProvider.CreateScope();
                     updated = await scope.ExecuteWithContextAsync(async db =>
                     {
-                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
+                        var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                         if (tracked == null)
                         {
                             result.AddErrorMessage("Gift card not found.");
@@ -709,7 +709,7 @@ public class GiftCardService(
             {
                 var ok = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                    var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                     if (tracked == null)
                     {
                         result.AddErrorMessage("Gift card not found.");
@@ -787,7 +787,7 @@ public class GiftCardService(
                     using var scope = efCoreScopeProvider.CreateScope();
                     var ok = await scope.ExecuteWithContextAsync(async db =>
                     {
-                        var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                        var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                         if (tracked == null)
                         {
                             result.AddErrorMessage("Gift card not found.");
@@ -911,7 +911,7 @@ public class GiftCardService(
             {
                 var ok = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                    var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                     if (tracked == null)
                     {
                         result.AddErrorMessage("Gift card not found.");
@@ -1134,11 +1134,21 @@ public class GiftCardService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var txs = await scope.ExecuteWithContextAsync(async db =>
-            await db.GiftCardTransactions
+        {
+            var visible = await ApplyStoreFilter(db.GiftCards)
+                .AsNoTracking()
+                .AnyAsync(g => g.Id == giftCardId, cancellationToken);
+            if (!visible)
+            {
+                return [];
+            }
+
+            return await db.GiftCardTransactions
                 .AsNoTracking()
                 .Where(t => t.GiftCardId == giftCardId)
                 .OrderByDescending(t => t.DateCreated)
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+        });
         scope.Complete();
         return txs;
     }

@@ -51,10 +51,15 @@ public static class DisplayCurrencyExtensions
             return new DisplayAmounts(0, 0, 0, 0, 0);
 
         // Use basket's effective shipping tax rate when context rate is null (proportional mode)
-        // This allows tax-inclusive shipping display even when no specific rate is configured
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
+        // and honor Market-level PricesIncludeTax override on the basket.
+        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
+            ? basket.PricesIncludeTax
+            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        var effectiveContext = displayContext with
+        {
+            ShippingTaxRate = displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate,
+            CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax
+        };
 
         var baseResult = GetDisplayAmounts(
             basket.Total,
@@ -65,22 +70,43 @@ public static class DisplayCurrencyExtensions
             effectiveContext,
             currencyService);
 
+        // Eliminate 1-cent reverse-FX rounding drift when basket product lines carry fixed PresentmentUnitPriceOverrides
+        var productItemsForOverride = basket.LineItems.Where(li =>
+            li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon).ToList();
+        if (productItemsForOverride.Count > 0 &&
+            productItemsForOverride.Any(li => li.PresentmentUnitPriceOverride.HasValue))
+        {
+            var exactDisplaySubTotal = productItemsForOverride.Sum(li =>
+                li.PresentmentUnitPriceOverride.HasValue
+                    ? currencyService.Round(li.PresentmentUnitPriceOverride.Value * li.Quantity, effectiveContext.CurrencyCode)
+                    : currencyService.Round(li.Amount * li.Quantity * effectiveContext.ExchangeRate, effectiveContext.CurrencyCode));
+            var subTotalDelta = exactDisplaySubTotal - baseResult.SubTotal;
+            if (subTotalDelta != 0m && Math.Abs(subTotalDelta) <= 0.05m * productItemsForOverride.Count)
+            {
+                baseResult = baseResult with
+                {
+                    SubTotal = exactDisplaySubTotal,
+                    Total = Math.Max(0m, currencyService.Round(baseResult.Total + subTotalDelta, effectiveContext.CurrencyCode))
+                };
+            }
+        }
+
         // When DisplayPricesIncTax is enabled, apply GROSS-level reconciliation
         // This ensures the sum of tax-inclusive values equals the display total
-        if (!displayContext.DisplayPricesIncTax)
+        if (!effectiveContext.DisplayPricesIncTax)
         {
             return baseResult;
         }
 
         // When catalog prices already include tax (P4.1 gross base pricing), basket subtotal/discount/total
         // are already tax-inclusive — never multiply by (1 + taxRate) a second time.
-        if (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax)
+        if (effectiveCatalogPricesIncludeTax)
         {
             return baseResult with
             {
                 TaxInclusiveSubTotal = baseResult.SubTotal,
                 TaxInclusiveDiscount = baseResult.Discount,
-                TaxInclusiveShipping = displayContext.ShippingPricesIncludeTax
+                TaxInclusiveShipping = effectiveContext.ShippingPricesIncludeTax
                     ? baseResult.Shipping
                     : baseResult.TaxInclusiveShipping
             };
@@ -450,8 +476,9 @@ public static class DisplayCurrencyExtensions
     {
         var amount = ResolveDiscountAmount(discountItem, linkedItem, subTotal);
 
-        // If discount is on a taxable item and prices include tax, the discount should too
-        if (displayContext.DisplayPricesIncTax && linkedItemTaxRate is > 0)
+        // If discount is on a taxable item and prices include tax (NET catalog), the discount should too.
+        // Never multiply by (1 + taxRate) again when catalog prices already include tax (gross mode).
+        if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && linkedItemTaxRate is > 0)
         {
             amount *= TaxMultiplier(linkedItemTaxRate.Value);
         }
@@ -506,6 +533,7 @@ public static class DisplayCurrencyExtensions
         var currency = displayContext.CurrencyCode;
 
         if (displayContext.DisplayPricesIncTax &&
+            !displayContext.ShippingPricesIncludeTax &&
             displayContext.IsShippingTaxable &&
             displayContext.ShippingTaxRate.HasValue)
         {

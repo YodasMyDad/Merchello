@@ -87,7 +87,15 @@ public class ManualTaxProvider(
                 var lineTotal = currencyService.Round(item.Amount * item.Quantity, request.CurrencyCode);
                 if (taxRate > 0m && lineTotal > 0m)
                 {
-                    taxAmount = lineTotal.PercentageAmount(taxRate, request.CurrencyCode, currencyService);
+                    if (request.PricesIncludeTax)
+                    {
+                        var netTotal = currencyService.Round(lineTotal / (1m + (taxRate / 100m)), request.CurrencyCode);
+                        taxAmount = currencyService.Round(lineTotal - netTotal, request.CurrencyCode);
+                    }
+                    else
+                    {
+                        taxAmount = lineTotal.PercentageAmount(taxRate, request.CurrencyCode, currencyService);
+                    }
                 }
             }
 
@@ -208,6 +216,18 @@ public class ManualTaxProvider(
         if (shippingConfiguration.Mode == ShippingTaxMode.FixedRate &&
             shippingConfiguration.Rate.HasValue)
         {
+            if (request.ShippingPricesIncludeTax)
+            {
+                var rate = shippingConfiguration.Rate.Value;
+                if (rate <= 0m)
+                {
+                    return 0m;
+                }
+
+                var netShipping = currencyService.Round(request.ShippingAmount / (1m + (rate / 100m)), request.CurrencyCode);
+                return currencyService.Round(request.ShippingAmount - netShipping, request.CurrencyCode);
+            }
+
             return request.ShippingAmount.PercentageAmount(
                 shippingConfiguration.Rate.Value,
                 request.CurrencyCode,
@@ -223,15 +243,30 @@ public class ManualTaxProvider(
     {
         // Include all goods (standard, reduced, zero-rated, and exempt) in proportional denominator
         // for UK/EU VAT compliance and parity with TaxCalculationService.
-        var goodsSubtotal = request.LineItems
+        var goodsGrossTotal = request.LineItems
             .Sum(li => currencyService.Round(li.Amount * li.Quantity, request.CurrencyCode));
 
         var lineItemTax = lineResults.Sum(r => r.TaxAmount);
+        var goodsNetSubtotal = request.PricesIncludeTax
+            ? Math.Max(0m, goodsGrossTotal - lineItemTax)
+            : goodsGrossTotal;
+
+        if (request.ShippingPricesIncludeTax)
+        {
+            if (goodsNetSubtotal <= 0m || lineItemTax <= 0m)
+            {
+                return 0m;
+            }
+
+            var weightedRateRatio = lineItemTax / goodsNetSubtotal;
+            var netShipping = currencyService.Round(request.ShippingAmount / (1m + weightedRateRatio), request.CurrencyCode);
+            return currencyService.Round(request.ShippingAmount - netShipping, request.CurrencyCode);
+        }
 
         return taxCalculationService.CalculateProportionalShippingTax(
             request.ShippingAmount,
             lineItemTax,
-            goodsSubtotal,
+            goodsNetSubtotal,
             request.CurrencyCode);
     }
 }

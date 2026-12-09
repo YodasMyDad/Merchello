@@ -111,13 +111,13 @@ public class FulfilmentPollingJob(
 
     private async Task PollAllProvidersAsync(CancellationToken stoppingToken)
     {
-        var polledConfigIds = new HashSet<Guid>();
+        var polledStoreConfigs = new HashSet<(Guid StoreId, Guid ConfigId)>();
 
         await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(FulfilmentPollingJob),
-            async (sp, _, ct) =>
+            async (sp, store, ct) =>
             {
                 var providerManager = sp.GetRequiredService<IFulfilmentProviderManager>();
                 var fulfilmentService = sp.GetRequiredService<IFulfilmentService>();
@@ -131,6 +131,7 @@ public class FulfilmentPollingJob(
                     .Where(p => p.Metadata.SupportsPolling && p.Configuration != null)
                     .ToList();
 
+                var storeId = store?.Id ?? Guid.Empty;
                 foreach (var registeredProvider in pollingProviders)
                 {
                     if (ct.IsCancellationRequested)
@@ -138,7 +139,7 @@ public class FulfilmentPollingJob(
                         break;
                     }
 
-                    if (!polledConfigIds.Add(registeredProvider.Configuration!.Id))
+                    if (!polledStoreConfigs.Add((storeId, registeredProvider.Configuration!.Id)))
                     {
                         continue;
                     }

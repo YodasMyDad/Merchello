@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -29,7 +31,8 @@ public class CustomerMergeService(
     DownloadLinkFactory downloadLinkFactory,
     AuditTrailEntryFactory auditTrailEntryFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<CustomerMergeService> logger) : ICustomerMergeService
+    ILogger<CustomerMergeService> logger,
+    ICustomLineItemFileService? customLineItemFileService = null) : ICustomerMergeService
 {
     private const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
     private const int MaxNotesLength = 2000;
@@ -286,6 +289,7 @@ public class CustomerMergeService(
 
         Customer? survivingTarget = null;
         CustomerMergeResultDto? mergeResult = null;
+        HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         var mergedAtUtc = DateTime.UtcNow;
 
         bool txSucceeded;
@@ -466,20 +470,32 @@ public class CustomerMergeService(
                 .Where(b => b.CustomerId == source.Id)
                 .OrderByDescending(b => b.DateUpdated)
                 .ToListAsync(ct);
-            var targetHasBasket = await db.Baskets.AsNoTracking()
-                .AnyAsync(b => b.CustomerId == target.Id, ct);
+            var targetBasketStoreIds = (await db.Baskets.AsNoTracking()
+                    .Where(b => b.CustomerId == target.Id)
+                    .Select(b => b.StoreId)
+                    .ToListAsync(ct))
+                .ToHashSet();
+            var targetHasBasket = targetBasketStoreIds.Count > 0;
 
             List<Guid> basketsToDeleteIds = [];
-            for (var i = 0; i < sourceBaskets.Count; i++)
+            foreach (var basket in sourceBaskets)
             {
-                if (!targetHasBasket && i == 0)
+                if (targetBasketStoreIds.Add(basket.StoreId))
                 {
-                    sourceBaskets[i].CustomerId = target.Id;
-                    sourceBaskets[i].DateUpdated = mergedAtUtc;
+                    basket.CustomerId = target.Id;
+                    basket.DateUpdated = mergedAtUtc;
                 }
                 else
                 {
-                    basketsToDeleteIds.Add(sourceBaskets[i].Id);
+                    basketsToDeleteIds.Add(basket.Id);
+                    if (customLineItemFileService != null)
+                    {
+                        CollectUploadTokens(basket.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                        foreach (var li in basket.LineItems ?? [])
+                        {
+                            CollectUploadTokens(li.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                        }
+                    }
                 }
             }
 
@@ -576,7 +592,9 @@ public class CustomerMergeService(
             }
 
             var giftCards = await db.GiftCards
-                .Where(g => g.PurchasedByCustomerId == source.Id || g.IssuedToCustomerId == source.Id)
+                .Where(g => g.PurchasedByCustomerId == source.Id ||
+                            g.IssuedToCustomerId == source.Id ||
+                            (g.IssuedToCustomerId == null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
             foreach (var card in giftCards)
             {
@@ -585,7 +603,8 @@ public class CustomerMergeService(
                     card.PurchasedByCustomerId = target.Id;
                 }
 
-                if (card.IssuedToCustomerId == source.Id)
+                if (card.IssuedToCustomerId == source.Id ||
+                    (card.IssuedToCustomerId == null && string.Equals(card.RecipientEmail, source.Email, StringComparison.OrdinalIgnoreCase)))
                 {
                     card.IssuedToCustomerId = target.Id;
                 }
@@ -595,7 +614,9 @@ public class CustomerMergeService(
 
             var draftOrders = await db.DraftOrders
                 .Where(d => d.CustomerId == source.Id ||
-                            (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedSourceEmail))
+                            (d.CustomerId == null &&
+                             ((d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedSourceEmail) ||
+                              (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedSourceEmail))))
                 .ToListAsync(ct);
             foreach (var draft in draftOrders)
             {
@@ -606,6 +627,23 @@ public class CustomerMergeService(
                 }
 
                 draft.DateUpdated = mergedAtUtc;
+            }
+
+            var sourceAuditEntries = await db.AuditTrailEntries
+                .Where(e => (e.EntityType == "Customer" && e.EntityId == source.Id) ||
+                            (e.ParentEntityType == "Customer" && e.ParentEntityId == source.Id))
+                .ToListAsync(ct);
+            foreach (var sourceAudit in sourceAuditEntries)
+            {
+                if (sourceAudit.EntityType == "Customer" && sourceAudit.EntityId == source.Id)
+                {
+                    sourceAudit.EntityId = target.Id;
+                }
+
+                if (sourceAudit.ParentEntityType == "Customer" && sourceAudit.ParentEntityId == source.Id)
+                {
+                    sourceAudit.ParentEntityId = target.Id;
+                }
             }
 
             var syncRecords = await db.DataSyncRunRecords
@@ -717,6 +755,21 @@ public class CustomerMergeService(
             return result;
         }
 
+        if (customLineItemFileService != null && customUploadTokensToDelete.Count > 0)
+        {
+            foreach (var token in customUploadTokensToDelete)
+            {
+                try
+                {
+                    await customLineItemFileService.DeleteUploadAsync(token, ct);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to delete custom upload {Token} while merging customer {SourceId}", token, parameters.SourceCustomerId);
+                }
+            }
+        }
+
         await notificationPublisher.PublishAsync(
             new CustomersMergedNotification(survivingTarget, parameters.SourceCustomerId, mergeResult),
             ct);
@@ -732,6 +785,26 @@ public class CustomerMergeService(
             mergeResult.ReSignedDownloadLinkCount);
 
         return result;
+    }
+
+    private static void CollectUploadTokens(
+        string? customPropertiesJson,
+        ICustomLineItemFileService fileService,
+        HashSet<string> tokens)
+    {
+        if (string.IsNullOrWhiteSpace(customPropertiesJson))
+        {
+            return;
+        }
+
+        var dict = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(customPropertiesJson);
+        foreach (var val in dict.Values)
+        {
+            if (fileService.IsValidToken(val))
+            {
+                tokens.Add(val.Trim());
+            }
+        }
     }
 
     private static void MergeCustomerProfiles(
@@ -753,6 +826,11 @@ public class CustomerMergeService(
         if (string.IsNullOrWhiteSpace(target.Phone) && !string.IsNullOrWhiteSpace(source.Phone))
         {
             target.Phone = source.Phone;
+        }
+
+        if (string.IsNullOrWhiteSpace(target.PreferredCulture) && !string.IsNullOrWhiteSpace(source.PreferredCulture))
+        {
+            target.PreferredCulture = source.PreferredCulture;
         }
 
         // MemberKey resolution

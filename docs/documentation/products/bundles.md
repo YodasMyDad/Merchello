@@ -45,9 +45,9 @@ var availableUnits = await productBundleService.CalculateBundleAvailableStockAsy
     cancellationToken);
 
 // Explode an order's bundle line items for custom 3PL / warehouse integrations
-var pickLines = await productBundleService.ExplodeBundleComponentsAsync(
+var pickLines = await productBundleService.ExplodeBundleAsync(
     bundleProductId,
-    orderedQuantity: 3,
+    bundleQuantity: 3,
     cancellationToken);
 ```
 

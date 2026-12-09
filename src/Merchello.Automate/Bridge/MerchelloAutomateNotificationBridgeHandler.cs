@@ -108,11 +108,9 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, order.Invoice, order.InvoiceId, cancellationToken);
             var (memberKey, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, order.WarehouseId, cancellationToken);
-            var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
-            var resolvedStoreId = order.StoreId ?? invoice?.StoreId ?? storeContext?.GetStampStoreId();
-            var resolvedStoreKey = storeContext?.CurrentStoreKey;
+            var resolvedStoreId = order.StoreId ?? invoice?.StoreId;
 
-            await eventAggregator.PublishAsync(
+            await PublishBridgedAsync(
                 new MerchelloAutomateOrderCreatedNotification
                 {
                     OrderId = order.Id,
@@ -134,9 +132,10 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     DateCreatedUtc = order.DateCreated,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain,
-                    StoreId = resolvedStoreId,
-                    StoreKey = resolvedStoreKey
+                    StoreId = resolvedStoreId
                 },
+                resolvedStoreId,
+                scope.ServiceProvider,
                 cancellationToken);
         }
         catch (Exception ex)

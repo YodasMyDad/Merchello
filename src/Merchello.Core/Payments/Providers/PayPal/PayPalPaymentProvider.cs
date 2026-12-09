@@ -2624,18 +2624,25 @@ public class PayPalPaymentProvider(
 
         try
         {
-            var payload = JsonSerializer.Serialize(new
+            var payloadObj = new Dictionary<string, object?>
             {
-                plan_id = request.ProviderPlanId,
-                quantity = Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
-                subscriber = new { email_address = request.CustomerEmail },
-                custom_id = request.CustomerId.ToString(),
-                application_context = new
+                ["plan_id"] = request.ProviderPlanId,
+                ["quantity"] = Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
+                ["subscriber"] = new { email_address = request.CustomerEmail },
+                ["custom_id"] = request.CustomerId.ToString(),
+                ["application_context"] = new
                 {
                     return_url = request.ReturnUrl ?? "https://localhost/checkout/return",
                     cancel_url = request.CancelUrl ?? "https://localhost/checkout/cancel"
                 }
-            });
+            };
+            if (request.FirstBillingDateUtc.HasValue &&
+                request.FirstBillingDateUtc.Value > DateTime.UtcNow.AddMinutes(5))
+            {
+                payloadObj["start_time"] = request.FirstBillingDateUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            }
+
+            var payload = JsonSerializer.Serialize(payloadObj);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -2691,13 +2698,20 @@ public class PayPalPaymentProvider(
         var (httpClient, baseUrl, token, err) = await CreateAuthorizedPayPalSubscriptionClientAsync(ct);
         if (err != null || httpClient == null || token == null) return ProviderSubscriptionResult.Failed(err ?? "PayPal is not configured.");
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/cancel");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(JsonSerializer.Serialize(new { reason = reason ?? "Cancelled by merchant or customer" }), Encoding.UTF8, "application/json");
-        using var resp = await httpClient.SendAsync(req, ct);
-        return resp.IsSuccessStatusCode
-            ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled)
-            : ProviderSubscriptionResult.Failed($"PayPal cancel failed ({(int)resp.StatusCode}).");
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/cancel");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent(JsonSerializer.Serialize(new { reason = reason ?? "Cancelled by merchant or customer" }), Encoding.UTF8, "application/json");
+            using var resp = await httpClient.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled)
+                : ProviderSubscriptionResult.Failed($"PayPal cancel failed ({(int)resp.StatusCode}).");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
     }
 
     public async Task<ProviderSubscriptionResult> PauseSubscriptionAsync(
@@ -2708,13 +2722,20 @@ public class PayPalPaymentProvider(
         var (httpClient, baseUrl, token, err) = await CreateAuthorizedPayPalSubscriptionClientAsync(ct);
         if (err != null || httpClient == null || token == null) return ProviderSubscriptionResult.Failed(err ?? "PayPal is not configured.");
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/suspend");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(JsonSerializer.Serialize(new { reason = "Paused" }), Encoding.UTF8, "application/json");
-        using var resp = await httpClient.SendAsync(req, ct);
-        return resp.IsSuccessStatusCode
-            ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Paused)
-            : ProviderSubscriptionResult.Failed($"PayPal suspend failed ({(int)resp.StatusCode}).");
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/suspend");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent(JsonSerializer.Serialize(new { reason = "Paused" }), Encoding.UTF8, "application/json");
+            using var resp = await httpClient.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Paused)
+                : ProviderSubscriptionResult.Failed($"PayPal suspend failed ({(int)resp.StatusCode}).");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
     }
 
     public async Task<ProviderSubscriptionResult> ResumeSubscriptionAsync(
@@ -2724,13 +2745,20 @@ public class PayPalPaymentProvider(
         var (httpClient, baseUrl, token, err) = await CreateAuthorizedPayPalSubscriptionClientAsync(ct);
         if (err != null || httpClient == null || token == null) return ProviderSubscriptionResult.Failed(err ?? "PayPal is not configured.");
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/activate");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(JsonSerializer.Serialize(new { reason = "Resumed" }), Encoding.UTF8, "application/json");
-        using var resp = await httpClient.SendAsync(req, ct);
-        return resp.IsSuccessStatusCode
-            ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active)
-            : ProviderSubscriptionResult.Failed($"PayPal activate failed ({(int)resp.StatusCode}).");
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/activate");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent(JsonSerializer.Serialize(new { reason = "Resumed" }), Encoding.UTF8, "application/json");
+            using var resp = await httpClient.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active)
+                : ProviderSubscriptionResult.Failed($"PayPal activate failed ({(int)resp.StatusCode}).");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
     }
 
     public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
@@ -2741,13 +2769,45 @@ public class PayPalPaymentProvider(
         var (httpClient, baseUrl, token, err) = await CreateAuthorizedPayPalSubscriptionClientAsync(ct);
         if (err != null || httpClient == null || token == null) return ProviderSubscriptionResult.Failed(err ?? "PayPal is not configured.");
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/revise");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(JsonSerializer.Serialize(new { quantity = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) }), Encoding.UTF8, "application/json");
-        using var resp = await httpClient.SendAsync(req, ct);
-        return resp.IsSuccessStatusCode
-            ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active)
-            : ProviderSubscriptionResult.Failed($"PayPal revise failed ({(int)resp.StatusCode}).");
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/revise");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent(JsonSerializer.Serialize(new { quantity = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) }), Encoding.UTF8, "application/json");
+            using var resp = await httpClient.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return ProviderSubscriptionResult.Failed($"PayPal revise failed ({(int)resp.StatusCode}).");
+            }
+
+            string? approveUrl = null;
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var l in links.EnumerateArray())
+                    {
+                        if (l.TryGetProperty("rel", out var rel) && string.Equals(rel.GetString(), "approve", StringComparison.OrdinalIgnoreCase) &&
+                            l.TryGetProperty("href", out var href))
+                        {
+                            approveUrl = href.GetString();
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId,
+                Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
+                approvalRedirectUrl: approveUrl);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
     }
 
     private async Task<(HttpClient? Client, string BaseUrl, string? Token, string? Error)> CreateAuthorizedPayPalSubscriptionClientAsync(CancellationToken ct)

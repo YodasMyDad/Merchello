@@ -206,6 +206,7 @@ public class WarehouseService(
                 var bundleFloorStock = await productBundleService!.CalculateBundleAvailableStockAsync(
                     product.Id,
                     warehouse.Id,
+                    parameters.AlreadyAllocatedStock,
                     cancellationToken);
 
                 if (bundleFloorStock == int.MaxValue)

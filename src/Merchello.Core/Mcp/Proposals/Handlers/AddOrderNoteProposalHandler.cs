@@ -4,12 +4,16 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
-public class AddOrderNoteProposalHandler(IInvoiceService invoiceService) : IMcpProposalHandler
+public class AddOrderNoteProposalHandler(
+    IInvoiceService invoiceService,
+    IStoreContext? storeContext = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -60,7 +64,7 @@ public class AddOrderNoteProposalHandler(IInvoiceService invoiceService) : IMcpP
         }
 
         var invoice = await invoiceService.GetInvoiceAsync(payload.InvoiceId, ct);
-        if (invoice == null || invoice.IsDeleted)
+        if (invoice == null || invoice.IsDeleted || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             result.AddErrorMessage($"Invoice '{payload.InvoiceId}' was not found.");
             return result;
@@ -114,6 +118,10 @@ public class AddOrderNoteProposalHandler(IInvoiceService invoiceService) : IMcpP
             ? id
             : Guid.Empty;
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+        if (invoice != null && !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            invoice = null;
+        }
         object snap = invoice == null
             ? new { missing = true, invoiceId }
             : new { missing = false, invoice.Id, invoice.IsDeleted, invoice.IsCancelled };

@@ -49,7 +49,7 @@ public sealed class MerchelloAIToolAuthorizer(
             return permissionEvaluator.HasPermission(user, permission);
         }
 
-        return CanAccessMerchello();
+        return false;
     }
 
     public (Guid? UserKey, string? UserName) GetCurrentUser()
@@ -74,7 +74,7 @@ public sealed class MerchelloAIToolAuthorizer(
 
         if (multiStoreService is null || permissionEvaluator is null)
         {
-            return CanAccessMerchello();
+            return false;
         }
 
         var effectiveStoreId = storeId != Guid.Empty

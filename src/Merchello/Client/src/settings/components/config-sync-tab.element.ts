@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT, type UmbNotificationContext } from "@umbraco-
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import {
   formatDiffSummaryText,
   getDiffBadgeColor,
@@ -41,6 +42,12 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
 
+  #onStoreChanged = (): void => {
+    this._jsonText = "";
+    this._diff = null;
+    this._errorMessage = null;
+  };
+
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
@@ -49,6 +56,16 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
       this.#modalManager = ctx;
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
+    super.disconnectedCallback();
   }
 
   private async _handleExport(downloadFile: boolean): Promise<void> {

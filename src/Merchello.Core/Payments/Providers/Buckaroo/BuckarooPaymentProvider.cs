@@ -326,24 +326,24 @@ public class BuckarooPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            if (root.TryGetProperty("Invoice", out var invEl))
+            if (request.InvoiceId != Guid.Empty)
             {
-                var returnedInv = invEl.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(returnedInv) &&
-                    !string.Equals(returnedInv, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(returnedInv, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                var returnedInv = root.TryGetProperty("Invoice", out var invEl) ? invEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedInv) ||
+                    (!string.Equals(returnedInv, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(returnedInv, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
                 {
-                    return PaymentResult.Failed("Buckaroo transaction invoice reference does not match the requested invoice.");
+                    return PaymentResult.Failed("Buckaroo transaction invoice reference is missing or does not match the requested invoice.");
                 }
             }
 
-            if (root.TryGetProperty("Currency", out var curEl) && !string.IsNullOrWhiteSpace(request.CurrencyCode))
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
             {
-                var returnedCurrency = curEl.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(returnedCurrency) &&
+                var returnedCurrency = root.TryGetProperty("Currency", out var curEl) ? curEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedCurrency) ||
                     !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Buckaroo transaction currency ({returnedCurrency}) does not match expected currency ({request.CurrencyCode}).");
+                    return PaymentResult.Failed($"Buckaroo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
                 }
             }
 
@@ -413,6 +413,12 @@ public class BuckarooPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(body);
+            var captureStatusCode = ExtractStatusCode(doc.RootElement);
+            if (captureStatusCode != 190)
+            {
+                return PaymentCaptureResult.Failure($"Buckaroo capture was not accepted (status code {captureStatusCode}).");
+            }
+
             var key = doc.RootElement.TryGetProperty("Key", out var k) ? k.GetString() ?? transactionId : transactionId;
             return PaymentCaptureResult.Successful(key, captureAmount);
         }
@@ -457,6 +463,12 @@ public class BuckarooPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(body);
+            var refundStatusCode = ExtractStatusCode(doc.RootElement);
+            if (refundStatusCode != 190)
+            {
+                return RefundResult.Failure($"Buckaroo refund was not accepted (status code {refundStatusCode}).");
+            }
+
             var refundKey = doc.RootElement.TryGetProperty("Key", out var k) ? k.GetString() : null;
             return RefundResult.Successful(refundKey ?? $"buckaroo_ref_{Guid.NewGuid():N}", refundAmount);
         }
@@ -498,14 +510,18 @@ public class BuckarooPaymentProvider(
                 var nonce = parts[2];
                 var timestamp = parts[3];
 
+                var timestampValid = !string.IsNullOrWhiteSpace(nonce) &&
+                                     long.TryParse(timestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) &&
+                                     Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) <= 300;
+
                 var contentHash = Convert.ToBase64String(MD5.HashData(Encoding.UTF8.GetBytes(payload)));
-                var requestUri = TryGetHeader(headers, "X-Buckaroo-Request-Uri", out var explicitUri)
-                    ? explicitUri.Trim()
+                var requestUri = TryGetHeader(headers, "X-Merchello-Internal-Request-Uri", out var serverUri)
+                    ? serverUri.Trim()
                     : (TryGetHeader(headers, "Host", out var host)
                         ? $"{host.Trim()}/umbraco/merchello/webhooks/payments/{ProviderAlias}"
                         : string.Empty);
 
-                if (!string.IsNullOrWhiteSpace(requestUri))
+                if (timestampValid && !string.IsNullOrWhiteSpace(requestUri))
                 {
                     var strippedUri = requestUri.Replace("https://", string.Empty, StringComparison.OrdinalIgnoreCase)
                         .Replace("http://", string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -513,7 +529,7 @@ public class BuckarooPaymentProvider(
                     var rawData = $"{config.WebsiteKey}POST{encodedUri}{timestamp}{nonce}{contentHash}";
                     using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.SecretKey));
                     var expectedBase64 = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(rawData)));
-                    if (FixedTimeEqualsAscii(expectedBase64, providedBase64))
+                    if (FixedTimeEqualsExact(expectedBase64, providedBase64))
                     {
                         return Task.FromResult(true);
                     }
@@ -726,6 +742,21 @@ public class BuckarooPaymentProvider(
 
         value = string.Empty;
         return false;
+    }
+
+    private static int ExtractStatusCode(JsonElement root) =>
+        root.TryGetProperty("Status", out var st) &&
+        st.TryGetProperty("Code", out var codeEl) &&
+        codeEl.TryGetProperty("Code", out var numEl) &&
+        numEl.TryGetInt32(out var code)
+            ? code
+            : 0;
+
+    private static bool FixedTimeEqualsExact(string expected, string provided)
+    {
+        var a = Encoding.UTF8.GetBytes(expected);
+        var b = Encoding.UTF8.GetBytes(provided);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 
     private static bool FixedTimeEqualsAscii(string expected, string provided)

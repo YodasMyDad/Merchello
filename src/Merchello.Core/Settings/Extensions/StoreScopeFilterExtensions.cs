@@ -26,6 +26,19 @@ public static class StoreScopeFilterExtensions
 
     public static IQueryable<T> ApplyStoreScope<T>(
         this IQueryable<T> query,
+        StoreScopeFilter? filter,
+        Expression<Func<T, Guid?>> storeIdSelector)
+    {
+        if (!filter.HasValue)
+        {
+            return query;
+        }
+
+        return query.ApplyStoreScope(filter.Value, storeIdSelector);
+    }
+
+    public static IQueryable<T> ApplyStoreScope<T>(
+        this IQueryable<T> query,
         StoreScopeFilter filter,
         Expression<Func<T, Guid?>> storeIdSelector)
     {
@@ -80,5 +93,46 @@ public static class StoreScopeFilterExtensions
 
         var lambda = Expression.Lambda<Func<T, bool>>(predicateBody, param);
         return query.Where(lambda);
+    }
+
+    public static bool MatchesStoreScope(this Guid? entityStoreId, IStoreContext? storeContext)
+    {
+        if (storeContext == null)
+        {
+            return true;
+        }
+
+        return entityStoreId.MatchesStoreScope(storeContext.GetScopeFilter());
+    }
+
+    public static bool MatchesStoreScope(this Guid? entityStoreId, StoreScopeFilter? filter)
+    {
+        if (!filter.HasValue)
+        {
+            return true;
+        }
+
+        return entityStoreId.MatchesStoreScope(filter.Value);
+    }
+
+    public static bool MatchesStoreScope(this Guid? entityStoreId, StoreScopeFilter filter)
+    {
+        if (filter.IsUnrestrictedAllStores)
+        {
+            return true;
+        }
+
+        if (filter.IsAllStores && filter.AllowedStoreIds != null)
+        {
+            return (filter.AllowedIncludesDefault && !entityStoreId.HasValue) ||
+                   (entityStoreId.HasValue && filter.AllowedStoreIds.Contains(entityStoreId.Value));
+        }
+
+        if (filter.IsDefaultStore)
+        {
+            return !entityStoreId.HasValue || entityStoreId.Value == filter.StoreId;
+        }
+
+        return entityStoreId.HasValue && entityStoreId.Value == filter.StoreId;
     }
 }

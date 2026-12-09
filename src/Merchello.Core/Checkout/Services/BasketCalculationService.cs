@@ -187,17 +187,12 @@ public class BasketCalculationService(
 
         var providerCountryCode = countryCode ?? basket.ShippingAddress.CountryCode;
         var taxShippingAddress = BuildTaxAddressForBasket(basket, providerCountryCode, stateCode);
-        var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
-            basket.LineItems,
-            currencyService,
-            currencyCode);
         var netTaxableShippingForProvider = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
             basket.LineItems,
             shippingCost,
             taxableShippingCost,
             currencyService,
             currencyCode);
-
         var (isTaxExempt, taxExemptionNumber) = await ResolveCustomerTaxExemptionAsync(basket, cancellationToken);
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
         var roundingMode = effectiveSettings.OrderRoundingMode;
@@ -209,8 +204,15 @@ public class BasketCalculationService(
         var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
         basket.PricesIncludeTax = pricesIncludeTax;
 
+        var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
+            basket.LineItems,
+            currencyService,
+            currencyCode,
+            pricesIncludeTax);
+
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
-        if (pricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat) && taxService != null)
+        decimal? homeTaxRate = null;
+        if ((pricesIncludeTax || shippingPricesIncludeTax) && taxService != null)
         {
             var homeCountry = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
                 ? effectiveSettings.HomeTaxCountryCode
@@ -224,6 +226,19 @@ public class BasketCalculationService(
             {
                 homeTaxRatesByGroup[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, cancellationToken);
             }
+
+            if (shippingPricesIncludeTax && taxProviderManager != null)
+            {
+                var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
+                if (homeShipConfig is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
+                {
+                    homeTaxRate = homeShipConfig.Rate;
+                }
+            }
+
+            homeTaxRate ??= homeTaxRatesByGroup.Values.FirstOrDefault(r => r > 0m) is > 0m and var firstRate
+                ? firstRate
+                : null;
         }
 
         // Persist or restore selected payment method in basket ProtectedExtendedDataJson so recalculations
@@ -276,6 +291,7 @@ public class BasketCalculationService(
                     AllowEstimate = true,
                     PricesIncludeTax = pricesIncludeTax,
                     ShippingPricesIncludeTax = shippingPricesIncludeTax,
+                    HomeTaxRate = homeTaxRate,
                     HomeTaxRatesByGroup = homeTaxRatesByGroup
                 },
                 cancellationToken)
@@ -617,6 +633,14 @@ public class BasketCalculationService(
         Basket basket,
         CancellationToken cancellationToken)
     {
+        var protectedData = basket.GetProtectedExtendedData();
+        if (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+            bool.TryParse(rawExempt, out var parsedExempt) &&
+            parsedExempt)
+        {
+            return (true, null);
+        }
+
         if (customerService == null || !basket.CustomerId.HasValue || basket.CustomerId.Value == Guid.Empty)
         {
             return (false, null);

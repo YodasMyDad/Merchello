@@ -363,6 +363,9 @@ public class DiscountEngine(
             SubTotal = runningSubTotal,
             ShippingTotal = remainingShippingTotal,
             CurrencyCode = source.CurrencyCode,
+            PresentmentCurrencyCode = source.PresentmentCurrencyCode,
+            PresentmentToStoreRate = source.PresentmentToStoreRate,
+            PricesIncludeTax = source.PricesIncludeTax,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
@@ -387,6 +390,9 @@ public class DiscountEngine(
             SubTotal = filteredItems.Sum(i => Math.Max(0m, i.LineTotal)),
             ShippingTotal = source.ShippingTotal,
             CurrencyCode = source.CurrencyCode,
+            PresentmentCurrencyCode = source.PresentmentCurrencyCode,
+            PresentmentToStoreRate = source.PresentmentToStoreRate,
+            PricesIncludeTax = source.PricesIncludeTax,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
@@ -870,7 +876,7 @@ public class DiscountEngine(
         return result;
     }
 
-    private static (DiscountValueType ValueType, decimal Value) ResolveEffectiveRewardValue(
+    private (DiscountValueType ValueType, decimal Value) ResolveEffectiveRewardValue(
         Discount discount,
         DiscountContext context,
         IReadOnlyList<DiscountContextLineItem> qualifyingItems)
@@ -911,7 +917,7 @@ public class DiscountEngine(
                         var val = !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
                                   !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
                                   context.PresentmentToStoreRate > 0m
-                            ? Math.Round(presentmentMatch.Value * context.PresentmentToStoreRate, 2, MidpointRounding.AwayFromZero)
+                            ? currencyService.Round(presentmentMatch.Value * context.PresentmentToStoreRate, context.CurrencyCode)
                             : presentmentMatch.Value;
                         return (DiscountValueType.FixedAmount, val);
                     }

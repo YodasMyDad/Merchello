@@ -45,7 +45,17 @@ public class CheckoutGiftCardsApiController(
 
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
         var displayCtx = await storefrontContextService.GetDisplayContextAsync(ct);
-        return Ok(BuildCheckoutResult(basket.Total, displayCtx, session.AppliedGiftCards));
+
+        // Auto-prune stale gift cards from a previous display currency so checkout cannot deadlock
+        var matchingCurrencyCards = session.AppliedGiftCards
+            .Where(g => string.Equals(g.CurrencyCode, displayCtx.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (matchingCurrencyCards.Count != session.AppliedGiftCards.Count)
+        {
+            await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, matchingCurrencyCards, ct);
+        }
+
+        return Ok(BuildCheckoutResult(basket.Total, displayCtx, matchingCurrencyCards));
     }
 
     [HttpPost("check-balance")]

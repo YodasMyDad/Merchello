@@ -338,25 +338,31 @@ public class NetsEasyPaymentProvider(
             using var doc = JsonDocument.Parse(text);
             var payment = doc.RootElement.TryGetProperty("payment", out var p) ? p : doc.RootElement;
             var hasOrderDetails = payment.TryGetProperty("orderDetails", out var od) && od.ValueKind == JsonValueKind.Object;
-            if (hasOrderDetails && od.TryGetProperty("reference", out var refEl))
+            if (request.InvoiceId != Guid.Empty)
             {
-                var returnedRef = refEl.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(returnedRef) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                var returnedRef = hasOrderDetails && od.TryGetProperty("reference", out var refEl)
+                    ? refEl.GetString()?.Trim()
+                    : null;
+                if (string.IsNullOrWhiteSpace(returnedRef) ||
+                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
                 {
-                    return PaymentResult.Failed("Nets Easy payment reference does not match the requested invoice.");
+                    return PaymentResult.Failed("Nets Easy payment reference is missing or does not match the requested invoice.");
                 }
             }
 
             var currency = hasOrderDetails && od.TryGetProperty("currency", out var c)
-                ? c.GetString() ?? "DKK"
-                : "DKK";
-            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
-                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                ? c.GetString()?.Trim()
+                : null;
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
             {
-                return PaymentResult.Failed($"Nets Easy payment currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+                if (string.IsNullOrWhiteSpace(currency) ||
+                    !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed($"Nets Easy payment currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                }
             }
+            currency ??= "DKK";
 
             var summary = payment.TryGetProperty("summary", out var s) ? s : default;
 
@@ -447,22 +453,49 @@ public class NetsEasyPaymentProvider(
 
         try
         {
-            using var response = await SendAsync(
+            var chargeId = request.TransactionId;
+            using var initialResponse = await SendAsync(
                 config,
                 HttpMethod.Post,
-                $"charges/{Uri.EscapeDataString(request.TransactionId)}/refunds",
+                $"charges/{Uri.EscapeDataString(chargeId)}/refunds",
                 new { amount = minorAmount },
                 cancellationToken);
 
-            var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode)
+            HttpResponseMessage response = initialResponse;
+            HttpResponseMessage? retryResponse = null;
+            try
             {
-                return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
-            }
+                // Auto-charged Nets Easy payments store paymentId as TransactionId; resolve the underlying chargeId when needed.
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    var resolvedChargeId = await TryResolveChargeIdFromPaymentAsync(config, request.TransactionId, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(resolvedChargeId) &&
+                        !string.Equals(resolvedChargeId, chargeId, StringComparison.Ordinal))
+                    {
+                        retryResponse = await SendAsync(
+                            config,
+                            HttpMethod.Post,
+                            $"charges/{Uri.EscapeDataString(resolvedChargeId)}/refunds",
+                            new { amount = minorAmount },
+                            cancellationToken);
+                        response = retryResponse;
+                    }
+                }
 
-            using var doc = JsonDocument.Parse(text);
-            var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) ? rid.GetString() : null;
-            return RefundResult.Successful(refundId ?? $"nets_ref_{Guid.NewGuid():N}", refundAmount);
+                var text = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
+                }
+
+                using var doc = JsonDocument.Parse(text);
+                var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) ? rid.GetString() : null;
+                return RefundResult.Successful(refundId ?? $"nets_ref_{Guid.NewGuid():N}", refundAmount);
+            }
+            finally
+            {
+                retryResponse?.Dispose();
+            }
         }
         catch (Exception ex)
         {
@@ -610,6 +643,31 @@ public class NetsEasyPaymentProvider(
         }
 
         return ValueTask.FromResult<(string, IDictionary<string, string>)>((payload, headers));
+    }
+
+    private async Task<string?> TryResolveChargeIdFromPaymentAsync(
+        NetsEasyConfig config,
+        string paymentId,
+        CancellationToken ct)
+    {
+        using var lookup = await SendAsync(config, HttpMethod.Get, $"payments/{Uri.EscapeDataString(paymentId)}", null, ct);
+        if (!lookup.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var json = await lookup.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var payment = doc.RootElement.TryGetProperty("payment", out var p) ? p : doc.RootElement;
+        if (payment.TryGetProperty("charges", out var charges) &&
+            charges.ValueKind == JsonValueKind.Array &&
+            charges.GetArrayLength() > 0 &&
+            charges[0].TryGetProperty("chargeId", out var cidEl))
+        {
+            return cidEl.GetString();
+        }
+
+        return null;
     }
 
     private async Task<HttpResponseMessage> SendAsync(

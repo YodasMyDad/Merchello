@@ -1,11 +1,15 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,8 +23,11 @@ namespace Merchello.Core.Upsells.Services;
 /// </summary>
 public class UpsellAnalyticsService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<UpsellAnalyticsService> logger) : IUpsellAnalyticsService, IDisposable, IAsyncDisposable
+    ILogger<UpsellAnalyticsService> logger,
+    IHttpContextAccessor? httpContextAccessor = null) : IUpsellAnalyticsService, IDisposable, IAsyncDisposable
 {
+    private StoreScopeFilter? ResolveStoreScopeFilter() =>
+        StoreContext.TryGetAmbientScopeFilter(httpContextAccessor);
     private readonly ConcurrentQueue<UpsellEvent> _eventBuffer = new();
     private readonly SemaphoreSlim _flushLock = new(1, 1);
     private readonly CancellationTokenSource _shutdownCts = new();
@@ -165,11 +172,17 @@ public class UpsellAnalyticsService(
     /// <inheritdoc />
     public async Task<UpsellPerformanceDto?> GetPerformanceAsync(GetUpsellPerformanceParameters parameters, CancellationToken ct = default)
     {
+        var scopeFilter = ResolveStoreScopeFilter();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var rule = await db.UpsellRules
-                .AsNoTracking()
+            var rulesQuery = db.UpsellRules.AsNoTracking();
+            if (scopeFilter != null)
+            {
+                rulesQuery = rulesQuery.ApplyStoreScope(scopeFilter, r => r.StoreId);
+            }
+
+            var rule = await rulesQuery
                 .FirstOrDefaultAsync(r => r.Id == parameters.UpsellRuleId, ct);
 
             if (rule == null)
@@ -263,10 +276,16 @@ public class UpsellAnalyticsService(
     /// <inheritdoc />
     public async Task<List<UpsellSummaryDto>> GetSummaryAsync(UpsellReportParameters parameters, CancellationToken ct = default)
     {
+        var scopeFilter = ResolveStoreScopeFilter();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.UpsellEvents.AsNoTracking().AsQueryable();
+            if (scopeFilter != null)
+            {
+                var scopedRules = db.UpsellRules.AsNoTracking().ApplyStoreScope(scopeFilter, r => r.StoreId);
+                query = query.Where(e => scopedRules.Any(r => r.Id == e.UpsellRuleId));
+            }
 
             if (parameters.StartDate.HasValue)
                 query = query.Where(e => e.DateCreated >= parameters.StartDate.Value);
@@ -412,14 +431,24 @@ public class UpsellAnalyticsService(
     /// <inheritdoc />
     public async Task<UpsellDashboardDto> GetDashboardAsync(UpsellDashboardParameters parameters, CancellationToken ct = default)
     {
+        var scopeFilter = ResolveStoreScopeFilter();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var activeRuleCount = await db.UpsellRules
-                .AsNoTracking()
+            var rulesQuery = db.UpsellRules.AsNoTracking();
+            if (scopeFilter != null)
+            {
+                rulesQuery = rulesQuery.ApplyStoreScope(scopeFilter, r => r.StoreId);
+            }
+
+            var activeRuleCount = await rulesQuery
                 .CountAsync(r => r.Status == UpsellStatus.Active, ct);
 
             var query = db.UpsellEvents.AsNoTracking().AsQueryable();
+            if (scopeFilter != null)
+            {
+                query = query.Where(e => rulesQuery.Any(r => r.Id == e.UpsellRuleId));
+            }
 
             if (parameters.StartDate.HasValue)
                 query = query.Where(e => e.DateCreated >= parameters.StartDate.Value);

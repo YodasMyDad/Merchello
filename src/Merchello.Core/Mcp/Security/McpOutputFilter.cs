@@ -40,7 +40,12 @@ public static partial class McpOutputFilter
         "refresh-token",
         "bearer",
         "connectionstring",
-        "connection_string"
+        "connection_string",
+        "protectedextendeddata",
+        "protected_extended_data",
+        "downloadtoken",
+        "download_token",
+        "hmac"
     ];
 
     /// <summary>
@@ -150,8 +155,14 @@ public static partial class McpOutputFilter
         result = JwtRegex().Replace(result, RedactedPlaceholder);
         result = BearerTokenRegex().Replace(result, $"$1{RedactedPlaceholder}");
         result = ConnectionStringPasswordRegex().Replace(result, $"$1{RedactedPlaceholder}");
+        result = SensitiveJsonPropertyRegex().Replace(result, $"$1\"{RedactedPlaceholder}\"");
         return result;
     }
+
+    [GeneratedRegex(
+        @"(""(?:[^""]*(?:secret|api[_-]?key|password|passwd|passphrase|private[_-]?key|access[_-]?token|refresh[_-]?token|protected[_]?extended[_]?data|download[_]?token|hmac)[^""]*)""\s*:\s*)""(?!\*{8}"")(?:\\.|[^""\\])*""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SensitiveJsonPropertyRegex();
 
     [GeneratedRegex(
         @"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\n|[\s\S])*?-----END [A-Z0-9 ]*PRIVATE KEY-----",

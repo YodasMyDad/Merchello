@@ -145,6 +145,31 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         return new ScopeRestorer(this, previousAmbient, previousRequest);
     }
 
+    public static StoreScopeFilter? TryGetAmbientScopeFilter(IHttpContextAccessor? httpContextAccessor = null)
+    {
+        StoreContextState? state = AmbientScope.Value;
+        if (state == null &&
+            httpContextAccessor?.HttpContext?.Items.TryGetValue(HttpContextItemKey, out var item) == true &&
+            item is StoreContextState httpState)
+        {
+            state = httpState;
+        }
+
+        if (state == null)
+        {
+            return null;
+        }
+
+        return new StoreScopeFilter(
+            state.IsAllStoresScope,
+            state.IsDefaultStore || state.StoreId == Guid.Empty,
+            state.StoreId)
+        {
+            AllowedStoreIds = state.AllowedStoreIds,
+            AllowedIncludesDefault = state.AllowedIncludesDefault
+        };
+    }
+
     public StoreScopeFilter GetScopeFilter()
     {
         var state = CurrentState;

@@ -36,50 +36,82 @@ public class DraftOrderDsarExportContributor(
             return null;
         }
 
-        return drafts.Select(d => new
+        return drafts.Select<Models.DraftOrder, object>(d =>
         {
-            id = d.Id,
-            draftNumber = d.DraftNumber,
-            status = d.Status.ToString(),
-            customerEmail = d.CustomerEmail,
-            purchaseOrder = d.PurchaseOrder,
-            notes = d.Notes,
-            billingAddress = new
+            // When another customer owns this draft order and the requesting customer only appears on the shipping address,
+            // disclose ONLY the requesting customer's own recipient shipping details (never the owner's billing/order PII).
+            if (d.CustomerId.HasValue && d.CustomerId.Value != customerId)
             {
-                d.BillingAddress.Name,
-                d.BillingAddress.Company,
-                d.BillingAddress.AddressOne,
-                d.BillingAddress.AddressTwo,
-                d.BillingAddress.TownCity,
-                countyState = d.BillingAddress.CountyState?.Name,
-                regionCode = d.BillingAddress.CountyState?.RegionCode,
-                d.BillingAddress.PostalCode,
-                d.BillingAddress.Country,
-                d.BillingAddress.CountryCode,
-                d.BillingAddress.Email,
-                d.BillingAddress.Phone
-            },
-            shippingAddress = new
+                return new
+                {
+                    id = d.Id,
+                    draftNumber = d.DraftNumber,
+                    role = "ShippingRecipient",
+                    shippingAddress = new
+                    {
+                        d.ShippingAddress.Name,
+                        d.ShippingAddress.Company,
+                        d.ShippingAddress.AddressOne,
+                        d.ShippingAddress.AddressTwo,
+                        d.ShippingAddress.TownCity,
+                        countyState = d.ShippingAddress.CountyState?.Name,
+                        regionCode = d.ShippingAddress.CountyState?.RegionCode,
+                        d.ShippingAddress.PostalCode,
+                        d.ShippingAddress.Country,
+                        d.ShippingAddress.CountryCode,
+                        d.ShippingAddress.Email,
+                        d.ShippingAddress.Phone
+                    },
+                    dateCreated = d.DateCreated
+                };
+            }
+
+            return new
             {
-                d.ShippingAddress.Name,
-                d.ShippingAddress.Company,
-                d.ShippingAddress.AddressOne,
-                d.ShippingAddress.AddressTwo,
-                d.ShippingAddress.TownCity,
-                countyState = d.ShippingAddress.CountyState?.Name,
-                regionCode = d.ShippingAddress.CountyState?.RegionCode,
-                d.ShippingAddress.PostalCode,
-                d.ShippingAddress.Country,
-                d.ShippingAddress.CountryCode,
-                d.ShippingAddress.Email,
-                d.ShippingAddress.Phone
-            },
-            currencyCode = d.CurrencyCode,
-            subTotal = d.SubTotal,
-            tax = d.Tax,
-            total = d.Total,
-            dateCreated = d.DateCreated,
-            lineItems = d.LineItems.Select(li => new { li.Name, li.Sku, li.Quantity, li.UnitPrice }).ToList()
+                id = d.Id,
+                draftNumber = d.DraftNumber,
+                role = "Owner",
+                status = d.Status.ToString(),
+                customerEmail = d.CustomerEmail,
+                purchaseOrder = d.PurchaseOrder,
+                notes = d.Notes,
+                billingAddress = new
+                {
+                    d.BillingAddress.Name,
+                    d.BillingAddress.Company,
+                    d.BillingAddress.AddressOne,
+                    d.BillingAddress.AddressTwo,
+                    d.BillingAddress.TownCity,
+                    countyState = d.BillingAddress.CountyState?.Name,
+                    regionCode = d.BillingAddress.CountyState?.RegionCode,
+                    d.BillingAddress.PostalCode,
+                    d.BillingAddress.Country,
+                    d.BillingAddress.CountryCode,
+                    d.BillingAddress.Email,
+                    d.BillingAddress.Phone
+                },
+                shippingAddress = new
+                {
+                    d.ShippingAddress.Name,
+                    d.ShippingAddress.Company,
+                    d.ShippingAddress.AddressOne,
+                    d.ShippingAddress.AddressTwo,
+                    d.ShippingAddress.TownCity,
+                    countyState = d.ShippingAddress.CountyState?.Name,
+                    regionCode = d.ShippingAddress.CountyState?.RegionCode,
+                    d.ShippingAddress.PostalCode,
+                    d.ShippingAddress.Country,
+                    d.ShippingAddress.CountryCode,
+                    d.ShippingAddress.Email,
+                    d.ShippingAddress.Phone
+                },
+                currencyCode = d.CurrencyCode,
+                subTotal = d.SubTotal,
+                tax = d.Tax,
+                total = d.Total,
+                dateCreated = d.DateCreated,
+                lineItems = d.LineItems.Select(li => new { li.Name, li.Sku, li.Quantity, li.UnitPrice }).ToList()
+            };
         }).ToList();
     }
 }

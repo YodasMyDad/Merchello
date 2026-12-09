@@ -27,6 +27,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _editingDraftId: string | null = null;
 
   // Create / Edit Draft Order state
+  @state() private _editingDraftSnapshot: DraftOrderDetailDto | null = null;
   @state() private _customerEmail = "";
   @state() private _customerName = "";
   @state() private _countryCode = "US";
@@ -117,6 +118,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private _openCreateForm(): void {
     this._editingDraftId = null;
+    this._editingDraftSnapshot = null;
     this._customerEmail = "";
     this._customerName = "";
     this._countryCode = "US";
@@ -133,6 +135,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private _openEditForm(draft: DraftOrderDetailDto): void {
     this._editingDraftId = draft.id;
+    this._editingDraftSnapshot = draft;
     this._customerEmail = draft.customerEmail ?? draft.billingAddress?.email ?? "";
     this._customerName = draft.customerName ?? draft.billingAddress?.name ?? "";
     this._countryCode = draft.billingAddress?.countryCode ?? "US";
@@ -175,14 +178,27 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
     this._isBusy = true;
     const reserveMins = Number.parseInt(this._reserveInventoryMinutes, 10);
+    const existing = this._editingDraftId ? this._editingDraftSnapshot : null;
+    const normalizedEmail = this._customerEmail.trim() || undefined;
+    const normalizedName = this._customerName.trim() || undefined;
+    const normalizedCountry = this._countryCode.trim().toUpperCase() || "US";
+    const mergedBillingAddress = {
+      ...(existing?.billingAddress ?? {}),
+      name: normalizedName,
+      email: normalizedEmail,
+      countryCode: normalizedCountry,
+    };
     const payload = {
+      customerId: existing?.customerId ?? null,
       customerEmail: this._customerEmail.trim() || null,
-      billingAddress: {
-        name: this._customerName.trim() || undefined,
-        email: this._customerEmail.trim() || undefined,
-        countryCode: this._countryCode.trim().toUpperCase() || "US",
-      },
-      shippingSameAsBilling: true,
+      billingAddress: mergedBillingAddress,
+      shippingAddress: existing && !existing.shippingSameAsBilling
+        ? existing.shippingAddress ?? null
+        : undefined,
+      shippingSameAsBilling: existing ? existing.shippingSameAsBilling : true,
+      selectedShippingOptionId: existing?.selectedShippingOptionId ?? null,
+      shippingName: existing?.shippingName ?? null,
+      discountDescription: existing?.discountDescription ?? null,
       shippingAmount: Number(this._shippingAmount) || 0,
       discountAmount: Number(this._discountAmount) || 0,
       purchaseOrder: this._purchaseOrder.trim() || null,
@@ -206,6 +222,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
     this._showCreateForm = false;
     this._editingDraftId = null;
+    this._editingDraftSnapshot = null;
     this._selected = data;
     this.#notificationContext?.peek("positive", {
       data: { headline: "Draft saved", message: `Draft ${data.draftNumber} saved.` },

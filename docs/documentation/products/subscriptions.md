@@ -40,27 +40,39 @@ flowchart LR
 Because `ISubscriptionPaymentProvider` is a companion interface (zero breaking changes to `IPaymentProvider`), any custom gateway can opt into subscriptions cleanly:
 
 ```csharp
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
+
 public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymentProvider
 {
-    public Task<SubscriptionProviderResult> CreateSubscriptionAsync(
+    public SubscriptionProviderCapabilities SubscriptionCapabilities => new()
+    {
+        SupportsPause = true,
+        SupportsQuantityUpdate = true,
+        SupportsCancelAtPeriodEnd = true
+    };
+
+    public Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
         CreateProviderSubscriptionRequest request,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> CancelSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
         string providerSubscriptionId,
-        bool cancelAtPeriodEnd,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> PauseSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> PauseSubscriptionAsync(
         string providerSubscriptionId,
-        DateTime? resumeAtUtc,
+        DateTime? resumeAtUtc = null,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> ResumeSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> ResumeSubscriptionAsync(
         string providerSubscriptionId,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> UpdateSubscriptionQuantityAsync(
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
         string providerSubscriptionId,
         int quantity,
         CancellationToken ct = default) { /* ... */ }

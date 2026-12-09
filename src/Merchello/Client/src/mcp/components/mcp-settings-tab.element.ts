@@ -13,6 +13,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { MERCHELLO_MCP_API_KEY_MODAL } from "@mcp/modals/mcp-api-key-modal.token.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -61,6 +62,13 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
 
+  #onStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this._selfTestResult = null;
+    this._selfTestError = null;
+    void this.refreshData();
+  };
+
   constructor() {
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
@@ -74,10 +82,12 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     void this.refreshData();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
   }

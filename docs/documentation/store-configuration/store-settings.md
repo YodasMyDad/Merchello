@@ -16,7 +16,7 @@ All merchant-facing store settings live in **one place**: **Merchello > Configur
 
 ![Merchello Store Settings and Mode Switcher](../assets/screenshots/backoffice-store-settings.png){ loading=lazy }
 
-<figcaption><strong>Store Configuration:</strong> Switch between Simple Mode and Enterprise Mode, lock base currency, set default shipping country, and edit checkout/email/policy tabs.</figcaption>
+<figcaption><strong>Store Configuration:</strong> Switch between Simple Mode and Advanced Mode, lock base currency, set default shipping country, and edit checkout/email/policy tabs.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">

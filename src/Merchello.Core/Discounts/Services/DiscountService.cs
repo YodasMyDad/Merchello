@@ -123,6 +123,7 @@ public class DiscountService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.Discounts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .FirstOrDefaultAsync(d => d.Id == discountId, ct));
         scope.Complete();
         return result;
@@ -417,6 +418,7 @@ public class DiscountService(
             discount = await readScope.ExecuteWithContextAsync(async db =>
                 await db.Discounts
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .FirstOrDefaultAsync(d => d.Id == discountId, ct));
             readScope.Complete();
         }
@@ -771,7 +773,10 @@ public class DiscountService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             discount = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct));
+                await db.Discounts
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct));
             readScope.Complete();
         }
 
@@ -794,7 +799,9 @@ public class DiscountService(
         {
             deleted = await writeScope.ExecuteWithContextAsync(async db =>
             {
-                var tracked = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                var tracked = await db.Discounts
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct);
                 if (tracked == null)
                 {
                     return false;
@@ -977,7 +984,10 @@ public class DiscountService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             discount = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct));
+                await db.Discounts
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct));
             readScope.Complete();
         }
 
@@ -1004,7 +1014,9 @@ public class DiscountService(
         {
             updatedDiscount = await writeScope.ExecuteWithContextAsync(async db =>
             {
-                var tracked = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                var tracked = await db.Discounts
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct);
                 if (tracked == null)
                 {
                     return null;
@@ -1576,6 +1588,7 @@ public class DiscountService(
         {
             var discount = await db.Discounts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .FirstOrDefaultAsync(d => d.Id == parameters.DiscountId, ct);
 
             if (discount == null)
@@ -1714,7 +1727,9 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var discountQuery = db.Discounts.AsNoTracking().AsQueryable();
+            var discountQuery = db.Discounts
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId);
 
             if (parameters.Status.HasValue)
             {
@@ -2425,15 +2440,19 @@ public class DiscountService(
 
             foreach (var code in candidates)
             {
-                created.Add(discountFactory.CreateBulkCouponCode(
+                var coupon = discountFactory.CreateBulkCouponCode(
                     parameters.DiscountId,
                     code,
                     parameters.BatchName,
                     maxRedemptions,
-                    parameters.ExpiresAtUtc));
+                    parameters.ExpiresAtUtc);
+                coupon.StoreId = discount.StoreId ?? storeContext?.GetStampStoreId();
+                created.Add(coupon);
             }
 
-            var trackedDiscount = await db.Discounts.FirstOrDefaultAsync(d => d.Id == parameters.DiscountId, ct);
+            var trackedDiscount = await db.Discounts
+                .ApplyStoreScope(storeContext, d => d.StoreId)
+                .FirstOrDefaultAsync(d => d.Id == parameters.DiscountId, ct);
             if (trackedDiscount != null && !trackedDiscount.IsBulkCodePool)
             {
                 trackedDiscount.IsBulkCodePool = true;
@@ -2468,6 +2487,7 @@ public class DiscountService(
         {
             var query = db.DiscountCouponCodes
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Where(c => c.DiscountId == discountId);
 
             if (!string.IsNullOrWhiteSpace(batchName))
@@ -2509,6 +2529,7 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
             await db.DiscountCouponCodes
+                .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Where(c => c.Id == couponCodeId && c.DiscountId == discountId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.IsRevoked, true), ct));
         scope.Complete();
@@ -2542,6 +2563,7 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
             await db.DiscountCouponCodes
+                .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Where(c =>
                     c.Code == normalizedCode &&
                     !c.IsRevoked &&

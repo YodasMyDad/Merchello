@@ -288,7 +288,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                       `
                     : isZeroTotal
                       ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
-                      : html`<span>${this.engine.t("checkout.pay", "Pay")} ${totalLabel}</span>`}
+                      : html`<span>${this.engine.t("checkout.payNow", "Pay")} ${totalLabel}</span>`}
                 </button>
               </div>
             `

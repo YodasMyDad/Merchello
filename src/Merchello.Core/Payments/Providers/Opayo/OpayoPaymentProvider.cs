@@ -147,7 +147,7 @@ public class OpayoPaymentProvider(
             {
                 Key = "webhookSecret",
                 Label = "Webhook Signing Secret",
-                Description = "Shared secret for verifying X-Opayo-Signature HMAC-SHA256 webhook signatures",
+                Description = "Shared secret for verifying X-Opayo-Signature HMAC-SHA256 webhook signatures (required in Live mode; falls back to Integration Password in Test mode only)",
                 FieldType = ConfigurationFieldType.Password,
                 IsSensitive = true,
                 IsRequired = false,
@@ -289,24 +289,28 @@ public class OpayoPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            if (root.TryGetProperty("vendorTxCode", out var vtxEl))
+            if (request.InvoiceId != Guid.Empty)
             {
-                var returnedRef = vtxEl.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(returnedRef) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedRef) ||
+                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
                 {
-                    return PaymentResult.Failed("Opayo transaction vendorTxCode does not match the requested invoice.");
+                    return PaymentResult.Failed("Opayo transaction vendorTxCode is missing or does not match the requested invoice.");
                 }
             }
 
             var status = root.TryGetProperty("status", out var s) ? s.GetString() ?? string.Empty : string.Empty;
-            var currency = root.TryGetProperty("currency", out var cur) ? cur.GetString() ?? "GBP" : "GBP";
-            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
-                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+            var currency = root.TryGetProperty("currency", out var cur) ? cur.GetString()?.Trim() : null;
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
             {
-                return PaymentResult.Failed($"Opayo transaction currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+                if (string.IsNullOrWhiteSpace(currency) ||
+                    !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed($"Opayo transaction currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                }
             }
+            currency ??= "GBP";
 
             long minor = 0;
             var hasGatewayAmount = root.TryGetProperty("amount", out var amtObj) && amtObj.ValueKind == JsonValueKind.Object &&
@@ -358,9 +362,24 @@ public class OpayoPaymentProvider(
                 new { instructionType = "release", amount = minor },
                 cancellationToken);
 
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return PaymentCaptureResult.Failure($"Opayo release instruction failed ({(int)response.StatusCode}).");
+            }
+
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("status", out var statusEl))
+                {
+                    var captureStatus = statusEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(captureStatus) &&
+                        !string.Equals(captureStatus, "Ok", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return PaymentCaptureResult.Failure($"Opayo release instruction was not accepted (status: {captureStatus}).");
+                    }
+                }
             }
 
             return PaymentCaptureResult.Successful(transactionId, amount.Value);
@@ -413,6 +432,12 @@ public class OpayoPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(body);
+            var refundStatus = doc.RootElement.TryGetProperty("status", out var statusEl) ? statusEl.GetString() : null;
+            if (!string.Equals(refundStatus, "Ok", StringComparison.OrdinalIgnoreCase))
+            {
+                return RefundResult.Failure($"Opayo refund was not accepted (status: {refundStatus ?? "unknown"}).");
+            }
+
             var refundId = doc.RootElement.TryGetProperty("transactionId", out var tid) ? tid.GetString() : null;
             return RefundResult.Successful(refundId ?? $"opayo_ref_{Guid.NewGuid():N}", refundAmount);
         }
@@ -464,9 +489,20 @@ public class OpayoPaymentProvider(
             var status = root.TryGetProperty("status", out var s) ? s.GetString() ?? string.Empty : string.Empty;
             var txType = root.TryGetProperty("transactionType", out var tt) ? tt.GetString() ?? string.Empty : string.Empty;
             var currency = root.TryGetProperty("currency", out var c) ? c.GetString() ?? "GBP" : "GBP";
-            decimal? amount = root.TryGetProperty("amount", out var a) && a.TryGetInt64(out var minor)
-                ? currencyService.FromMinorUnits(minor, currency)
-                : null;
+            decimal? amount = null;
+            if (root.TryGetProperty("amount", out var a))
+            {
+                if (a.ValueKind == JsonValueKind.Number && a.TryGetInt64(out var flatMinor))
+                {
+                    amount = currencyService.FromMinorUnits(flatMinor, currency);
+                }
+                else if (a.ValueKind == JsonValueKind.Object &&
+                         a.TryGetProperty("totalAmount", out var totalAmtEl) &&
+                         totalAmtEl.TryGetInt64(out var nestedMinor))
+                {
+                    amount = currencyService.FromMinorUnits(nestedMinor, currency);
+                }
+            }
             Guid? invoiceId = root.TryGetProperty("vendorTxCode", out var v) && Guid.TryParse(v.GetString(), out var inv)
                 ? inv
                 : null;

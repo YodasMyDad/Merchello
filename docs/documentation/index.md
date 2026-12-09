@@ -228,7 +228,7 @@ All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `
     # Umbraco 17 LTS (use 3.x for Umbraco 18)
     dotnet new install Umbraco.Community.Merchello.StarterSite
     dotnet new merchello-starter -n MyStore
-    cd MyStore && dotnet run
+    cd MyStore && dotnet run --project MyStore.Web
     ```
 
 === "Existing Umbraco Site"

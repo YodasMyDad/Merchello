@@ -133,8 +133,61 @@ public class InventoryService(
         CancellationToken ct)
     {
         var result = new CrudResult<bool>();
+
+        // Publish cancelable "Before" notifications for each component before acquiring locks / opening DB transaction
+        foreach (var comp in components)
+        {
+            var reqQty = comp.Quantity * bundleQuantity;
+            switch (action)
+            {
+                case BundleStockAction.Reserve:
+                {
+                    var n = new StockReservingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock reservation was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+                case BundleStockAction.Release:
+                {
+                    var n = new StockReleasingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock release was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+                case BundleStockAction.Allocate:
+                {
+                    var n = new StockAllocatingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock allocation was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+            }
+        }
+
         var locks = GetSortedStockLocks(components.Select(c => c.ComponentProductId), warehouseId);
         var acquired = 0;
+        List<(Guid ComponentProductId, int RequestedQty, int StockBefore, int StockAfter, int RemainingAvailable, int? ReorderPoint, string? ProductName)> mutatedComponents = [];
 
         try
         {
@@ -146,14 +199,17 @@ public class InventoryService(
 
             for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
+                mutatedComponents.Clear();
                 try
                 {
+                    var committed = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var succeeded = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        committed = await scope.ExecuteWithContextAsync<bool>(async db =>
                         {
                             var compIds = components.Select(c => c.ComponentProductId).Distinct().ToList();
                             var warehousesByProduct = await db.ProductWarehouses
+                                .Include(pw => pw.Product)
                                 .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
                                 .ToDictionaryAsync(pw => pw.ProductId, ct);
 
@@ -242,6 +298,15 @@ public class InventoryService(
                                         return false;
                                 }
 
+                                mutatedComponents.Add((
+                                    comp.ComponentProductId,
+                                    reqQty,
+                                    stockBefore,
+                                    pw.Stock,
+                                    Math.Max(0, pw.Stock - pw.ReservedStock),
+                                    pw.ReorderPoint,
+                                    pw.Product?.Name));
+
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     comp.ComponentProductId,
                                     warehouseId,
@@ -261,13 +326,13 @@ public class InventoryService(
                             return true;
                         });
 
-                        if (succeeded)
+                        if (committed)
                         {
                             scope.Complete();
                         }
                     }
 
-                    return result;
+                    break;
                 }
                 catch (DbUpdateConcurrencyException)
                 {
@@ -292,6 +357,70 @@ public class InventoryService(
             for (var i = acquired - 1; i >= 0; i--)
             {
                 locks[i].Release();
+            }
+        }
+
+        // Publish "After" notifications and ensure default variant availability outside stock locks & scope
+        if (result.ResultObject && mutatedComponents.Count > 0)
+        {
+            int? storeLowStockThreshold = null;
+            if (action == BundleStockAction.Allocate && storeSettingsService != null)
+            {
+                var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(ct))
+                    .Merchello.LowStockThreshold;
+                if (storeThreshold > 0)
+                {
+                    storeLowStockThreshold = storeThreshold;
+                }
+            }
+
+            foreach (var comp in mutatedComponents)
+            {
+                switch (action)
+                {
+                    case BundleStockAction.Reserve:
+                        await notificationPublisher.PublishAsync(
+                            new StockReservedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.RemainingAvailable),
+                            ct);
+                        break;
+                    case BundleStockAction.Release:
+                        await notificationPublisher.PublishAsync(
+                            new StockReleasedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty),
+                            ct);
+                        break;
+                    case BundleStockAction.Allocate:
+                        await notificationPublisher.PublishAsync(
+                            new StockAllocatedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.StockAfter),
+                            ct);
+
+                        var effectiveReorderPoint = comp.ReorderPoint ?? storeLowStockThreshold;
+                        if (effectiveReorderPoint.HasValue && comp.StockAfter <= effectiveReorderPoint.Value)
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new LowStockNotification(comp.ComponentProductId, warehouseId, comp.ProductName, comp.StockAfter, effectiveReorderPoint.Value),
+                                ct);
+                        }
+
+                        if (comp.StockAfter == 0)
+                        {
+                            var product = await GetProductByIdAsync(comp.ComponentProductId, ct);
+                            if (product?.Default == true)
+                            {
+                                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, ct);
+                            }
+                        }
+                        break;
+                    case BundleStockAction.Reverse:
+                        await notificationPublisher.PublishAsync(
+                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment reversal/return"),
+                            ct);
+                        break;
+                    case BundleStockAction.RestoreToReservation:
+                        await notificationPublisher.PublishAsync(
+                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment cancelled/deleted - returned to reserved stock"),
+                            ct);
+                        break;
+                }
             }
         }
 

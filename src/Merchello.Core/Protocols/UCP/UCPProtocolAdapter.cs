@@ -29,7 +29,9 @@ using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -1684,7 +1686,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         }
 
         var invoice = await _invoiceService.GetInvoiceAsync(invoiceId, ct);
+        var ambientScope = StoreContext.TryGetAmbientScopeFilter();
         if (invoice == null ||
+            (ambientScope != null && !invoice.StoreId.MatchesStoreScope(ambientScope)) ||
             !string.Equals(invoice.Source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase) ||
             string.IsNullOrWhiteSpace(invoice.Source?.SourceId) ||
             !string.Equals(invoice.Source.SourceId, agentIdentity.AgentId, StringComparison.OrdinalIgnoreCase))
@@ -3201,6 +3205,22 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (invoice.PricesIncludeTax && computed > total)
         {
             var excess = computed - total;
+            if (shipping > 0 &&
+                invoice.ExtendedData != null &&
+                invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
+                decimal.TryParse(rateObj.UnwrapJsonElement()?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var shipRate) &&
+                shipRate > 0m)
+            {
+                var netShip = Math.Round(shipping / (1m + (shipRate / 100m)), 0, MidpointRounding.AwayFromZero);
+                var embeddedShipVat = Math.Max(0L, shipping - (long)netShip);
+                if (embeddedShipVat > 0 && excess >= embeddedShipVat)
+                {
+                    var reduceShip = Math.Min(excess, Math.Min(embeddedShipVat, shipping));
+                    shipping -= reduceShip;
+                    excess -= reduceShip;
+                }
+            }
+
             var reduceSubtotal = Math.Min(excess, subtotal);
             subtotal -= reduceSubtotal;
             excess -= reduceSubtotal;

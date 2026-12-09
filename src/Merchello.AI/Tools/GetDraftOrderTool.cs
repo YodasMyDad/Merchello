@@ -53,6 +53,11 @@ public sealed class GetDraftOrderTool(
             return MerchelloAIToolResults.NotFound($"Draft order '{args.DraftOrderId}' was not found.");
         }
 
+        if (!await MerchelloAIToolResults.HasEntityStoreAccessAsync(scope.ServiceProvider, authorizer, draft.StoreId, cancellationToken))
+        {
+            return MerchelloAIToolResults.NotFound($"Draft order '{args.DraftOrderId}' was not found.");
+        }
+
         return new
         {
             draftOrderId = draft.Id,

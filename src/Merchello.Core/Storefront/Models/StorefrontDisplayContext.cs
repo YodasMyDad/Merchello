@@ -47,10 +47,10 @@ public record StorefrontDisplayContext(
         bool DisplayPricesIncTax,
         string TaxCountryCode,
         string? TaxRegionCode,
+        bool IsShippingTaxable,
+        decimal? ShippingTaxRate,
+        Tax.Providers.Models.ShippingTaxMode ShippingTaxMode,
         bool CatalogPricesIncludeTax,
-        bool IsShippingTaxable = true,
-        decimal? ShippingTaxRate = null,
-        Tax.Providers.Models.ShippingTaxMode ShippingTaxMode = Tax.Providers.Models.ShippingTaxMode.ProviderCalculated,
         bool ShippingPricesIncludeTax = false)
         : this(
             CurrencyCode,

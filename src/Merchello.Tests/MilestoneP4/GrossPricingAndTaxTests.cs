@@ -259,9 +259,11 @@ public class GrossPricingAndTaxTests : IClassFixture<ServiceTestFixture>
             TaxCountryCode: "GB",
             TaxRegionCode: null,
             IsShippingTaxable: true,
-            ShippingTaxRate: 20m,
-            CatalogPricesIncludeTax: true,
-            ShippingPricesIncludeTax: true);
+            ShippingTaxRate: 20m)
+        {
+            CatalogPricesIncludeTax = true,
+            ShippingPricesIncludeTax = true
+        };
 
         var displayPrice = await product.GetDisplayPriceAsync(grossContext, taxServiceMock.Object, _currencyService);
 

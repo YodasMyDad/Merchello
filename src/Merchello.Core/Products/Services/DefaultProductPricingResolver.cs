@@ -26,6 +26,7 @@ public class DefaultProductPricingResolver(
                 CountryCode = context.CountryCode,
                 MarketId = context.MarketId,
                 CustomerSegmentIds = context.CustomerSegmentIds,
+                MemberGroupKeys = context.MemberGroupKeys,
                 MemberGroupNames = context.MemberGroupNames,
                 StorePricesIncludeTax = context.StorePricesIncludeTax
             },

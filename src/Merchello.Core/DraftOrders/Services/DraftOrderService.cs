@@ -197,6 +197,7 @@ public class DraftOrderService(
                 updated = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var tracked = await db.DraftOrders
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
                         .Include(d => d.LineItems)
                         .AsSplitQuery()
                         .FirstOrDefaultAsync(d => d.Id == id, ct);
@@ -276,6 +277,7 @@ public class DraftOrderService(
         var draft = await scope.ExecuteWithContextAsync(async db =>
             await db.DraftOrders
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
                 .Include(d => d.LineItems.OrderBy(li => li.SortOrder))
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(d => d.Id == id, ct));
@@ -371,6 +373,7 @@ public class DraftOrderService(
             var ok = await scope.ExecuteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Include(d => d.LineItems)
                     .AsSplitQuery()
                     .FirstOrDefaultAsync(d => d.Id == parameters.DraftOrderId, ct);
@@ -538,6 +541,7 @@ public class DraftOrderService(
                     {
                         // Atomic status guard inside transaction prevents concurrent double-conversion
                         var claimed = await db.DraftOrders
+                            .ApplyStoreScope(storeContext, d => d.StoreId)
                             .Where(d => d.Id == parameters.DraftOrderId &&
                                         d.Status != DraftOrderStatus.Completed &&
                                         d.Status != DraftOrderStatus.Cancelled &&
@@ -549,6 +553,7 @@ public class DraftOrderService(
                         if (claimed == 0)
                         {
                             var already = await db.DraftOrders.AsNoTracking()
+                                .ApplyStoreScope(storeContext, d => d.StoreId)
                                 .FirstOrDefaultAsync(d => d.Id == parameters.DraftOrderId, ct);
                             if (already?.Status == DraftOrderStatus.Completed && already.ConvertedInvoiceId.HasValue)
                             {
@@ -562,6 +567,7 @@ public class DraftOrderService(
                         }
 
                         var trackedDraft = await db.DraftOrders
+                            .ApplyStoreScope(storeContext, d => d.StoreId)
                             .Include(d => d.LineItems.OrderBy(li => li.SortOrder))
                             .AsSplitQuery()
                             .FirstOrDefaultAsync(d => d.Id == parameters.DraftOrderId, ct);
@@ -803,7 +809,9 @@ public class DraftOrderService(
             {
                 await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var tracked = await db.DraftOrders.FirstOrDefaultAsync(d => d.Id == id, ct);
+                    var tracked = await db.DraftOrders
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
+                        .FirstOrDefaultAsync(d => d.Id == id, ct);
                     if (tracked == null)
                     {
                         return false;
@@ -871,6 +879,7 @@ public class DraftOrderService(
                 transitioned = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var rows = await db.DraftOrders
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
                         .Where(d => d.Id == draftOrderId && d.Status != DraftOrderStatus.Completed)
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(d => d.Status, DraftOrderStatus.Completed)
@@ -932,6 +941,7 @@ public class DraftOrderService(
             var deleted = await scope.ExecuteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Include(d => d.LineItems)
                     .FirstOrDefaultAsync(d => d.Id == id, ct);
                 if (tracked == null)
@@ -1183,8 +1193,8 @@ public class DraftOrderService(
                 entity.UnitPrice,
                 entity.Cost,
                 entity.Quantity,
-                entity.IsTaxable && !draft.TaxExempt,
-                draft.TaxExempt ? 0m : entity.TaxRate);
+                entity.IsTaxable,
+                entity.TaxRate);
             calcItem.Id = entity.Id;
             calcItem.LineItemType = entity.LineItemType;
             calcItem.TaxGroupId = entity.TaxGroupId;

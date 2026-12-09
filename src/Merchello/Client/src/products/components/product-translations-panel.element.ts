@@ -1,4 +1,5 @@
 import { LitElement, css, html, nothing, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import type { PropertyValues } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -32,6 +33,25 @@ export class MerchelloProductTranslationsPanelElement extends UmbElementMixin(Li
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+  }
+
+  protected override updated(changedProperties: PropertyValues): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("productRootId")) {
+      this._translatedCultures = [];
+      this._translation = null;
+      if (this.productRootId) {
+        void this._loadTranslatedCultures();
+      }
+    }
+  }
+
+  private async _loadTranslatedCultures(): Promise<void> {
+    if (!this.productRootId) return;
+    const requestedRootId = this.productRootId;
+    const { data } = await MerchelloApi.getProductTranslatedCultures(requestedRootId);
+    if (!this.isConnected || this.productRootId !== requestedRootId) return;
+    this._translatedCultures = data ?? [];
   }
 
   private async _handleCultureChange(e: CustomEvent<{ culture: string; isDefault: boolean }>): Promise<void> {

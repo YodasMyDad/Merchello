@@ -10,16 +10,22 @@
 ## Install via CLI
 
 ```bash
-# Option A: Brand-new Starter Site (Umbraco 17 LTS; use @3.3.0 for Umbraco 18)
-dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+# Option A: Brand-new Starter Site (Umbraco 17 LTS 2.x; use 3.x for Umbraco 18)
+dotnet new install Umbraco.Community.Merchello.StarterSite
 dotnet new merchello-starter -n MyStore
+cd MyStore && dotnet run --project MyStore.Web
 
 # Option B: Add to an existing Umbraco project
-dotnet add package Umbraco.Community.Merchello --version 2.3.0
+dotnet add package Umbraco.Community.Merchello
 
-# Optional: In-backoffice Umbraco.AI Copilot & Prompt integration
+# Optional companion packages
 dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+dotnet add package Umbraco.Community.Merchello.AI
+dotnet add package Umbraco.Automate
+dotnet add package Umbraco.Community.Merchello.Automate
+dotnet add package Umbraco.Community.Merchello.uSync
+dotnet add package Umbraco.Community.Merchello.Deploy
+dotnet add package Umbraco.Community.Merchello.Testing
 ```
 
 ## Verified `Program.cs`

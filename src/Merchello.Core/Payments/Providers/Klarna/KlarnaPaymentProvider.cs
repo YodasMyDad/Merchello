@@ -157,7 +157,7 @@ public class KlarnaPaymentProvider(
             {
                 Key = "webhookSecret",
                 Label = "Webhook Signing Secret",
-                Description = "Optional HMAC-SHA256 secret for X-Klarna-Signature webhook validation (defaults to API password)",
+                Description = "HMAC-SHA256 secret for X-Klarna-Signature webhook validation (required in Live mode; defaults to API password in Test mode only)",
                 FieldType = ConfigurationFieldType.Password,
                 IsSensitive = true,
                 IsRequired = false
@@ -314,6 +314,11 @@ public class KlarnaPaymentProvider(
             // Exchange Klarna authorization token for a real Klarna order
             var currency = (request.CurrencyCode ?? "EUR").Trim().ToUpperInvariant();
             var amount = request.Amount ?? 0m;
+            if (amount <= 0m)
+            {
+                return PaymentResult.Failed("Klarna order amount must be greater than zero.");
+            }
+
             var minorAmount = currencyService.ToMinorUnits(amount, currency);
 
             try
@@ -353,6 +358,11 @@ public class KlarnaPaymentProvider(
                 var orderId = doc.RootElement.TryGetProperty("order_id", out var oid) ? oid.GetString() : null;
                 var fraudStatus = doc.RootElement.TryGetProperty("fraud_status", out var fs) ? fs.GetString() : null;
 
+                if (string.IsNullOrWhiteSpace(orderId))
+                {
+                    return PaymentResult.Failed("Klarna did not return an order_id.");
+                }
+
                 if (string.Equals(fraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
                     return PaymentResult.Failed("Klarna rejected the order.", "fraud_rejected");
@@ -360,7 +370,7 @@ public class KlarnaPaymentProvider(
 
                 if (string.Equals(fraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Pending(orderId ?? authToken, amount);
+                    return PaymentResult.Pending(orderId, amount);
                 }
 
                 if (!string.Equals(fraudStatus, "ACCEPTED", StringComparison.OrdinalIgnoreCase))
@@ -368,7 +378,7 @@ public class KlarnaPaymentProvider(
                     return PaymentResult.Failed($"Unexpected Klarna fraud_status: {fraudStatus ?? "unknown"}.", "fraud_unknown");
                 }
 
-                return PaymentResult.Authorized(orderId ?? authToken, amount);
+                return PaymentResult.Authorized(orderId, amount);
             }
             catch (Exception ex)
             {
@@ -394,35 +404,49 @@ public class KlarnaPaymentProvider(
 
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
-            if (root.TryGetProperty("merchant_reference1", out var refEl))
+            if (request.InvoiceId != Guid.Empty)
             {
-                var returnedRef = refEl.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(returnedRef) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                var returnedRef = root.TryGetProperty("merchant_reference1", out var refEl) ? refEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedRef) ||
+                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
                 {
-                    return PaymentResult.Failed("Klarna order merchant_reference1 does not match the requested invoice.");
+                    return PaymentResult.Failed("Klarna order merchant_reference1 is missing or does not match the requested invoice.");
                 }
             }
 
             var status = root.TryGetProperty("status", out var s) ? s.GetString() ?? string.Empty : string.Empty;
-            var currency = root.TryGetProperty("purchase_currency", out var cur) ? cur.GetString() ?? "EUR" : "EUR";
-            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
-                !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+            var currency = root.TryGetProperty("purchase_currency", out var cur) ? cur.GetString()?.Trim() : null;
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
             {
-                return PaymentResult.Failed($"Klarna order currency ({currency}) does not match expected currency ({request.CurrencyCode}).");
+                if (string.IsNullOrWhiteSpace(currency) ||
+                    !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed($"Klarna order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                }
             }
+            currency ??= "EUR";
 
-            long minor = 0;
-            var hasGatewayAmount = root.TryGetProperty("order_amount", out var amt) && amt.TryGetInt64(out minor);
-            var amount = hasGatewayAmount ? currencyService.FromMinorUnits(minor, currency) : 0m;
+            long orderMinor = 0;
+            var hasOrderAmount = root.TryGetProperty("order_amount", out var amt) && amt.TryGetInt64(out orderMinor);
+            long capturedMinor = 0;
+            var hasCapturedAmount = root.TryGetProperty("captured_amount", out var capAmt) && capAmt.TryGetInt64(out capturedMinor);
 
-            return status.ToUpperInvariant() switch
+            var normalizedStatus = status.ToUpperInvariant();
+            var effectiveMinor = normalizedStatus == "PART_CAPTURED"
+                ? (hasCapturedAmount ? capturedMinor : 0L)
+                : (normalizedStatus == "CAPTURED" && hasCapturedAmount ? capturedMinor : (hasOrderAmount ? orderMinor : 0L));
+            var hasEffectiveAmount = normalizedStatus == "PART_CAPTURED"
+                ? hasCapturedAmount
+                : (hasCapturedAmount || hasOrderAmount);
+            var amount = hasEffectiveAmount ? currencyService.FromMinorUnits(effectiveMinor, currency) : 0m;
+
+            return normalizedStatus switch
             {
-                "CAPTURED" or "PART_CAPTURED" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Klarna captured order did not report a valid amount."),
+                "CAPTURED" or "PART_CAPTURED" when !hasEffectiveAmount || amount <= 0m => PaymentResult.Failed("Klarna captured order did not report a valid captured amount."),
                 "CAPTURED" or "PART_CAPTURED" => PaymentResult.Completed(existingOrderId, amount),
-                "AUTHORIZED" when !hasGatewayAmount || amount <= 0m => PaymentResult.Failed("Klarna authorized order did not report a valid amount."),
-                "AUTHORIZED" => PaymentResult.Authorized(existingOrderId, amount),
+                "AUTHORIZED" when !hasOrderAmount || orderMinor <= 0L => PaymentResult.Failed("Klarna authorized order did not report a valid amount."),
+                "AUTHORIZED" => PaymentResult.Authorized(existingOrderId, currencyService.FromMinorUnits(orderMinor, currency)),
                 _ => PaymentResult.Failed($"Klarna order status: {status}", status)
             };
         }
@@ -579,12 +603,30 @@ public class KlarnaPaymentProvider(
             };
 
             var refundId = root.TryGetProperty("refund_id", out var rid) ? rid.GetString() : null;
+            if (eventType == WebhookEventType.RefundCompleted)
+            {
+                if (root.TryGetProperty("refunded_amount", out var refAmtEl) && refAmtEl.TryGetInt64(out var refMinor))
+                {
+                    amount = currencyService.FromMinorUnits(refMinor, currency);
+                }
+                else if (root.TryGetProperty("refund", out var refObj) &&
+                         refObj.ValueKind == JsonValueKind.Object &&
+                         refObj.TryGetProperty("refunded_amount", out var nestedRefEl) &&
+                         nestedRefEl.TryGetInt64(out var nestedRefMinor))
+                {
+                    amount = currencyService.FromMinorUnits(nestedRefMinor, currency);
+                }
+            }
+
+            var eventId = !string.IsNullOrWhiteSpace(refundId)
+                ? $"{orderId}:{eventName}:{refundId}"
+                : $"{orderId}:{eventName}";
 
             return Task.FromResult(new WebhookProcessingResult
             {
                 Success = true,
                 EventType = eventType,
-                EventId = $"{orderId}:{eventName}",
+                EventId = eventId,
                 TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
                     ? refundId
                     : orderId,

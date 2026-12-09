@@ -408,4 +408,41 @@ public class CheckoutMemberService(
         var member = await memberManager.GetCurrentMemberAsync();
         return member?.Key;
     }
+
+    /// <inheritdoc />
+    public async Task<(IReadOnlyList<Guid> MemberGroupKeys, IReadOnlyList<string> MemberGroupNames)> GetCurrentMemberGroupsAsync(CancellationToken ct = default)
+    {
+        if (!memberManager.IsLoggedIn())
+        {
+            return ([], []);
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return ([], []);
+        }
+
+        var roles = await memberManager.GetRolesAsync(member);
+        if (roles == null || roles.Count == 0)
+        {
+            return ([], []);
+        }
+
+        var names = roles
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        List<Guid> keys = [];
+        foreach (var name in names)
+        {
+            var group = await memberGroupService.GetByNameAsync(name);
+            if (group != null)
+            {
+                keys.Add(group.Key);
+            }
+        }
+
+        return (keys, names);
+    }
 }

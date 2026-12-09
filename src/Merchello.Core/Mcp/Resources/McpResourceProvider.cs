@@ -9,6 +9,7 @@ using Merchello.Core.HealthChecks.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -22,7 +23,9 @@ namespace Merchello.Core.Mcp.Resources;
 public class McpResourceProvider(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IMerchelloStoreSettingsService storeSettingsService,
-    IServiceProvider serviceProvider) : IMcpResourceProvider
+    IServiceProvider serviceProvider,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpResourceProvider
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -153,17 +156,37 @@ public class McpResourceProvider(
     {
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
 
+        var allowedProductRootIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
+        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var counts = await scope.ExecuteWithContextAsync(async db => new
         {
-            productRoots = await db.RootProducts.AsNoTracking().CountAsync(ct),
-            variants = await db.Products.AsNoTracking().CountAsync(ct),
-            warehouses = await db.Warehouses.AsNoTracking().CountAsync(ct),
+            productRoots = allowedProductRootIds != null
+                ? await db.RootProducts.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.Id), ct)
+                : await db.RootProducts.AsNoTracking().CountAsync(ct),
+            variants = allowedProductRootIds != null
+                ? await db.Products.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.ProductRootId), ct)
+                : await db.Products.AsNoTracking().CountAsync(ct),
+            warehouses = allowedWarehouseIds != null
+                ? await db.Warehouses.AsNoTracking().CountAsync(w => allowedWarehouseIds.Contains(w.Id), ct)
+                : await db.Warehouses.AsNoTracking().CountAsync(ct),
             suppliers = await db.Suppliers.AsNoTracking().CountAsync(ct),
             taxGroups = await db.TaxGroups.AsNoTracking().CountAsync(ct),
-            shippingOptions = await db.ShippingOptions.AsNoTracking().CountAsync(ct),
-            enabledProviders = await db.ProviderConfigurations.AsNoTracking().CountAsync(p => p.IsEnabled, ct),
+            shippingOptions = allowedWarehouseIds != null
+                ? await db.ShippingOptions.AsNoTracking().CountAsync(s => allowedWarehouseIds.Contains(s.WarehouseId), ct)
+                : await db.ShippingOptions.AsNoTracking().CountAsync(ct),
+            enabledProviders = await db.ProviderConfigurations.AsNoTracking()
+                .Where(p => p.IsEnabled && (p.StoreId == null || storeContext == null || storeContext.IsAllStoresScope || p.StoreId == storeContext.CurrentStoreId))
+                .Select(p => p.ProviderKey)
+                .Distinct()
+                .CountAsync(ct),
             pendingProposals = await db.McpActionProposals.AsNoTracking()
+                .ApplyStoreScope(storeContext, p => p.StoreId)
                 .CountAsync(p => p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > DateTime.UtcNow, ct)
         });
         scope.Complete();
@@ -405,11 +428,22 @@ public class McpResourceProvider(
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var defaultLowStock = Math.Max(0, runtime.Merchello.LowStockThreshold);
 
+        var allowedProductRootIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
+        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var summary = await scope.ExecuteWithContextAsync(async db =>
         {
-            var productRootCount = await db.RootProducts.AsNoTracking().CountAsync(ct);
-            var variantCount = await db.Products.AsNoTracking().CountAsync(ct);
+            var productRootCount = allowedProductRootIds != null
+                ? await db.RootProducts.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.Id), ct)
+                : await db.RootProducts.AsNoTracking().CountAsync(ct);
+            var variantCount = allowedProductRootIds != null
+                ? await db.Products.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.ProductRootId), ct)
+                : await db.Products.AsNoTracking().CountAsync(ct);
             var productTypes = await db.ProductTypes
                 .AsNoTracking()
                 .OrderBy(t => t.Name)
@@ -423,9 +457,19 @@ public class McpResourceProvider(
                 .Take(50)
                 .ToListAsync(ct);
 
-            var trackedStock = await db.ProductWarehouses
+            var trackedStockQuery = db.ProductWarehouses
                 .AsNoTracking()
-                .Where(pw => pw.TrackStock)
+                .Where(pw => pw.TrackStock);
+            if (allowedWarehouseIds != null)
+            {
+                trackedStockQuery = trackedStockQuery.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+            }
+            if (allowedProductRootIds != null)
+            {
+                trackedStockQuery = trackedStockQuery.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
+            }
+
+            var trackedStock = await trackedStockQuery
                 .Select(pw => new { pw.Stock, pw.ReservedStock, pw.ReorderPoint })
                 .ToListAsync(ct);
 
@@ -474,6 +518,7 @@ public class McpResourceProvider(
         var proposals = await scope.ExecuteWithContextAsync(async db =>
             await db.McpActionProposals
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, p => p.StoreId)
                 .OrderByDescending(p => p.DateCreatedUtc)
                 .Take(20)
                 .Select(p => new

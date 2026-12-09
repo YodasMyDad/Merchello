@@ -43,6 +43,7 @@ public class MerchelloStoreContextMiddleware(
             var explicitHeader = context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
             var explicitQuery = context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
+            var hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
 
             var isBackofficeApi =
                 path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase) ||
@@ -50,6 +51,7 @@ public class MerchelloStoreContextMiddleware(
                 path.StartsWith("/umbraco/merchello/dataSyncHub", StringComparison.OrdinalIgnoreCase);
             var isAllRequested = isBackofficeApi &&
                 string.Equals(explicitToken, Constants.MultiStore.AllStoresScopeToken, StringComparison.OrdinalIgnoreCase);
+            var isAccessibleBootstrap = path.Equals("/umbraco/api/v1/stores/accessible", StringComparison.OrdinalIgnoreCase);
 
             Guid? umbracoRootKey = null;
             if (string.IsNullOrWhiteSpace(explicitToken) &&
@@ -75,6 +77,19 @@ public class MerchelloStoreContextMiddleware(
                 context.Request.Host.Value,
                 path,
                 context.RequestAborted);
+
+            // Fail closed when a caller explicitly targets an unknown or archived/inactive store
+            // (allow the switcher bootstrap endpoint to recover stale client sessionStorage cleanly).
+            if (hasExplicitRequestToken && !isAllRequested && !isAccessibleBootstrap && resolvedStore != null)
+            {
+                var matchedById = Guid.TryParse(explicitToken, out var requestedId) && resolvedStore.Id == requestedId;
+                var matchedByKey = string.Equals(resolvedStore.StoreKey, explicitToken, StringComparison.OrdinalIgnoreCase);
+                if (!matchedById && !matchedByKey)
+                {
+                    await WriteStoreNotFoundAsync(context);
+                    return;
+                }
+            }
 
             if (isBackofficeApi && resolvedStore != null)
             {
@@ -197,6 +212,15 @@ public class MerchelloStoreContextMiddleware(
         context.Response.ContentType = "application/json";
         await context.Response.WriteAsync(
             """{"error":"You do not have permission to access the requested store."}""",
+            context.RequestAborted);
+    }
+
+    private static async Task WriteStoreNotFoundAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(
+            """{"error":"The requested store was not found or is inactive."}""",
             context.RequestAborted);
     }
 

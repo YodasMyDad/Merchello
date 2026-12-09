@@ -41,14 +41,11 @@ flowchart LR
 ### Custom PDF Renderer (`IOrderDocumentRenderer`)
 
 ```csharp
-// Inject IOrderDocumentRenderer to render any saved template for an Invoice or Order
-var pdf = await orderDocumentRenderer.RenderAsync(
-    new RenderOrderDocumentParameters
-    {
-        TemplateAlias = "uk-vat-invoice",
-        InvoiceId = invoiceId
-    },
-    cancellationToken);
+// Inject IOrderDocumentRenderer to render a PDF invoice, packing slip, or batch print pack
+var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
+    invoiceId,
+    templateAlias: "uk-vat-invoice",
+    ct: cancellationToken);
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 

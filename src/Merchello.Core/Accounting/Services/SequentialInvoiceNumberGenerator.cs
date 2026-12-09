@@ -3,6 +3,9 @@ using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Merchello.Core.Accounting.Services;
@@ -88,17 +91,56 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
             }
         }
 
-        var maxNumber = await FindMaxSequenceNumberAsync(db, lookupPrefix, lookupSuffix, seqFormat, cancellationToken);
+        var scopeFilter = await ResolveStoreScopeFilterAsync(db, context, cancellationToken);
+        var maxNumber = await FindMaxSequenceNumberAsync(db, lookupPrefix, lookupSuffix, seqFormat, scopeFilter, cancellationToken);
         var nextContext = new InvoiceNumberGenerationContext
         {
             Prefix = prefix,
             Template = context.Template,
             StoreKey = context.StoreKey,
+            StoreId = context.StoreId,
             Sequence = maxNumber + 1,
             UtcNow = context.UtcNow
         };
 
         return FormatNumber(nextContext);
+    }
+
+    private static async Task<StoreScopeFilter?> ResolveStoreScopeFilterAsync(
+        MerchelloDbContext db,
+        InvoiceNumberGenerationContext context,
+        CancellationToken cancellationToken)
+    {
+        if (context.StoreId.HasValue && context.StoreId.Value != Guid.Empty)
+        {
+            var isDefault = await db.MerchelloStores
+                .AsNoTracking()
+                .Where(s => s.Id == context.StoreId.Value)
+                .Select(s => (bool?)s.IsDefault)
+                .FirstOrDefaultAsync(cancellationToken) ?? string.Equals(context.StoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+            return new StoreScopeFilter(IsAllStores: false, IsDefaultStore: isDefault, StoreId: context.StoreId.Value);
+        }
+
+        if (StoreContext.TryGetAmbientScopeFilter() is { IsAllStores: false } ambient)
+        {
+            return ambient;
+        }
+
+        if (!string.IsNullOrWhiteSpace(context.StoreKey))
+        {
+            var normalizedKey = context.StoreKey.Trim().ToLowerInvariant();
+            var matched = await db.MerchelloStores
+                .AsNoTracking()
+                .Where(s => s.StoreKey == normalizedKey)
+                .Select(s => new { s.Id, s.IsDefault })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (matched != null)
+            {
+                return new StoreScopeFilter(IsAllStores: false, IsDefaultStore: matched.IsDefault, StoreId: matched.Id);
+            }
+        }
+
+        return null;
     }
 
     private static string ReplaceStaticTokens(string template, InvoiceNumberGenerationContext context)
@@ -121,6 +163,7 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
         string lookupPrefix,
         string lookupSuffix,
         string? seqFormat,
+        StoreScopeFilter? scopeFilter,
         CancellationToken cancellationToken)
     {
         var parseStyle = !string.IsNullOrEmpty(seqFormat) && (seqFormat[0] == 'X' || seqFormat[0] == 'x')
@@ -135,6 +178,11 @@ public partial class SequentialInvoiceNumberGenerator : IInvoiceNumberGenerator
             var query = db.Invoices
                 .AsNoTracking()
                 .Where(i => i.InvoiceNumber.StartsWith(lookupPrefix));
+
+            if (scopeFilter != null)
+            {
+                query = query.ApplyStoreScope(scopeFilter, i => i.StoreId);
+            }
 
             if (!string.IsNullOrEmpty(lookupSuffix))
             {

@@ -673,6 +673,16 @@ public class CheckoutApiController(
             });
         }
 
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return BadRequest(new ApplyDiscountResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
+            });
+        }
+
         // Capture display-currency discount before the operation for analytics delta
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
@@ -1043,6 +1053,16 @@ public class CheckoutApiController(
             {
                 Success = false,
                 Message = "No basket found."
+            });
+        }
+
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return BadRequest(new ApplyDiscountResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
             });
         }
 

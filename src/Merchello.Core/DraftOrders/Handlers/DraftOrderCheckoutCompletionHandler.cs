@@ -2,6 +2,9 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -10,13 +13,14 @@ namespace Merchello.Core.DraftOrders.Handlers;
 
 /// <summary>
 /// Completes a linked <see cref="Models.DraftOrder"/> (and revokes its payment link token)
-/// when payment succeeds for a checkout invoice initiated via <c>/checkout/draft/{token}</c>.
+/// when payment settles in full for a checkout invoice initiated via <c>/checkout/draft/{token}</c>.
 /// </summary>
 [NotificationHandlerPriority(1500)]
 public class DraftOrderCheckoutCompletionHandler(
     IInvoiceService invoiceService,
     IDraftOrderService draftOrderService,
-    ILogger<DraftOrderCheckoutCompletionHandler> logger)
+    ILogger<DraftOrderCheckoutCompletionHandler> logger,
+    IPaymentService? paymentService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
@@ -39,6 +43,22 @@ public class DraftOrderCheckoutCompletionHandler(
             if (invoice == null)
             {
                 return;
+            }
+
+            // Only complete the draft order once the invoice is fully Paid (never on partial split-tender payments)
+            if (paymentService != null)
+            {
+                var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = invoice.Payments ?? [],
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
+                    StoreCurrencyCode = invoice.StoreCurrencyCode
+                });
+                if (status.Status != InvoicePaymentStatus.Paid)
+                {
+                    return;
+                }
             }
 
             Guid? draftOrderId = null;

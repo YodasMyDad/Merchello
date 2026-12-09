@@ -20,7 +20,7 @@ flowchart LR
 
 ## 1. Composable Discount Rule Providers (`IDiscountRuleProvider`)
 
-Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
+Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`country`, `order-property`, `line-item-property`, `payment-method`, `shipping-method`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
 
 ```csharp
 using Merchello.Core.Discounts.Providers.Interfaces;

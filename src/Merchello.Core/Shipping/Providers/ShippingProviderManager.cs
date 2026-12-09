@@ -174,7 +174,8 @@ public class ShippingProviderManager(
         var plaintextSettings = UnprotectSettingsJson(configuration.SettingsJson);
         var protectedSettings = ProtectSettingsJson(plaintextSettings);
 
-        var targetStoreId = configuration.StoreId ?? ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var targetStoreId = ambientTargetStoreId ?? configuration.StoreId;
 
         async Task<ShippingProviderConfiguration> PersistAsync()
         {
@@ -240,6 +241,7 @@ public class ShippingProviderManager(
         return new ShippingProviderConfiguration
         {
             Id = result.Id,
+            StoreId = result.StoreId,
             ProviderKey = result.ProviderKey,
             DisplayName = result.DisplayName,
             IsEnabled = result.IsEnabled,

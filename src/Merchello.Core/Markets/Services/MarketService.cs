@@ -206,6 +206,7 @@ public class MarketService(
             var updated = await scope.ExecuteWithContextAsync(async db =>
             {
                 var market = await db.Markets
+                    .ApplyStoreScope(storeContext, m => m.StoreId)
                     .Include(m => m.Countries)
                     .FirstOrDefaultAsync(m => m.Id == id, ct);
                 if (market == null)
@@ -342,10 +343,7 @@ public class MarketService(
 
     private async Task InvalidateCachesAsync(Guid? storeId, CancellationToken ct)
     {
+        _ = storeId;
         await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
-        if (storeId.HasValue && storeId.Value != Guid.Empty)
-        {
-            await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(storeId.Value), ct);
-        }
     }
 }

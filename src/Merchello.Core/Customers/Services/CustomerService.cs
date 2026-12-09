@@ -1,5 +1,6 @@
 using System.Net.Mail;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
@@ -480,7 +481,7 @@ public class CustomerService(
                     return ((Customer?)null, new List<string>(), new List<Guid>());
                 }
 
-                var foundBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                var foundBlockers = await GetDeleteBlockersAsync(db, customerId, found.Email, ct);
                 var methodIds = foundBlockers.Count == 0
                     ? await db.SavedPaymentMethods
                         .AsNoTracking()
@@ -539,6 +540,8 @@ public class CustomerService(
         // Capture customer for after-notification (before deletion)
         var deletedCustomer = customer;
         List<Guid> deletedDeliveryIds = [];
+        HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        var customLineItemFileService = serviceProvider?.GetService<Checkout.Services.Interfaces.ICustomLineItemFileService>();
 
         bool deleted;
         try
@@ -549,7 +552,7 @@ public class CustomerService(
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
 
-                var txBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                var txBlockers = await GetDeleteBlockersAsync(db, customerId, toDelete.Email, ct);
                 if (txBlockers.Count > 0)
                 {
                     result.AddErrorMessage(
@@ -591,6 +594,18 @@ public class CustomerService(
 
                 if (baskets.Count > 0)
                 {
+                    if (customLineItemFileService != null)
+                    {
+                        foreach (var basket in baskets)
+                        {
+                            CollectUploadTokens(basket.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                            foreach (var li in basket.LineItems ?? [])
+                            {
+                                CollectUploadTokens(li.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                            }
+                        }
+                    }
+
                     db.Baskets.RemoveRange(baskets);
                 }
 
@@ -648,6 +663,14 @@ public class CustomerService(
                     usage.CustomerId = null;
                 }
 
+                var redeemedCouponCodes = await db.DiscountCouponCodes
+                    .Where(c => c.RedeemedByCustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var coupon in redeemedCouponCodes)
+                {
+                    coupon.RedeemedByCustomerId = null;
+                }
+
                 var upsellEvents = await db.UpsellEvents
                     .Where(ue => ue.CustomerId == customerId)
                     .ToListAsync(ct);
@@ -677,14 +700,37 @@ public class CustomerService(
                     }
                 }
 
-                // Detach closed/cancelled/expired draft orders referencing this customer
+                // Detach and scrub closed/cancelled/expired draft orders referencing this customer
                 var linkedDraftOrders = await db.DraftOrders
-                    .Where(d => d.CustomerId == customerId)
+                    .Where(d => d.CustomerId == customerId ||
+                                (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
                 foreach (var draft in linkedDraftOrders)
                 {
                     draft.CustomerId = null;
                     draft.CustomerEmail = null;
+                    draft.PurchaseOrder = null;
+                    draft.Notes = null;
+                    draft.PaymentLinkToken = null;
+                    draft.PaymentLinkUrl = null;
+                    draft.PaymentLinkLandingUrl = null;
+                    draft.PaymentLinkExpiresAtUtc = null;
+                    draft.BillingAddress.Name = "Anonymized";
+                    draft.BillingAddress.Company = null;
+                    draft.BillingAddress.AddressOne = null;
+                    draft.BillingAddress.AddressTwo = null;
+                    draft.BillingAddress.TownCity = null;
+                    draft.BillingAddress.PostalCode = null;
+                    draft.BillingAddress.Email = null;
+                    draft.BillingAddress.Phone = null;
+                    draft.ShippingAddress.Name = "Anonymized";
+                    draft.ShippingAddress.Company = null;
+                    draft.ShippingAddress.AddressOne = null;
+                    draft.ShippingAddress.AddressTwo = null;
+                    draft.ShippingAddress.TownCity = null;
+                    draft.ShippingAddress.PostalCode = null;
+                    draft.ShippingAddress.Email = null;
+                    draft.ShippingAddress.Phone = null;
                 }
 
                 var dataSyncRecords = await db.DataSyncRunRecords
@@ -729,6 +775,21 @@ public class CustomerService(
 
         if (deleted)
         {
+            if (customLineItemFileService != null && customUploadTokensToDelete.Count > 0)
+            {
+                foreach (var token in customUploadTokensToDelete)
+                {
+                    try
+                    {
+                        await customLineItemFileService.DeleteUploadAsync(token, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to delete custom upload {Token} while deleting customer {CustomerId}", token, customerId);
+                    }
+                }
+            }
+
             // Clean up any temp disk attachments for deleted outbound email deliveries outside DB transaction
             if (deletedDeliveryIds.Count > 0)
             {
@@ -1348,12 +1409,34 @@ public class CustomerService(
         };
     }
 
+    private static void CollectUploadTokens(
+        string? customPropertiesJson,
+        Checkout.Services.Interfaces.ICustomLineItemFileService fileService,
+        HashSet<string> tokens)
+    {
+        if (string.IsNullOrWhiteSpace(customPropertiesJson))
+        {
+            return;
+        }
+
+        var dict = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(customPropertiesJson);
+        foreach (var val in dict.Values)
+        {
+            if (fileService.IsValidToken(val))
+            {
+                tokens.Add(val.Trim());
+            }
+        }
+    }
+
     private static async Task<List<string>> GetDeleteBlockersAsync(
         MerchelloDbContext db,
         Guid customerId,
+        string? customerEmail,
         CancellationToken ct)
     {
         List<string> blockers = [];
+        var normalizedEmail = (customerEmail ?? string.Empty).Trim().ToLowerInvariant();
 
         if (await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct))
         {
@@ -1372,11 +1455,15 @@ public class CustomerService(
 
         var hasActiveGiftCardBalance = db.Database.IsSqlite()
             ? await db.GiftCards.AnyAsync(
-                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                gc => (gc.PurchasedByCustomerId == customerId ||
+                       gc.IssuedToCustomerId == customerId ||
+                       (!string.IsNullOrEmpty(normalizedEmail) && gc.IssuedToCustomerId == null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)) &&
                       (double)gc.CurrentBalance > 0d,
                 ct)
             : await db.GiftCards.AnyAsync(
-                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                gc => (gc.PurchasedByCustomerId == customerId ||
+                       gc.IssuedToCustomerId == customerId ||
+                       (!string.IsNullOrEmpty(normalizedEmail) && gc.IssuedToCustomerId == null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)) &&
                       gc.CurrentBalance > 0m,
                 ct);
 
@@ -1386,7 +1473,8 @@ public class CustomerService(
         }
 
         if (await db.DraftOrders.AnyAsync(
-                d => d.CustomerId == customerId &&
+                d => (d.CustomerId == customerId ||
+                      (!string.IsNullOrEmpty(normalizedEmail) && d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail)) &&
                      (d.Status == DraftOrderStatus.Open || d.Status == DraftOrderStatus.LinkSent),
                 ct))
         {

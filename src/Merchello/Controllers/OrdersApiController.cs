@@ -19,6 +19,8 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Dtos;
@@ -59,7 +61,8 @@ public class OrdersApiController(
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
     IOrderDocumentRenderer? orderDocumentRenderer = null,
     IOrderExportRenderer? orderExportRenderer = null,
-    Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null) : MerchelloApiControllerBase
+    Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -177,7 +180,7 @@ public class OrdersApiController(
     {
         var invoice = await invoiceService.GetInvoiceAsync(id, ct);
 
-        if (invoice == null)
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             return NotFound();
         }
@@ -1270,6 +1273,7 @@ public class OrdersApiController(
             return NotFound("Custom upload not found.");
         }
 
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(file.Value.Content, file.Value.ContentType, file.Value.FileName);
     }
 }

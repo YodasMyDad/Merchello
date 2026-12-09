@@ -2491,15 +2491,21 @@ public class BraintreePaymentProvider(
 
         try
         {
+            var hasDeferredFirstBilling = request.FirstBillingDateUtc.HasValue &&
+                                          request.FirstBillingDateUtc.Value > DateTime.UtcNow.AddMinutes(5);
             var btRequest = new global::Braintree.SubscriptionRequest
             {
                 PaymentMethodToken = request.ProviderPaymentMethodId,
                 PlanId = request.ProviderPlanId,
                 Price = request.UnitAmount * Math.Max(1, request.Quantity),
-                HasTrialPeriod = request.TrialDays is > 0
+                HasTrialPeriod = !hasDeferredFirstBilling && request.TrialDays is > 0
             };
 
-            if (request.TrialDays is > 0)
+            if (hasDeferredFirstBilling)
+            {
+                btRequest.FirstBillingDate = request.FirstBillingDateUtc!.Value.Date;
+            }
+            else if (request.TrialDays is > 0)
             {
                 btRequest.TrialDuration = request.TrialDays.Value;
                 btRequest.TrialDurationUnit = global::Braintree.SubscriptionDurationUnit.DAY;
@@ -2569,8 +2575,14 @@ public class BraintreePaymentProvider(
             if (existing == null) return ProviderSubscriptionResult.Failed("Braintree subscription not found.");
 
             var effectiveQty = Math.Max(1, quantity);
-            var perUnit = unitAmount ?? existing.Price ?? 0m;
-            var updatedTotalPrice = Math.Round(perUnit * effectiveQty, 2, MidpointRounding.AwayFromZero);
+            var matchedCurrency = _merchantAccountIdsByCurrency
+                .FirstOrDefault(kvp => string.Equals(kvp.Value, existing.MerchantAccountId, StringComparison.OrdinalIgnoreCase))
+                .Key ?? "USD";
+            var updatedTotalPrice = unitAmount.HasValue
+                ? (currencyService != null
+                    ? currencyService.Round(unitAmount.Value * effectiveQty, matchedCurrency)
+                    : Math.Round(unitAmount.Value * effectiveQty, 2, MidpointRounding.AwayFromZero))
+                : (existing.Price ?? 0m);
 
             var res = await _gateway.Subscription.UpdateAsync(
                 providerSubscriptionId,

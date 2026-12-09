@@ -98,6 +98,7 @@ public class CheckoutDiscountService(
             {
                 var netTargetUnitPrice = targetStorePrice.Value;
                 if (effectiveSettings.DisplayPricesIncTax &&
+                    !basket.PricesIncludeTax &&
                     targetLineItem.IsTaxable &&
                     targetLineItem.TaxRate > 0m)
                 {
@@ -933,6 +934,20 @@ public class CheckoutDiscountService(
                 ? ParseGuidList(filterIdsObj)
                 : enrichedProduct?.Filters?.Select(f => f.Id).ToList() ?? [];
 
+            var mergedExtendedData = lineItem.ExtendedData;
+            if (!string.IsNullOrWhiteSpace(lineItem.CustomPropertiesJson))
+            {
+                var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
+                if (customProps.Count > 0)
+                {
+                    mergedExtendedData = new Dictionary<string, object>(lineItem.ExtendedData, StringComparer.OrdinalIgnoreCase);
+                    foreach (var (propKey, propVal) in customProps)
+                    {
+                        mergedExtendedData.TryAdd(propKey, propVal);
+                    }
+                }
+            }
+
             var ctxLineItem = new DiscountContextLineItem
             {
                 LineItemId = lineItem.Id,
@@ -951,7 +966,7 @@ public class CheckoutDiscountService(
                 TaxRate = lineItem.TaxRate,
                 IsAddon = isAddon,
                 ParentLineItemId = parentLineItem?.Id,
-                ExtendedData = lineItem.ExtendedData
+                ExtendedData = mergedExtendedData
             };
 
             context.LineItems.Add(ctxLineItem);
@@ -1199,6 +1214,9 @@ public class CheckoutDiscountService(
             ShippingTotal = remainingShippingTotal,
             PaymentFeeTotal = remainingPaymentFeeTotal,
             CurrencyCode = source.CurrencyCode,
+            PresentmentCurrencyCode = source.PresentmentCurrencyCode,
+            PresentmentToStoreRate = source.PresentmentToStoreRate,
+            PricesIncludeTax = source.PricesIncludeTax,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,

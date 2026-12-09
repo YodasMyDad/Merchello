@@ -8,7 +8,9 @@ using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Extensions;
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
@@ -35,7 +37,8 @@ public class ShippingQuoteService(
     IOptions<MerchelloSettings> settings,
     ICurrencyService currencyService,
     ILogger<ShippingQuoteService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IShippingQuoteService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IShippingQuoteService
 {
     private static readonly TimeSpan _quoteCacheTtl = TimeSpan.FromMinutes(10);
     private readonly MerchelloSettings _settings = settings.Value;
@@ -71,17 +74,21 @@ public class ShippingQuoteService(
             return [];
         }
 
-        // Build cache key from basket contents and destination
+        // Build cache key from basket contents and destination (store-partitioned + includes subtotal/discount for price-tier sensitivity)
         var effectiveCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
             ? request.CurrencyCode
             : await GetStoreCurrencyCodeAsync(cancellationToken);
         var cacheKey = BuildCacheKey(basket, countryCode, regionCode, effectiveCurrency);
+        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
+        var cacheTags = storeId != Guid.Empty
+            ? new[] { Constants.CacheTags.ShippingQuotes, StoreCacheKeyHelper.BuildStoreTag(storeId) }
+            : new[] { Constants.CacheTags.ShippingQuotes };
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
             async ct => await FetchQuotesFromProvidersAsync(request, ct),
             _quoteCacheTtl,
-            [Constants.CacheTags.ShippingQuotes],
+            cacheTags,
             cancellationToken);
 
         return quotes;
@@ -97,7 +104,7 @@ public class ShippingQuoteService(
             return [];
         }
 
-        // Build cache key specific to this warehouse and destination
+        // Build cache key specific to this warehouse and destination (store-partitioned so store carrier overrides never collide)
         var destinationCity = parameters.DestinationCity ?? parameters.DestinationAddress?.TownCity;
         var cacheKey = BuildWarehouseCacheKey(
             parameters.WarehouseId,
@@ -107,6 +114,10 @@ public class ShippingQuoteService(
             destinationCity,
             parameters.Currency,
             parameters.Packages);
+        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
+        var cacheTags = storeId != Guid.Empty
+            ? new[] { Constants.CacheTags.ShippingQuotes, StoreCacheKeyHelper.BuildStoreTag(storeId) }
+            : new[] { Constants.CacheTags.ShippingQuotes };
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
@@ -122,7 +133,7 @@ public class ShippingQuoteService(
                 parameters.Currency,
                 ct),
             _quoteCacheTtl,
-            [Constants.CacheTags.ShippingQuotes],
+            cacheTags,
             cancellationToken);
 
         return quotes;
@@ -226,7 +237,7 @@ public class ShippingQuoteService(
         return quotes;
     }
 
-    private static string BuildWarehouseCacheKey(
+    private string BuildWarehouseCacheKey(
         Guid warehouseId,
         string destinationCountry,
         string? destinationState,
@@ -261,22 +272,26 @@ public class ShippingQuoteService(
         var packagesHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(packagesString)))[..16];
 
-        return $"{Constants.CacheKeys.ShippingQuotePrefix}wh:{warehouseId}:{destination}:{currency}:{packagesHash}";
+        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
+        var suffix = $"wh:{warehouseId}:{destination}:{currency}:{packagesHash}";
+        return storeId != Guid.Empty
+            ? StoreCacheKeyHelper.BuildKey(storeId, "shipping-quote", suffix)
+            : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";
     }
 
     private string BuildCacheKey(Basket basket, string countryCode, string? regionCode, string? currencyCode)
     {
-        // Create a deterministic key based on basket contents and destination
+        // Create a deterministic key based on basket contents, pricing/discounts, and destination
         var productIds = string.Join("-", basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue)
             .OrderBy(li => li.ProductId)
-            .Select(li => $"{li.ProductId}:{li.Quantity}"));
+            .Select(li => $"{li.ProductId}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}"));
 
-        // Include add-on line items in cache key (they affect weight)
+        // Include add-on line items in cache key (they affect weight and price-tier totals)
         var addonIds = string.Join("-", basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Addon)
             .OrderBy(li => li.Sku)
-            .Select(li => $"{li.Sku}:{li.Quantity}"));
+            .Select(li => $"{li.Sku}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}"));
 
         var destination = string.IsNullOrEmpty(regionCode)
             ? countryCode
@@ -290,11 +305,16 @@ public class ShippingQuoteService(
 
         var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
 
-        // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
+        // Include subtotal/discount in content hash so order-value shipping tiers never serve stale cached quotes
+        var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}";
         var contentHash = Convert.ToHexString(
-            SHA256.HashData(Encoding.UTF8.GetBytes($"{productIds}|{addonIds}")))[..16];
+            SHA256.HashData(Encoding.UTF8.GetBytes($"{productIds}|{addonIds}|{totalsPart}")))[..16];
 
-        return $"{Constants.CacheKeys.ShippingQuotePrefix}{basket.Id}:{destination}:{currency}:{contentHash}";
+        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
+        var suffix = $"{basket.Id}:{destination}:{currency}:{contentHash}";
+        return storeId != Guid.Empty
+            ? StoreCacheKeyHelper.BuildKey(storeId, "shipping-quote", suffix)
+            : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";
     }
 
     private async Task<List<ShippingRateQuote>> FetchQuotesFromProvidersAsync(

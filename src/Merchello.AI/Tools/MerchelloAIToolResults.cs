@@ -43,6 +43,26 @@ internal static class MerchelloAIToolResults
         return null;
     }
 
+    /// <summary>
+    /// Verifies that the authenticated backoffice user has access to a specific entity's store
+    /// whenever multi-store services or the concrete <see cref="MerchelloAIToolAuthorizer"/> are active.
+    /// </summary>
+    internal static async Task<bool> HasEntityStoreAccessAsync(
+        IServiceProvider scopedServices,
+        IMerchelloAIToolAuthorizer authorizer,
+        Guid? entityStoreId,
+        CancellationToken cancellationToken)
+    {
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (authorizer is not MerchelloAIToolAuthorizer && storeContext is null && multiStoreService is null && !entityStoreId.HasValue)
+        {
+            return true;
+        }
+
+        return await authorizer.HasStoreAccessAsync(entityStoreId ?? Guid.Empty, cancellationToken);
+    }
+
     internal static object NotFound(string message) => new
     {
         error = message

@@ -12,6 +12,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.DraftOrders.Models;
+using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Factories;
@@ -45,7 +46,8 @@ public class CustomerPrivacyService(
     ICustomerMemberPrivacyService? memberPrivacyService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IEnumerable<IDsarExportContributor>? dsarContributors = null,
-    ICustomLineItemFileService? customLineItemFileService = null) : ICustomerPrivacyService
+    ICustomLineItemFileService? customLineItemFileService = null,
+    IDraftOrderService? draftOrderService = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -59,6 +61,23 @@ public class CustomerPrivacyService(
         "TaxExemptionNumber",
         "PaymentLinkUrl",
         "PaymentLinkCreatedBy"
+    };
+
+    private static readonly HashSet<string> LineItemAndOrderPiiExtendedDataKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "RecipientEmail",
+        "RecipientName",
+        "PersonalMessage",
+        "GiftCardRecipientEmail",
+        "GiftCardRecipientName",
+        "GiftCardPersonalMessage",
+        "CustomerEmail",
+        "CustomerName",
+        "CustomerPhone",
+        "BillingEmail",
+        "ShippingEmail",
+        "IpAddress",
+        "UserAgent"
     };
 
     private static readonly HashSet<string> OutboundDeliveryPiiKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -766,6 +785,14 @@ public class CustomerPrivacyService(
                 List<DsarOutboundCommunicationDto> communications = [];
                 if (parameters.IncludeOperationalLogs)
                 {
+                    var dsarDraftOrderIds = await db.DraftOrders.AsNoTracking()
+                        .Where(d => d.CustomerId == customer.Id ||
+                                    (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
+                        .Select(d => d.Id)
+                        .ToListAsync(ct);
+                    var dsarGiftCardIds = giftCards.Select(gc => gc.Id).ToList();
+                    var dsarSubscriptionIds = subscriptions.Select(s => s.Id).ToList();
+
                     var matchingEmailIds = await GetMatchingOutboundDeliveryIdsAsync(
                         db,
                         customer.Id,
@@ -777,7 +804,10 @@ public class CustomerPrivacyService(
                         basketIds,
                         normalizedEmail,
                         emailOnly: true,
-                        ct);
+                        ct,
+                        dsarDraftOrderIds,
+                        dsarGiftCardIds,
+                        dsarSubscriptionIds);
 
                     foreach (var chunk in matchingEmailIds.Chunk(SqlInClauseChunkSize))
                     {
@@ -1107,6 +1137,7 @@ public class CustomerPrivacyService(
 
         List<Guid> deliveryIdsForAttachmentCleanup = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        List<Guid> draftIdsToReleaseInventoryHolds = [];
         CustomerErasureResultDto? erasureResult = null;
 
         // 2. Single atomic EFCoreScope transaction scrubbing all 24 customer-touching tables
@@ -1139,12 +1170,16 @@ public class CustomerPrivacyService(
                 return false;
             }
 
+            // Extract any previously merged customer IDs before wiping ExtendedData
+            var mergedFromCustomerIds = ExtractMergedFromCustomerIds(trackedCustomer.ExtendedData);
+
             // (1) Scrub merchelloCustomers (keep Id, DateCreated, TaxExempt; unique anonEmail satisfies UQ IX(Email))
             trackedCustomer.Email = anonEmail;
             trackedCustomer.MemberKey = null;
             trackedCustomer.FirstName = null;
             trackedCustomer.LastName = null;
             trackedCustomer.Phone = null;
+            trackedCustomer.PreferredCulture = null;
             trackedCustomer.Notes = null;
             trackedCustomer.TaxExemptionNumber = null;
             trackedCustomer.TagsJson = null;
@@ -1272,6 +1307,28 @@ public class CustomerPrivacyService(
                 .ToListAsync(ct);
 
             var invoiceIds = invoices.Select(i => i.Id).ToList();
+            var historicalEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(originalEmail))
+            {
+                historicalEmails.Add(originalEmail);
+            }
+            foreach (var inv in invoices)
+            {
+                if (!string.IsNullOrWhiteSpace(inv.BillingAddress?.Email))
+                {
+                    historicalEmails.Add(inv.BillingAddress.Email.Trim());
+                }
+                if (!string.IsNullOrWhiteSpace(inv.ShippingAddress?.Email))
+                {
+                    historicalEmails.Add(inv.ShippingAddress.Email.Trim());
+                }
+            }
+            var normalizedHistoricalEmails = historicalEmails
+                .Select(e => e.ToLowerInvariant())
+                .Where(e => !string.IsNullOrWhiteSpace(e) && !e.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase))
+                .Distinct()
+                .ToList();
+
             List<Guid> orderIds = [];
             List<Guid> shipmentIds = [];
             List<Guid> paymentIds = [];
@@ -1289,6 +1346,9 @@ public class CustomerPrivacyService(
 
                 // Scrub ShippingAddress IN-PLACE (OwnsOne) — preserve Country, CountryCode, CountyState
                 ScrubOwnedAddressInPlace(invoice.ShippingAddress, emailReplacement: null);
+
+                // Scrub Invoice.PurchaseOrder (may contain personal or company identifiers)
+                invoice.PurchaseOrder = null;
 
                 // Scrub Invoice.Notes (JSON list — assign new List so EF tracks change)
                 if (parameters.ScrubInvoiceStaffNotes && invoice.Notes is { Count: > 0 })
@@ -1359,12 +1419,24 @@ public class CustomerPrivacyService(
                         order.CustomPropertiesJson = null;
                     }
 
+                    order.ProtectedExtendedDataJson = null;
+                    if (order.ExtendedData is { Count: > 0 })
+                    {
+                        order.ExtendedData = ScrubPiiExtendedData(order.ExtendedData, historicalEmails, originalFullName);
+                    }
+
                     foreach (var li in order.LineItems ?? [])
                     {
                         if (!string.IsNullOrWhiteSpace(li.CustomPropertiesJson))
                         {
                             CollectUploadTokens(li.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
                             li.CustomPropertiesJson = null;
+                        }
+
+                        li.ProtectedExtendedDataJson = null;
+                        if (li.ExtendedData is { Count: > 0 })
+                        {
+                            li.ExtendedData = ScrubPiiExtendedData(li.ExtendedData, historicalEmails, originalFullName);
                         }
                     }
 
@@ -1396,8 +1468,9 @@ public class CustomerPrivacyService(
                     paymentIds.Add(payment.Id);
                     paymentsScrubbed++;
                     payment.FraudResponse = null;
-                    payment.Description = RedactCustomerTokens(payment.Description, originalEmail, originalFullName);
-                    payment.RefundReason = RedactCustomerTokens(payment.RefundReason, originalEmail, originalFullName);
+                    payment.Description = RedactCustomerTokens(payment.Description, historicalEmails, originalFullName);
+                    payment.RefundReason = RedactCustomerTokens(payment.RefundReason, historicalEmails, originalFullName);
+                    payment.DisputeReason = RedactCustomerTokens(payment.DisputeReason, historicalEmails, originalFullName);
                 }
             }
 
@@ -1466,12 +1539,16 @@ public class CustomerPrivacyService(
             var giftCardIds = giftCards.Select(gc => gc.Id).ToList();
 
             var draftOrders = await db.DraftOrders
+                .Include(d => d.LineItems)
                 .Where(d => d.CustomerId == trackedCustomer.Id ||
-                            (d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedOriginalEmail) ||
-                            (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedOriginalEmail) ||
-                            (d.ShippingAddress.Email != null && d.ShippingAddress.Email.ToLower() == normalizedOriginalEmail))
+                            (d.CustomerEmail != null && normalizedHistoricalEmails.Contains(d.CustomerEmail.ToLower())) ||
+                            (d.BillingAddress.Email != null && normalizedHistoricalEmails.Contains(d.BillingAddress.Email.ToLower())) ||
+                            (d.ShippingAddress.Email != null && normalizedHistoricalEmails.Contains(d.ShippingAddress.Email.ToLower())))
                 .ToListAsync(ct);
-            var draftOrderIds = draftOrders.Select(d => d.Id).ToList();
+            var ownedDraftOrderIds = draftOrders
+                .Where(d => !d.CustomerId.HasValue || d.CustomerId.Value == trackedCustomer.Id)
+                .Select(d => d.Id)
+                .ToList();
 
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup
             var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
@@ -1486,9 +1563,29 @@ public class CustomerPrivacyService(
                 normalizedOriginalEmail,
                 emailOnly: false,
                 ct,
-                draftOrderIds,
+                ownedDraftOrderIds,
                 giftCardIds,
                 subscriptionIds);
+
+            foreach (var mergedEmail in normalizedHistoricalEmails.Where(e => !string.Equals(e, normalizedOriginalEmail, StringComparison.OrdinalIgnoreCase)))
+            {
+                var extraIds = await GetMatchingOutboundDeliveryIdsAsync(
+                    db,
+                    trackedCustomer.Id,
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    mergedEmail,
+                    emailOnly: false,
+                    ct);
+                foreach (var id in extraIds)
+                {
+                    matchingDeliveryIds.Add(id);
+                }
+            }
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -1694,37 +1791,47 @@ public class CustomerPrivacyService(
                 card.DateUpdated = anonymizedAtUtc;
             }
 
-            // (20b) Scrub merchelloDraftOrders PII while preserving financial totals and tax jurisdiction
+            // (20b) Scrub merchelloDraftOrders PII while preserving financial totals, tax jurisdiction, and third-party owners
             foreach (var draft in draftOrders)
             {
+                // Cross-customer draft order where another customer owns the draft and erased customer was only shipping recipient:
+                // scrub ONLY the recipient shipping address, never cancel or wipe another customer's draft.
+                if (draft.CustomerId.HasValue && draft.CustomerId.Value != trackedCustomer.Id)
+                {
+                    if (!string.IsNullOrWhiteSpace(draft.ShippingAddress.Email) &&
+                        normalizedHistoricalEmails.Contains(draft.ShippingAddress.Email.Trim().ToLowerInvariant()))
+                    {
+                        ScrubOwnedAddressInPlace(draft.ShippingAddress, emailReplacement: null);
+                        draft.DateUpdated = anonymizedAtUtc;
+                    }
+
+                    continue;
+                }
+
+                if (draft.ReserveInventory && draft.Status is DraftOrderStatus.Open or DraftOrderStatus.LinkSent)
+                {
+                    draftIdsToReleaseInventoryHolds.Add(draft.Id);
+                }
+
                 draft.CustomerId = null;
                 draft.CustomerEmail = null;
                 draft.PurchaseOrder = null;
                 draft.Notes = null;
                 draft.PaymentLinkToken = null;
                 draft.PaymentLinkUrl = null;
+                draft.PaymentLinkLandingUrl = null;
                 draft.PaymentLinkExpiresAtUtc = null;
                 draft.ExtendedData = [];
+                foreach (var dli in draft.LineItems)
+                {
+                    dli.ExtendedData = [];
+                }
                 if (draft.Status is DraftOrderStatus.Open or DraftOrderStatus.LinkSent)
                 {
                     draft.Status = DraftOrderStatus.Cancelled;
                 }
-                draft.BillingAddress.Name = RedactedPlaceholder;
-                draft.BillingAddress.Company = null;
-                draft.BillingAddress.AddressOne = null;
-                draft.BillingAddress.AddressTwo = null;
-                draft.BillingAddress.TownCity = null;
-                draft.BillingAddress.PostalCode = null;
-                draft.BillingAddress.Email = null;
-                draft.BillingAddress.Phone = null;
-                draft.ShippingAddress.Name = RedactedPlaceholder;
-                draft.ShippingAddress.Company = null;
-                draft.ShippingAddress.AddressOne = null;
-                draft.ShippingAddress.AddressTwo = null;
-                draft.ShippingAddress.TownCity = null;
-                draft.ShippingAddress.PostalCode = null;
-                draft.ShippingAddress.Email = null;
-                draft.ShippingAddress.Phone = null;
+                ScrubOwnedAddressInPlace(draft.BillingAddress, emailReplacement: null);
+                ScrubOwnedAddressInPlace(draft.ShippingAddress, emailReplacement: null);
                 draft.DateUpdated = anonymizedAtUtc;
             }
 
@@ -1734,19 +1841,61 @@ public class CustomerPrivacyService(
                 trackedCustomer.Id,
                 ct);
 
-            // (22) Redact existing customer AuditTrailEntries & append 1 zero-PII GDPR compliance record
+            // (22) Redact existing customer AuditTrailEntries (including merged source IDs & email mentions) + append 1 zero-PII compliance record
+            var allCustomerAuditIds = mergedFromCustomerIds.Append(trackedCustomer.Id).Distinct().ToList();
             var existingAuditEntries = await db.AuditTrailEntries
-                .Where(e => (e.EntityType == "Customer" && e.EntityId == trackedCustomer.Id) ||
-                            (e.ParentEntityType == "Customer" && e.ParentEntityId == trackedCustomer.Id))
+                .Where(e =>
+                    (e.EntityType == "Customer" && allCustomerAuditIds.Contains(e.EntityId)) ||
+                    (e.ParentEntityType == "Customer" && e.ParentEntityId.HasValue && allCustomerAuditIds.Contains(e.ParentEntityId.Value)) ||
+                    (e.EntityReference != null && e.EntityReference.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (e.ActionDescription != null && e.ActionDescription.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (e.OldValue != null && e.OldValue.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (e.NewValue != null && e.NewValue.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (e.ChangesJson != null && e.ChangesJson.ToLower().Contains(normalizedOriginalEmail)))
                 .ToListAsync(ct);
             foreach (var entry in existingAuditEntries)
             {
-                entry.EntityReference = anonEmail;
-                entry.OldValue = null;
-                entry.NewValue = null;
-                entry.ChangesJson = null;
-                entry.ActionDescription = GdprRedactedNotePlaceholder;
-                entry.ExtendedData = [];
+                var isDirectCustomerEntry =
+                    (entry.EntityType == "Customer" && allCustomerAuditIds.Contains(entry.EntityId)) ||
+                    (entry.ParentEntityType == "Customer" && entry.ParentEntityId.HasValue && allCustomerAuditIds.Contains(entry.ParentEntityId.Value));
+
+                if (isDirectCustomerEntry)
+                {
+                    entry.EntityReference = anonEmail;
+                    entry.OldValue = null;
+                    entry.NewValue = null;
+                    entry.ChangesJson = null;
+                    entry.ActionDescription = GdprRedactedNotePlaceholder;
+                    entry.IpAddress = null;
+                    entry.UserAgent = null;
+                    entry.ExtendedData = [];
+                }
+                else
+                {
+                    entry.EntityReference = RedactCustomerTokens(entry.EntityReference, historicalEmails, originalFullName);
+                    entry.OldValue = RedactCustomerTokens(entry.OldValue, historicalEmails, originalFullName);
+                    entry.NewValue = RedactCustomerTokens(entry.NewValue, historicalEmails, originalFullName);
+                    entry.ChangesJson = RedactCustomerTokens(entry.ChangesJson, historicalEmails, originalFullName);
+                    entry.ActionDescription = RedactCustomerTokens(entry.ActionDescription, historicalEmails, originalFullName);
+                }
+            }
+
+            // (23) Redact customer PII tokens from staged MCP action proposals
+            var matchingProposals = await db.McpActionProposals
+                .Where(p =>
+                    (p.Title != null && p.Title.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (p.Summary != null && p.Summary.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (p.PayloadJson != null && p.PayloadJson.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (p.PreviewJson != null && p.PreviewJson.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (p.ResultJson != null && p.ResultJson.ToLower().Contains(normalizedOriginalEmail)))
+                .ToListAsync(ct);
+            foreach (var proposal in matchingProposals)
+            {
+                proposal.Title = RedactCustomerTokens(proposal.Title, historicalEmails, originalFullName) ?? string.Empty;
+                proposal.Summary = RedactCustomerTokens(proposal.Summary, historicalEmails, originalFullName) ?? string.Empty;
+                proposal.PayloadJson = RedactCustomerTokens(proposal.PayloadJson, historicalEmails, originalFullName);
+                proposal.PreviewJson = RedactCustomerTokens(proposal.PreviewJson, historicalEmails, originalFullName);
+                proposal.ResultJson = RedactCustomerTokens(proposal.ResultJson, historicalEmails, originalFullName);
             }
 
             var complianceAuditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
@@ -1846,6 +1995,23 @@ public class CustomerPrivacyService(
                 {
                     warnings.Add($"Failed to delete custom upload '{uploadToken}': {ex.Message}");
                     logger.LogWarning(ex, "Failed to delete custom upload {UploadToken} during GDPR erasure", uploadToken);
+                }
+            }
+        }
+
+        // 3c. Release any timed inventory holds on cancelled draft orders outside the write scope
+        if (draftOrderService != null && draftIdsToReleaseInventoryHolds.Count > 0)
+        {
+            foreach (var draftId in draftIdsToReleaseInventoryHolds)
+            {
+                try
+                {
+                    await draftOrderService.ReleaseInventoryHoldAsync(draftId, ct);
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Failed to release inventory hold on cancelled draft order {draftId}: {ex.Message}");
+                    logger.LogWarning(ex, "Failed to release inventory hold for draft order {DraftId} during GDPR erasure", draftId);
                 }
             }
         }
@@ -2124,7 +2290,10 @@ public class CustomerPrivacyService(
         return scrubbed;
     }
 
-    private static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName)
+    private static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName) =>
+        RedactCustomerTokens(input, string.IsNullOrWhiteSpace(originalEmail) ? [] : [originalEmail], originalFullName);
+
+    private static string? RedactCustomerTokens(string? input, IEnumerable<string> emails, string originalFullName)
     {
         if (string.IsNullOrEmpty(input))
         {
@@ -2132,9 +2301,12 @@ public class CustomerPrivacyService(
         }
 
         var output = input;
-        if (!string.IsNullOrWhiteSpace(originalEmail))
+        foreach (var email in emails)
         {
-            output = output.Replace(originalEmail, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                output = output.Replace(email, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(originalFullName) && originalFullName.Length >= 3)
@@ -2143,6 +2315,69 @@ public class CustomerPrivacyService(
         }
 
         return output;
+    }
+
+    private static Dictionary<string, object> ScrubPiiExtendedData(
+        Dictionary<string, object> extendedData,
+        IEnumerable<string> emails,
+        string originalFullName)
+    {
+        var scrubbed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in extendedData)
+        {
+            if (LineItemAndOrderPiiExtendedDataKeys.Contains(kvp.Key))
+            {
+                continue;
+            }
+
+            var unwrapped = kvp.Value.UnwrapJsonElement();
+            if (unwrapped is string strVal)
+            {
+                scrubbed[kvp.Key] = RedactCustomerTokens(strVal, emails, originalFullName) ?? string.Empty;
+            }
+            else
+            {
+                scrubbed[kvp.Key] = kvp.Value;
+            }
+        }
+
+        return scrubbed;
+    }
+
+    private static List<Guid> ExtractMergedFromCustomerIds(Dictionary<string, object>? extendedData)
+    {
+        List<Guid> ids = [];
+        if (extendedData == null || !extendedData.TryGetValue("MergedFromCustomerIds", out var raw))
+        {
+            return ids;
+        }
+
+        var json = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return ids;
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<string>>(json);
+            if (parsed != null)
+            {
+                foreach (var item in parsed)
+                {
+                    if (Guid.TryParse(item, out var g))
+                    {
+                        ids.Add(g);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed history payload
+        }
+
+        return ids;
     }
 
     private static void CollectInvoiceExternalSystems(

@@ -282,7 +282,8 @@ public class PaymentProviderManager(
         }
 
         var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
-        var targetStoreId = setting.StoreId ?? ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var targetStoreId = ambientTargetStoreId ?? setting.StoreId;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -1068,6 +1069,7 @@ public class PaymentProviderManager(
         Guid providerSettingId,
         CancellationToken cancellationToken = default)
     {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using var scope = efCoreScopeProvider.CreateScope();
         var settings = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -1076,9 +1078,21 @@ public class PaymentProviderManager(
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
 
-            return providerSetting?.MethodSettings
+            if (providerSetting == null)
+            {
+                return [];
+            }
+
+            if (providerSetting.StoreId.HasValue &&
+                (!targetStoreId.HasValue || providerSetting.StoreId.Value != targetStoreId.Value) &&
+                !(storeContext?.IsAllStoresScope ?? false))
+            {
+                return [];
+            }
+
+            return providerSetting.MethodSettings
                 .OrderBy(ms => ms.SortOrder)
-                .ToList() ?? [];
+                .ToList();
         });
         scope.Complete();
         return settings;
@@ -1129,13 +1143,13 @@ public class PaymentProviderManager(
             return result;
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var setting = await db.ProviderConfigurations
-                    .OfType<PaymentProviderSetting>()
-                    .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
+                var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
+                    db, providerSettingId, targetStoreId, cancellationToken);
 
                 if (setting == null)
                 {
@@ -1157,7 +1171,7 @@ public class PaymentProviderManager(
                     var newSetting = new PaymentMethodSetting
                     {
                         Id = GuidExtensions.NewSequentialGuid,
-                        PaymentProviderSettingId = providerSettingId,
+                        PaymentProviderSettingId = setting.Id,
                         MethodAlias = methodAlias,
                         IsEnabled = enabled,
                         SortOrder = methodDef.DefaultSortOrder,
@@ -1225,13 +1239,13 @@ public class PaymentProviderManager(
             return result;
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var setting = await db.ProviderConfigurations
-                    .OfType<PaymentProviderSetting>()
-                    .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
+                var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
+                    db, providerSettingId, targetStoreId, cancellationToken);
 
                 if (setting == null)
                 {
@@ -1313,7 +1327,7 @@ public class PaymentProviderManager(
                     var newSetting = new PaymentMethodSetting
                     {
                         Id = GuidExtensions.NewSequentialGuid,
-                        PaymentProviderSettingId = providerSettingId,
+                        PaymentProviderSettingId = setting.Id,
                         MethodAlias = methodAlias,
                         IsEnabled = request.IsEnabled ?? true,
                         SortOrder = methodDef.DefaultSortOrder,
@@ -1431,15 +1445,15 @@ public class PaymentProviderManager(
             return result;
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         try
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    var trackedSetting = await db.ProviderConfigurations
-                        .OfType<PaymentProviderSetting>()
-                        .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
+                    var trackedSetting = await ResolveWritableProviderSettingForMethodMutationAsync(
+                        db, providerSettingId, targetStoreId, cancellationToken);
 
                     if (trackedSetting == null)
                     {
@@ -1465,7 +1479,7 @@ public class PaymentProviderManager(
                             methodSettings.Add(new PaymentMethodSetting
                             {
                                 Id = GuidExtensions.NewSequentialGuid,
-                                PaymentProviderSettingId = providerSettingId,
+                                PaymentProviderSettingId = trackedSetting.Id,
                                 MethodAlias = alias,
                                 IsEnabled = true,
                                 SortOrder = i,
@@ -1520,6 +1534,65 @@ public class PaymentProviderManager(
         }
 
         return result;
+    }
+
+    private static async Task<PaymentProviderSetting?> ResolveWritableProviderSettingForMethodMutationAsync(
+        MerchelloDbContext db,
+        Guid providerSettingId,
+        Guid? targetStoreId,
+        CancellationToken cancellationToken)
+    {
+        var setting = await db.ProviderConfigurations
+            .OfType<PaymentProviderSetting>()
+            .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
+
+        if (setting == null)
+        {
+            return null;
+        }
+
+        // Prevent cross-store mutation of another store's override
+        if (setting.StoreId.HasValue && setting.StoreId != targetStoreId)
+        {
+            return null;
+        }
+
+        // When mutating a global row from a secondary store context, clone into a store override row
+        // so sibling stores sharing the global configuration are never modified in-place.
+        if (targetStoreId.HasValue && !setting.StoreId.HasValue)
+        {
+            var existingOverride = await db.ProviderConfigurations
+                .OfType<PaymentProviderSetting>()
+                .FirstOrDefaultAsync(
+                    s => s.StoreId == targetStoreId && s.ProviderKey == setting.ProviderKey,
+                    cancellationToken);
+
+            if (existingOverride != null)
+            {
+                return existingOverride;
+            }
+
+            var now = DateTime.UtcNow;
+            var clonedOverride = new PaymentProviderSetting
+            {
+                Id = GuidExtensions.NewSequentialGuid,
+                StoreId = targetStoreId,
+                ProviderKey = setting.ProviderKey,
+                DisplayName = setting.DisplayName,
+                IsEnabled = setting.IsEnabled,
+                IsTestMode = setting.IsTestMode,
+                IsVaultingEnabled = setting.IsVaultingEnabled,
+                SettingsJson = setting.SettingsJson,
+                MethodSettingsJson = setting.MethodSettingsJson,
+                SortOrder = setting.SortOrder,
+                CreateDate = now,
+                UpdateDate = now
+            };
+            db.ProviderConfigurations.Add(clonedOverride);
+            return clonedOverride;
+        }
+
+        return setting;
     }
 
     /// <inheritdoc />

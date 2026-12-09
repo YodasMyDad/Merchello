@@ -11,6 +11,7 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -39,7 +40,8 @@ public class GoogleProductFeedGenerator(
     ILogger<GoogleProductFeedGenerator> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingCostResolver? shippingCostResolver = null,
-    ITaxProviderManager? taxProviderManager = null) : IGoogleProductFeedGenerator
+    ITaxProviderManager? taxProviderManager = null,
+    IStoreContext? storeContext = null) : IGoogleProductFeedGenerator
 {
     private const string GoogleNamespace = "http://base.google.com/ns/1.0";
     private const int MaxAdditionalImageLinks = 10;
@@ -639,6 +641,7 @@ public class GoogleProductFeedGenerator(
             {
                 var loadedDiscounts = await db.Discounts
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.ShowInFeed)
                     .ToListAsync(cancellationToken);
 

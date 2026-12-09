@@ -183,6 +183,7 @@ public class DiscountRuleProviderRegistry(
             default: // All
             {
                 var intersection = currentItems.ToList();
+                var anyLineNarrowing = false;
                 foreach (var child in group.Children)
                 {
                     var childRes = EvaluateNode(discount, child, context, intersection);
@@ -193,12 +194,19 @@ public class DiscountRuleProviderRegistry(
 
                     if (childRes.MatchedLineItems != null)
                     {
+                        anyLineNarrowing = true;
                         var ids = childRes.MatchedLineItems.Select(x => x.LineItemId).ToHashSet();
                         intersection = intersection.Where(x => ids.Contains(x.LineItemId)).ToList();
+                        if (intersection.Count == 0)
+                        {
+                            return DiscountRuleEvaluationResult.Fail("No items matched all discount rules.");
+                        }
                     }
                 }
 
-                return DiscountRuleEvaluationResult.Match(intersection);
+                return anyLineNarrowing && intersection.Count == 0
+                    ? DiscountRuleEvaluationResult.Fail("No items matched all discount rules.")
+                    : DiscountRuleEvaluationResult.Match(intersection);
             }
         }
     }

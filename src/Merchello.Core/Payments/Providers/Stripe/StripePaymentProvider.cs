@@ -1503,6 +1503,12 @@ public class StripePaymentProvider(
             return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeInvoice.Id ?? stripeEvent.Id, eventId: stripeEvent.Id);
         }
 
+        // Ignore initial subscription creation invoice ($0 trial or Day-1 anchor invoice) to prevent duplicate Day-1 renewals and premature trial termination
+        if (!isFailed && string.Equals(stripeInvoice.BillingReason, "subscription_create", StringComparison.OrdinalIgnoreCase))
+        {
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeInvoice.Id ?? stripeEvent.Id, eventId: stripeEvent.Id);
+        }
+
         var currency = stripeInvoice.Currency?.ToUpperInvariant();
         var minorAmount = isFailed ? stripeInvoice.AmountDue : stripeInvoice.AmountPaid;
         var majorAmount = ConvertFromStripeAmount(minorAmount, currency ?? "usd");
@@ -1543,6 +1549,7 @@ public class StripePaymentProvider(
             ProviderSubscriptionId = sub.Id,
             ProviderCustomerId = sub.CustomerId,
             ProviderPlanId = firstItem?.Price?.Id,
+            Status = sub.PauseCollection != null ? SubscriptionStatus.Paused : MapStripeSubscriptionStatus(sub.Status),
             Quantity = firstItem?.Quantity is > 0 ? (int)firstItem.Quantity : null,
             CurrentPeriodStartUtc = firstItem?.CurrentPeriodStart ?? sub.StartDate,
             CurrentPeriodEndUtc = firstItem?.CurrentPeriodEnd,
@@ -2810,12 +2817,17 @@ public class StripePaymentProvider(
                 };
             }
 
+            var hasDeferredFirstBilling = request.FirstBillingDateUtc.HasValue &&
+                                          request.FirstBillingDateUtc.Value > DateTime.UtcNow.AddMinutes(5);
             var options = new SubscriptionCreateOptions
             {
                 Customer = customerId,
                 DefaultPaymentMethod = string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId) ? null : request.ProviderPaymentMethodId,
                 Items = [itemOption],
-                TrialPeriodDays = request.TrialDays is > 0 ? request.TrialDays : null,
+                TrialPeriodDays = !hasDeferredFirstBilling && request.TrialDays is > 0 ? request.TrialDays : null,
+                TrialEnd = hasDeferredFirstBilling
+                    ? request.FirstBillingDateUtc!.Value
+                    : null,
                 Metadata = new Dictionary<string, string>(request.Metadata)
                 {
                     ["merchelloCustomerId"] = request.CustomerId.ToString(),

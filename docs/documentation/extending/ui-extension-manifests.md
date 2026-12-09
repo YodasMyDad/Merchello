@@ -28,71 +28,68 @@ flowchart LR
 | **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
 
-## Developer Example (TypeScript)
+## Developer Example (Umbraco Backoffice Extension Manifest)
 
-Register manifests in your Umbraco Backoffice plugin bundle just like any native Umbraco extension:
+Register manifests in your Umbraco Backoffice plugin bundle (`umbraco-package.json` or an Umbraco `entryPoint` module calling `umbExtensionsRegistry.registerMany(...)`) using the standard Umbraco `ManifestBase` shape:
 
 ```typescript
-import type {
-  ManifestMerchelloAnalyticsWidget,
-  ManifestMerchelloBulkAction,
-  ManifestMerchelloOrderLineAction,
-  ManifestMerchelloOrderProperty,
-} from "@merchello/backoffice";
+import type { UmbEntryPointOnInit } from "@umbraco-cms/backoffice/extension-api";
 
-export const manifests: Array<
-  | ManifestMerchelloAnalyticsWidget
-  | ManifestMerchelloOrderLineAction
-  | ManifestMerchelloOrderProperty
-  | ManifestMerchelloBulkAction
-> = [
-  {
-    type: "merchelloAnalyticsWidget",
-    alias: "MyAgency.Analytics.GrossMarginWidget",
-    name: "Gross Margin Widget",
-    weight: 100,
-    meta: {
-      label: "Net Contribution Margin",
-      description: "Live margin breakdown synced from ERP",
-      columnSpan: 2,
-    },
-  },
-  {
-    type: "merchelloOrderLineAction",
-    alias: "MyAgency.OrderLine.PrintEngravingTicket",
-    name: "Print Engraving Ticket",
-    meta: {
-      label: "Engraving Ticket",
-      icon: "icon-print",
-      onExecute: async ({ invoiceId, lineItemId, sku }) => {
-        window.open(`/api/my-erp/engraving/${invoiceId}/${lineItemId}?sku=${sku}`, "_blank");
+export const onInit: UmbEntryPointOnInit = (_host, extensionRegistry) => {
+  extensionRegistry.registerMany([
+    {
+      type: "merchelloAnalyticsWidget",
+      alias: "MyAgency.Analytics.GrossMarginWidget",
+      name: "Gross Margin Widget",
+      weight: 100,
+      js: () => import("./gross-margin-widget.element.js"),
+      meta: {
+        label: "Net Contribution Margin",
+        description: "Live margin breakdown synced from ERP",
+        columnSpan: 2,
       },
     },
-  },
-  {
-    type: "merchelloOrderProperty",
-    alias: "MyAgency.OrderProperty.ErpReference",
-    name: "ERP Reference",
-    meta: {
-      alias: "erpOrderReference",
-      label: "ERP Sales Order #",
-      isProtected: true, // Always rendered read-only
-    },
-  },
-  {
-    type: "merchelloBulkAction",
-    alias: "MyAgency.Bulk.ExportToWarehouse",
-    name: "Export Selected Orders",
-    meta: {
-      label: "Push to WMS",
-      icon: "icon-truck",
-      targets: ["orders"],
-      onExecute: async ({ selectedIds }) => {
-        await fetch("/api/my-wms/push", { method: "POST", body: JSON.stringify({ ids: selectedIds }) });
+    {
+      type: "merchelloOrderLineAction",
+      alias: "MyAgency.OrderLine.PrintEngravingTicket",
+      name: "Print Engraving Ticket",
+      meta: {
+        label: "Engraving Ticket",
+        icon: "icon-print",
+        onExecute: async ({ invoiceId, lineItemId, sku }: { invoiceId: string; lineItemId: string; sku?: string | null }) => {
+          window.open(`/api/my-erp/engraving/${invoiceId}/${lineItemId}?sku=${encodeURIComponent(sku ?? "")}`, "_blank");
+        },
       },
     },
-  },
-];
+    {
+      type: "merchelloOrderProperty",
+      alias: "MyAgency.OrderProperty.ErpReference",
+      name: "ERP Reference",
+      meta: {
+        alias: "erpOrderReference",
+        label: "ERP Sales Order #",
+        isProtected: true, // Always rendered read-only
+      },
+    },
+    {
+      type: "merchelloBulkAction",
+      alias: "MyAgency.Bulk.ExportToWarehouse",
+      name: "Export Selected Orders",
+      meta: {
+        label: "Push to WMS",
+        icon: "icon-truck",
+        targets: ["orders"],
+        onExecute: async ({ selectedIds }: { selectedIds: string[] }) => {
+          await fetch("/api/my-wms/push", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: selectedIds }),
+          });
+        },
+      },
+    },
+  ]);
+};
 ```
 
 !!! warning "Protected Order Properties Stay Server-Only"

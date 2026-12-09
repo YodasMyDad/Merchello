@@ -272,6 +272,7 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
     const record = data as Record<string, unknown>;
     const msg =
       (typeof record.errorMessage === "string" && record.errorMessage) ||
+      (typeof record.error === "string" && record.error) ||
       (typeof record.message === "string" && record.message) ||
       (typeof record.detail === "string" && record.detail) ||
       (typeof record.title === "string" && record.title) ||

@@ -43,7 +43,7 @@ Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market 
 1. Navigate to **Merchello &gt; Settings &gt; Search Providers**.
 2. Activate either **`lucene`** (fast in-process BM25 relevance scoring) or **`database`** (zero-index SQL search), or select your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, configure `Merchello:HeadlessCatalog:RequireApiKey = true` and `ApiKey` in `appsettings.json` and send `X-Merchello-Api-Key`.
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create a scoped API key with `catalog:read` under **Merchello &gt; Settings &gt; AI &amp; MCP**, and send it in the `X-Merchello-Api-Key` header.
 
 ## Developer Customization (C#)
 
@@ -55,15 +55,13 @@ using Merchello.Core.Search.Providers.Interfaces;
 
 public sealed class MeilisearchProductProvider : ISearchProvider
 {
-    public SearchProviderMetadata Metadata => new()
-    {
-        Key = "meilisearch",
-        DisplayName = "Meilisearch",
-        Description = "Typo-tolerant external search powered by Meilisearch.",
-        SupportsFacets = true,
-        SupportsSuggestions = true,
-        SupportsIncrementalIndexing = true
-    };
+    public SearchProviderMetadata Metadata => new(
+        Key: "meilisearch",
+        DisplayName: "Meilisearch",
+        Description: "Typo-tolerant external search powered by Meilisearch.",
+        SupportsFacets: true,
+        SupportsSuggestions: true,
+        SupportsIncrementalIndexing: true);
 
     public Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
         => Task.FromResult(new SearchResult());

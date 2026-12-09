@@ -414,10 +414,7 @@ public class PriceListService(
 
     private async Task InvalidateCachesAsync(Guid? storeId, CancellationToken ct)
     {
+        _ = storeId;
         await cacheService.RemoveByTagAsync(Constants.CacheTags.PriceLists, ct);
-        if (storeId.HasValue && storeId.Value != Guid.Empty)
-        {
-            await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(storeId.Value), ct);
-        }
     }
 }

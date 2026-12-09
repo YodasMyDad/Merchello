@@ -40,15 +40,30 @@ export class MerchelloMiniCartElement extends LitElement {
   @property({ type: Boolean, attribute: "show-trigger" })
   public showTrigger = true;
 
+  @property({ type: String })
+  public credentials: RequestCredentials = "same-origin";
+
   @state() private _open = false;
   @state() private _loading = false;
   @state() private _basket: MiniCartBasket = { items: [], itemCount: 0, isEmpty: true };
   @state() private _discountCode = "";
   @state() private _message = "";
 
-  private readonly _onExternalCartUpdated = (): void => {
+  private readonly _onExternalCartUpdated = (e: Event): void => {
+    const customEvent = e as CustomEvent<{ source?: string }>;
+    if (customEvent.detail?.source === "mini-cart") {
+      return;
+    }
     void this.refresh();
   };
+
+  private _checkoutApiUrl(path: string): string {
+    const base = this.apiBase.replace(/\/+$/, "");
+    if (/\/storefront$/i.test(base)) {
+      return `${base.replace(/\/storefront$/i, "/checkout")}${path}`;
+    }
+    return `/api/merchello/checkout${path}`;
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -81,7 +96,7 @@ export class MerchelloMiniCartElement extends LitElement {
   public async refresh(): Promise<void> {
     this._loading = true;
     try {
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, { credentials: "same-origin" });
+      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, { credentials: this.credentials });
       if (res.ok) {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
@@ -115,24 +130,42 @@ export class MerchelloMiniCartElement extends LitElement {
       await this._removeItem(lineItemId);
       return;
     }
-    const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lineItemId, quantity }),
-    });
-    if (res.ok) {
+    this._message = "";
+    try {
+      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
+        method: "POST",
+        credentials: this.credentials,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lineItemId, quantity }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
+        this._message = data.errorMessage || data.message || "Unable to update quantity.";
+        return;
+      }
       await this.refresh();
+      window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+    } catch {
+      this._message = "Unable to update quantity right now.";
     }
   }
 
   private async _removeItem(lineItemId: string): Promise<void> {
-    const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
-      method: "DELETE",
-      credentials: "same-origin",
-    });
-    if (res.ok) {
+    this._message = "";
+    try {
+      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
+        method: "DELETE",
+        credentials: this.credentials,
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
+        this._message = data.errorMessage || data.message || "Unable to remove item.";
+        return;
+      }
       await this.refresh();
+      window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+    } catch {
+      this._message = "Unable to remove item right now.";
     }
   }
 
@@ -141,23 +174,28 @@ export class MerchelloMiniCartElement extends LitElement {
     const code = this._discountCode.trim();
     if (!code) return;
     this._message = "";
-    const res = await fetch("/api/merchello/checkout/discount/apply", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      success?: boolean;
-      message?: string;
-      errorMessage?: string;
-    };
-    this._message = data.success
-      ? `Applied ${code.toUpperCase()}`
-      : data.errorMessage || data.message || "Invalid code";
-    if (data.success) {
-      this._discountCode = "";
-      await this.refresh();
+    try {
+      const res = await fetch(this._checkoutApiUrl("/discount/apply"), {
+        method: "POST",
+        credentials: this.credentials,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+        errorMessage?: string;
+      };
+      this._message = data.success
+        ? `Applied ${code.toUpperCase()}`
+        : data.errorMessage || data.message || "Invalid code";
+      if (data.success) {
+        this._discountCode = "";
+        await this.refresh();
+        window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+      }
+    } catch {
+      this._message = "Unable to apply discount code right now.";
     }
   }
 

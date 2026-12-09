@@ -13,6 +13,7 @@ import {
 } from "@orders/types/order.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 
 const FORMAT_LABELS: Record<DocumentOutputFormat, string> = {
   [DocumentOutputFormat.Pdf]: "PDF",
@@ -39,10 +40,17 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
   @state() private _entityType: DocumentEntityType = DocumentEntityType.Order;
   @state() private _outputFormat: DocumentOutputFormat = DocumentOutputFormat.Pdf;
   @state() private _viewPath = "";
+  @state() private _templateContent: string | null = null;
   @state() private _isDefault = false;
   @state() private _isEnabled = true;
   @state() private _sortOrder = "50";
   @state() private _isSaving = false;
+
+  #onStoreChanged = (): void => {
+    this._showForm = false;
+    this._editingId = null;
+    void this._loadTemplates();
+  };
 
   constructor() {
     super();
@@ -56,7 +64,13 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     void this._loadTemplates();
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
+    super.disconnectedCallback();
   }
 
   private get _canWrite(): boolean {
@@ -85,6 +99,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     this._entityType = template?.entityType ?? DocumentEntityType.Order;
     this._outputFormat = template?.outputFormat ?? DocumentOutputFormat.Pdf;
     this._viewPath = template?.viewPath ?? "";
+    this._templateContent = template?.templateContent ?? null;
     this._isDefault = template?.isDefault ?? false;
     this._isEnabled = template?.isEnabled ?? true;
     this._sortOrder = String(template?.sortOrder ?? 50);
@@ -109,7 +124,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
       entityType: this._entityType,
       outputFormat: this._outputFormat,
       viewPath: this._viewPath.trim() || null,
-      templateContent: null,
+      templateContent: this._templateContent,
       isDefault: this._isDefault,
       isEnabled: this._isEnabled,
       sortOrder: Number.parseInt(this._sortOrder, 10) || 0,

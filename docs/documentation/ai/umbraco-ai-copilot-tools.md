@@ -24,7 +24,7 @@ Every tool invocation is authorized at runtime by `IMerchelloAIToolAuthorizer` a
 
 | Scope ID | Required Permission | Tool ID | Purpose |
 | --- | --- | --- | --- |
-| `merchello-analytics-read` | `Merchello.Reports.Read` | `merchello_get_store_overview` | Store KPIs, currency, today's order counts, outstanding/overdue balances |
+| `merchello-analytics-read` | `Merchello.Reports.Read` or `Merchello.Settings.Read` | `merchello_get_store_overview` | Store KPIs, currency, today's order counts, outstanding/overdue balances |
 | `merchello-analytics-read` | `Merchello.Reports.Read` | `merchello_get_sales_analytics` | Gross sales, returning customer rate, fulfilled/total orders over a date window |
 | `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products` | Search products by keyword, collection, product type, or availability |
 | `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_get_product` | Detailed `ProductRoot`, variants, options, pricing, and stock summary |
@@ -38,7 +38,7 @@ Every tool invocation is authorized at runtime by `IMerchelloAIToolAuthorizer` a
 | `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_discounts` | List discounts by status/method with rules, schedule, and usage counts |
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_get_setup_status` | Store onboarding completeness (currency, tax, shipping, payments, catalog) |
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_get_health_checks` | Runs Merchello health checks and surfaces actionable warnings/errors |
-| `merchello-setup-read` | `Merchello.Providers.Manage` | `merchello_get_providers_overview` | Configured payment, shipping, tax, and fulfilment providers *(secrets masked)* |
+| `merchello-setup-read` | `Merchello.Settings.Read` or `Merchello.Providers.Manage` | `merchello_get_providers_overview` | Configured payment, shipping, tax, and fulfilment providers *(secrets masked)* |
 | `merchello-setup-read` | `Merchello.Settings.Read` | `merchello_list_stores` | List active stores, currencies, default flags, and domain bindings (Multi-Store) |
 | `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_list_markets` | List regional Markets, country assignments, currencies, and rounding rules |
 | `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_gift_card` | Look up a Gift Card's balance, status, and transaction ledger |

@@ -336,6 +336,73 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 grossShippingAdjustment -= Math.Max(0m, input.ShippingAmount - netShipping);
             }
         }
+        else if (!input.IsTaxExempt && input.ShippingPricesIncludeTax && input.EnableCrossBorderDynamicVat && input.ShippingAmount > 0m)
+        {
+            var shippingHomeRate = input.HomeTaxRate ?? 0m;
+            if (shippingHomeRate <= 0m)
+            {
+                var taxableForHome = input.TaxableItems.Where(i => i.IsTaxable && (i.HomeTaxRate ?? i.TaxRate) > 0m).ToList();
+                var totalWeight = taxableForHome.Sum(i =>
+                {
+                    var rate = i.HomeTaxRate ?? i.TaxRate;
+                    return input.PricesIncludeTax && rate > 0m ? i.ItemTotal / (1m + (rate / 100m)) : i.ItemTotal;
+                });
+                if (totalWeight > 0m)
+                {
+                    shippingHomeRate = taxableForHome.Sum(i =>
+                    {
+                        var rate = i.HomeTaxRate ?? i.TaxRate;
+                        var netWeight = input.PricesIncludeTax && rate > 0m ? i.ItemTotal / (1m + (rate / 100m)) : i.ItemTotal;
+                        return netWeight * rate;
+                    }) / totalWeight;
+                }
+            }
+
+            decimal destShippingRate = 0m;
+            if (input.IsShippingTaxable)
+            {
+                if (input.ShippingTaxRate.HasValue)
+                {
+                    destShippingRate = Math.Max(0m, input.ShippingTaxRate.Value);
+                }
+                else
+                {
+                    var taxableForShipping = input.TaxableItems.Where(i => i.IsTaxable).ToList();
+                    var totalTaxableWeight = taxableForShipping.Sum(i =>
+                        input.PricesIncludeTax && i.TaxRate > 0m
+                            ? i.ItemTotal / (1m + (i.TaxRate / 100m))
+                            : i.ItemTotal);
+                    if (totalTaxableWeight > 0m)
+                    {
+                        destShippingRate = taxableForShipping.Sum(i =>
+                        {
+                            var weight = input.PricesIncludeTax && i.TaxRate > 0m
+                                ? i.ItemTotal / (1m + (i.TaxRate / 100m))
+                                : i.ItemTotal;
+                            return weight * Math.Max(0m, i.TaxRate);
+                        }) / totalTaxableWeight;
+                    }
+                }
+            }
+
+            if (shippingHomeRate > 0m && shippingHomeRate != destShippingRate)
+            {
+                var baseNetShipping = currencyService.Round(input.ShippingAmount / (1m + (shippingHomeRate / 100m)), currencyCode);
+                rawShippingTax = destShippingRate > 0m ? baseNetShipping * (destShippingRate / 100m) : 0m;
+                shippingTax = roundingMode == OrderRoundingMode.Total
+                    ? rawShippingTax
+                    : (destShippingRate > 0m ? currencyService.Round(rawShippingTax, currencyCode) : 0m);
+                var adjustedGrossShipping = currencyService.Round(baseNetShipping + (destShippingRate > 0m ? currencyService.Round(rawShippingTax, currencyCode) : 0m), currencyCode);
+                grossShippingAdjustment += adjustedGrossShipping - input.ShippingAmount;
+            }
+            else if (destShippingRate > 0m)
+            {
+                rawShippingTax = input.ShippingAmount - (input.ShippingAmount / (1m + (destShippingRate / 100m)));
+                shippingTax = roundingMode == OrderRoundingMode.Total
+                    ? rawShippingTax
+                    : Math.Max(0m, input.ShippingAmount - currencyService.Round(input.ShippingAmount / (1m + (destShippingRate / 100m)), currencyCode));
+            }
+        }
         else if (!input.IsTaxExempt && input.IsShippingTaxable && input.ShippingAmount > 0m)
         {
             decimal effectiveShippingRate = 0m;

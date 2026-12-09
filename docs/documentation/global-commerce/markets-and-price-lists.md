@@ -13,7 +13,7 @@ Merchello's **Markets &amp; Fixed Price Lists** engine gives merchants exact con
 
 ```mermaid
 flowchart TD
-    Start["IPriceResolutionService.ResolvePriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
+    Start["IPriceResolutionService.ResolveProductPriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
     S1 -- Found --> Exact["Return Exact Fixed Price\n(PresentmentUnitPriceOverride locked to checkout)"]
     S1 -- None --> S2{"2. Active Market Fixed\nPriceListEntry for (Product, Currency)?"}
     S2 -- Found --> Exact
@@ -44,20 +44,21 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 ## Developer Customization (C#)
 
 ```csharp
-var resolved = await priceResolutionService.ResolvePriceAsync(
+var resolved = await priceResolutionService.ResolveProductPriceAsync(
     new PriceResolutionRequest
     {
         ProductId = product.Id,
-        BaseStorePrice = product.Price,
-        CurrencyCode = "EUR",
+        BasePriceInStoreCurrency = product.Price,
+        StoreCurrencyCode = "GBP",
+        TargetCurrencyCode = "EUR",
         CountryCode = "DE",
         CustomerId = currentCustomerId,
         Quantity = 5
     },
     cancellationToken);
 
-// resolved.Price -> exact Price List override or rounded Market price
-// resolved.IsFixedOverride -> true when backed by a PriceListEntry
+// resolved.UnitPrice -> exact Price List override or rounded Market price
+// resolved.IsFixedPresentmentOverride -> true when backed by a PriceListEntry
 // resolved.PriceListId / resolved.MarketId -> provenance for checkout & analytics
 ```
 

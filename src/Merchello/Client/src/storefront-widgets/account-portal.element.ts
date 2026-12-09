@@ -159,6 +159,9 @@ export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String, attribute: "checkout-url" })
   public checkoutUrl = "/checkout";
 
+  @property({ type: String })
+  public credentials: RequestCredentials = "same-origin";
+
   @state() private _activeTab: PortalTab = "orders";
   @state() private _loading = true;
   @state() private _unauthenticated = false;
@@ -203,7 +206,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._loading = true;
     this._errorMessage = "";
     try {
-      const profileRes = await fetch(this._url("/profile"), { credentials: "same-origin" });
+      const profileRes = await fetch(this._url("/profile"), { credentials: this.credentials });
       if (profileRes.status === 401) {
         this._unauthenticated = true;
         this._loading = false;
@@ -238,7 +241,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _loadOrders(): Promise<void> {
-    const res = await fetch(this._url("/orders?page=1&pageSize=25"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/orders?page=1&pageSize=25"), { credentials: this.credentials });
     if (res.ok) {
       const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
       this._orders = data.orders ?? data.items ?? [];
@@ -246,9 +249,16 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _loadOrderDetail(invoiceId: string): Promise<void> {
-    const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), { credentials: "same-origin" });
-    if (res.ok) {
+    this._errorMessage = "";
+    try {
+      const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), { credentials: this.credentials });
+      if (!res.ok) {
+        this._errorMessage = "Unable to load order details.";
+        return;
+      }
       this._selectedOrder = (await res.json()) as PortalOrderDetail;
+    } catch {
+      this._errorMessage = "Network error loading order details.";
     }
   }
 
@@ -257,7 +267,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._errorMessage = "";
     const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`), {
       method: "POST",
-      credentials: "same-origin",
+      credentials: this.credentials,
     });
     const data = (await res.json().catch(() => ({}))) as {
       success?: boolean;
@@ -273,35 +283,35 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _loadAddresses(): Promise<void> {
-    const res = await fetch(this._url("/addresses"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/addresses"), { credentials: this.credentials });
     if (res.ok) {
       this._addresses = (await res.json()) as PortalAddress[];
     }
   }
 
   private async _loadGiftCards(): Promise<void> {
-    const res = await fetch(this._url("/gift-cards"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/gift-cards"), { credentials: this.credentials });
     if (res.ok) {
       this._giftCards = (await res.json()) as PortalGiftCard[];
     }
   }
 
   private async _loadDownloads(): Promise<void> {
-    const res = await fetch(this._url("/downloads"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/downloads"), { credentials: this.credentials });
     if (res.ok) {
       this._downloads = (await res.json()) as PortalDownload[];
     }
   }
 
   private async _loadPaymentMethods(): Promise<void> {
-    const res = await fetch(this._url("/payment-methods"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/payment-methods"), { credentials: this.credentials });
     if (res.ok) {
       this._paymentMethods = (await res.json()) as PortalSavedMethod[];
     }
   }
 
   private async _loadSubscriptions(): Promise<void> {
-    const res = await fetch(this._url("/subscriptions"), { credentials: "same-origin" });
+    const res = await fetch(this._url("/subscriptions"), { credentials: this.credentials });
     if (res.ok) {
       this._subscriptions = (await res.json()) as PortalSubscription[];
     }
@@ -312,7 +322,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._errorMessage = "";
     const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`), {
       method: "POST",
-      credentials: "same-origin",
+      credentials: this.credentials,
       headers: { "Content-Type": "application/json" },
       body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
     });
@@ -333,7 +343,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._errorMessage = "";
     const res = await fetch(this._url(`/subscriptions/${encodeURIComponent(id)}/portal`), {
       method: "POST",
-      credentials: "same-origin",
+      credentials: this.credentials,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ returnUrl: window.location.href }),
     });
@@ -354,7 +364,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._errorMessage = "";
     const res = await fetch(this._url("/profile"), {
       method: "PUT",
-      credentials: "same-origin",
+      credentials: this.credentials,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         firstName: this._firstName.trim(),
@@ -417,7 +427,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       isEdit ? this._url(`/addresses/${encodeURIComponent(this._editingAddressId!)}`) : this._url("/addresses"),
       {
         method: isEdit ? "PUT" : "POST",
-        credentials: "same-origin",
+        credentials: this.credentials,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       },
@@ -433,22 +443,40 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _deleteAddress(id: string): Promise<void> {
-    const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}`), {
-      method: "DELETE",
-      credentials: "same-origin",
-    });
-    if (res.ok) {
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}`), {
+        method: "DELETE",
+        credentials: this.credentials,
+      });
+      if (!res.ok) {
+        this._errorMessage = "Unable to delete address.";
+        return;
+      }
+      this._statusMessage = "Address deleted.";
       await this._loadAddresses();
+    } catch {
+      this._errorMessage = "Network error deleting address.";
     }
   }
 
   private async _setDefaultAddress(id: string): Promise<void> {
-    const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}/set-default`), {
-      method: "POST",
-      credentials: "same-origin",
-    });
-    if (res.ok) {
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(this._url(`/addresses/${encodeURIComponent(id)}/set-default`), {
+        method: "POST",
+        credentials: this.credentials,
+      });
+      if (!res.ok) {
+        this._errorMessage = "Unable to set default address.";
+        return;
+      }
+      this._statusMessage = "Default address updated.";
       await this._loadAddresses();
+    } catch {
+      this._errorMessage = "Network error updating default address.";
     }
   }
 

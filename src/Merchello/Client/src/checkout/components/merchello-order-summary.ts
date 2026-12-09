@@ -288,14 +288,14 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             <!-- Totals Breakdown -->
             <div class="border-t border-gray-200 pt-4 space-y-2.5 text-sm">
               <div class="flex justify-between">
-                <span class="text-gray-600">Subtotal</span>
+                <span class="text-gray-600">${this.engine.t("checkout.subtotal", "Subtotal")}</span>
                 <span class="font-medium text-gray-900">${formattedSubTotal}</span>
               </div>
 
               ${effectiveDiscount > 0
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">Discount</span>
+                      <span class="text-gray-600">${this.engine.t("checkout.discount", "Discount")}</span>
                       <span class="font-medium text-green-700">-${formattedDiscount}</span>
                     </div>
                   `
@@ -304,7 +304,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${!s.isDigitalOnly
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">Shipping</span>
+                      <span class="text-gray-600">${this.engine.t("checkout.shipping", "Shipping")}</span>
                       ${b.displayShipping > 0
                         ? html`<span class="font-medium text-gray-900">${formattedShipping}</span>`
                         : this.engine.allShippingSelected
@@ -327,7 +327,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 ? html`
                     <div class="flex justify-between">
                       <span class="text-gray-600">
-                        ${b.isTaxEstimated ? "Estimated tax" : "Tax"}
+                        ${b.isTaxEstimated ? "Estimated tax" : this.engine.t("checkout.tax", "Tax")}
                       </span>
                       <span class="font-medium text-gray-900">${formattedTax}</span>
                     </div>

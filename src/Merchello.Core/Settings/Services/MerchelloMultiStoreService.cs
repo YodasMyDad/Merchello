@@ -237,6 +237,14 @@ public class MerchelloMultiStoreService(
                         parameters.PathPrefix,
                         parameters.Culture,
                         isPrimary: true);
+
+                    var otherDomains = await db.MerchelloStoreDomains.AsNoTracking().ToListAsync(ct);
+                    if (HasDomainConflict(otherDomains, domain, out var conflictMessage))
+                    {
+                        result.AddErrorMessage(conflictMessage);
+                        return false;
+                    }
+
                     db.MerchelloStoreDomains.Add(domain);
                 }
 
@@ -406,18 +414,16 @@ public class MerchelloMultiStoreService(
                     return false;
                 }
 
-                var existing = await db.MerchelloStoreDomains
-                    .Where(d => d.StoreId == storeId)
-                    .ToListAsync(ct);
-                if (existing.Count > 0)
-                {
-                    db.MerchelloStoreDomains.RemoveRange(existing);
-                }
-
                 var validInputs = domains
                     .Where(d => d.UmbracoRootKey.HasValue || !string.IsNullOrWhiteSpace(d.Hostname))
                     .ToList();
 
+                var otherStoreDomains = await db.MerchelloStoreDomains
+                    .AsNoTracking()
+                    .Where(d => d.StoreId != storeId)
+                    .ToListAsync(ct);
+
+                var candidateEntities = new List<MerchelloStoreDomain>(validInputs.Count);
                 var hasPrimary = validInputs.Any(d => d.IsPrimary);
                 for (var i = 0; i < validInputs.Count; i++)
                 {
@@ -429,6 +435,26 @@ public class MerchelloMultiStoreService(
                         input.PathPrefix,
                         input.Culture,
                         isPrimary: input.IsPrimary || (!hasPrimary && i == 0));
+
+                    if (HasDomainConflict(otherStoreDomains, entity, out var conflictMessage))
+                    {
+                        result.AddErrorMessage(conflictMessage);
+                        return false;
+                    }
+
+                    candidateEntities.Add(entity);
+                }
+
+                var existing = await db.MerchelloStoreDomains
+                    .Where(d => d.StoreId == storeId)
+                    .ToListAsync(ct);
+                if (existing.Count > 0)
+                {
+                    db.MerchelloStoreDomains.RemoveRange(existing);
+                }
+
+                foreach (var entity in candidateEntities)
+                {
                     db.MerchelloStoreDomains.Add(entity);
                     savedDomains.Add(entity);
                 }
@@ -930,6 +956,45 @@ public class MerchelloMultiStoreService(
         {
             logger.LogWarning(ex, "Partial error cloning non-transactional store artifacts from {SourceStoreId} to {NewStoreId}", sourceId, newStoreId);
         }
+    }
+
+    private static bool HasDomainConflict(
+        IReadOnlyList<MerchelloStoreDomain> otherDomains,
+        MerchelloStoreDomain candidate,
+        out string errorMessage)
+    {
+        if (candidate.UmbracoRootKey.HasValue && candidate.UmbracoRootKey.Value != Guid.Empty &&
+            otherDomains.Any(d => d.UmbracoRootKey == candidate.UmbracoRootKey.Value))
+        {
+            errorMessage = $"Umbraco root node '{candidate.UmbracoRootKey.Value}' is already bound to another store.";
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(candidate.Hostname))
+        {
+            var candidateHost = candidate.Hostname.Trim().ToLowerInvariant();
+            var candidatePrefix = string.IsNullOrWhiteSpace(candidate.PathPrefix)
+                ? string.Empty
+                : candidate.PathPrefix.Trim().ToLowerInvariant();
+
+            if (otherDomains.Any(d =>
+                    !string.IsNullOrWhiteSpace(d.Hostname) &&
+                    string.Equals(d.Hostname.Trim(), candidateHost, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(
+                        string.IsNullOrWhiteSpace(d.PathPrefix) ? string.Empty : d.PathPrefix.Trim(),
+                        candidatePrefix,
+                        StringComparison.OrdinalIgnoreCase)))
+            {
+                var scopeDesc = string.IsNullOrEmpty(candidatePrefix)
+                    ? candidateHost
+                    : $"{candidateHost}{candidatePrefix}";
+                errorMessage = $"Domain binding '{scopeDesc}' is already assigned to another store.";
+                return true;
+            }
+        }
+
+        errorMessage = string.Empty;
+        return false;
     }
 
     private async Task InvalidateStoreCachesAsync(Guid? storeId, CancellationToken ct)

@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -38,7 +39,8 @@ public class DefaultOrderGroupingStrategy(
     IOptions<MerchelloSettings> settings,
     ILogger<DefaultOrderGroupingStrategy> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    ICurrencyService? currencyService = null) : IOrderGroupingStrategy
+    ICurrencyService? currencyService = null,
+    IProductBundleService? productBundleService = null) : IOrderGroupingStrategy
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -156,7 +158,12 @@ public class DefaultOrderGroupingStrategy(
             // Handle single warehouse fulfillment
             if (selectionResult.Warehouse != null)
             {
-                RecordConsumedStock(consumedStock, product.Id, selectionResult.Warehouse.Id, lineItem.Quantity);
+                await RecordConsumedStockForProductAsync(
+                    consumedStock,
+                    product,
+                    selectionResult.Warehouse.Id,
+                    lineItem.Quantity,
+                    cancellationToken);
 
                 AddLineItemToGroup(
                     orderGroups,
@@ -193,7 +200,12 @@ public class DefaultOrderGroupingStrategy(
                     var warehouse = allocation.Warehouse;
                     var allocatedQuantity = allocation.AllocatedQuantity;
 
-                    RecordConsumedStock(consumedStock, product.Id, warehouse.Id, allocatedQuantity);
+                    await RecordConsumedStockForProductAsync(
+                        consumedStock,
+                        product,
+                        warehouse.Id,
+                        allocatedQuantity,
+                        cancellationToken);
 
                     // ShippingLineItem.Amount is always unit price (multiplied by Quantity downstream).
                     AddLineItemToGroup(
@@ -1033,6 +1045,32 @@ public class DefaultOrderGroupingStrategy(
     /// Resolves shipping options to ShippingOptionInfo, filtering out options
     /// that have no cost configured for the destination country/region or whose provider is not enabled.
     /// </summary>
+    private async Task RecordConsumedStockForProductAsync(
+        Dictionary<(Guid ProductId, Guid WarehouseId), int> consumedStock,
+        Product product,
+        Guid warehouseId,
+        int quantity,
+        CancellationToken cancellationToken)
+    {
+        if (product.IsBundle &&
+            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+            productBundleService != null)
+        {
+            var exploded = await productBundleService.ExplodeBundleAsync(product.Id, quantity, cancellationToken);
+            if (exploded.Count > 0)
+            {
+                foreach (var comp in exploded)
+                {
+                    RecordConsumedStock(consumedStock, comp.ComponentProductId, warehouseId, comp.TotalQuantity);
+                }
+
+                return;
+            }
+        }
+
+        RecordConsumedStock(consumedStock, product.Id, warehouseId, quantity);
+    }
+
     private List<ShippingOptionInfo> ResolveShippingOptions(
         IEnumerable<ShippingOption> shippingOptions,
         OrderGroupingContext context,

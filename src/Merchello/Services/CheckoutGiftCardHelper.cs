@@ -90,6 +90,31 @@ internal static class CheckoutGiftCardHelper
             return (true, 0m, null);
         }
 
+        // Track unrefunded gift-card payments already recorded on this invoice per GiftCardId
+        // so retries (e.g., 3DS RequiresAction completion or browser Back) never double-debit the same card.
+        var alreadyRedeemedByCard = new Dictionary<Guid, decimal>();
+        foreach (var p in existingPayments.Where(p =>
+            p.PaymentType == PaymentType.Payment &&
+            p.PaymentSuccess &&
+            p.CaptureStatus == PaymentCaptureStatus.Captured &&
+            string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase)))
+        {
+            var parts = (p.TransactionId ?? string.Empty).Split(':');
+            if (parts.Length < 2 || !Guid.TryParse(parts[1], out var existingCardId))
+            {
+                continue;
+            }
+
+            var refundedForPayment = existingPayments
+                .Where(r => r.ParentPaymentId == p.Id && r.PaymentSuccess && r.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                .Sum(r => Math.Abs(r.Amount));
+            var netActive = Math.Max(0m, p.Amount - refundedForPayment);
+            if (netActive > 0m)
+            {
+                alreadyRedeemedByCard[existingCardId] = alreadyRedeemedByCard.GetValueOrDefault(existingCardId) + netActive;
+            }
+        }
+
         var attemptId = Guid.NewGuid().ToString("N")[..12];
 
         foreach (var gc in session.AppliedGiftCards)
@@ -99,13 +124,21 @@ internal static class CheckoutGiftCardHelper
                 break;
             }
 
+            // Skip cards from a different display currency (e.g., customer switched currency after applying a card)
             if (!string.Equals(gc.CurrencyCode, invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase))
             {
-                return (false, remaining,
-                    $"Gift card currency ({gc.CurrencyCode}) does not match order currency ({invoice.CurrencyCode}).");
+                continue;
             }
 
-            var requested = gc.AppliedAmount > 0m ? Math.Min(gc.AppliedAmount, remaining) : remaining;
+            var targetForCard = gc.AppliedAmount > 0m ? gc.AppliedAmount : remaining;
+            var alreadyAppliedForCard = alreadyRedeemedByCard.GetValueOrDefault(gc.GiftCardId);
+            var remainingForCard = Math.Max(0m, targetForCard - alreadyAppliedForCard);
+            if (remainingForCard <= 0m)
+            {
+                continue;
+            }
+
+            var requested = Math.Min(remainingForCard, remaining);
             var txRef = $"gc-chk-{invoice.Id:N}-{gc.GiftCardId:N}-{attemptId}";
             var redemption = await giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {

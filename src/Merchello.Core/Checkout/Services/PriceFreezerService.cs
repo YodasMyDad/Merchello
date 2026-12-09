@@ -1,10 +1,13 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -16,7 +19,11 @@ namespace Merchello.Core.Checkout.Services;
 public class PriceFreezerService(
     IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null,
     IPriceResolutionService? priceResolutionService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IPriceFreezerService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    ICurrencyService? currencyService = null,
+    ICustomerSegmentService? customerSegmentService = null,
+    ICheckoutMemberService? checkoutMemberService = null) : IPriceFreezerService
 {
     /// <inheritdoc />
     public void FreezePrice(LineItem lineItem, decimal unitPrice, DateTime? utcNow = null)
@@ -97,6 +104,22 @@ public class PriceFreezerService(
             ? storeCurrency
             : parameters.Basket.Currency;
 
+        IReadOnlyList<Guid>? segmentIds = null;
+        if (parameters.Basket.CustomerId.HasValue && customerSegmentService != null)
+        {
+            var ids = await customerSegmentService.GetCustomerSegmentIdsAsync(parameters.Basket.CustomerId.Value, cancellationToken);
+            if (ids is { Count: > 0 }) segmentIds = ids;
+        }
+
+        IReadOnlyList<Guid>? memberGroupKeys = null;
+        IReadOnlyList<string>? memberGroupNames = null;
+        if (checkoutMemberService != null)
+        {
+            var (keys, names) = await checkoutMemberService.GetCurrentMemberGroupsAsync(cancellationToken);
+            if (keys is { Count: > 0 }) memberGroupKeys = keys;
+            if (names is { Count: > 0 }) memberGroupNames = names;
+        }
+
         foreach (var item in itemsToThaw)
         {
             if (item.ProductId.HasValue && livePrices.TryGetValue(item.ProductId.Value, out var live))
@@ -115,7 +138,10 @@ public class PriceFreezerService(
                         CountryCode = parameters.Basket.ShippingAddress?.CountryCode,
                         MarketId = parameters.Basket.MarketId,
                         Quantity = Math.Max(1, item.Quantity),
-                        StorePricesIncludeTax = parameters.Basket.PricesIncludeTax
+                        CustomerSegmentIds = segmentIds,
+                        MemberGroupKeys = memberGroupKeys,
+                        MemberGroupNames = memberGroupNames,
+                        StorePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? parameters.Basket.PricesIncludeTax
                     }, cancellationToken);
 
                     if (resolved.IsFixedPresentmentOverride &&
@@ -126,6 +152,17 @@ public class PriceFreezerService(
                         if (string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
                         {
                             item.Amount = resolved.UnitPrice;
+                        }
+                        else if (exchangeRateCache != null)
+                        {
+                            var presentmentToStore = await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, cancellationToken);
+                            if (presentmentToStore is > 0m)
+                            {
+                                var converted = resolved.UnitPrice * presentmentToStore.Value;
+                                item.Amount = currencyService != null
+                                    ? currencyService.Round(converted, storeCurrency)
+                                    : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+                            }
                         }
                     }
                     else

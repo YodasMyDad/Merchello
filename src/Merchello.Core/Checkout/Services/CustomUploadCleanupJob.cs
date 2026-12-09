@@ -53,28 +53,35 @@ public class CustomUploadCleanupJob(
         }
 
         using var timer = new PeriodicTimer(Interval);
-        do
+        try
         {
-            if (seedDataInstallationState.IsInstalling ||
-                !HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(CustomUploadCleanupJob)))
+            do
             {
-                continue;
-            }
+                if (seedDataInstallationState.IsInstalling ||
+                    !HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(CustomUploadCleanupJob)))
+                {
+                    continue;
+                }
 
-            try
-            {
-                await RunCleanupCycleAsync(stoppingToken);
+                try
+                {
+                    await RunCleanupCycleAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Error running custom upload orphan cleanup cycle.");
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error running custom upload orphan cleanup cycle.");
-            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal graceful shutdown
+        }
     }
 
     private async Task RunCleanupCycleAsync(CancellationToken ct)

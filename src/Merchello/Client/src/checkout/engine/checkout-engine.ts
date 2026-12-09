@@ -465,7 +465,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public canInitializePaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
-    if (this.showInterstitial) {
+    if (this.isZeroTotalOrder || this.showInterstitial) {
       return false;
     }
     if (!method || method.integrationType === IntegrationType.Redirect) {
@@ -563,7 +563,14 @@ export class CheckoutEngine extends EventTarget {
     }
 
     if (this.selectedPaymentMethod) {
-      void this.onPaymentMethodActivated(this.selectedPaymentMethod);
+      const activeMethod = this.selectedPaymentMethod;
+      const needsInitialFeeSync =
+        (this._state.basket.paymentFee ?? 0) === 0 &&
+        (Boolean(activeMethod.formattedFeeLabel) || (activeMethod.feeAmount ?? 0) > 0);
+      if (needsInitialFeeSync) {
+        await this._syncSelectedPaymentMethodFee(activeMethod.providerAlias, activeMethod.methodAlias);
+      }
+      void this.onPaymentMethodActivated(activeMethod);
     }
 
     if (this._state.isLoggedIn) {
@@ -722,6 +729,7 @@ export class CheckoutEngine extends EventTarget {
       });
 
       await this.refreshStateFromServer();
+      void this.loadSavedAddresses();
       this.announce("Signed in successfully.");
     } catch {
       this._patch({
@@ -737,6 +745,7 @@ export class CheckoutEngine extends EventTarget {
       this._patch({
         isLoggedIn: false,
         memberEmail: null,
+        savedAddresses: [],
         savedPaymentMethods: [],
         selectedSavedMethodId: null,
         savePaymentMethod: false,
@@ -1215,6 +1224,7 @@ export class CheckoutEngine extends EventTarget {
       const previousTotal = this._state.basket.displayTotal;
       const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
 
+      const wasZeroTotal = this.isZeroTotalOrder;
       this._patch({
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isShippingLoading: false,
@@ -1233,6 +1243,7 @@ export class CheckoutEngine extends EventTarget {
           : {}),
       });
 
+      await this.refreshAppliedGiftCards();
       this._syncExpressConfigAmounts();
       await this._refreshUpsellsIfNeeded();
       if (requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
@@ -1242,10 +1253,11 @@ export class CheckoutEngine extends EventTarget {
         ? response.basket.displayCurrencyCode || response.basket.currency
         : previousCurrency;
       if (
-        response.basket &&
-        (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency)
+        (wasZeroTotal && !this.isZeroTotalOrder) ||
+        (response.basket &&
+          (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency))
       ) {
-        this._invalidatePaymentSessionAndScheduleReinit();
+        this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
       }
     } catch (error) {
       if (isAbortError(error) || requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
@@ -1370,6 +1382,7 @@ export class CheckoutEngine extends EventTarget {
         isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
       });
 
+      this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
       this.announce("Gift card applied.");
     } catch {
@@ -1396,6 +1409,7 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
+      const wasZeroTotal = this.isZeroTotalOrder;
       this._patch({
         removingGiftCardId: null,
         appliedGiftCards: response.appliedGiftCards ?? [],
@@ -1406,7 +1420,8 @@ export class CheckoutEngine extends EventTarget {
         isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
       });
 
-      this._invalidatePaymentSessionAndScheduleReinit();
+      this._syncExpressConfigAmounts();
+      this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
       this.announce("Gift card removed.");
     } catch {
       this._patch({
@@ -1421,6 +1436,7 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
     try {
+      const wasZeroTotal = this.isZeroTotalOrder;
       const response = await this._api.getAppliedGiftCards();
       if (!this._isDisposed && response.success) {
         this._patch({
@@ -1432,6 +1448,10 @@ export class CheckoutEngine extends EventTarget {
             response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
           isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
         });
+        this._syncExpressConfigAmounts();
+        if (wasZeroTotal && !this.isZeroTotalOrder) {
+          this._invalidatePaymentSessionAndScheduleReinit(true);
+        }
       }
     } catch {
       // Non-fatal: server recalculates gift card coverage authoritatively on checkout submission
@@ -1580,14 +1600,16 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
+      const wasZeroTotal = this.isZeroTotalOrder;
       this._patch({
         removingDiscountId: null,
         discountWarnings: warnings,
         ...(response.basket ? { basket: response.basket } : {}),
       });
 
+      await this.refreshAppliedGiftCards();
       this._syncExpressConfigAmounts();
-      this._invalidatePaymentSessionAndScheduleReinit();
+      this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
 
       emitCheckoutEvent("checkout:coupon_removed", {
         coupon: target.code || target.name,
@@ -1663,9 +1685,7 @@ export class CheckoutEngine extends EventTarget {
       isCreditLimitExceeded: false,
     });
 
-    if ((this._state.basket.paymentFee ?? 0) > 0) {
-      await this._syncSelectedPaymentMethodFee(saved.providerAlias, null);
-    }
+    await this._syncSelectedPaymentMethodFee(saved.providerAlias, null);
   }
 
   public async selectPaymentMethod(method: PaymentMethodDto): Promise<void> {
@@ -1685,13 +1705,7 @@ export class CheckoutEngine extends EventTarget {
       ...(!method.supportsVaulting ? { savePaymentMethod: false, setAsDefaultMethod: false } : {}),
     });
 
-    const hasAnyMethodFee =
-      (this._state.basket.paymentFee ?? 0) > 0 ||
-      Boolean(method.formattedFeeLabel) ||
-      this._state.paymentMethods.some((m) => Boolean(m.formattedFeeLabel) || (m.feeAmount ?? 0) > 0);
-    if (hasAnyMethodFee) {
-      await this._syncSelectedPaymentMethodFee(method.providerAlias, method.methodAlias);
-    }
+    await this._syncSelectedPaymentMethodFee(method.providerAlias, method.methodAlias);
 
     await this.onPaymentMethodActivated(method);
   }
@@ -1700,6 +1714,9 @@ export class CheckoutEngine extends EventTarget {
     providerAlias: string | null | undefined,
     methodAlias: string | null | undefined,
   ): Promise<void> {
+    if (typeof this._api.selectPaymentMethod !== "function") {
+      return;
+    }
     try {
       const updatedBasket = await this._api.selectPaymentMethod({
         providerAlias: providerAlias ?? null,
@@ -1708,6 +1725,7 @@ export class CheckoutEngine extends EventTarget {
       if (updatedBasket && typeof updatedBasket.total === "number") {
         this._patch({ basket: updatedBasket });
         await this.refreshAppliedGiftCards();
+        this._syncExpressConfigAmounts();
       }
     } catch {
       // Non-fatal: server will still calculate authoritatively when creating invoice.
@@ -2594,7 +2612,7 @@ export class CheckoutEngine extends EventTarget {
       billingAddress: toPaymentAddressContext(effectiveBilling),
       shippingAddress: s.isDigitalOnly ? null : toPaymentAddressContext(s.shippingAddress),
       currency: s.basket.displayCurrencyCode || s.basket.currency || "USD",
-      amount: s.basket.displayTotal ?? s.basket.total ?? 0,
+      amount: s.appliedGiftCards.length > 0 ? s.remainingBalanceDue : (s.basket.displayTotal ?? s.basket.total ?? 0),
       invoiceId: s.invoiceId,
       isDigitalOnly: s.isDigitalOnly,
       storeName: s.storeName,
@@ -2861,7 +2879,7 @@ export class CheckoutEngine extends EventTarget {
     }, 350);
   }
 
-  private _invalidatePaymentSessionAndScheduleReinit(): void {
+  private _invalidatePaymentSessionAndScheduleReinit(forceReinit = false): void {
     if (this._state.phase === "submitting" || this._state.phase === "redirecting") {
       return;
     }
@@ -2880,7 +2898,7 @@ export class CheckoutEngine extends EventTarget {
       invoiceId: null,
     });
 
-    if (!hadSession || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
+    if ((!hadSession && !forceReinit) || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
       return;
     }
 
@@ -2950,7 +2968,9 @@ export class CheckoutEngine extends EventTarget {
       nextCurrency,
       this._state.currencyDecimalPlaces ?? express.decimalPlaces ?? 2,
     );
-    const amount = basket.displayTotal;
+    const amount = this._state.appliedGiftCards.length > 0
+      ? this._state.remainingBalanceDue
+      : basket.displayTotal;
 
     const updatedMethods = (express.methods ?? []).map((method) => {
       if (!method.sdkConfig) {

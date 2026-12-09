@@ -242,7 +242,8 @@ public class StorefrontSavedPaymentMethodsController(
             return null;
         }
 
-        return await customerService.GetByMemberKeyAsync(member.Key, ct);
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        return customer is { IsAnonymized: false } ? customer : null;
     }
 
     /// <summary>

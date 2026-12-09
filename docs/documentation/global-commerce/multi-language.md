@@ -45,9 +45,9 @@ flowchart LR
 ### Rendering `hreflang` Tags in Your Product Layout
 
 ```html
-@foreach (var alt in Model.AlternateLanguageUrls)
+@foreach (var alt in Model.AlternateUrls)
 {
-    <link rel="alternate" hreflang="@alt.Culture" href="@alt.AbsoluteUrl" />
+    <link rel="alternate" hreflang="@alt.Culture" href="@alt.Url" />
 }
 ```
 

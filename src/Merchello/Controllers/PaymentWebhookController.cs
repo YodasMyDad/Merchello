@@ -115,8 +115,16 @@ public class PaymentWebhookController(
                 h => h.Value.ToString(),
                 StringComparer.OrdinalIgnoreCase);
 
-        // Never allow untrusted public HTTP callers to smuggle internal test-bypass headers
+        // Never allow untrusted public HTTP callers to smuggle internal headers
         headers.Remove("X-Merchello-Skip-Validation");
+        headers.Remove("X-Merchello-Internal-Request-Uri");
+        headers.Remove("X-Buckaroo-Request-Uri");
+
+        // Record the authentic server-observed request URI for providers whose HMAC covers the request URL (e.g., Buckaroo)
+        if (Request.Host.HasValue)
+        {
+            headers["X-Merchello-Internal-Request-Uri"] = $"{Request.Host}{Request.PathBase}{Request.Path}{Request.QueryString}";
+        }
 
         // Read the payload - handle Braintree form fields specifically, raw body for all other providers (including form-encoded Mollie webhooks)
         string payload;
@@ -284,10 +292,16 @@ public class PaymentWebhookController(
             case WebhookEventType.PaymentCompleted:
                 if (result.InvoiceId.HasValue && !string.IsNullOrEmpty(result.TransactionId) && result.Amount.HasValue)
                 {
-                    // Check if payment already exists (idempotency)
                     var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
                         result.TransactionId,
                         cancellationToken);
+
+                    // Verify store isolation on store-scoped webhooks across both new and existing payments
+                    var targetInvoiceId = existingPayment?.InvoiceId ?? result.InvoiceId.Value;
+                    if (!await IsInvoiceInActiveStoreAsync(targetInvoiceId, cancellationToken))
+                    {
+                        return null;
+                    }
 
                     var hasSettlementData = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
                                             result.SettlementExchangeRate.HasValue ||
@@ -299,28 +313,6 @@ public class PaymentWebhookController(
 
                     if (existingPayment == null)
                     {
-                        // Verify store isolation on store-scoped webhooks: reject cross-store invoice targeting
-                        if (storeContext != null && !storeContext.IsAllStoresScope)
-                        {
-                            var targetInvoice = await invoiceService.GetInvoiceAsync(result.InvoiceId.Value, cancellationToken);
-                            if (targetInvoice != null)
-                            {
-                                var sf = storeContext.GetScopeFilter();
-                                var belongsToStore = sf.IsDefaultStore
-                                    ? targetInvoice.StoreId == null || targetInvoice.StoreId == sf.StoreId
-                                    : targetInvoice.StoreId == sf.StoreId;
-                                if (!belongsToStore)
-                                {
-                                    logger.LogWarning(
-                                        "Rejected cross-store payment webhook for InvoiceId={InvoiceId} (Invoice.StoreId={InvoiceStoreId}) under active store {ActiveStoreId}",
-                                        targetInvoice.Id,
-                                        targetInvoice.StoreId,
-                                        sf.StoreId);
-                                    return null;
-                                }
-                            }
-                        }
-
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
@@ -410,6 +402,11 @@ public class PaymentWebhookController(
             case WebhookEventType.PaymentFailed:
             case WebhookEventType.PaymentCancelled:
                 {
+                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.TransactionId, cancellationToken))
+                    {
+                        return null;
+                    }
+
                     var isCancelled = result.EventType == WebhookEventType.PaymentCancelled;
                     var failureResult = await paymentService.RecordPaymentFailureAsync(
                         new RecordPaymentFailureParameters
@@ -447,6 +444,11 @@ public class PaymentWebhookController(
             case WebhookEventType.RefundCompleted:
                 if (!string.IsNullOrWhiteSpace(result.TransactionId) || !string.IsNullOrWhiteSpace(result.OriginalTransactionId) || result.InvoiceId.HasValue)
                 {
+                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
+                    {
+                        return null;
+                    }
+
                     var refundResult = await paymentService.RecordWebhookRefundAsync(
                         new RecordWebhookRefundParameters
                         {
@@ -485,6 +487,11 @@ public class PaymentWebhookController(
             case WebhookEventType.DisputeOpened:
             case WebhookEventType.DisputeResolved:
                 {
+                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
+                    {
+                        return null;
+                    }
+
                     var isResolved = result.EventType == WebhookEventType.DisputeResolved;
                     var disputeResult = await paymentService.RecordPaymentDisputeAsync(
                         new RecordPaymentDisputeParameters
@@ -621,5 +628,57 @@ public class PaymentWebhookController(
         }
 
         return null;
+    }
+
+    private async Task<bool> IsWebhookTargetInActiveStoreAsync(
+        Guid? invoiceId,
+        string? transactionId,
+        CancellationToken cancellationToken)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope)
+        {
+            return true;
+        }
+
+        Guid? targetInvoiceId = invoiceId;
+        if (!targetInvoiceId.HasValue && !string.IsNullOrWhiteSpace(transactionId))
+        {
+            var payment = await paymentService.GetPaymentByTransactionIdAsync(transactionId, cancellationToken);
+            targetInvoiceId = payment?.InvoiceId;
+        }
+
+        return !targetInvoiceId.HasValue || await IsInvoiceInActiveStoreAsync(targetInvoiceId.Value, cancellationToken);
+    }
+
+    private async Task<bool> IsInvoiceInActiveStoreAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope)
+        {
+            return true;
+        }
+
+        var targetInvoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (targetInvoice == null)
+        {
+            return true;
+        }
+
+        var sf = storeContext.GetScopeFilter();
+        var belongsToStore = sf.IsDefaultStore
+            ? targetInvoice.StoreId == null || targetInvoice.StoreId == sf.StoreId
+            : targetInvoice.StoreId == sf.StoreId;
+        if (!belongsToStore)
+        {
+            logger.LogWarning(
+                "Rejected cross-store payment webhook for InvoiceId={InvoiceId} (Invoice.StoreId={InvoiceStoreId}) under active store {ActiveStoreId}",
+                targetInvoice.Id,
+                targetInvoice.StoreId,
+                sf.StoreId);
+            return false;
+        }
+
+        return true;
     }
 }

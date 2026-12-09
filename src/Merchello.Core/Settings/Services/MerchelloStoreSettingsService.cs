@@ -718,6 +718,12 @@ public class MerchelloStoreSettingsService(
                     var existing = await db.MerchelloStores
                         .AsNoTracking()
                         .FirstOrDefaultAsync(x => x.StoreKey == normalized, token);
+                    if (existing == null && Guid.TryParse(normalized, out var parsedStoreId))
+                    {
+                        existing = await db.MerchelloStores
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(x => x.Id == parsedStoreId, token);
+                    }
 
                     var existsInDb = existing != null;
                     if (existing != null)

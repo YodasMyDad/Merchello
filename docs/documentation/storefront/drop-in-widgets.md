@@ -35,7 +35,7 @@ All storefront widget assets are built cleanly without content hashes so you nev
 
 1. Open **Merchello &gt; Settings &gt; Checkout** to configure your brand colors, fonts, logo, and checkout terms—these visual tokens flow seamlessly into `/checkout`.
 2. Ensure **Umbraco Member Login** is configured on your site if customers will use `<merchello-account-portal>`, digital downloads, or recurring subscriptions.
-3. For cross-origin headless frontends (e.g., Next.js on `shop.example.com` calling Umbraco on `api.example.com`), configure `Merchello:Cookies` (`SameSite`, `Secure`, `Domain`) and CORS in `appsettings.json`.
+3. For cross-origin headless frontends (e.g., Next.js on `shop.example.com` calling Umbraco on `api.example.com`), configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on `<merchello-mini-cart>` and `<merchello-account-portal>`.
 
 !!! tip "Localized Automatically"
     All checkout and storefront widget strings resolve through `ICheckoutLocalizationService` (backed by Umbraco Dictionary keys with built-in English defaults), automatically matching the visitor's active culture.
@@ -49,7 +49,8 @@ All storefront widget assets are built cleanly without content hashes so you nev
 
 <merchello-mini-cart
   api-base="/api/merchello/storefront"
-  checkout-url="/checkout">
+  checkout-url="/checkout"
+  credentials="same-origin">
 </merchello-mini-cart>
 ```
 
@@ -67,7 +68,8 @@ window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
 <merchello-account-portal
   api-base="/api/merchello/account"
   login-url="/login"
-  checkout-url="/checkout">
+  checkout-url="/checkout"
+  credentials="same-origin">
 </merchello-account-portal>
 ```
 

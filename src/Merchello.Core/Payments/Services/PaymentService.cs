@@ -36,7 +36,8 @@ public class PaymentService(
     IPaymentIdempotencyService idempotencyService,
     IOptions<MerchelloSettings> settings,
     ILogger<PaymentService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IPaymentService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IPaymentService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
@@ -173,10 +174,16 @@ public class PaymentService(
             }
         }
 
-        // Create the payment request
+        // Create the payment request — NEVER derive WebhookUrl from client-supplied ReturnUrl
+        var runtimeWebsiteUrl = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.Store.WebsiteUrl
+            : _settings.Store.WebsiteUrl;
+        var activeStoreKey = storeContext != null && !storeContext.IsDefaultStore
+            ? storeContext.CurrentStoreKey
+            : null;
         var webhookUrl = !string.IsNullOrWhiteSpace(parameters.WebhookUrl)
             ? parameters.WebhookUrl
-            : BuildWebhookUrl(parameters.ReturnUrl, registeredProvider.Metadata.WebhookPath);
+            : BuildWebhookUrl(runtimeWebsiteUrl, registeredProvider.Metadata.WebhookPath, activeStoreKey);
 
         var request = new PaymentRequest
         {
@@ -401,7 +408,8 @@ public class PaymentService(
                         RiskScoreSource = paymentResult.RiskScoreSource,
                         MethodAlias = request.MethodAlias,
                         MethodDisplayName = methodDisplayName,
-                        CaptureStatus = captureStatus
+                        CaptureStatus = captureStatus,
+                        PaymentResult = paymentResult
                     },
                     cancellationToken);
 
@@ -597,6 +605,10 @@ public class PaymentService(
                     existingPayment.CaptureStatus = PaymentCaptureStatus.Captured;
                     existingPayment.DateCapturedUtc = DateTime.UtcNow;
                     existingPayment.PaymentSuccess = true;
+                    if (parameters.PaymentResult != null)
+                    {
+                        existingPayment.PaymentResult = parameters.PaymentResult;
+                    }
                     BackfillSettlementAndRisk(existingPayment, parameters);
 
                     await db.SaveChangesAsync(cancellationToken);
@@ -653,6 +665,10 @@ public class PaymentService(
 
             payment.IdempotencyKey = parameters.IdempotencyKey;
             payment.WebhookEventId = parameters.WebhookEventId;
+            if (parameters.PaymentResult != null)
+            {
+                payment.PaymentResult = parameters.PaymentResult;
+            }
 
             // Publish "Before" notification - handlers can cancel or modify
             var creatingNotification = new PaymentCreatingNotification(payment);
@@ -2150,22 +2166,28 @@ public class PaymentService(
         return changed;
     }
 
-    private static string? BuildWebhookUrl(string? returnUrl, string? webhookPath)
+    private static string? BuildWebhookUrl(string? trustedWebsiteUrl, string? webhookPath, string? storeKey = null)
     {
-        if (string.IsNullOrWhiteSpace(returnUrl) || string.IsNullOrWhiteSpace(webhookPath))
+        if (string.IsNullOrWhiteSpace(trustedWebsiteUrl) || string.IsNullOrWhiteSpace(webhookPath))
         {
             return null;
         }
 
-        if (!Uri.TryCreate(returnUrl, UriKind.Absolute, out var returnUri) ||
-            (!string.Equals(returnUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-             !string.Equals(returnUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        if (!Uri.TryCreate(trustedWebsiteUrl.Trim(), UriKind.Absolute, out var siteUri) ||
+            (!string.Equals(siteUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(siteUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
 
-        var origin = returnUri.GetLeftPart(UriPartial.Authority);
-        var normalizedPath = webhookPath.StartsWith('/') ? webhookPath : $"/{webhookPath}";
+        var origin = siteUri.GetLeftPart(UriPartial.Authority);
+        var normalizedPath = webhookPath.StartsWith('/') ? webhookPath.TrimEnd('/') : $"/{webhookPath.TrimEnd('/')}";
+        if (!string.IsNullOrWhiteSpace(storeKey) &&
+            !string.Equals(storeKey.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedPath = $"{normalizedPath}/{Uri.EscapeDataString(storeKey.Trim())}";
+        }
+
         return $"{origin}{normalizedPath}";
     }
 
@@ -2650,6 +2672,17 @@ public class PaymentService(
                     {
                         result.AddWarningMessage("Original payment no longer exists.");
                         return true;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode) &&
+                        !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode) &&
+                        !string.Equals(parameters.CurrencyCode.Trim(), originalPayment.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        logger.LogWarning(
+                            "Rejecting refund webhook from {Provider} for payment {PaymentId}: webhook currency {WebhookCurrency} does not match original payment currency {OriginalCurrency}.",
+                            parameters.ProviderAlias, originalPayment.Id, parameters.CurrencyCode, originalPayment.CurrencyCode);
+                        result.AddErrorMessage($"Refund currency '{parameters.CurrencyCode}' does not match original payment currency '{originalPayment.CurrencyCode}'.");
+                        return false;
                     }
 
                     // Check if a child refund already carries this provider refund transaction ID (e.g. initiated from backoffice)

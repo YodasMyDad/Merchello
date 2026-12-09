@@ -1,0 +1,37 @@
+using Merchello.Core.Caching.Refreshers;
+using Merchello.Core.Search.Providers.Interfaces;
+using Umbraco.Cms.Core.Events;
+
+namespace Merchello.Core.Caching.Handlers;
+
+/// <summary>
+/// Refreshes singleton provider managers across load-balanced nodes when distributed cache
+/// invalidation payloads are received via <see cref="MerchelloCacheRefresher"/>.
+/// </summary>
+public sealed class MerchelloProviderCacheInvalidationHandler(
+    ISearchProviderManager? searchProviderManager = null)
+    : INotificationHandler<MerchelloCacheRefresherNotification>
+{
+    public void Handle(MerchelloCacheRefresherNotification notification)
+    {
+        if (searchProviderManager == null)
+        {
+            return;
+        }
+
+        if (notification.MessageObject is not MerchelloCachePayload[] payloads || payloads.Length == 0)
+        {
+            return;
+        }
+
+        var shouldRefreshSearch = payloads.Any(p =>
+            p.ClearAll ||
+            string.Equals(p.Tag, Constants.CacheTags.Search, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(p.Tag, "providers", StringComparison.OrdinalIgnoreCase));
+
+        if (shouldRefreshSearch)
+        {
+            searchProviderManager.RefreshCache();
+        }
+    }
+}

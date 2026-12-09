@@ -9,6 +9,8 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
@@ -17,7 +19,8 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 public class ReleaseSupplierFulfilmentProposalHandler(
     IInvoiceService invoiceService,
     IPaymentService paymentService,
-    IFulfilmentSubmissionService fulfilmentSubmissionService) : IMcpProposalHandler
+    IFulfilmentSubmissionService fulfilmentSubmissionService,
+    IStoreContext? storeContext = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -61,7 +64,7 @@ public class ReleaseSupplierFulfilmentProposalHandler(
         }
 
         var order = await invoiceService.GetOrderWithDetailsAsync(payload.OrderId, ct);
-        if (order == null)
+        if (order == null || !order.StoreId.MatchesStoreScope(storeContext))
         {
             result.AddErrorMessage($"Order '{payload.OrderId}' was not found.");
             return result;
@@ -75,7 +78,7 @@ public class ReleaseSupplierFulfilmentProposalHandler(
         }
 
         var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-        if (invoice == null || invoice.IsDeleted || invoice.IsCancelled)
+        if (invoice == null || invoice.IsDeleted || invoice.IsCancelled || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             result.AddErrorMessage("Associated invoice is missing or cancelled.");
             return result;
@@ -155,6 +158,10 @@ public class ReleaseSupplierFulfilmentProposalHandler(
             ? id
             : Guid.Empty;
         var order = await invoiceService.GetOrderWithDetailsAsync(orderId, ct);
+        if (order != null && !order.StoreId.MatchesStoreScope(storeContext))
+        {
+            order = null;
+        }
         object snap = order == null
             ? new { missing = true, orderId }
             : new

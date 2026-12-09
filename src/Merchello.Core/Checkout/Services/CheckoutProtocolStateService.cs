@@ -106,8 +106,18 @@ public class CheckoutProtocolStateService(
             : basket.Currency.Trim().ToUpperInvariant();
         var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
 
+        var effectivePricesIncludeTax = basket.MarketId.HasValue
+            ? basket.PricesIncludeTax
+            : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
         var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate);
-        var totals = MapTotals(basket, lineItems, currencyCode, effectiveStoreCurrency, displayRate, effectiveSettings.PricesIncludeTax);
+        var totals = MapTotals(
+            basket,
+            lineItems,
+            currencyCode,
+            effectiveStoreCurrency,
+            displayRate,
+            effectivePricesIncludeTax,
+            effectiveSettings.ShippingPricesIncludeTax);
         var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
@@ -237,11 +247,16 @@ public class CheckoutProtocolStateService(
             .Where(li => li.LineItemType == LineItemType.Product)
             .Select(li =>
             {
-                var lineGross = li.Amount * li.Quantity;
+                var unitDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
+                    ? currencyService.Round(li.PresentmentUnitPriceOverride.Value, currencyCode)
+                    : ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate);
+                var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
+                    ? currencyService.Round(li.PresentmentUnitPriceOverride.Value * li.Quantity, currencyCode)
+                    : ConvertAmountForDisplay(li.Amount * li.Quantity, currencyCode, storeCurrencyCode, displayRate);
                 var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id);
 
-                var unitPriceMinor = ToMinorUnits(ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate), currencyCode);
-                var subtotalMinor = ToMinorUnits(ConvertAmountForDisplay(lineGross, currencyCode, storeCurrencyCode, displayRate), currencyCode);
+                var unitPriceMinor = ToMinorUnits(unitDisplayAmount, currencyCode);
+                var subtotalMinor = ToMinorUnits(lineGrossDisplayAmount, currencyCode);
                 var discountMinor = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, displayRate), currencyCode);
                 var finalTotalMinor = Math.Max(0L, subtotalMinor - discountMinor);
 
@@ -606,9 +621,15 @@ public class CheckoutProtocolStateService(
         string currency,
         string storeCurrencyCode,
         decimal displayRate,
-        bool pricesIncludeTax)
+        bool pricesIncludeTax,
+        bool shippingPricesIncludeTax)
     {
-        var subtotalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate), currency);
+        var hasPresentmentOverrides = basket.LineItems.Any(li =>
+            li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+            li.PresentmentUnitPriceOverride.HasValue);
+        var subtotalMinor = hasPresentmentOverrides
+            ? mappedLineItems.Sum(li => li.LineTotal)
+            : ToMinorUnits(ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate), currency);
         var itemsDiscountMinor = mappedLineItems.Sum(li => li.DiscountAmount);
         var totalDiscountMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate), currency);
         var orderLevelDiscountMinor = Math.Max(0L, totalDiscountMinor - itemsDiscountMinor);
@@ -620,15 +641,37 @@ public class CheckoutProtocolStateService(
         // Enforce UCP v2026-08-25 accounting identity without double-taxing tax-inclusive (gross) baskets:
         // subtotal + (-items_discount) + (-discount) + fulfillment + fee + tax == total
         var computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + feeMinor + taxMinor;
-        if (pricesIncludeTax && computedSum > totalMinor)
+        if ((pricesIncludeTax || shippingPricesIncludeTax) && computedSum > totalMinor)
         {
-            // Under tax-inclusive pricing, tax is embedded in subtotal/shipping (or stripped for B2B tax-exempt).
-            // Never inflate totalMinor above basket.Total; back out the embedded portion from subtotal/shipping so
-            // sum(non-total entries) == totalMinor holds accurately.
+            // Under tax-inclusive pricing, separate embedded shipping VAT from embedded product VAT so
+            // fulfillment reflects net shipping and subtotal reflects net goods.
             var excess = computedSum - totalMinor;
-            var reduceSubtotal = Math.Min(excess, subtotalMinor);
-            subtotalMinor -= reduceSubtotal;
-            excess -= reduceSubtotal;
+            if (shippingPricesIncludeTax && shippingMinor > 0)
+            {
+                long embeddedShippingVat;
+                if (basket.EffectiveShippingTaxRate is > 0m)
+                {
+                    var netShip = Math.Round(shippingMinor / (1m + (basket.EffectiveShippingTaxRate.Value / 100m)), 0, MidpointRounding.AwayFromZero);
+                    embeddedShippingVat = Math.Max(0L, shippingMinor - (long)netShip);
+                }
+                else
+                {
+                    var grossBase = Math.Max(1L, Math.Max(0L, subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor) + shippingMinor);
+                    embeddedShippingVat = (long)Math.Round(excess * ((decimal)shippingMinor / grossBase), 0, MidpointRounding.AwayFromZero);
+                }
+
+                var reduceShipping = Math.Min(excess, Math.Min(embeddedShippingVat, shippingMinor));
+                shippingMinor -= reduceShipping;
+                excess -= reduceShipping;
+            }
+
+            if (excess > 0 && subtotalMinor > 0)
+            {
+                var reduceSubtotal = Math.Min(excess, subtotalMinor);
+                subtotalMinor -= reduceSubtotal;
+                excess -= reduceSubtotal;
+            }
+
             if (excess > 0 && shippingMinor > 0)
             {
                 var reduceShipping = Math.Min(excess, shippingMinor);

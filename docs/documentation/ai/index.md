@@ -40,7 +40,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 | Capability | Primary Audience | Runs Inside | Security & Write Model | Package Required |
 | --- | --- | --- | --- | --- |
 | **Umbraco.AI Package** | Backoffice editors, merchandisers, store managers | Umbraco Backoffice (`Umbraco.AI.Prompt`, `Umbraco.AI.Agent.Copilot`) | Live Backoffice user session + `Merchello.Section` + granular `Merchello.*` verbs + per-store RBAC; 22 read tools + 3 guarded proposal-staging tools | `Umbraco.AI` + `Umbraco.Community.Merchello.AI` |
-| **Built-In MCP Server** | External AI clients (Claude, ChatGPT, Cursor, Claude Code) | Streamable HTTP JSON-RPC 2.0 at `/merchello/mcp` | Off by default (`Merchello:Mcp:AllowEnable`); OAuth 2.1 + PKCE (`S256`) or Scoped API Keys; 43 read + 20 `stage_*` tools; Backoffice human approval with typed confirmation; hard secret rejection | Built into `Umbraco.Community.Merchello` |
+| **Built-In MCP Server** | External AI clients (Claude, ChatGPT, Cursor, Claude Code) | Streamable HTTP JSON-RPC 2.0 at `/merchello/mcp` | Off by default (`MerchelloStore.Mcp.Enabled = false`, plus optional `Merchello:Mcp:AllowEnable = false` host kill-switch); OAuth 2.1 + PKCE (`S256`) or Scoped API Keys; 43 read + 20 `stage_*` tools; Backoffice human approval with typed confirmation; hard secret rejection | Built into `Umbraco.Community.Merchello` |
 | **Universal Commerce Protocol (UCP)** | Autonomous shopping agents & third-party marketplaces | REST protocol endpoints + `/.well-known/ucp` | Request signing, allowed-agent policy, idempotency store, and `Invoice.Source = "ucp"` attribution | Built into `Umbraco.Community.Merchello` |
 
 ## Shared Security & Zero-Secret Philosophy

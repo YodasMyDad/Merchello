@@ -167,24 +167,23 @@ public static class LineItemTaxCalculationExtensions
     }
 
     /// <summary>
-    /// Builds TaxableLineItem records for external tax providers (e.g., Avalara),
+    /// Builds TaxableLineItem records for external tax providers (e.g., Avalara, Stripe Tax, TaxJar),
     /// applying linked and pro-rated unlinked product/order discounts so external providers
     /// calculate tax on net discounted amounts rather than full gross prices.
+    /// Payment fees are excluded because payment fee tax and PaymentFeeReward discounts are calculated separately.
     /// </summary>
     public static List<TaxableLineItem> BuildDiscountedTaxableLineItems(
         IEnumerable<LineItem> lineItems,
         ICurrencyService currencyService,
-        string currencyCode)
+        string currencyCode,
+        bool pricesIncludeTax = false)
     {
         var allItems = lineItems.ToList();
         var productItems = allItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
             .ToList();
-        var paymentFeeItems = allItems
-            .Where(li => li.LineItemType == LineItemType.PaymentFee)
-            .ToList();
 
-        if (productItems.Count == 0 && paymentFeeItems.Count == 0)
+        if (productItems.Count == 0)
         {
             return [];
         }
@@ -198,7 +197,6 @@ public static class LineItemTaxCalculationExtensions
         if (discountItems.Count == 0)
         {
             return productItems
-                .Concat(paymentFeeItems)
                 .Select(li => MapTaxableLineItem(li, li.Amount))
                 .ToList();
         }
@@ -244,7 +242,7 @@ public static class LineItemTaxCalculationExtensions
                     continue;
                 }
 
-                List<LineItem> applicable = !string.IsNullOrEmpty(discount.DependantLineItemSku)
+                List<LineItem> applicable = !string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue
                     ? FindLinkedItem(discount, productItems) is { IsTaxable: true } li ? [li] : []
                     : taxableItems;
 
@@ -252,7 +250,9 @@ public static class LineItemTaxCalculationExtensions
                 {
                     Item = li,
                     TaxRate = li.TaxRate / 100m,
-                    AfterTax = currencyService.Round(li.Amount * li.Quantity * (1m + (li.TaxRate / 100m)), currencyCode)
+                    AfterTax = pricesIncludeTax
+                        ? currencyService.Round(li.Amount * li.Quantity, currencyCode)
+                        : currencyService.Round(li.Amount * li.Quantity * (1m + (li.TaxRate / 100m)), currencyCode)
                 }).ToList();
 
                 var totalAfterTax = withAfterTax.Sum(x => x.AfterTax);
@@ -265,8 +265,10 @@ public static class LineItemTaxCalculationExtensions
                 {
                     var proportion = entry.AfterTax / totalAfterTax;
                     var itemAfterTax = currencyService.Round(afterTaxAmount * proportion, currencyCode);
-                    var itemPreTax = currencyService.Round(itemAfterTax / (1m + entry.TaxRate), currencyCode);
-                    manualAfterTaxByLineId[entry.Item.Id] = manualAfterTaxByLineId.GetValueOrDefault(entry.Item.Id) + itemPreTax;
+                    var itemReduction = pricesIncludeTax
+                        ? itemAfterTax
+                        : currencyService.Round(itemAfterTax / (1m + entry.TaxRate), currencyCode);
+                    manualAfterTaxByLineId[entry.Item.Id] = manualAfterTaxByLineId.GetValueOrDefault(entry.Item.Id) + itemReduction;
                 }
             }
         }
@@ -303,12 +305,6 @@ public static class LineItemTaxCalculationExtensions
                 : li.Amount;
 
             results.Add(MapTaxableLineItem(li, unitAmount));
-        }
-
-        // Payment fees are not discounted by product/order discounts; forward them untouched to tax providers.
-        foreach (var feeItem in paymentFeeItems)
-        {
-            results.Add(MapTaxableLineItem(feeItem, feeItem.Amount));
         }
 
         return results;

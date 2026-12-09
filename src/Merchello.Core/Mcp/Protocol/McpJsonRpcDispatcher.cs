@@ -23,7 +23,9 @@ public class McpJsonRpcDispatcher(
     IMerchelloPermissionEvaluator permissionEvaluator,
     IRateLimiter rateLimiter,
     IMcpAuditService auditService,
-    ILogger<McpJsonRpcDispatcher> logger) : IMcpJsonRpcDispatcher
+    ILogger<McpJsonRpcDispatcher> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpJsonRpcDispatcher
 {
     private const string SelfTestCredentialKind = "self_test";
 
@@ -122,6 +124,19 @@ public class McpJsonRpcDispatcher(
             result.Succeeded = false;
             result.ErrorMessage = "Current Backoffice user does not have Merchello section access.";
             return result;
+        }
+
+        if (multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope)
+        {
+            var activeStore = storeContext.CurrentStoreId != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(storeContext.CurrentStoreId, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
+            if (activeStore != null && !permissionEvaluator.HasStoreAccess(currentUser, activeStore))
+            {
+                result.Succeeded = false;
+                result.ErrorMessage = $"Current Backoffice user does not have access to store '{activeStore.DisplayName}'.";
+                return result;
+            }
         }
 
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);

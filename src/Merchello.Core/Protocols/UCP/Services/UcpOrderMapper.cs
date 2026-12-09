@@ -257,6 +257,22 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         if (invoice.PricesIncludeTax && computed > totalMinor)
         {
             var excess = computed - totalMinor;
+            if (shippingMinor > 0 &&
+                invoice.ExtendedData != null &&
+                invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
+                decimal.TryParse(rateObj.UnwrapJsonElement()?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var shipRate) &&
+                shipRate > 0m)
+            {
+                var netShip = Math.Round(shippingMinor / (1m + (shipRate / 100m)), 0, MidpointRounding.AwayFromZero);
+                var embeddedShipVat = Math.Max(0L, shippingMinor - (long)netShip);
+                if (embeddedShipVat > 0 && excess >= embeddedShipVat)
+                {
+                    var reduceShip = Math.Min(excess, Math.Min(embeddedShipVat, shippingMinor));
+                    shippingMinor -= reduceShip;
+                    excess -= reduceShip;
+                }
+            }
+
             var reduceSubtotal = Math.Min(excess, subtotalMinor);
             subtotalMinor -= reduceSubtotal;
             excess -= reduceSubtotal;

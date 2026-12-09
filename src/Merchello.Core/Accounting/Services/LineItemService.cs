@@ -462,7 +462,7 @@ public class LineItemService(
                 discount, productItems, taxableItems, subTotal, beforeTaxDiscountTotal, currencyCode, pricesIncludeTax);
 
             List<LineItem> applicableItems;
-            if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+            if (!string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue)
             {
                 var linkedItem = FindLinkedItemForDiscount(discount, productItems);
                 applicableItems = linkedItem != null && linkedItem.IsTaxable ? [linkedItem] : [];
@@ -809,7 +809,7 @@ public class LineItemService(
         // Factor in before-tax discounts that have already been applied
         decimal afterTaxTotal;
 
-        if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+        if (!string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue)
         {
             // Linked to specific product - use the original item amount
             // (linked before-tax discounts would be handled separately)

@@ -65,6 +65,7 @@ export class MerchelloProductImportExportWorkspaceContext
   readonly liveProgress = this.#liveProgress.asObservable();
 
   #connection?: HubConnection;
+  #subscribedRunId?: string;
   #destroyed = false;
 
   #handleStoreChanged = (): void => {
@@ -72,6 +73,7 @@ export class MerchelloProductImportExportWorkspaceContext
     this.#activeSession.setValue(null);
     this.#activeRun.setValue(null);
     this.#liveProgress.setValue(null);
+    this.#subscribedRunId = undefined;
     if (this.#connection) {
       const old = this.#connection;
       this.#connection = undefined;
@@ -137,7 +139,19 @@ export class MerchelloProductImportExportWorkspaceContext
   }
 
   setActiveRun(run: DataSyncRunDto | null): void {
+    const previousRunId = this.#subscribedRunId;
     this.#activeRun.setValue(run);
+    const nextRunId = run?.id;
+
+    if (previousRunId && previousRunId !== nextRunId) {
+      this.#subscribedRunId = undefined;
+      void this.#unsubscribeRun(previousRunId);
+    }
+
+    if (nextRunId && nextRunId !== previousRunId) {
+      this.#subscribedRunId = nextRunId;
+      void this.#subscribeRun(nextRunId);
+    }
   }
 
   navigateToView(pathname: "migration" | "workbench" | "export" | "history"): void {
@@ -198,10 +212,41 @@ export class MerchelloProductImportExportWorkspaceContext
         this.#liveProgress.setValue(update);
       });
 
+      connection.onreconnected(() => {
+        if (!this.#destroyed && this.#subscribedRunId) {
+          void this.#subscribeRun(this.#subscribedRunId);
+        }
+      });
+
       this.#connection = connection;
       await connection.start();
+      if (!this.#destroyed && this.#subscribedRunId) {
+        await this.#subscribeRun(this.#subscribedRunId);
+      }
     } catch {
       // Fallback polling inside active run components handles progress gracefully if SignalR is unavailable
+    }
+  }
+
+  async #subscribeRun(runId: string): Promise<void> {
+    if (this.#destroyed || !this.#connection || this.#connection.state !== HubConnectionState.Connected) {
+      return;
+    }
+    try {
+      await this.#connection.invoke("SubscribeRun", runId);
+    } catch {
+      // Fallback polling handles progress if group subscription is denied or unavailable
+    }
+  }
+
+  async #unsubscribeRun(runId: string): Promise<void> {
+    if (!this.#connection || this.#connection.state !== HubConnectionState.Connected) {
+      return;
+    }
+    try {
+      await this.#connection.invoke("UnsubscribeRun", runId);
+    } catch {
+      // Ignore cleanup errors on disconnect
     }
   }
 }

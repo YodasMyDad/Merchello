@@ -1977,7 +1977,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               ${this._product.variants?.[0]?.id
                 ? html`
                     <merchello-product-bundle-panel
-                      productId=${this._product.variants[0].id}
+                      productId=${(this._product.variants.find((v) => v.default) ?? this._product.variants[0]).id}
+                      .variants=${this._product.variants}
                       ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
                     ></merchello-product-bundle-panel>
                   `

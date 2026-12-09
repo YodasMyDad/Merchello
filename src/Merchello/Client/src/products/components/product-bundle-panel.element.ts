@@ -21,8 +21,13 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   @property({ type: String })
   productId = "";
 
+  @property({ type: Array })
+  variants: Array<{ id: string; name?: string | null; sku?: string | null; default?: boolean }> = [];
+
   @property({ type: Boolean })
   canWrite = false;
+
+  @state() private _selectedVariantId = "";
 
   @state() private _config: ProductBundleConfigDto | null = null;
   @state() private _isLoading = false;
@@ -43,18 +48,38 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
     });
   }
 
+  private get _activeProductId(): string {
+    return this._selectedVariantId || this.productId;
+  }
+
   protected override updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
-    if (changedProperties.has("productId") && this.productId) {
-      void this._loadBundleConfig();
+    if (changedProperties.has("productId") || changedProperties.has("variants")) {
+      const validIds = new Set(this.variants.map((v) => v.id));
+      if (this._selectedVariantId && !validIds.has(this._selectedVariantId)) {
+        this._selectedVariantId = "";
+      }
+      if (!this._selectedVariantId && this.productId) {
+        this._selectedVariantId = this.productId;
+      }
+      if (this._activeProductId) {
+        void this._loadBundleConfig();
+      }
     }
   }
 
+  private _handleVariantChange(variantId: string): void {
+    if (!variantId || variantId === this._selectedVariantId) return;
+    this._selectedVariantId = variantId;
+    void this._loadBundleConfig();
+  }
+
   private async _loadBundleConfig(): Promise<void> {
-    if (!this.productId) return;
+    const activeId = this._activeProductId;
+    if (!activeId) return;
     this._isLoading = true;
-    const { data } = await MerchelloApi.getProductBundleConfig(this.productId);
-    if (!this.isConnected) return;
+    const { data } = await MerchelloApi.getProductBundleConfig(activeId);
+    if (!this.isConnected || this._activeProductId !== activeId) return;
     this._isLoading = false;
     if (!data) return;
 
@@ -77,9 +102,10 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
     const query = this._searchTerm.trim();
     const { data } = await MerchelloApi.getProducts({ page: 1, pageSize: 20, search: query || undefined });
     if (!this.isConnected || !data) return;
+    const activeId = this._activeProductId;
     const items: Array<{ productId: string; name: string; sku: string }> = [];
     for (const root of data.items) {
-      if (root.id && root.id !== this.productId) {
+      if (root.id && root.id !== activeId) {
         items.push({
           productId: root.id,
           name: root.rootName,
@@ -92,7 +118,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
 
   private _addComponentById(productId: string, name?: string, sku?: string): void {
     const id = productId.trim();
-    if (!id || id === this.productId) return;
+    if (!id || id === this._activeProductId) return;
     if (this._components.some((c) => c.componentProductId.toLowerCase() === id.toLowerCase())) return;
     this._components = [
       ...this._components,
@@ -117,9 +143,10 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   }
 
   private async _save(): Promise<void> {
-    if (!this.productId || !this.canWrite || this._isSaving) return;
+    const activeId = this._activeProductId;
+    if (!activeId || !this.canWrite || this._isSaving) return;
     this._isSaving = true;
-    const { data, error } = await MerchelloApi.saveProductBundleConfig(this.productId, {
+    const { data, error } = await MerchelloApi.saveProductBundleConfig(activeId, {
       isBundle: this._isBundle,
       fulfilmentMode: this._fulfilmentMode,
       components: this._components.map((c, sortOrder) => ({
@@ -142,6 +169,14 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
 
     if (data) {
       this._config = data;
+      this._components = (data.components ?? []).map((c) => ({
+        componentProductId: c.componentProductId,
+        componentName: c.componentName,
+        componentSku: c.componentSku,
+        quantity: c.quantity,
+        isOptional: c.isOptional,
+        priceAdjustment: c.priceAdjustment ?? null,
+      }));
     }
     this.#notificationContext?.peek("positive", {
       data: { headline: "Bundle saved", message: "Bundle configuration updated." },
@@ -149,10 +184,31 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   }
 
   override render() {
-    if (!this.productId) return nothing;
+    if (!this._activeProductId) return nothing;
 
     return html`
       <uui-box headline="Product Bundle &amp; Kit Configuration">
+        ${this.variants.length > 1
+          ? html`
+              <div class="row" style="margin-bottom: var(--uui-size-space-3);">
+                <label>
+                  Variant
+                  <select
+                    .value=${this._activeProductId}
+                    @change=${(e: Event) => this._handleVariantChange((e.target as HTMLSelectElement).value)}
+                  >
+                    ${this.variants.map(
+                      (v) => html`
+                        <option value=${v.id}>
+                          ${v.name || v.sku || v.id}${v.sku ? ` (${v.sku})` : ""}
+                        </option>
+                      `,
+                    )}
+                  </select>
+                </label>
+              </div>
+            `
+          : nothing}
         ${this._isLoading
           ? html`<uui-loader></uui-loader>`
           : html`

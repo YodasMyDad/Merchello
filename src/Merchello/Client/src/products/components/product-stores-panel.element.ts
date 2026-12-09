@@ -24,6 +24,7 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
 
   #storeController = new MerchelloActiveStoreController(this);
   #notificationContext?: UmbNotificationContext;
+  #loadedForProductRootId = "";
 
   constructor() {
     super();
@@ -34,7 +35,15 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
 
   protected override updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
-    if (changedProperties.has("productRootId") && this.productRootId && this.#storeController.isMultiStore) {
+    if (changedProperties.has("productRootId")) {
+      this.#loadedForProductRootId = "";
+    }
+    if (
+      this.productRootId &&
+      this.#storeController.isMultiStore &&
+      this.#loadedForProductRootId !== this.productRootId
+    ) {
+      this.#loadedForProductRootId = this.productRootId;
       void this._loadAssignedStores();
     }
   }

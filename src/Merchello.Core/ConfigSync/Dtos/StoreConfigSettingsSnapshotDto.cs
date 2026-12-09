@@ -20,5 +20,5 @@ public class StoreConfigSettingsSnapshotDto
     public string OrderRoundingMode { get; set; } = "Default";
     public string TaxCalculationSource { get; set; } = "Destination";
     public string MeasurementSystem { get; set; } = "Metric";
-    public bool HeadlessCatalogRequireApiKey { get; set; }
+    public bool? HeadlessCatalogRequireApiKey { get; set; }
 }

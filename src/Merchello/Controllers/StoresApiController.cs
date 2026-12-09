@@ -55,7 +55,7 @@ public class StoresApiController(
         }
 
         var currentUser = GetCurrentBackOfficeUser();
-        if (currentUser != null && !permissionEvaluator.HasStoreAccess(currentUser, store))
+        if (currentUser == null || !permissionEvaluator.HasStoreAccess(currentUser, store))
         {
             return (null, Forbid());
         }
@@ -95,10 +95,12 @@ public class StoresApiController(
     {
         var stores = await multiStoreService.GetAllStoresAsync(includeInactive, ct);
         var currentUser = GetCurrentBackOfficeUser();
-        if (currentUser != null)
+        if (currentUser == null)
         {
-            stores = permissionEvaluator.FilterAccessibleStores(currentUser, stores).ToList();
+            return Forbid();
         }
+
+        stores = permissionEvaluator.FilterAccessibleStores(currentUser, stores).ToList();
 
         return Ok(stores.Select(MapSummary).ToList());
     }
@@ -172,16 +174,21 @@ public class StoresApiController(
         [FromBody] UpdateStoreMetadataDto dto,
         CancellationToken ct = default)
     {
-        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
-        if (denied != null)
+        var (store, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null || store == null)
         {
-            return denied;
+            return denied ?? NotFound();
         }
 
-        // Prevent non-admin privilege escalation by restricting AllowedUserGroupKeys mutations to Administrators
+        // Prevent non-admin privilege escalation: restrict AllowedUserGroupKeys mutations and IsDefault promotion to Administrators
         var currentUser = GetCurrentBackOfficeUser();
-        if (dto.AllowedUserGroupKeys != null &&
-            currentUser != null &&
+        if (currentUser == null)
+        {
+            return Forbid();
+        }
+
+        var isPromotingToDefault = dto.IsDefault && !store.IsDefault;
+        if ((dto.AllowedUserGroupKeys != null || isPromotingToDefault) &&
             !permissionEvaluator.IsAdministrator(currentUser))
         {
             return Forbid();
@@ -244,6 +251,12 @@ public class StoresApiController(
             return denied;
         }
 
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser == null)
+        {
+            return Forbid();
+        }
+
         var inputs = (domains ?? []).Select(d => new StoreDomainInput
         {
             UmbracoRootKey = d.UmbracoRootKey,
@@ -252,6 +265,40 @@ public class StoresApiController(
             Culture = d.Culture,
             IsPrimary = d.IsPrimary
         }).ToList();
+
+        // Prevent non-admin users from hijacking hostnames or Umbraco roots owned by stores they cannot access
+        if (!permissionEvaluator.IsAdministrator(currentUser) && inputs.Count > 0)
+        {
+            var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            var unauthorizedOtherDomains = allStores
+                .Where(s => s.Id != storeId && !permissionEvaluator.HasStoreAccess(currentUser, s))
+                .SelectMany(s => s.Domains)
+                .ToList();
+
+            foreach (var input in inputs)
+            {
+                if (input.UmbracoRootKey.HasValue &&
+                    unauthorizedOtherDomains.Any(d => d.UmbracoRootKey == input.UmbracoRootKey.Value))
+                {
+                    return Forbid();
+                }
+
+                if (!string.IsNullOrWhiteSpace(input.Hostname))
+                {
+                    var normalizedHost = input.Hostname.Trim().ToLowerInvariant().TrimEnd('/')
+                        .Replace("https://", string.Empty, StringComparison.OrdinalIgnoreCase)
+                        .Replace("http://", string.Empty, StringComparison.OrdinalIgnoreCase);
+                    var hostOnly = normalizedHost.Contains(':') ? normalizedHost.Split(':')[0] : normalizedHost;
+                    if (unauthorizedOtherDomains.Any(d =>
+                            !string.IsNullOrWhiteSpace(d.Hostname) &&
+                            (string.Equals(d.Hostname, normalizedHost, StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(d.Hostname.Split(':')[0], hostOnly, StringComparison.OrdinalIgnoreCase))))
+                    {
+                        return Forbid();
+                    }
+                }
+            }
+        }
 
         var result = await multiStoreService.SetStoreDomainsAsync(storeId, inputs, ct);
         if (CrudError(result) is { } err)
@@ -369,7 +416,23 @@ public class StoresApiController(
     [ProducesResponseType<List<Guid>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetProductStores(Guid productRootId, CancellationToken ct = default)
     {
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser == null)
+        {
+            return Forbid();
+        }
+
         var ids = await multiStoreService.GetProductStoreIdsAsync(productRootId, ct);
+        if (!permissionEvaluator.IsAdministrator(currentUser))
+        {
+            var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            var accessibleIds = allStores
+                .Where(s => permissionEvaluator.HasStoreAccess(currentUser, s))
+                .Select(s => s.Id)
+                .ToHashSet();
+            ids = ids.Where(id => accessibleIds.Contains(id)).ToList();
+        }
+
         return Ok(ids);
     }
 
@@ -384,9 +447,14 @@ public class StoresApiController(
         CancellationToken ct = default)
     {
         var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser == null)
+        {
+            return Forbid();
+        }
+
         var requestedStoreIds = (dto.StoreIds ?? []).Distinct().ToList();
 
-        if (currentUser != null)
+        if (!permissionEvaluator.IsAdministrator(currentUser))
         {
             var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
             var accessibleIds = allStores
@@ -395,12 +463,14 @@ public class StoresApiController(
                 .ToHashSet();
 
             var existingIds = (await multiStoreService.GetProductStoreIdsAsync(productRootId, ct)).ToHashSet();
-            var added = requestedStoreIds.Where(id => !existingIds.Contains(id));
-            var removed = existingIds.Where(id => !requestedStoreIds.Contains(id));
-            if (added.Any(id => !accessibleIds.Contains(id)) || removed.Any(id => !accessibleIds.Contains(id)))
+            if (requestedStoreIds.Any(id => !accessibleIds.Contains(id)))
             {
                 return Forbid();
             }
+
+            // Preserve store assignments for stores the caller cannot access
+            var inaccessibleExisting = existingIds.Where(id => !accessibleIds.Contains(id));
+            requestedStoreIds = requestedStoreIds.Concat(inaccessibleExisting).Distinct().ToList();
         }
 
         var result = await multiStoreService.SetProductStoreAssignmentsAsync(productRootId, requestedStoreIds, ct);

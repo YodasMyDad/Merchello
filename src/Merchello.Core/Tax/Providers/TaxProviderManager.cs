@@ -245,10 +245,17 @@ public class TaxProviderManager(
 
                 if (target == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<TaxProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     target = new TaxProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
+                        SettingsJson = inheritedGlobal?.SettingsJson,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -318,12 +325,18 @@ public class TaxProviderManager(
 
                 if (existing == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<TaxProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     db.ProviderConfigurations.Add(new TaxProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         SettingsJson = protectedJson,
-                        IsEnabled = false,
+                        IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     });

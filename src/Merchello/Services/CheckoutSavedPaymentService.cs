@@ -173,6 +173,11 @@ public class CheckoutSavedPaymentService(
                     ErrorMessage = "Invoice not found."
                 });
             }
+
+            if (currentBasket != null && checkoutSessionService != null)
+            {
+                session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+            }
         }
         else
         {
@@ -233,6 +238,37 @@ public class CheckoutSavedPaymentService(
                         CurrencySymbol = currencyCtx.CurrencySymbol
                     }, cancellationToken);
                 }
+            }
+
+            // Ensure payment method fee matches the submitted saved method's provider before reusing/creating invoice
+            var savedMethodAlias = savedMethod.MethodType.ToString();
+            if (!string.Equals(session.SelectedPaymentProviderAlias, savedMethod.ProviderAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                session.SelectedPaymentProviderAlias = savedMethod.ProviderAlias;
+                session.SelectedPaymentMethodAlias = savedMethodAlias;
+                if (checkoutSessionService != null)
+                {
+                    await checkoutSessionService.SaveSelectedPaymentMethodAsync(
+                        currentBasket.Id,
+                        savedMethod.ProviderAlias,
+                        savedMethodAlias,
+                        cancellationToken);
+                }
+
+                var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)
+                    ? currentBasket.Shipping
+                    : (decimal?)null;
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = currentBasket,
+                    CountryCode = session.ShippingAddress.CountryCode ?? currentBasket.ShippingAddress.CountryCode,
+                    RegionCode = session.ShippingAddress.CountyState?.RegionCode ?? currentBasket.ShippingAddress.CountyState?.RegionCode,
+                    ShippingAmountOverride = shippingOverride,
+                    SelectedPaymentProviderAlias = savedMethod.ProviderAlias,
+                    SelectedPaymentMethodAlias = savedMethodAlias
+                }, cancellationToken);
+                currentBasket.DateUpdated = DateTime.UtcNow;
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, cancellationToken);
             }
 
             invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
@@ -376,7 +412,7 @@ public class CheckoutSavedPaymentService(
                     logger,
                     invoiceId,
                     redeemedGiftCards,
-                    cancellationToken);
+                    CancellationToken.None);
                 return CheckoutApiResult.Ok(new ProcessPaymentResultDto
                 {
                     Success = false,
@@ -445,7 +481,7 @@ public class CheckoutSavedPaymentService(
                         logger,
                         invoiceId,
                         redeemedGiftCards,
-                        cancellationToken);
+                        CancellationToken.None);
                 }
 
                 var errorMessage = chargeResult.ResultObject?.ErrorMessage
@@ -517,7 +553,7 @@ public class CheckoutSavedPaymentService(
                     logger,
                     invoiceId,
                     redeemedGiftCards,
-                    cancellationToken);
+                    CancellationToken.None);
             }
 
             throw;
@@ -529,6 +565,17 @@ public class CheckoutSavedPaymentService(
 
         if (!recordResult.Success || recordResult.ResultObject == null)
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogError(
                 "Saved payment succeeded but failed to record for invoice {InvoiceId}: {Error}",
                 invoiceId,
@@ -544,6 +591,17 @@ public class CheckoutSavedPaymentService(
 
         if (recordResult.ResultObject.InvoiceId != invoiceId)
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogError(
                 "Saved payment {PaymentId} belongs to invoice {ActualInvoiceId} rather than expected invoice {ExpectedInvoiceId}.",
                 recordResult.ResultObject.Id,
@@ -561,6 +619,17 @@ public class CheckoutSavedPaymentService(
         var postSavedPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
         if (postSavedPaymentStatus != InvoicePaymentStatus.Paid)
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogWarning(
                 "Saved payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
                 recordResult.ResultObject.Id,

@@ -13,6 +13,7 @@ using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -31,7 +32,9 @@ public class UcpCatalogService(
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<UcpCatalogService> logger,
     IExchangeRateCache? exchangeRateCache = null,
-    ICatalogLocalizationService? catalogLocalizationService = null) : IUcpCatalogService
+    ICatalogLocalizationService? catalogLocalizationService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IUcpCatalogService
 {
     private const int DefaultPageSize = 10;
     private const int MaxPageSize = 50;
@@ -388,6 +391,17 @@ public class UcpCatalogService(
         return ProtocolResponse.Ok(JsonSerializer.SerializeToNode(responsePayload, JsonOptions)!);
     }
 
+    private async Task<bool> IsProductAllowedInActiveStoreAsync(Guid productRootId, CancellationToken ct)
+    {
+        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return true;
+        }
+
+        var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        return allowed == null || allowed.Contains(productRootId);
+    }
+
     private async Task<(ProductRoot Root, Product MatchedVariant, string MatchType)?> ResolveIdentifierAsync(
         string id,
         CancellationToken ct)
@@ -406,7 +420,7 @@ public class UcpCatalogService(
             if (variant != null)
             {
                 var fullRoot = await productService.GetProductRoot(variant.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
-                if (fullRoot != null && fullRoot.IsCurrentlyPublished())
+                if (fullRoot != null && fullRoot.IsCurrentlyPublished() && await IsProductAllowedInActiveStoreAsync(fullRoot.Id, ct))
                 {
                     var matchInRoot = fullRoot.Products.FirstOrDefault(p => p.Id == variant.Id) ?? variant;
                     return (fullRoot, matchInRoot, "exact");
@@ -415,7 +429,7 @@ public class UcpCatalogService(
 
             // Try as ProductRoot ID
             var root = await productService.GetProductRoot(guid, includeProducts: true, includeWarehouses: true, ct);
-            if (root != null && root.IsCurrentlyPublished() && root.Products.Count > 0)
+            if (root != null && root.IsCurrentlyPublished() && root.Products.Count > 0 && await IsProductAllowedInActiveStoreAsync(root.Id, ct))
             {
                 var featured = root.Products.FirstOrDefault(p => p.Default && p.AvailableForPurchase && p.CanPurchase)
                                ?? root.Products.FirstOrDefault(p => p.Default)
@@ -426,7 +440,7 @@ public class UcpCatalogService(
 
         // Try as root URL handle
         var byHandle = await productService.GetByRootUrlAsync(id, ct);
-        if (byHandle != null && byHandle.IsCurrentlyPublished() && byHandle.Products.Count > 0)
+        if (byHandle != null && byHandle.IsCurrentlyPublished() && byHandle.Products.Count > 0 && await IsProductAllowedInActiveStoreAsync(byHandle.Id, ct))
         {
             var featured = byHandle.Products.FirstOrDefault(p => p.Default) ?? byHandle.Products.First();
             return (byHandle, featured, "featured");
@@ -448,7 +462,7 @@ public class UcpCatalogService(
         if (skuMatch != null)
         {
             var fullRoot = await productService.GetProductRoot(skuMatch.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
-            if (fullRoot != null && fullRoot.IsCurrentlyPublished())
+            if (fullRoot != null && fullRoot.IsCurrentlyPublished() && await IsProductAllowedInActiveStoreAsync(fullRoot.Id, ct))
             {
                 var matchInRoot = fullRoot.Products.FirstOrDefault(p => p.Id == skuMatch.Id) ?? skuMatch;
                 return (fullRoot, matchInRoot, "exact");

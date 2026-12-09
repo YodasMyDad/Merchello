@@ -154,6 +154,7 @@ public class ProductFeedService(
         var feed = await scope.ExecuteWithContextAsync(async db =>
             await db.Set<ProductFeed>()
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId)
                 .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
         scope.Complete();
 
@@ -251,6 +252,7 @@ public class ProductFeedService(
             var existing = await readScope.ExecuteWithContextAsync(async db =>
                 await db.Set<ProductFeed>()
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .Where(x => x.Id == id)
                     .Select(x => new { x.Channel, x.Format })
                     .FirstOrDefaultAsync(cancellationToken));
@@ -294,6 +296,7 @@ public class ProductFeedService(
             updated = await scope.ExecuteWithContextAsync(async db =>
             {
                 var entity = await db.Set<ProductFeed>()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                 if (entity == null)
                 {
@@ -312,6 +315,7 @@ public class ProductFeedService(
                 }
 
                 var slugInUse = await db.Set<ProductFeed>()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .AnyAsync(x => x.Slug == slug && x.Id != id, cancellationToken);
                 if (slugInUse)
                 {
@@ -381,7 +385,9 @@ public class ProductFeedService(
         {
             deleted = await scope.ExecuteWithContextAsync(async db =>
             {
-                var entity = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+                var entity = await db.Set<ProductFeed>()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
+                    .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                 if (entity == null)
                 {
                     result.AddErrorMessage("Feed not found.");
@@ -415,6 +421,7 @@ public class ProductFeedService(
             feed = await readScope.ExecuteWithContextAsync(async db =>
                 await db.Set<ProductFeed>()
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
             readScope.Complete();
         }
@@ -518,6 +525,7 @@ public class ProductFeedService(
             feed = await scope.ExecuteWithContextAsync(async db =>
                 await db.Set<ProductFeed>()
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
             scope.Complete();
         }
@@ -577,6 +585,7 @@ public class ProductFeedService(
             feed = await scope.ExecuteWithContextAsync(async db =>
                 await db.Set<ProductFeed>()
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
             scope.Complete();
         }

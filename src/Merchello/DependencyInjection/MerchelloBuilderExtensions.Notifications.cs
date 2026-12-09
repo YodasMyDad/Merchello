@@ -1,5 +1,7 @@
 using Merchello.Composers;
 using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.Caching.Handlers;
+using Merchello.Core.Caching.Refreshers;
 using Merchello.Core.Checkout.Handlers;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Handlers;
@@ -255,6 +257,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, LogStoreConfigurationDiagnosticsHandler>();
+        builder.AddNotificationHandler<MerchelloCacheRefresherNotification, MerchelloProviderCacheInvalidationHandler>();
 
         // =====================================================
         // Content Finders

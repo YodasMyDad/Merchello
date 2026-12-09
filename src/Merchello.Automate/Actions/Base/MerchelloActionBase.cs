@@ -138,6 +138,22 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
     {
         if (string.IsNullOrWhiteSpace(storeIdOrKey))
         {
+            if (actionContext is not null)
+            {
+                var defaultStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+                var defaultStore = defaultStoreService is not null
+                    ? await defaultStoreService.GetDefaultStoreAsync(cancellationToken)
+                    : null;
+                if (defaultStore is not null)
+                {
+                    var defaultAuthFailure = await AuthorizeStoreForContextAsync(scopedServices, actionContext, defaultStore.Id, cancellationToken);
+                    if (defaultAuthFailure is not null)
+                    {
+                        return defaultAuthFailure;
+                    }
+                }
+            }
+
             return await callback();
         }
 
@@ -250,6 +266,23 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
 
         if (!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty)
         {
+            var defaultStore = multiStoreService is not null
+                ? await multiStoreService.GetDefaultStoreAsync(cancellationToken)
+                : null;
+            if (defaultStore is not null)
+            {
+                var defaultStoreAuthFailure = await AuthorizeStoreForContextAsync(
+                    scopedServices,
+                    actionContext,
+                    defaultStore.Id,
+                    cancellationToken,
+                    explicitAuthorizer);
+                if (defaultStoreAuthFailure is not null)
+                {
+                    return defaultStoreAuthFailure;
+                }
+            }
+
             return await callback();
         }
 

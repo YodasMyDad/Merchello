@@ -232,7 +232,7 @@ All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `
     # Umbraco 17 LTS (use 3.x for Umbraco 18)
     dotnet new install Umbraco.Community.Merchello.StarterSite
     dotnet new merchello-starter -n MyStore
-    cd MyStore && dotnet run
+    cd MyStore && dotnet run --project MyStore.Web
     ```
 
 === "Existing Umbraco Site"
@@ -1595,11 +1595,20 @@ All five Merchello property editors implement `IDeliveryApiPropertyValueConverte
 | Filter Group Picker | `DeliveryApiFilterGroupDto[]` | `id`, `name`, `sortOrder`, `filters` |
 | Filter Value Picker | `DeliveryApiFilterDto[]` | `id`, `name`, `sortOrder`, `hexColour`, `image`, `imageUrl`, `productFilterGroupId` |
 
-### Exposing Your Own Public Catalog API (Optional)
+### Built-In Public Headless Catalog API (`/api/merchello/storefront/catalog/*`)
 
-Merchello intentionally does **not** ship a built-in unauthenticated catalog dump endpoint (`/api/merchello/storefront/products`) because many stores restrict catalog visibility by Umbraco Public Access, member group, or B2B price tier.
+Merchello ships a cached, multi-store and multi-language **Headless Catalog & Search API** (`StorefrontCatalogApiController`) serving only currently published products (`Status == Active` within optional `PublishAtUtc`/`UnpublishAtUtc` windows), respecting `X-Merchello-Store`, `Accept-Language`, and active Market / Fixed Price Lists—with zero internal merchant fields (`CostOfGoods`, `ProtectedExtendedData`) exposed:
 
-When your SPA needs product listing, filtering, or PDP endpoints beyond Content Delivery API pickers, add a thin controller in your web project backed by `IProductService`, `IStorefrontContextService`, and `IMediaUrlResolver`:
+- `GET /api/merchello/storefront/catalog/products` & `GET /api/merchello/storefront/catalog/products/{slugOrId}`
+- `GET /api/merchello/storefront/catalog/collections` & `GET /api/merchello/storefront/catalog/collections/{slug}/products`
+- `GET /api/merchello/storefront/catalog/product-types` & `GET /api/merchello/storefront/catalog/filters`
+- `GET /api/merchello/storefront/catalog/search?q=...` & `GET /api/merchello/storefront/catalog/search/suggest?q=...`
+
+To restrict access to trusted frontend servers, enable `MerchelloStore.HeadlessCatalogRequireApiKey` on the store and send a `catalog:read` scoped API key in `X-Merchello-Api-Key`. See [Headless Catalog API & Product Search](../products/product-search.md) for full details.
+
+### Building a Custom Catalog Controller (Optional)
+
+When you need custom Umbraco Public Access gating, custom projections, or bespoke ERP/PIM merging beyond the built-in `/api/merchello/storefront/catalog/*` endpoints, add a thin controller in your web project backed by `IProductService`, `IStorefrontContextService`, and `IMediaUrlResolver`:
 
 ```csharp
 using Merchello.Core.Products.Services.Interfaces;
@@ -2058,7 +2067,7 @@ flowchart LR
 | **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice `Settings > Config Sync` dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
-| **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal TypeScript Umbraco extension manifests exported from `@merchello/backoffice`. |
+| **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
 
 ## Merchant Setup Checklist
 
@@ -2074,22 +2083,25 @@ flowchart LR
 ## Developer Quick Comparison (C#)
 
 ```csharp
+using Merchello.Core.Discounts.Providers.Interfaces;
+using Merchello.Core.Discounts.Providers.Models;
+
 // Custom composable discount rule in Merchello (auto-discovered via ExtensionManager)
 public sealed class VipDomainRuleProvider : IDiscountRuleProvider
 {
     public string Alias => "vip-email-domain";
     public string DisplayName => "VIP Email Domain";
+    public string Description => "Matches customers whose email ends with a configured VIP domain.";
+    public IReadOnlyList<string> SettingKeys => ["domain"];
 
-    public Task<DiscountRuleEvaluationResult> EvaluateAsync(
-        DiscountRuleEvaluationContext context,
-        CancellationToken ct = default)
+    public DiscountRuleEvaluationResult Evaluate(DiscountRuleEvaluationContext context)
     {
-        var domain = context.Config.TryGetValue("domain", out var v) ? v?.ToString() : null;
+        var domain = context.Settings.TryGetValue("domain", out var v) ? v?.Trim() : null;
         var matched = !string.IsNullOrWhiteSpace(domain) &&
-            (context.CustomerEmail?.EndsWith($"@{domain}", StringComparison.OrdinalIgnoreCase) ?? false);
-        return Task.FromResult(matched
-            ? DiscountRuleEvaluationResult.Pass()
-            : DiscountRuleEvaluationResult.Fail($"Requires @{domain} email."));
+            (context.DiscountContext.CustomerEmail?.EndsWith($"@{domain}", StringComparison.OrdinalIgnoreCase) ?? false);
+        return matched
+            ? DiscountRuleEvaluationResult.Match(context.CandidateLineItems)
+            : DiscountRuleEvaluationResult.Fail($"Requires @{domain} email.");
     }
 }
 ```
@@ -2233,7 +2245,7 @@ All merchant-facing store settings live in **one place**: **Merchello > Configur
 
 ![Merchello Store Settings and Mode Switcher](../assets/screenshots/backoffice-store-settings.png){ loading=lazy }
 
-<figcaption><strong>Store Configuration:</strong> Switch between Simple Mode and Enterprise Mode, lock base currency, set default shipping country, and edit checkout/email/policy tabs.</figcaption>
+<figcaption><strong>Store Configuration:</strong> Switch between Simple Mode and Advanced Mode, lock base currency, set default shipping country, and edit checkout/email/policy tabs.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -2530,7 +2542,7 @@ All storefront widget assets are built cleanly without content hashes so you nev
 
 1. Open **Merchello &gt; Settings &gt; Checkout** to configure your brand colors, fonts, logo, and checkout terms—these visual tokens flow seamlessly into `/checkout`.
 2. Ensure **Umbraco Member Login** is configured on your site if customers will use `<merchello-account-portal>`, digital downloads, or recurring subscriptions.
-3. For cross-origin headless frontends (e.g., Next.js on `shop.example.com` calling Umbraco on `api.example.com`), configure `Merchello:Cookies` (`SameSite`, `Secure`, `Domain`) and CORS in `appsettings.json`.
+3. For cross-origin headless frontends (e.g., Next.js on `shop.example.com` calling Umbraco on `api.example.com`), configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on `<merchello-mini-cart>` and `<merchello-account-portal>`.
 
 !!! tip "Localized Automatically"
     All checkout and storefront widget strings resolve through `ICheckoutLocalizationService` (backed by Umbraco Dictionary keys with built-in English defaults), automatically matching the visitor's active culture.
@@ -2544,7 +2556,8 @@ All storefront widget assets are built cleanly without content hashes so you nev
 
 <merchello-mini-cart
   api-base="/api/merchello/storefront"
-  checkout-url="/checkout">
+  checkout-url="/checkout"
+  credentials="same-origin">
 </merchello-mini-cart>
 ```
 
@@ -2562,7 +2575,8 @@ window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
 <merchello-account-portal
   api-base="/api/merchello/account"
   login-url="/login"
-  checkout-url="/checkout">
+  checkout-url="/checkout"
+  credentials="same-origin">
 </merchello-account-portal>
 ```
 
@@ -3358,9 +3372,9 @@ var availableUnits = await productBundleService.CalculateBundleAvailableStockAsy
     cancellationToken);
 
 // Explode an order's bundle line items for custom 3PL / warehouse integrations
-var pickLines = await productBundleService.ExplodeBundleComponentsAsync(
+var pickLines = await productBundleService.ExplodeBundleAsync(
     bundleProductId,
-    orderedQuantity: 3,
+    bundleQuantity: 3,
     cancellationToken);
 ```
 
@@ -3414,27 +3428,39 @@ flowchart LR
 Because `ISubscriptionPaymentProvider` is a companion interface (zero breaking changes to `IPaymentProvider`), any custom gateway can opt into subscriptions cleanly:
 
 ```csharp
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
+
 public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymentProvider
 {
-    public Task<SubscriptionProviderResult> CreateSubscriptionAsync(
+    public SubscriptionProviderCapabilities SubscriptionCapabilities => new()
+    {
+        SupportsPause = true,
+        SupportsQuantityUpdate = true,
+        SupportsCancelAtPeriodEnd = true
+    };
+
+    public Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
         CreateProviderSubscriptionRequest request,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> CancelSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
         string providerSubscriptionId,
-        bool cancelAtPeriodEnd,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> PauseSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> PauseSubscriptionAsync(
         string providerSubscriptionId,
-        DateTime? resumeAtUtc,
+        DateTime? resumeAtUtc = null,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> ResumeSubscriptionAsync(
+    public Task<ProviderSubscriptionResult> ResumeSubscriptionAsync(
         string providerSubscriptionId,
         CancellationToken ct = default) { /* ... */ }
 
-    public Task<SubscriptionProviderResult> UpdateSubscriptionQuantityAsync(
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
         string providerSubscriptionId,
         int quantity,
         CancellationToken ct = default) { /* ... */ }
@@ -3571,7 +3597,7 @@ Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market 
 1. Navigate to **Merchello &gt; Settings &gt; Search Providers**.
 2. Activate either **`lucene`** (fast in-process BM25 relevance scoring) or **`database`** (zero-index SQL search), or select your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, configure `Merchello:HeadlessCatalog:RequireApiKey = true` and `ApiKey` in `appsettings.json` and send `X-Merchello-Api-Key`.
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create a scoped API key with `catalog:read` under **Merchello &gt; Settings &gt; AI &amp; MCP**, and send it in the `X-Merchello-Api-Key` header.
 
 ## Developer Customization (C#)
 
@@ -3583,15 +3609,13 @@ using Merchello.Core.Search.Providers.Interfaces;
 
 public sealed class MeilisearchProductProvider : ISearchProvider
 {
-    public SearchProviderMetadata Metadata => new()
-    {
-        Key = "meilisearch",
-        DisplayName = "Meilisearch",
-        Description = "Typo-tolerant external search powered by Meilisearch.",
-        SupportsFacets = true,
-        SupportsSuggestions = true,
-        SupportsIncrementalIndexing = true
-    };
+    public SearchProviderMetadata Metadata => new(
+        Key: "meilisearch",
+        DisplayName: "Meilisearch",
+        Description: "Typo-tolerant external search powered by Meilisearch.",
+        SupportsFacets: true,
+        SupportsSuggestions: true,
+        SupportsIncrementalIndexing: true);
 
     public Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
         => Task.FromResult(new SearchResult());
@@ -4120,7 +4144,7 @@ Merchello's **Markets &amp; Fixed Price Lists** engine gives merchants exact con
 
 ```mermaid
 flowchart TD
-    Start["IPriceResolutionService.ResolvePriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
+    Start["IPriceResolutionService.ResolveProductPriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
     S1 -- Found --> Exact["Return Exact Fixed Price\n(PresentmentUnitPriceOverride locked to checkout)"]
     S1 -- None --> S2{"2. Active Market Fixed\nPriceListEntry for (Product, Currency)?"}
     S2 -- Found --> Exact
@@ -4151,20 +4175,21 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 ## Developer Customization (C#)
 
 ```csharp
-var resolved = await priceResolutionService.ResolvePriceAsync(
+var resolved = await priceResolutionService.ResolveProductPriceAsync(
     new PriceResolutionRequest
     {
         ProductId = product.Id,
-        BaseStorePrice = product.Price,
-        CurrencyCode = "EUR",
+        BasePriceInStoreCurrency = product.Price,
+        StoreCurrencyCode = "GBP",
+        TargetCurrencyCode = "EUR",
         CountryCode = "DE",
         CustomerId = currentCustomerId,
         Quantity = 5
     },
     cancellationToken);
 
-// resolved.Price -> exact Price List override or rounded Market price
-// resolved.IsFixedOverride -> true when backed by a PriceListEntry
+// resolved.UnitPrice -> exact Price List override or rounded Market price
+// resolved.IsFixedPresentmentOverride -> true when backed by a PriceListEntry
 // resolved.PriceListId / resolved.MarketId -> provenance for checkout & analytics
 ```
 
@@ -4224,9 +4249,9 @@ flowchart LR
 ### Rendering `hreflang` Tags in Your Product Layout
 
 ```html
-@foreach (var alt in Model.AlternateLanguageUrls)
+@foreach (var alt in Model.AlternateUrls)
 {
-    <link rel="alternate" hreflang="@alt.Culture" href="@alt.AbsoluteUrl" />
+    <link rel="alternate" hreflang="@alt.Culture" href="@alt.Url" />
 }
 ```
 
@@ -4869,19 +4894,36 @@ flowchart LR
 ## Developer Customization (C#)
 
 ```csharp
-var draft = await draftOrderService.CreateAsync(new CreateDraftOrderParameters
+using Merchello.Core.DraftOrders.Dtos;
+using Merchello.Core.DraftOrders.Services.Parameters;
+
+var draft = await draftOrderService.CreateAsync(new CreateDraftOrderDto
 {
     CustomerId = customer.Id,
     CurrencyCode = "GBP",
-    ExpiresAtUtc = DateTime.UtcNow.AddDays(14),
     Notes = "Q3 Wholesale Quote",
     LineItems =
     [
-        new DraftOrderLineItemInput { ProductId = product.Id, Quantity = 25, UnitPriceOverride = 18.50m }
+        new CreateDraftOrderLineItemDto
+        {
+            ProductId = product.Id,
+            Name = product.Name ?? "Wholesale Item",
+            Quantity = 25,
+            UnitPrice = 18.50m
+        }
     ]
-}, cancellationToken);
+}, createdBy: "sales@store.example", ct: cancellationToken);
 
-// Convert approved draft to a live Merchello Invoice
+// Optional: generate a time-limited checkout payment link (e.g., 14 days)
+var paymentLink = await draftOrderService.GeneratePaymentLinkAsync(
+    new GenerateDraftPaymentLinkParameters
+    {
+        DraftOrderId = draft.ResultObject!.Id,
+        ExpiryMinutes = 14 * 24 * 60
+    },
+    cancellationToken);
+
+// Or convert the approved draft directly to a live Merchello Invoice
 var converted = await draftOrderService.ConvertToInvoiceAsync(
     new ConvertDraftOrderParameters { DraftOrderId = draft.ResultObject!.Id },
     cancellationToken);
@@ -4944,14 +4986,11 @@ flowchart LR
 ### Custom PDF Renderer (`IOrderDocumentRenderer`)
 
 ```csharp
-// Inject IOrderDocumentRenderer to render any saved template for an Invoice or Order
-var pdf = await orderDocumentRenderer.RenderAsync(
-    new RenderOrderDocumentParameters
-    {
-        TemplateAlias = "uk-vat-invoice",
-        InvoiceId = invoiceId
-    },
-    cancellationToken);
+// Inject IOrderDocumentRenderer to render a PDF invoice, packing slip, or batch print pack
+var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
+    invoiceId,
+    templateAlias: "uk-vat-invoice",
+    ct: cancellationToken);
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
@@ -5008,7 +5047,7 @@ Merchello supports code-based and automatic discounts across four categories: pr
 - **`BuyXGetY`:** evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) using `DiscountBuyXGetYConfig`: trigger (`BuyXTriggerType`: `MinimumQuantity` or `MinimumPurchaseAmount`), buy/get target rules (`DiscountTargetType` + target GUIDs), reward value (`DiscountValueType`), selection (`BuyXGetYSelectionMethod`: `Cheapest` or `MostExpensive`), and `PerOrderUsageLimit`.
 - **`FreeShipping`:** uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`, `SelectedCountries`, `ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). When a basket has multiple shipping groups, **every** entry in `DiscountContext.SelectedShippingOptionIds` must be allowed; partial matches do not qualify.
 - **Priority & stacking:** combinable discounts sort by `Priority` (lower runs first, default `1000`) and apply sequentially against a running subtotal. Two discounts stack only when **both** allow combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
-- **Composable Rule Trees (`ALL` / `ANY` / `FUNNEL`):** Combine arbitrarily nested conditions using 5 built-in `IDiscountRuleProvider`s (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) or register custom C# rule providers via `ExtensionManager` (see [Discount Rules &amp; External Product Adapters](../extending/discount-rules-and-adapters.md)).
+- **Composable Rule Trees (`ALL` / `ANY` / `FUNNEL`):** Combine arbitrarily nested conditions using 5 built-in `IDiscountRuleProvider`s (`country`, `order-property`, `line-item-property`, `payment-method`, `shipping-method`) or register custom C# rule providers via `ExtensionManager` (see [Discount Rules &amp; External Product Adapters](../extending/discount-rules-and-adapters.md)).
 - **Bulk Coupon Code Pools &amp; Tiered Volume Discounts:** Generate thousands of single-use campaign codes (`DiscountCouponCode`) under one promotion with CSV export, configure multi-bracket volume/spend tiers (`DiscountTierConfig`), and hook custom surcharges or rebates via `IPriceAdjuster` / `IAmountAdjuster`.
 
 ## Applying & Removing Discount Codes via API
@@ -6616,8 +6655,8 @@ Authoritative list: [`DiscoverProviderAssemblies()` in `Startup.cs`](https://git
 | [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) | Commerce protocol adapters (UCP) | [Protocol Adapters](commerce-protocol-adapters.md) |
 | [`IProductFeedValueResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs) | Built-in product feed value resolvers for Google & OpenAI feeds | [Product Feed Resolvers](creating-product-feed-resolvers.md) |
 | [`IDiscountRuleProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Providers/Interfaces/IDiscountRuleProvider.cs) | 5 built-in composable discount rule providers for `ALL`/`ANY`/`FUNNEL` trees | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
-| [`IPriceAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IPriceAdjuster.cs) | Custom line-item price adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
-| [`IAmountAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IAmountAdjuster.cs) | Custom order-level amount adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IPriceAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Providers/Interfaces/IPriceAdjuster.cs) | Custom line-item price adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
+| [`IAmountAdjuster`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Providers/Interfaces/IAmountAdjuster.cs) | Custom order-level amount adjusters run by `IPriceAdjusterPipeline` | [Discount Rules & Adapters](discount-rules-and-adapters.md) |
 | [`IImportSourceAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DataSync/Adapters/Interfaces/IImportSourceAdapter.cs) | Store migration & DataSync import source adapters | [Product Import / Export](../products/product-import-export.md) |
 | [`IMerchelloAction`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Actions/Interfaces/IMerchelloAction.cs) | Custom backoffice/entity actions | [Actions System](../advanced/actions-system.md) |
 | [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) | Built-in configuration & catalog health checks | [Health Checks](../health-checks/health-checks.md) |
@@ -6729,7 +6768,7 @@ flowchart LR
 
 ## 1. Composable Discount Rule Providers (`IDiscountRuleProvider`)
 
-Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`OrderAmount`, `OrderLineQuantity`, `Property`, `PaymentMethod`, `ShippingMethod`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
+Merchello's Composable Discount Engine evaluates nested **`ALL`**, **`ANY`**, and **`FUNNEL`** rule trees using 5 built-in rule providers (`country`, `order-property`, `line-item-property`, `payment-method`, `shipping-method`) plus any custom `IDiscountRuleProvider` auto-discovered via `ExtensionManager`:
 
 ```csharp
 using Merchello.Core.Discounts.Providers.Interfaces;
@@ -7026,71 +7065,68 @@ flowchart LR
 | **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
 
-## Developer Example (TypeScript)
+## Developer Example (Umbraco Backoffice Extension Manifest)
 
-Register manifests in your Umbraco Backoffice plugin bundle just like any native Umbraco extension:
+Register manifests in your Umbraco Backoffice plugin bundle (`umbraco-package.json` or an Umbraco `entryPoint` module calling `umbExtensionsRegistry.registerMany(...)`) using the standard Umbraco `ManifestBase` shape:
 
 ```typescript
-import type {
-  ManifestMerchelloAnalyticsWidget,
-  ManifestMerchelloBulkAction,
-  ManifestMerchelloOrderLineAction,
-  ManifestMerchelloOrderProperty,
-} from "@merchello/backoffice";
+import type { UmbEntryPointOnInit } from "@umbraco-cms/backoffice/extension-api";
 
-export const manifests: Array<
-  | ManifestMerchelloAnalyticsWidget
-  | ManifestMerchelloOrderLineAction
-  | ManifestMerchelloOrderProperty
-  | ManifestMerchelloBulkAction
-> = [
-  {
-    type: "merchelloAnalyticsWidget",
-    alias: "MyAgency.Analytics.GrossMarginWidget",
-    name: "Gross Margin Widget",
-    weight: 100,
-    meta: {
-      label: "Net Contribution Margin",
-      description: "Live margin breakdown synced from ERP",
-      columnSpan: 2,
-    },
-  },
-  {
-    type: "merchelloOrderLineAction",
-    alias: "MyAgency.OrderLine.PrintEngravingTicket",
-    name: "Print Engraving Ticket",
-    meta: {
-      label: "Engraving Ticket",
-      icon: "icon-print",
-      onExecute: async ({ invoiceId, lineItemId, sku }) => {
-        window.open(`/api/my-erp/engraving/${invoiceId}/${lineItemId}?sku=${sku}`, "_blank");
+export const onInit: UmbEntryPointOnInit = (_host, extensionRegistry) => {
+  extensionRegistry.registerMany([
+    {
+      type: "merchelloAnalyticsWidget",
+      alias: "MyAgency.Analytics.GrossMarginWidget",
+      name: "Gross Margin Widget",
+      weight: 100,
+      js: () => import("./gross-margin-widget.element.js"),
+      meta: {
+        label: "Net Contribution Margin",
+        description: "Live margin breakdown synced from ERP",
+        columnSpan: 2,
       },
     },
-  },
-  {
-    type: "merchelloOrderProperty",
-    alias: "MyAgency.OrderProperty.ErpReference",
-    name: "ERP Reference",
-    meta: {
-      alias: "erpOrderReference",
-      label: "ERP Sales Order #",
-      isProtected: true, // Always rendered read-only
-    },
-  },
-  {
-    type: "merchelloBulkAction",
-    alias: "MyAgency.Bulk.ExportToWarehouse",
-    name: "Export Selected Orders",
-    meta: {
-      label: "Push to WMS",
-      icon: "icon-truck",
-      targets: ["orders"],
-      onExecute: async ({ selectedIds }) => {
-        await fetch("/api/my-wms/push", { method: "POST", body: JSON.stringify({ ids: selectedIds }) });
+    {
+      type: "merchelloOrderLineAction",
+      alias: "MyAgency.OrderLine.PrintEngravingTicket",
+      name: "Print Engraving Ticket",
+      meta: {
+        label: "Engraving Ticket",
+        icon: "icon-print",
+        onExecute: async ({ invoiceId, lineItemId, sku }: { invoiceId: string; lineItemId: string; sku?: string | null }) => {
+          window.open(`/api/my-erp/engraving/${invoiceId}/${lineItemId}?sku=${encodeURIComponent(sku ?? "")}`, "_blank");
+        },
       },
     },
-  },
-];
+    {
+      type: "merchelloOrderProperty",
+      alias: "MyAgency.OrderProperty.ErpReference",
+      name: "ERP Reference",
+      meta: {
+        alias: "erpOrderReference",
+        label: "ERP Sales Order #",
+        isProtected: true, // Always rendered read-only
+      },
+    },
+    {
+      type: "merchelloBulkAction",
+      alias: "MyAgency.Bulk.ExportToWarehouse",
+      name: "Export Selected Orders",
+      meta: {
+        label: "Push to WMS",
+        icon: "icon-truck",
+        targets: ["orders"],
+        onExecute: async ({ selectedIds }: { selectedIds: string[] }) => {
+          await fetch("/api/my-wms/push", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: selectedIds }),
+          });
+        },
+      },
+    },
+  ]);
+};
 ```
 
 !!! warning "Protected Order Properties Stay Server-Only"

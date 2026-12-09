@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -34,7 +35,8 @@ public class CustomerAccountService(
     IGiftCardService? giftCardService = null,
     IProductService? productService = null,
     ICheckoutService? checkoutService = null,
-    IStoreContext? storeContext = null) : ICustomerAccountService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -333,6 +335,17 @@ public class CustomerAccountService(
         }
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket != null &&
+            basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return new CustomerReorderResultDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Clear the basket before reordering."
+            };
+        }
+
         if (basket == null)
         {
             var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
@@ -347,12 +360,34 @@ public class CustomerAccountService(
             ? (await productService.GetVariantsByIds(productIds, ct)).ToDictionary(p => p.Id)
             : [];
 
+        var allowedProductRootIds = multiStoreService != null &&
+                                    storeContext != null &&
+                                    !storeContext.IsAllStoresScope &&
+                                    storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
+
         foreach (var item in productItems)
         {
             if (!products.TryGetValue(item.ProductId!.Value, out var product) ||
                 !product.AvailableForPurchase ||
                 !product.CanPurchase ||
                 (product.ProductRoot != null && !product.ProductRoot.IsCurrentlyPublished()))
+            {
+                unavailable.Add(item.Name);
+                continue;
+            }
+
+            if (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId))
+            {
+                unavailable.Add(item.Name);
+                continue;
+            }
+
+            // Skip products requiring mandatory custom inputs that cannot be inferred during blind reorder
+            var hasRequiredCustomInputs = product.ProductRoot?.ProductOptions?
+                .Any(o => !o.IsVariant && o.InputType != Products.Models.OptionInputType.Select && o.IsRequired) == true;
+            if (hasRequiredCustomInputs)
             {
                 unavailable.Add(item.Name);
                 continue;

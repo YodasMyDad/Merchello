@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
 using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
@@ -23,6 +24,8 @@ public class MerchelloUSyncService(
     IWebHostEnvironment environment,
     IOptions<MerchelloUSyncOptions> options) : IMerchelloUSyncService
 {
+    private const long MaxConfigFileSizeBytes = 10L * 1024 * 1024;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -86,28 +89,61 @@ public class MerchelloUSyncService(
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var existingStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+
         foreach (var file in files)
         {
-            var json = await File.ReadAllTextAsync(file, ct);
-
-            // Verify SHA-256 integrity against the paired .config manifest if present
-            var configPath = Path.ChangeExtension(file, ".config");
-            if (File.Exists(configPath))
+            var fileInfo = new FileInfo(file);
+            if (fileInfo.Length > MaxConfigFileSizeBytes)
             {
-                var xmlText = await File.ReadAllTextAsync(configPath, ct);
-                var doc = XDocument.Parse(xmlText);
-                var expectedHash = doc.Root?.Element("Info")?.Element("Sha256")?.Value?.Trim();
-                if (!string.IsNullOrWhiteSpace(expectedHash))
-                {
-                    var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
-                    if (!CryptographicOperations.FixedTimeEquals(
-                            Encoding.ASCII.GetBytes(actualHash),
-                            Encoding.ASCII.GetBytes(expectedHash.ToLowerInvariant())))
-                    {
-                        throw new InvalidOperationException(
-                            $"SHA-256 integrity check failed for uSync store config '{Path.GetFileName(file)}'.");
-                    }
-                }
+                throw new InvalidOperationException(
+                    $"uSync store config '{Path.GetFileName(file)}' exceeds the maximum allowed size of {MaxConfigFileSizeBytes} bytes.");
+            }
+
+            // Require paired .config manifest with valid SHA-256 hash on every .json file (fail closed)
+            var configPath = Path.ChangeExtension(file, ".config");
+            if (!File.Exists(configPath))
+            {
+                throw new InvalidOperationException(
+                    $"Missing required uSync manifest '{Path.GetFileName(configPath)}' for '{Path.GetFileName(file)}'.");
+            }
+
+            var configInfo = new FileInfo(configPath);
+            if (configInfo.Length > 1024 * 1024)
+            {
+                throw new InvalidOperationException(
+                    $"uSync manifest '{Path.GetFileName(configPath)}' exceeds the maximum allowed size.");
+            }
+
+            var json = await File.ReadAllTextAsync(file, ct);
+            var xmlText = await File.ReadAllTextAsync(configPath, ct);
+
+            XDocument doc;
+            using (var reader = XmlReader.Create(new StringReader(xmlText), new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersFromEntities = 0,
+                MaxCharactersInDocument = 1024 * 1024
+            }))
+            {
+                doc = XDocument.Load(reader);
+            }
+
+            var expectedHash = doc.Root?.Element("Info")?.Element("Sha256")?.Value?.Trim();
+            if (string.IsNullOrWhiteSpace(expectedHash))
+            {
+                throw new InvalidOperationException(
+                    $"Missing required SHA-256 hash in uSync manifest '{Path.GetFileName(configPath)}'.");
+            }
+
+            var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(actualHash),
+                    Encoding.ASCII.GetBytes(expectedHash.ToLowerInvariant())))
+            {
+                throw new InvalidOperationException(
+                    $"SHA-256 integrity check failed for uSync store config '{Path.GetFileName(file)}'.");
             }
 
             var snapshot = JsonSerializer.Deserialize<StoreConfigSnapshotDto>(json, JsonOptions);
@@ -116,7 +152,21 @@ public class MerchelloUSyncService(
                 continue;
             }
 
+            var manifestStoreKey = doc.Root?.Element("Info")?.Element("StoreKey")?.Value?.Trim();
+            if (!string.IsNullOrWhiteSpace(manifestStoreKey) &&
+                !string.Equals(manifestStoreKey, snapshot.StoreKey, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"uSync manifest StoreKey '{manifestStoreKey}' does not match payload StoreKey '{snapshot.StoreKey}'.");
+            }
+
             var targetStore = await multiStoreService.GetStoreByKeyAsync(snapshot.StoreKey, ct);
+            if (targetStore == null && existingStores.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Target store '{snapshot.StoreKey}' does not exist. Create the store before importing its uSync configuration.");
+            }
+
             using var storeScope = targetStore != null
                 ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
                 : null;
@@ -135,6 +185,13 @@ public class MerchelloUSyncService(
             else
             {
                 var res = await configSyncService.ImportAsync(req, ct);
+                if (!res.Success)
+                {
+                    var err = string.Join("; ", res.Messages.Select(m => m.Message));
+                    throw new InvalidOperationException(
+                        $"uSync import failed for store '{snapshot.StoreKey}': {err}");
+                }
+
                 if (res.ResultObject != null)
                 {
                     summary.StoreDiffs.Add(res.ResultObject);
@@ -201,17 +258,21 @@ public class MerchelloUSyncService(
             ? Path.GetFullPath(rawPath)
             : Path.GetFullPath(Path.Combine(rootFull, rawPath));
 
-        // When a caller-supplied folderOverride is passed, enforce strict containment inside ContentRootPath
-        // so path traversal (e.g. "../../etc") cannot read or overwrite arbitrary host directories.
+        // When a caller-supplied folderOverride is passed, enforce strict subdirectory containment inside ContentRootPath
+        // so path traversal ("../../etc") or targeting the content root itself (".") cannot read/overwrite host files.
         if (!string.IsNullOrWhiteSpace(folderOverride))
         {
+            var pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
             var normalizedCompare = combined.EndsWith(Path.DirectorySeparatorChar)
                 ? combined
                 : combined + Path.DirectorySeparatorChar;
-            if (!normalizedCompare.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+            if (!normalizedCompare.StartsWith(rootFull, pathComparison) ||
+                normalizedCompare.Equals(rootFull, pathComparison))
             {
                 throw new ArgumentException(
-                    "uSync folder override must stay within the application content root.",
+                    "uSync folder override must be a subdirectory within the application content root.",
                     nameof(folderOverride));
             }
         }
@@ -221,14 +282,28 @@ public class MerchelloUSyncService(
 
     private static string SanitizeFileName(string input)
     {
-        var sb = new StringBuilder(input.Length);
-        foreach (var ch in input.Trim().ToLowerInvariant())
+        var normalized = input.Trim().ToLowerInvariant();
+        var sb = new StringBuilder(normalized.Length);
+        var stripped = false;
+        foreach (var ch in normalized)
         {
             if (char.IsLetterOrDigit(ch) || ch is '-' or '_')
             {
                 sb.Append(ch);
             }
+            else
+            {
+                stripped = true;
+            }
         }
-        return sb.Length > 0 ? sb.ToString() : "default";
+
+        var baseName = sb.Length > 0 ? sb.ToString() : "default";
+        if (stripped)
+        {
+            var suffix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8].ToLowerInvariant();
+            return $"{baseName}-{suffix}";
+        }
+
+        return baseName;
     }
 }

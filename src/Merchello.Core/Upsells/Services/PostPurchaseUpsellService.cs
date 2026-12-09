@@ -38,6 +38,7 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
@@ -79,7 +80,8 @@ public class PostPurchaseUpsellService(
     IDigitalProductService? digitalProductService = null,
     IMerchelloNotificationPublisher? notificationPublisher = null,
     IFulfilmentSubmissionService? fulfilmentSubmissionService = null,
-    ITaxProviderManager? taxProviderManager = null) : IPostPurchaseUpsellService
+    ITaxProviderManager? taxProviderManager = null,
+    IStoreContext? storeContext = null) : IPostPurchaseUpsellService
 {
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -924,6 +926,7 @@ public class PostPurchaseUpsellService(
             onHoldInvoices = await scope.ExecuteWithContextAsync(async db =>
                 await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Include(i => i.Orders)
                     .Where(i => !i.IsDeleted &&
                                 !i.IsCancelled &&

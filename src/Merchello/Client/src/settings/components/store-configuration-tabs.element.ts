@@ -43,6 +43,7 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
@@ -2132,10 +2133,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </div>
           </div>
           <div class="vat-preview-results">
-            <span>Net: <strong>${vatPreview.netPrice.toFixed(2)}</strong></span>
-            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${vatPreview.taxAmount.toFixed(2)}</strong></span>
-            <span>Customer Total: <strong>${vatPreview.grossTotal.toFixed(2)}</strong></span>
-            <span>B2B Tax-Exempt: <strong>${vatPreview.b2bTaxExemptTotal.toFixed(2)}</strong></span>
+            <span>Net: <strong>${formatCurrency(vatPreview.netPrice, store.storeCurrencyCode)}</strong></span>
+            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${formatCurrency(vatPreview.taxAmount, store.storeCurrencyCode)}</strong></span>
+            <span>Customer Total: <strong>${formatCurrency(vatPreview.grossTotal, store.storeCurrencyCode)}</strong></span>
+            <span>B2B Tax-Exempt: <strong>${formatCurrency(vatPreview.b2bTaxExemptTotal, store.storeCurrencyCode)}</strong></span>
           </div>
         </div>
       </uui-box>

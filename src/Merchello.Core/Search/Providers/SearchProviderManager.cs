@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
@@ -25,7 +26,8 @@ public class SearchProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<SearchProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : ISearchProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    ICacheService? cacheService = null) : ISearchProviderManager, IDisposable
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
@@ -135,7 +137,21 @@ public class SearchProviderManager(
             scope.Complete();
         }
 
-        _activeKey = match.Metadata.Key;
+        await _lock.WaitAsync(ct);
+        try
+        {
+            _activeKey = match.Metadata.Key;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+        }
+
         return true;
     }
 
@@ -171,7 +187,16 @@ public class SearchProviderManager(
             }
         }
 
-        _settingsByKey.TryGetValue(match.Metadata.Key, out var existingConfig);
+        Dictionary<string, string?>? existingConfig;
+        await _lock.WaitAsync(ct);
+        try
+        {
+            _settingsByKey.TryGetValue(match.Metadata.Key, out existingConfig);
+        }
+        finally
+        {
+            _lock.Release();
+        }
         foreach (var sensitiveKey in sensitiveKeys)
         {
             var submitted = merged.GetValueOrDefault(sensitiveKey);
@@ -220,8 +245,22 @@ public class SearchProviderManager(
             scope.Complete();
         }
 
-        _settingsByKey[match.Metadata.Key] = new Dictionary<string, string?>(merged, StringComparer.OrdinalIgnoreCase);
-        await match.ConfigureAsync(merged, ct);
+        await _lock.WaitAsync(ct);
+        try
+        {
+            _settingsByKey[match.Metadata.Key] = new Dictionary<string, string?>(merged, StringComparer.OrdinalIgnoreCase);
+            await match.ConfigureAsync(merged, ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+        }
+
         return true;
     }
 

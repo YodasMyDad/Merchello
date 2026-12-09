@@ -299,7 +299,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       alias: this._plAlias.trim() || null,
       currencyCode: this._plCurrency.trim().toUpperCase() || "USD",
       pricesIncludeTax: fromTriState(this._plPricesIncludeTax),
-      priority: Number(this._plPriority) || 100,
+      priority: Number.isFinite(Number(this._plPriority)) ? Number(this._plPriority) : 100,
       isActive: this._plIsActive,
       assignments: this._plAssignments,
     };

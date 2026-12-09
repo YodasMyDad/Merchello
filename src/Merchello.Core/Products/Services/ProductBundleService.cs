@@ -55,9 +55,11 @@ public class ProductBundleService(
             })
             .ToList();
 
-        var cogs = components
-            .Where(c => !c.IsOptional)
-            .Sum(c => c.ComponentCostOfGoods * c.Quantity);
+        var cogs = product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents
+            ? await CalculateBundleCogsAsync(productId, ct)
+            : components
+                .Where(c => !c.IsOptional)
+                .Sum(c => c.ComponentCostOfGoods * c.Quantity);
 
         int? computedStock = null;
         if (product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents && warehouseId.HasValue)
@@ -165,29 +167,30 @@ public class ProductBundleService(
                         comp.SortOrder));
                 }
 
-                // Roll up component COGS onto bundle ONLY when ExplodeComponents is active (allowing reset to 0)
+                product.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                // Roll up recursive leaf component COGS onto bundle when ExplodeComponents is active
                 if (dto.IsBundle && dto.FulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                 {
-                    var compIds = normalizedInputs.Where(c => !c.IsOptional).Select(c => c.ComponentProductId).ToList();
-                    if (compIds.Count > 0)
+                    var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, productId, 1, ct);
+                    if (leafQuantities.Count > 0)
                     {
+                        var leafIds = leafQuantities.Keys.ToList();
                         var costMap = await db.Products
                             .AsNoTracking()
-                            .Where(p => compIds.Contains(p.Id))
+                            .Where(p => leafIds.Contains(p.Id))
                             .ToDictionaryAsync(p => p.Id, p => p.CostOfGoods, ct);
-                        var totalCogs = normalizedInputs
-                            .Where(c => !c.IsOptional)
-                            .Sum(c => costMap.GetValueOrDefault(c.ComponentProductId, 0m) * c.Quantity);
-                        product.CostOfGoods = totalCogs;
+                        product.CostOfGoods = leafQuantities.Sum(kvp => costMap.GetValueOrDefault(kvp.Key, 0m) * kvp.Value);
                     }
                     else
                     {
                         product.CostOfGoods = 0m;
                     }
+
+                    await db.SaveChangesAsync(ct);
                 }
 
-                product.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
                 return true;
             });
 
@@ -199,9 +202,16 @@ public class ProductBundleService(
         return result;
     }
 
+    public Task<int> CalculateBundleAvailableStockAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        CancellationToken ct = default) =>
+        CalculateBundleAvailableStockAsync(bundleProductId, warehouseId, alreadyAllocatedComponentStock: null, ct);
+
     public async Task<int> CalculateBundleAvailableStockAsync(
         Guid bundleProductId,
         Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock,
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -232,7 +242,11 @@ public class ProductBundleService(
                     continue;
                 }
 
-                var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock);
+                var alreadyAllocated = alreadyAllocatedComponentStock != null &&
+                    alreadyAllocatedComponentStock.TryGetValue((compId, warehouseId), out var allocated)
+                    ? Math.Max(0, allocated)
+                    : 0;
+                var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock - alreadyAllocated);
                 var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
                 if (kitsPossible < floorMin)
                 {

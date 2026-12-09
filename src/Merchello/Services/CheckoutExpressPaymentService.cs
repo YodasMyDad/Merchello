@@ -745,7 +745,7 @@ public class CheckoutExpressPaymentService(
                         logger,
                         invoice.Id,
                         expressRedeemedGiftCards,
-                        cancellationToken);
+                        CancellationToken.None);
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
                     {
                         Success = false,
@@ -805,7 +805,7 @@ public class CheckoutExpressPaymentService(
                         logger,
                         invoice.Id,
                         expressRedeemedGiftCards,
-                        cancellationToken);
+                        CancellationToken.None);
                 }
 
                 throw;
@@ -821,7 +821,7 @@ public class CheckoutExpressPaymentService(
                         logger,
                         invoice.Id,
                         expressRedeemedGiftCards,
-                        cancellationToken);
+                        CancellationToken.None);
                 }
 
                 logger.LogWarning(
@@ -850,7 +850,7 @@ public class CheckoutExpressPaymentService(
                         logger,
                         invoice.Id,
                         expressRedeemedGiftCards,
-                        cancellationToken);
+                        CancellationToken.None);
                 }
 
                 logger.LogInformation(
@@ -905,6 +905,17 @@ public class CheckoutExpressPaymentService(
 
             if (!paymentResult.Success || paymentResult.ResultObject == null)
             {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
                 logger.LogError(
                     "Failed to record payment for invoice {InvoiceId}: {Error}",
                     invoice.Id,
@@ -920,6 +931,17 @@ public class CheckoutExpressPaymentService(
             var payment = paymentResult.ResultObject;
             if (payment.InvoiceId != invoice.Id)
             {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
                 logger.LogError(
                     "Recorded express payment {PaymentId} belongs to invoice {ActualInvoiceId} rather than expected invoice {ExpectedInvoiceId}.",
                     payment.Id,
@@ -937,9 +959,20 @@ public class CheckoutExpressPaymentService(
             var postExpressPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
             var isExpressSettledOrAuthorized = postExpressPaymentStatus == InvoicePaymentStatus.Paid ||
                                                (postExpressPaymentStatus == InvoicePaymentStatus.Authorized &&
-                                                payment.Amount >= invoice.Total);
+                                                payment.Amount >= expressChargeAmount);
             if (!isExpressSettledOrAuthorized)
             {
+                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        expressRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
                 logger.LogWarning(
                     "Express checkout payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
                     payment.Id,
@@ -1160,6 +1193,22 @@ public class CheckoutExpressPaymentService(
             }
         }
 
+        var intentSubError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+            basket,
+            invoice: null,
+            acceptedTerms: null,
+            acceptedRecurringBilling: null,
+            requireConsent: false,
+            cancellationToken);
+        if (intentSubError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = intentSubError
+            });
+        }
+
         var provider = await providerManager.GetProviderAsync(
             request.ProviderAlias,
             requireEnabled: true,
@@ -1327,11 +1376,40 @@ public class CheckoutExpressPaymentService(
             pricingRate,
             cancellationToken);
 
+        // Deduct any verified session gift card coverage in presentment currency before creating the express intent
+        var intentChargeAmount = total;
+        if (giftCardService != null &&
+            existingSession.AppliedGiftCards.Count > 0 &&
+            !basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard))
+        {
+            decimal verifiedCoverage = 0m;
+            foreach (var gc in existingSession.AppliedGiftCards)
+            {
+                var check = await giftCardService.CheckBalanceAsync(gc.Code, gc.Pin, cancellationToken);
+                if (check.IsValid &&
+                    string.Equals(check.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    var applyCap = gc.AppliedAmount > 0m ? Math.Min(gc.AppliedAmount, check.CurrentBalance) : check.CurrentBalance;
+                    verifiedCoverage += Math.Max(0m, applyCap);
+                }
+            }
+
+            intentChargeAmount = Math.Max(0m, currencyService.Round(total - verifiedCoverage, presentmentCurrency));
+            if (intentChargeAmount <= 0m)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
+                });
+            }
+        }
+
         var defaultBaseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
         var paymentRequest = new PaymentRequest
         {
             InvoiceId = Guid.Empty,
-            Amount = total,
+            Amount = intentChargeAmount,
             Currency = presentmentCurrency,
             MethodAlias = request.MethodAlias,
             ReturnUrl = ResolveAbsoluteHttpUrl(request.ReturnUrl, $"{defaultBaseUrl}/checkout/confirmation"),
@@ -1390,7 +1468,19 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var shouldSavePaymentMethod = request.SavePaymentMethod
+            var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+
+            if (basket == null || basket.LineItems.Count == 0)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "No items in basket."
+                });
+            }
+
+            var isWidgetSubscription = guardService.BasketHasSubscriptionProducts(basket);
+            var shouldSavePaymentMethod = (request.SavePaymentMethod || isWidgetSubscription)
                 && provider.Metadata.SupportsVaultedPayments
                 && provider.Setting?.IsVaultingEnabled == true;
 
@@ -1401,17 +1491,6 @@ public class CheckoutExpressPaymentService(
                 {
                     shouldSavePaymentMethod = false;
                 }
-            }
-
-            var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
-
-            if (basket == null || basket.LineItems.Count == 0)
-            {
-                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
-                {
-                    Success = false,
-                    ErrorMessage = "No items in basket."
-                });
             }
 
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
@@ -1428,6 +1507,22 @@ public class CheckoutExpressPaymentService(
                         ErrorMessage = "An account is required to purchase digital products. Please sign in or create an account."
                     });
                 }
+            }
+
+            var createWidgetSubError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+                basket,
+                invoice: null,
+                acceptedTerms: null,
+                acceptedRecurringBilling: null,
+                requireConsent: false,
+                cancellationToken);
+            if (createWidgetSubError != null)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = createWidgetSubError
+                });
             }
 
             if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
@@ -1498,6 +1593,31 @@ public class CheckoutExpressPaymentService(
 
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
 
+            decimal? widgetAmountOverride = null;
+            if (giftCardService != null && session.AppliedGiftCards.Count > 0)
+            {
+                var verifiedCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
+                    giftCardService,
+                    invoice,
+                    session,
+                    cancellationToken);
+                if (verifiedCoverage > 0m)
+                {
+                    var remainingAfterGc = Math.Max(0m, invoice.Total - verifiedCoverage);
+                    if (remainingAfterGc <= 0m)
+                    {
+                        return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                        {
+                            Success = false,
+                            InvoiceId = invoice.Id,
+                            ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
+                        });
+                    }
+
+                    widgetAmountOverride = remainingAfterGc;
+                }
+            }
+
             var baseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
             var methodAlias = request.MethodAlias ?? providerAlias;
             var result = await paymentService.CreatePaymentSessionAsync(
@@ -1510,7 +1630,8 @@ public class CheckoutExpressPaymentService(
                     CancelUrl = ResolveAbsoluteHttpUrl(request.CancelUrl, $"{baseUrl}/checkout/payment"),
                     SavePaymentMethod = shouldSavePaymentMethod,
                     CustomerEmail = session.BillingAddress.Email,
-                    CustomerName = session.BillingAddress.Name
+                    CustomerName = session.BillingAddress.Name,
+                    AmountOverride = widgetAmountOverride
                 },
                 cancellationToken);
 
@@ -1712,13 +1833,82 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
+            // Auto-enable vaulting when capturing a widget order containing subscription products
+            if (!shouldSavePaymentMethod &&
+                vaultingEnabled &&
+                (guardService.BasketHasSubscriptionProducts(currentBasket) || guardService.InvoiceHasSubscriptionProducts(invoice)))
+            {
+                var subMember = await memberManager.GetCurrentMemberAsync();
+                if (subMember != null)
+                {
+                    var subCustomer = await customerService.GetByMemberKeyAsync(subMember.Key, cancellationToken);
+                    if (subCustomer != null)
+                    {
+                        customerId = subCustomer.Id;
+                        shouldSavePaymentMethod = true;
+                    }
+                }
+            }
+
+            if (currentSession == null && currentBasket != null)
+            {
+                currentSession = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+            }
+
+            var widgetRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+            var widgetChargeAmount = invoice.Total;
+            if (giftCardService != null && currentSession != null && currentSession.AppliedGiftCards.Count > 0)
+            {
+                var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                    giftCardService,
+                    paymentService,
+                    invoice,
+                    currentSession,
+                    widgetRedeemedGiftCards,
+                    cancellationToken);
+                if (!gcOutcome.Success)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        widgetRedeemedGiftCards,
+                        CancellationToken.None);
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                    });
+                }
+
+                widgetChargeAmount = gcOutcome.RemainingBalanceDue;
+                if (widgetChargeAmount <= 0m)
+                {
+                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+                    guardService.SetConfirmationToken(invoice.Id);
+                    guardService.ClearBasketCookieAndSession();
+
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = true,
+                        InvoiceId = invoice.Id,
+                        PaymentId = widgetRedeemedGiftCards.FirstOrDefault()?.PaymentId,
+                        TransactionId = $"gc-full-{invoice.Id:N}",
+                        RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                        HasPostPurchaseOffers = false
+                    });
+                }
+            }
+
             var processRequest = new ProcessPaymentRequest
             {
                 InvoiceId = invoice.Id,
                 ProviderAlias = providerAlias,
                 MethodAlias = methodAlias,
                 SessionId = request.OrderId,
-                Amount = invoice.Total,
+                Amount = widgetChargeAmount,
                 CustomerId = customerId,
                 CurrencyCode = invoice.CurrencyCode,
                 CustomerEmail = invoice.BillingAddress?.Email,
@@ -1744,6 +1934,17 @@ public class CheckoutExpressPaymentService(
 
             if (!result.Success || result.ResultObject == null)
             {
+                if (giftCardService != null && widgetRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        widgetRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
                 var errorMessage = result.Messages
                     .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
                     .Select(m => m.Message)
@@ -1768,6 +1969,17 @@ public class CheckoutExpressPaymentService(
             var postCaptureStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
             if (postCaptureStatus != InvoicePaymentStatus.Paid)
             {
+                if (giftCardService != null && widgetRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        widgetRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
                 logger.LogWarning(
                     "Widget capture ({Provider}) for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Captured={Amount}, InvoiceTotal={InvoiceTotal}).",
                     providerAlias,
@@ -1876,6 +2088,21 @@ public class CheckoutExpressPaymentService(
                 HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
                 PaymentMethodSaved = paymentMethodSaved
             });
+            }
+            catch
+            {
+                if (giftCardService != null && widgetRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        widgetRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
+                throw;
             }
             finally
             {

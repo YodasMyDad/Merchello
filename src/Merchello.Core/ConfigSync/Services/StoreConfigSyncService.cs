@@ -261,6 +261,13 @@ public class StoreConfigSyncService(
         {
             foreach (var dDto in snapshot.DocumentTemplates)
             {
+                if (string.IsNullOrWhiteSpace(dDto.Alias) || dDto.Alias.Trim().Length > 100 ||
+                    !dDto.Alias.Trim().All(c => char.IsLetterOrDigit(c) || c is '-' or '_'))
+                {
+                    crud.AddErrorMessage($"Invalid DocumentTemplate alias '{dDto.Alias}'. Aliases may contain only letters, digits, hyphens, and underscores.");
+                    return crud;
+                }
+
                 if (!DocumentTemplateService.IsSafeTemplatePath(dDto.ViewPath))
                 {
                     crud.AddErrorMessage($"Unsafe DocumentTemplate ViewPath '{dDto.ViewPath}' for template '{dDto.Alias}'.");
@@ -291,12 +298,21 @@ public class StoreConfigSyncService(
             {
                 var report = new ConfigSyncDiffResultDto { DryRun = !persist };
 
-                var store = activeStoreId.HasValue
-                    ? await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == activeStoreId.Value, ct)
-                      ?? await db.MerchelloStores.FirstOrDefaultAsync(s => s.IsDefault, ct)
-                      ?? await db.MerchelloStores.FirstOrDefaultAsync(ct)
-                    : await db.MerchelloStores.FirstOrDefaultAsync(s => s.IsDefault, ct)
-                      ?? await db.MerchelloStores.FirstOrDefaultAsync(ct);
+                MerchelloStore? store;
+                if (activeStoreId.HasValue)
+                {
+                    store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == activeStoreId.Value, ct);
+                    if (store == null)
+                    {
+                        crud.AddErrorMessage($"Active store '{activeStoreId.Value}' was not found.");
+                        return report;
+                    }
+                }
+                else
+                {
+                    store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.IsDefault, ct)
+                        ?? await db.MerchelloStores.FirstOrDefaultAsync(ct);
+                }
 
                 var scopedStoreId = store?.Id;
                 var scopedStoreIsDefault = store?.IsDefault ?? true;
@@ -391,16 +407,17 @@ public class StoreConfigSyncService(
                         }
                         else
                         {
+                            var ratesChanged = AreTaxGroupRatesChanged(existing.Rates, tgDto.Rates);
                             var changed = existing.TaxPercentage != tgDto.TaxPercentage ||
                                           !string.Equals(existing.Name, tgDto.Name, StringComparison.Ordinal) ||
-                                          existing.Rates.Count != tgDto.Rates.Count;
+                                          ratesChanged;
                             report.Items.Add(new ConfigSyncDiffItemDto
                             {
                                 EntityType = "TaxGroup",
                                 EntityKey = existing.Id.ToString(),
                                 DisplayName = tgDto.Name,
                                 ChangeType = changed ? "Update" : "Unchanged",
-                                Summary = changed ? $"Update rate to {tgDto.TaxPercentage}%" : "No changes"
+                                Summary = changed ? $"Update rate to {tgDto.TaxPercentage}% ({tgDto.Rates.Count} regional rate(s))" : "No changes"
                             });
 
                             if (persist && changed)
@@ -408,6 +425,20 @@ public class StoreConfigSyncService(
                                 existing.Name = tgDto.Name;
                                 existing.TaxPercentage = tgDto.TaxPercentage;
                                 existing.DateUpdated = DateTime.UtcNow;
+
+                                var incomingKeys = tgDto.Rates
+                                    .Select(r => $"{r.CountryCode.ToUpperInvariant()}|{(r.RegionCode ?? string.Empty).ToUpperInvariant()}")
+                                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                                var removedRates = existing.Rates
+                                    .Where(r => !incomingKeys.Contains($"{r.CountryCode.ToUpperInvariant()}|{(r.RegionCode ?? string.Empty).ToUpperInvariant()}"))
+                                    .ToList();
+                                foreach (var removed in removedRates)
+                                {
+                                    existing.Rates.Remove(removed);
+                                    db.TaxGroupRates.Remove(removed);
+                                }
+
                                 foreach (var rDto in tgDto.Rates)
                                 {
                                     var matchRate = existing.Rates.FirstOrDefault(r =>
@@ -420,9 +451,12 @@ public class StoreConfigSyncService(
                                     }
                                     else
                                     {
+                                        var candidateRateId = rDto.Id != Guid.Empty && !await db.TaxGroupRates.AnyAsync(r => r.Id == rDto.Id, ct)
+                                            ? rDto.Id
+                                            : GuidExtensions.NewSequentialGuid;
                                         existing.Rates.Add(new TaxGroupRate
                                         {
-                                            Id = rDto.Id != Guid.Empty ? rDto.Id : GuidExtensions.NewSequentialGuid,
+                                            Id = candidateRateId,
                                             TaxGroupId = existing.Id,
                                             CountryCode = rDto.CountryCode.ToUpperInvariant(),
                                             RegionCode = rDto.RegionCode,
@@ -472,7 +506,9 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
-                                var marketId = mDto.Id != Guid.Empty ? mDto.Id : GuidExtensions.NewSequentialGuid;
+                                var marketId = mDto.Id != Guid.Empty && !await db.Markets.AnyAsync(m => m.Id == mDto.Id, ct)
+                                    ? mDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
                                 var created = new Market
                                 {
                                     Id = marketId,
@@ -505,11 +541,14 @@ public class StoreConfigSyncService(
                                 .ToList();
 
                             var changed = existing.Name != mDto.Name ||
-                                          existing.CurrencyCode != mDto.CurrencyCode ||
+                                          !string.Equals(existing.CurrencyCode, mDto.CurrencyCode, StringComparison.OrdinalIgnoreCase) ||
+                                          existing.DefaultCulture != mDto.DefaultCulture ||
                                           existing.PercentageAdjustment != mDto.PriceAdjustmentPercent ||
                                           existing.RoundingRule != parsedRounding ||
                                           existing.PricesIncludeTax != mDto.PricesIncludeTax ||
+                                          existing.IsDefault != mDto.IsDefault ||
                                           existing.IsActive != mDto.IsActive ||
+                                          existing.SortOrder != mDto.SortOrder ||
                                           !existingCountries.SequenceEqual(normalizedCountries);
 
                             report.Items.Add(new ConfigSyncDiffItemDto
@@ -574,9 +613,12 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
+                                var statusId = sDto.Id != Guid.Empty && !await db.CustomOrderStatuses.AnyAsync(s => s.Id == sDto.Id, ct)
+                                    ? sDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
                                 var created = new CustomOrderStatus
                                 {
-                                    Id = sDto.Id != Guid.Empty ? sDto.Id : GuidExtensions.NewSequentialGuid,
+                                    Id = statusId,
                                     StoreId = scopedStoreId,
                                     Alias = sDto.Alias,
                                     Name = sDto.Name,
@@ -596,7 +638,10 @@ public class StoreConfigSyncService(
                             var changed = existing.Name != sDto.Name ||
                                           existing.ColorHex != sDto.ColorHex ||
                                           existing.MappedOrderStatus != mapped ||
-                                          existing.IsActive != sDto.IsActive;
+                                          existing.SortOrder != sDto.SortOrder ||
+                                          existing.IsActive != sDto.IsActive ||
+                                          existing.TriggerEmailTopic != sDto.TriggerEmailTopic ||
+                                          existing.TriggerWebhookTopic != sDto.TriggerWebhookTopic;
                             report.Items.Add(new ConfigSyncDiffItemDto
                             {
                                 EntityType = "CustomOrderStatus",
@@ -647,11 +692,24 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
+                                var templateId = dDto.Id != Guid.Empty && !await db.DocumentTemplates.AnyAsync(d => d.Id == dDto.Id, ct)
+                                    ? dDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var normalizedAlias = dDto.Alias.Trim().ToLowerInvariant();
+                                if (dDto.IsDefault)
+                                {
+                                    foreach (var sibling in existingTemplates.Where(t => t.TemplateType == tmplType && t.EntityType == entType && t.IsDefault))
+                                    {
+                                        sibling.IsDefault = false;
+                                        sibling.DateUpdated = DateTime.UtcNow;
+                                    }
+                                }
+
                                 var created = new DocumentTemplate
                                 {
-                                    Id = dDto.Id != Guid.Empty ? dDto.Id : GuidExtensions.NewSequentialGuid,
+                                    Id = templateId,
                                     StoreId = scopedStoreId,
-                                    Alias = dDto.Alias,
+                                    Alias = normalizedAlias,
                                     Name = dDto.Name,
                                     Description = dDto.Description,
                                     TemplateType = tmplType,
@@ -670,9 +728,15 @@ public class StoreConfigSyncService(
                         else
                         {
                             var changed = existing.Name != dDto.Name ||
+                                          existing.Description != dDto.Description ||
+                                          existing.TemplateType != tmplType ||
+                                          existing.EntityType != entType ||
+                                          existing.OutputFormat != fmt ||
                                           existing.TemplateContent != dDto.TemplateContent ||
                                           existing.ViewPath != dDto.ViewPath ||
-                                          existing.IsEnabled != dDto.IsEnabled;
+                                          existing.IsDefault != dDto.IsDefault ||
+                                          existing.IsEnabled != dDto.IsEnabled ||
+                                          existing.SortOrder != dDto.SortOrder;
                             report.Items.Add(new ConfigSyncDiffItemDto
                             {
                                 EntityType = "DocumentTemplate",
@@ -683,6 +747,15 @@ public class StoreConfigSyncService(
 
                             if (persist && changed)
                             {
+                                if (dDto.IsDefault)
+                                {
+                                    foreach (var sibling in existingTemplates.Where(t => t.Id != existing.Id && t.TemplateType == tmplType && t.EntityType == entType && t.IsDefault))
+                                    {
+                                        sibling.IsDefault = false;
+                                        sibling.DateUpdated = DateTime.UtcNow;
+                                    }
+                                }
+
                                 existing.Name = dDto.Name;
                                 existing.Description = dDto.Description;
                                 existing.TemplateType = tmplType;
@@ -724,9 +797,12 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
+                                var emailId = eDto.Id != Guid.Empty && !await db.EmailConfigurations.AnyAsync(e => e.Id == eDto.Id, ct)
+                                    ? eDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
                                 var created = new EmailConfiguration
                                 {
-                                    Id = eDto.Id != Guid.Empty ? eDto.Id : GuidExtensions.NewSequentialGuid,
+                                    Id = emailId,
                                     StoreId = scopedStoreId,
                                     Name = eDto.Name,
                                     Topic = eDto.Topic,
@@ -746,10 +822,17 @@ public class StoreConfigSyncService(
                         }
                         else
                         {
-                            var changed = existing.SubjectExpression != eDto.SubjectExpression ||
+                            var changed = existing.Name != eDto.Name ||
+                                          existing.Topic != eDto.Topic ||
+                                          existing.SubjectExpression != eDto.SubjectExpression ||
                                           existing.TemplatePath != eDto.TemplatePath ||
                                           existing.Enabled != eDto.Enabled ||
-                                          existing.ToExpression != eDto.ToExpression;
+                                          existing.ToExpression != eDto.ToExpression ||
+                                          existing.CcExpression != eDto.CcExpression ||
+                                          existing.BccExpression != eDto.BccExpression ||
+                                          existing.FromExpression != eDto.FromExpression ||
+                                          existing.ReplyToExpression != eDto.ReplyToExpression ||
+                                          existing.Description != eDto.Description;
                             report.Items.Add(new ConfigSyncDiffItemDto
                             {
                                 EntityType = "EmailTemplate",
@@ -787,6 +870,11 @@ public class StoreConfigSyncService(
                 report.UnchangedCount = report.Items.Count(i => i.ChangeType == "Unchanged");
                 return report;
             });
+            if (!crud.Success)
+            {
+                return crud;
+            }
+
             scope.Complete();
         }
 
@@ -855,9 +943,32 @@ public class StoreConfigSyncService(
                store.InvoiceNumberPrefix != dto.InvoiceNumberPrefix ||
                store.InvoiceNumberTemplate != dto.InvoiceNumberTemplate ||
                store.OrderRoundingMode != parsedRounding ||
-               store.TaxCalculationSource != parsedTaxSource ||
-               store.MeasurementSystem != parsedMeasurement ||
-               store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey;
+                store.TaxCalculationSource != parsedTaxSource ||
+                store.MeasurementSystem != parsedMeasurement ||
+                (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value);
+    }
+
+    private static bool AreTaxGroupRatesChanged(
+        ICollection<TaxGroupRate> existingRates,
+        List<ConfigSyncTaxGroupRateDto> incomingRates)
+    {
+        if (existingRates.Count != incomingRates.Count)
+        {
+            return true;
+        }
+
+        foreach (var incoming in incomingRates)
+        {
+            var match = existingRates.FirstOrDefault(r =>
+                string.Equals(r.CountryCode, incoming.CountryCode, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(r.RegionCode ?? string.Empty, incoming.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+            if (match == null || match.TaxPercentage != incoming.TaxPercentage)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ApplyStoreSettings(MerchelloStore store, StoreConfigSettingsSnapshotDto dto)
@@ -876,6 +987,9 @@ public class StoreConfigSyncService(
         if (Enum.TryParse<OrderRoundingMode>(dto.OrderRoundingMode, true, out var orm)) store.OrderRoundingMode = orm;
         if (Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)) store.TaxCalculationSource = tcs;
         if (Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)) store.MeasurementSystem = ms;
-        store.HeadlessCatalogRequireApiKey = dto.HeadlessCatalogRequireApiKey;
+        if (dto.HeadlessCatalogRequireApiKey.HasValue)
+        {
+            store.HeadlessCatalogRequireApiKey = dto.HeadlessCatalogRequireApiKey.Value;
+        }
     }
 }

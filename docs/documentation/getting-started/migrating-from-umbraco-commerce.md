@@ -36,7 +36,7 @@ flowchart LR
 | **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice `Settings > Config Sync` dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
-| **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal TypeScript Umbraco extension manifests exported from `@merchello/backoffice`. |
+| **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
 
 ## Merchant Setup Checklist
 
@@ -52,22 +52,25 @@ flowchart LR
 ## Developer Quick Comparison (C#)
 
 ```csharp
+using Merchello.Core.Discounts.Providers.Interfaces;
+using Merchello.Core.Discounts.Providers.Models;
+
 // Custom composable discount rule in Merchello (auto-discovered via ExtensionManager)
 public sealed class VipDomainRuleProvider : IDiscountRuleProvider
 {
     public string Alias => "vip-email-domain";
     public string DisplayName => "VIP Email Domain";
+    public string Description => "Matches customers whose email ends with a configured VIP domain.";
+    public IReadOnlyList<string> SettingKeys => ["domain"];
 
-    public Task<DiscountRuleEvaluationResult> EvaluateAsync(
-        DiscountRuleEvaluationContext context,
-        CancellationToken ct = default)
+    public DiscountRuleEvaluationResult Evaluate(DiscountRuleEvaluationContext context)
     {
-        var domain = context.Config.TryGetValue("domain", out var v) ? v?.ToString() : null;
+        var domain = context.Settings.TryGetValue("domain", out var v) ? v?.Trim() : null;
         var matched = !string.IsNullOrWhiteSpace(domain) &&
-            (context.CustomerEmail?.EndsWith($"@{domain}", StringComparison.OrdinalIgnoreCase) ?? false);
-        return Task.FromResult(matched
-            ? DiscountRuleEvaluationResult.Pass()
-            : DiscountRuleEvaluationResult.Fail($"Requires @{domain} email."));
+            (context.DiscountContext.CustomerEmail?.EndsWith($"@{domain}", StringComparison.OrdinalIgnoreCase) ?? false);
+        return matched
+            ? DiscountRuleEvaluationResult.Match(context.CandidateLineItems)
+            : DiscountRuleEvaluationResult.Fail($"Requires @{domain} email.");
     }
 }
 ```

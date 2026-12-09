@@ -9,11 +9,13 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import {
   normalizeGiftCardStatus,
+  type BulkGenerateGiftCardsResultDto,
   type GiftCardDetailDto,
   type GiftCardListItemDto,
 } from "@gift-cards/types/gift-card.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getActiveStoreId } from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 
 @customElement("merchello-gift-cards-list")
@@ -22,6 +24,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   @state() private _selectedIds: string[] = [];
   @state() private _selectedCard: GiftCardDetailDto | null = null;
   @state() private _oneTimePin: string | null = null;
+  @state() private _bulkGeneratedResult: BulkGenerateGiftCardsResultDto | null = null;
   @state() private _isLoading = true;
   @state() private _isBusy = false;
   @state() private _search = "";
@@ -56,6 +59,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
     this._selectedCard = null;
     this._selectedIds = [];
     this._oneTimePin = null;
+    this._bulkGeneratedResult = null;
     void this._loadGiftCards();
   };
 
@@ -142,7 +146,12 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
   private async _handleIssueCard(): Promise<void> {
     const balance = Number(this._issueBalance);
-    if (!Number.isFinite(balance) || balance <= 0) return;
+    if (!Number.isFinite(balance) || balance <= 0) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Initial balance must be greater than zero." },
+      });
+      return;
+    }
     this._isBusy = true;
     const { data, error } = await MerchelloApi.createGiftCard({
       initialBalance: balance,
@@ -175,7 +184,12 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   private async _handleBulkGenerate(): Promise<void> {
     const count = Number(this._bulkCount);
     const balance = Number(this._bulkBalance);
-    if (!Number.isFinite(count) || count < 1 || !Number.isFinite(balance) || balance <= 0) return;
+    if (!Number.isFinite(count) || count < 1 || !Number.isFinite(balance) || balance <= 0) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Enter a valid card count (at least 1) and positive initial balance." },
+      });
+      return;
+    }
     this._isBusy = true;
     const { data, error } = await MerchelloApi.bulkGenerateGiftCards({
       count,
@@ -192,6 +206,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       });
       return;
     }
+    this._bulkGeneratedResult = data;
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Batch generated",
@@ -205,7 +220,12 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   private async _handleReload(): Promise<void> {
     if (!this._selectedCard) return;
     const amount = Number(this._reloadAmount);
-    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Reload amount must be greater than zero." },
+      });
+      return;
+    }
     this._isBusy = true;
     const { data, error } = await MerchelloApi.reloadGiftCard(this._selectedCard.id, {
       amount,
@@ -227,7 +247,12 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   private async _handleAdjust(): Promise<void> {
     if (!this._selectedCard) return;
     const deltaAmount = Number(this._adjustAmount);
-    if (!Number.isFinite(deltaAmount) || deltaAmount === 0 || !this._adjustReason.trim()) return;
+    if (!Number.isFinite(deltaAmount) || deltaAmount === 0 || !this._adjustReason.trim()) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Validation", message: "Provide a non-zero adjustment amount and a reason." },
+      });
+      return;
+    }
     this._isBusy = true;
     const { data, error } = await MerchelloApi.adjustGiftCardBalance(this._selectedCard.id, {
       deltaAmount,
@@ -323,6 +348,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
           <div class="actions">
             <merchello-bulk-actions-slot
               target="gift-cards"
+              .storeId=${getActiveStoreId()}
               .selectedIds=${this._selectedIds}
               @merchello-bulk-action=${() => {
                 this._selectedIds = [];
@@ -355,6 +381,50 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
         ${this._showIssueForm ? this._renderIssueForm() : nothing}
         ${this._showBulkForm ? this._renderBulkForm() : nothing}
+        ${this._bulkGeneratedResult
+          ? html`
+              <uui-box headline="Generated Batch: ${this._bulkGeneratedResult.batchNumber} (One-Time Codes &amp; PINs)">
+                <p>Save or copy these codes and one-time PINs now — PINs are hashed and cannot be displayed again.</p>
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>Code</uui-table-head-cell>
+                    <uui-table-head-cell>One-Time PIN</uui-table-head-cell>
+                    <uui-table-head-cell>Initial Balance</uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._bulkGeneratedResult.giftCards.map(
+                    (gc) => html`
+                      <uui-table-row>
+                        <uui-table-cell><code>${gc.code}</code></uui-table-cell>
+                        <uui-table-cell>${gc.generatedPin ? html`<code>${gc.generatedPin}</code>` : "—"}</uui-table-cell>
+                        <uui-table-cell>${formatCurrency(gc.initialBalance, gc.currencyCode)}</uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+                <div style="margin-top: var(--uui-size-space-3); display: flex; gap: var(--uui-size-space-2);">
+                  <uui-button
+                    look="secondary"
+                    label="Copy CSV"
+                    @click=${() => {
+                      const rows = ["Code,PIN,InitialBalance,Currency"];
+                      for (const gc of this._bulkGeneratedResult?.giftCards ?? []) {
+                        rows.push(`${gc.code},${gc.generatedPin ?? ""},${gc.initialBalance},${gc.currencyCode}`);
+                      }
+                      void navigator.clipboard?.writeText(rows.join("\n"));
+                      this.#notificationContext?.peek("positive", {
+                        data: { headline: "Copied", message: "Batch codes copied to clipboard as CSV." },
+                      });
+                    }}
+                  ></uui-button>
+                  <uui-button
+                    look="outline"
+                    label="Dismiss"
+                    @click=${() => (this._bulkGeneratedResult = null)}
+                  ></uui-button>
+                </div>
+              </uui-box>
+            `
+          : nothing}
 
         <div class="layout">
           <uui-box headline="Issued Gift Cards">

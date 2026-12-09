@@ -8,6 +8,7 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Mcp.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -21,7 +22,9 @@ public class McpApiKeyService(
     McpApiKeyFactory apiKeyFactory,
     IMerchelloStoreSettingsService storeSettingsService,
     IMerchelloPermissionEvaluator permissionEvaluator,
-    IMcpAuditService auditService) : IMcpApiKeyService
+    IMcpAuditService auditService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpApiKeyService
 {
     private const int MaxKeyNameLength = 200;
     private const int MinExpiryDays = 1;
@@ -63,6 +66,17 @@ public class McpApiKeyService(
         {
             result.AddErrorMessage("You do not have access to the Merchello section.");
             return result;
+        }
+
+        var stampedStoreId = storeContext?.GetStampStoreId();
+        if (multiStoreService != null && stampedStoreId.HasValue)
+        {
+            var activeStore = await multiStoreService.GetStoreByIdAsync(stampedStoreId.Value, ct);
+            if (activeStore != null && !permissionEvaluator.HasStoreAccess(user, activeStore))
+            {
+                result.AddErrorMessage($"You do not have permission to create an API key for store '{activeStore.DisplayName}'.");
+                return result;
+            }
         }
 
         var (validScopes, invalidScopes) = McpScopes.ParseAndValidate(parameters.Scopes);
@@ -136,6 +150,7 @@ public class McpApiKeyService(
             RateLimitPerMinute = rateLimit,
             ExpiresAtUtc = expiresAtUtc
         });
+        entity.StoreId = stampedStoreId;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -183,6 +198,7 @@ public class McpApiKeyService(
             entities = await scope.ExecuteWithContextAsync(async db =>
                 await db.McpApiKeys
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, k => k.StoreId)
                     .OrderByDescending(k => k.DateCreatedUtc)
                     .ToListAsync(ct));
             scope.Complete();
@@ -210,7 +226,9 @@ public class McpApiKeyService(
         {
             var found = await scope.ExecuteWithContextAsync(async db =>
             {
-                var key = await db.McpApiKeys.FirstOrDefaultAsync(k => k.Id == id, ct);
+                var key = await db.McpApiKeys
+                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                    .FirstOrDefaultAsync(k => k.Id == id, ct);
                 if (key == null)
                 {
                     return false;

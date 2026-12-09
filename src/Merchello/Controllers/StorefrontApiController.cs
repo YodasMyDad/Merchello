@@ -612,30 +612,37 @@ public class StorefrontApiController(
             return BadRequest("A non-empty file is required.");
         }
 
-        IReadOnlyList<string>? allowedExtensions = null;
-        long? maxFileSizeBytes = null;
-        if (productId.HasValue)
+        if (!productId.HasValue || productId.Value == Guid.Empty)
         {
-            var product = await productService.GetProduct(new GetProductParameters
-            {
-                ProductId = productId.Value,
-                IncludeProductRoot = true,
-                NoTracking = true
-            }, ct);
-            var matchingOption = product?.ProductRoot?.ProductOptions?
-                .FirstOrDefault(o =>
-                    o.InputType == Core.Products.Models.OptionInputType.FileUpload &&
-                    (!optionId.HasValue || o.Id == optionId.Value));
-            if (matchingOption != null)
-            {
-                if (matchingOption.AllowedFileExtensions is { Count: > 0 })
-                {
-                    allowedExtensions = matchingOption.AllowedFileExtensions;
-                }
-
-                maxFileSizeBytes = matchingOption.MaxFileSizeBytes;
-            }
+            return BadRequest("A valid productId with an active file-upload option is required.");
         }
+
+        var product = await productService.GetProduct(new GetProductParameters
+        {
+            ProductId = productId.Value,
+            IncludeProductRoot = true,
+            NoTracking = true
+        }, ct);
+
+        if (product?.ProductRoot == null || !product.AvailableForPurchase || !product.CanPurchase)
+        {
+            return BadRequest("Product is not available for file uploads.");
+        }
+
+        var matchingOption = product.ProductRoot.ProductOptions?
+            .FirstOrDefault(o =>
+                o.InputType == Core.Products.Models.OptionInputType.FileUpload &&
+                (!optionId.HasValue || o.Id == optionId.Value));
+
+        if (matchingOption == null)
+        {
+            return BadRequest("This product does not accept custom file uploads.");
+        }
+
+        IReadOnlyList<string>? allowedExtensions = matchingOption.AllowedFileExtensions is { Count: > 0 }
+            ? matchingOption.AllowedFileExtensions
+            : null;
+        long? maxFileSizeBytes = matchingOption.MaxFileSizeBytes;
 
         await using var stream = file.OpenReadStream();
         var result = await customLineItemFileService.SaveUploadAsync(

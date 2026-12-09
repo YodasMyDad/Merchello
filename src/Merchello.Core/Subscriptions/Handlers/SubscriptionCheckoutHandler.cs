@@ -3,8 +3,10 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Parameters;
@@ -31,18 +33,29 @@ public class SubscriptionCheckoutHandler(
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
-        TryProvisionSubscriptionsAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, notification.Payment.PaymentProviderAlias, cancellationToken);
+        TryProvisionSubscriptionsAsync(notification.Payment, cancellationToken);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
-        TryProvisionSubscriptionsAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, notification.Payment.PaymentProviderAlias, cancellationToken);
+        TryProvisionSubscriptionsAsync(notification.Payment, cancellationToken);
 
     private async Task TryProvisionSubscriptionsAsync(
-        Guid invoiceId,
-        bool paymentSuccess,
-        string? paymentProviderAlias,
+        Payment payment,
         CancellationToken ct)
     {
-        if (!paymentSuccess || invoiceId == Guid.Empty)
+        var invoiceId = payment.InvoiceId;
+        if (!payment.PaymentSuccess || invoiceId == Guid.Empty)
+        {
+            return;
+        }
+
+        // Never provision live subscriptions on uncaptured pre-authorizations; wait for PaymentCapturedNotification
+        if (payment.CaptureStatus == PaymentCaptureStatus.Authorized)
+        {
+            return;
+        }
+
+        var rawProviderAlias = payment.PaymentProviderAlias?.Trim().ToLowerInvariant();
+        if (rawProviderAlias is Constants.PaymentProviders.Aliases.GiftCard or Constants.PaymentProviders.Aliases.Zero)
         {
             return;
         }
@@ -79,8 +92,8 @@ public class SubscriptionCheckoutHandler(
                 return;
             }
 
-            var effectiveProviderAlias = !string.IsNullOrWhiteSpace(paymentProviderAlias)
-                ? paymentProviderAlias.Trim().ToLowerInvariant()
+            var effectiveProviderAlias = !string.IsNullOrWhiteSpace(rawProviderAlias)
+                ? rawProviderAlias
                 : Constants.PaymentProviders.Aliases.Manual;
 
             // Resolve customer's saved payment method for this provider if vaulted during or prior to checkout
@@ -102,6 +115,16 @@ public class SubscriptionCheckoutHandler(
                     providerCustomerId = matchingMethod.ProviderCustomerId;
                     providerPaymentMethodId = matchingMethod.ProviderMethodId;
                 }
+            }
+
+            // Fallback: when a new card was vaulted during this checkout request, SaveFromCheckoutAsync runs
+            // immediately after ProcessPaymentAsync returns, so read VaultedMethodDetails directly off payment.PaymentResult.
+            if (string.IsNullOrWhiteSpace(providerPaymentMethodId) &&
+                payment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultedDetails &&
+                !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
+            {
+                providerPaymentMethodId = vaultedDetails.ProviderMethodId;
+                providerCustomerId ??= vaultedDetails.ProviderCustomerId;
             }
 
             foreach (var line in subscriptionLines)
@@ -129,6 +152,20 @@ public class SubscriptionCheckoutHandler(
                     trialDays = parsedTrial;
                 }
 
+                // Defer the gateway's first recurring charge when Period 1 was already paid on the initial invoice
+                // (also preserving any configured trial days on top of the paid first period so customers are never double-billed).
+                DateTime? firstBillingDateUtc = null;
+                if (line.Amount > 0m)
+                {
+                    var nextPeriod = SubscriptionFactory.ComputeNextPeriodDate(
+                        DateTime.UtcNow,
+                        interval ?? BillingInterval.Monthly,
+                        intervalCount ?? 1);
+                    firstBillingDateUtc = trialDays is > 0
+                        ? nextPeriod.AddDays(trialDays.Value)
+                        : nextPeriod;
+                }
+
                 var created = await subscriptionService.CreateSubscriptionAsync(new CreateSubscriptionParameters
                 {
                     CustomerId = invoice.CustomerId,
@@ -142,6 +179,8 @@ public class SubscriptionCheckoutHandler(
                     BillingIntervalCount = intervalCount,
                     TrialDays = trialDays,
                     InitialInvoiceId = invoice.Id,
+                    StoreId = invoice.StoreId,
+                    FirstBillingDateUtc = firstBillingDateUtc,
                     SavedPaymentMethodId = savedMethodId,
                     ProviderCustomerId = providerCustomerId,
                     ProviderPaymentMethodId = providerPaymentMethodId

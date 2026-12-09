@@ -65,7 +65,7 @@ public sealed class GetCustomerTool(
             return MerchelloAIToolResults.InvalidArgument("Provide either customerId or email.");
         }
 
-        if (customer is null)
+        if (customer is null || customer.IsAnonymized)
         {
             return MerchelloAIToolResults.NotFound("Customer was not found.");
         }

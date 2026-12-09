@@ -20,6 +20,8 @@ public class MerchelloStoreConfigDeployConnector(
     IMerchelloMultiStoreService multiStoreService,
     IStoreContext storeContext) : IMerchelloDeployConnector
 {
+    private const int MaxImportPackageLength = 10 * 1024 * 1024;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -53,26 +55,29 @@ public class MerchelloStoreConfigDeployConnector(
             snapshot = await configSyncService.ExportAsync(ct);
         }
 
-        var canonicalJson = JsonSerializer.Serialize(snapshot, JsonOptions);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
-
-        return new MerchelloStoreConfigArtifact
+        var artifact = new MerchelloStoreConfigArtifact
         {
             Udi = udi.ToString(),
             StoreId = store.Id,
             StoreKey = store.StoreKey,
             Name = store.DisplayName ?? store.StoreKey,
-            ContentHash = hash,
             Snapshot = snapshot
         };
+        artifact.ContentHash = ComputeArtifactHash(artifact);
+        return artifact;
     }
 
     public async Task<ConfigSyncDiffResultDto> ProcessDryRunAsync(
         MerchelloStoreConfigArtifact artifact,
         CancellationToken ct = default)
     {
-        var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
-                    ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
+        if (!VerifyArtifactHash(artifact))
+        {
+            throw new InvalidOperationException(
+                $"Artifact content hash verification failed for store '{artifact.StoreKey}'.");
+        }
+
+        var store = await ResolveTargetStoreStrictAsync(artifact, ct);
         using var scope = store != null ? storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault) : null;
         return await configSyncService.PreviewDiffAsync(new ConfigSyncImportRequestDto
         {
@@ -94,6 +99,17 @@ public class MerchelloStoreConfigDeployConnector(
 
         var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
                     ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
+        if (store == null)
+        {
+            var existingStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (existingStores.Count > 0)
+            {
+                var failed = new CrudResult<ConfigSyncDiffResultDto>();
+                failed.AddErrorMessage($"Target store '{artifact.StoreKey}' ({artifact.StoreId}) does not exist.");
+                return failed;
+            }
+        }
+
         using var scope = store != null ? storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault) : null;
         return await configSyncService.ImportAsync(new ConfigSyncImportRequestDto
         {
@@ -102,15 +118,46 @@ public class MerchelloStoreConfigDeployConnector(
         }, ct);
     }
 
+    private async Task<Core.Settings.Models.MerchelloStore?> ResolveTargetStoreStrictAsync(
+        MerchelloStoreConfigArtifact artifact,
+        CancellationToken ct)
+    {
+        var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
+                    ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
+        if (store == null)
+        {
+            var existingStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (existingStores.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Target store '{artifact.StoreKey}' ({artifact.StoreId}) does not exist.");
+            }
+        }
+
+        return store;
+    }
+
+    private static string ComputeArtifactHash(MerchelloStoreConfigArtifact artifact)
+    {
+        var envelope = new
+        {
+            artifact.Udi,
+            artifact.StoreId,
+            StoreKey = artifact.StoreKey?.Trim().ToLowerInvariant(),
+            artifact.Snapshot
+        };
+        var canonicalJson = JsonSerializer.Serialize(envelope, JsonOptions);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
+    }
+
     private static bool VerifyArtifactHash(MerchelloStoreConfigArtifact artifact)
     {
         if (string.IsNullOrWhiteSpace(artifact.ContentHash))
         {
-            return true;
+            return false;
         }
 
-        var canonicalJson = JsonSerializer.Serialize(artifact.Snapshot, JsonOptions);
-        var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
+        var actualHash = ComputeArtifactHash(artifact);
         return CryptographicOperations.FixedTimeEquals(
             Encoding.ASCII.GetBytes(actualHash),
             Encoding.ASCII.GetBytes(artifact.ContentHash.Trim().ToLowerInvariant()));
@@ -137,6 +184,11 @@ public class MerchelloStoreConfigDeployConnector(
         bool dryRun = false,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > MaxImportPackageLength)
+        {
+            throw new ArgumentException("Deploy package JSON is empty or exceeds maximum allowed size.", nameof(json));
+        }
+
         var artifacts = JsonSerializer.Deserialize<List<MerchelloStoreConfigArtifact>>(json, JsonOptions) ?? [];
         var results = new List<ConfigSyncDiffResultDto>();
         foreach (var artifact in artifacts)
@@ -148,6 +200,12 @@ public class MerchelloStoreConfigDeployConnector(
             else
             {
                 var res = await ProcessAsync(artifact, ct);
+                if (!res.Success)
+                {
+                    var err = string.Join("; ", res.Messages.Select(m => m.Message));
+                    throw new InvalidOperationException($"Deploy import failed for store '{artifact.StoreKey}': {err}");
+                }
+
                 if (res.ResultObject != null)
                 {
                     results.Add(res.ResultObject);

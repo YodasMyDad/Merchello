@@ -19,6 +19,8 @@ public class CreateSubscriptionParameters
     public string? CurrencyCode { get; init; }
     public int Quantity { get; init; } = 1;
     public Guid? InitialInvoiceId { get; init; }
+    public Guid? StoreId { get; init; }
+    public DateTime? FirstBillingDateUtc { get; init; }
     public string? ReturnUrl { get; init; }
     public string? CancelUrl { get; init; }
 }

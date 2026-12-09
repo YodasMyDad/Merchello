@@ -20,6 +20,11 @@
       "PackageId": "Umbraco.Community.Merchello",
       "Description": "Core Merchello enterprise ecommerce package for Umbraco v17 LTS & v18 (required).",
       "GroupTitle": "Core Package"
+    },
+    {
+      "PackageId": "Umbraco.AI",
+      "Description": "Umbraco.AI platform providing Copilot, Prompts, and Agent infrastructure (required).",
+      "GroupTitle": "AI Platform"
     }
   ],
   "Tags": [

@@ -15,6 +15,7 @@ public class ProductPricingResolutionContext
     public string? CountryCode { get; init; }
     public Guid? MarketId { get; init; }
     public IReadOnlyList<Guid>? CustomerSegmentIds { get; init; }
+    public IReadOnlyList<Guid>? MemberGroupKeys { get; init; }
     public IReadOnlyList<string>? MemberGroupNames { get; init; }
     public bool StorePricesIncludeTax { get; init; }
     public Dictionary<string, string>? CustomProperties { get; init; }

@@ -20,6 +20,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/pagination.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type FeedFilterTab = "all" | "google-shopping" | "openai" | "enabled" | "disabled";
@@ -46,6 +47,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #onStoreChanged = (): void => {
+    if (this.#isConnected) {
+      this._page = 1;
+      void this._initialize();
+    }
+  };
 
   constructor() {
     super();
@@ -61,10 +68,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._initialize();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
     if (this._searchDebounceTimer) {

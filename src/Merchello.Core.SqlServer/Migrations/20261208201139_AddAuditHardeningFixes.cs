@@ -10,6 +10,10 @@ namespace Merchello.Core.SqlServer.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropIndex(
+                name: "IX_merchelloProductRootTranslations_Culture_RootUrl",
+                table: "merchelloProductRootTranslations");
+
             migrationBuilder.AlterColumn<string>(
                 name: "RootUrl",
                 table: "merchelloProductRootTranslations",
@@ -20,11 +24,21 @@ namespace Merchello.Core.SqlServer.Migrations
                 oldType: "nvarchar(850)",
                 oldMaxLength: 850,
                 oldNullable: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_merchelloProductRootTranslations_Culture_RootUrl",
+                table: "merchelloProductRootTranslations",
+                columns: new[] { "Culture", "RootUrl" },
+                filter: "[RootUrl] IS NOT NULL");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropIndex(
+                name: "IX_merchelloProductRootTranslations_Culture_RootUrl",
+                table: "merchelloProductRootTranslations");
+
             migrationBuilder.AlterColumn<string>(
                 name: "RootUrl",
                 table: "merchelloProductRootTranslations",
@@ -35,6 +49,12 @@ namespace Merchello.Core.SqlServer.Migrations
                 oldType: "nvarchar(450)",
                 oldMaxLength: 450,
                 oldNullable: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_merchelloProductRootTranslations_Culture_RootUrl",
+                table: "merchelloProductRootTranslations",
+                columns: new[] { "Culture", "RootUrl" },
+                filter: "[RootUrl] IS NOT NULL");
         }
     }
 }

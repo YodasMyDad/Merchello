@@ -184,11 +184,20 @@ All five Merchello property editors implement `IDeliveryApiPropertyValueConverte
 | Filter Group Picker | `DeliveryApiFilterGroupDto[]` | `id`, `name`, `sortOrder`, `filters` |
 | Filter Value Picker | `DeliveryApiFilterDto[]` | `id`, `name`, `sortOrder`, `hexColour`, `image`, `imageUrl`, `productFilterGroupId` |
 
-### Exposing Your Own Public Catalog API (Optional)
+### Built-In Public Headless Catalog API (`/api/merchello/storefront/catalog/*`)
 
-Merchello intentionally does **not** ship a built-in unauthenticated catalog dump endpoint (`/api/merchello/storefront/products`) because many stores restrict catalog visibility by Umbraco Public Access, member group, or B2B price tier.
+Merchello ships a cached, multi-store and multi-language **Headless Catalog & Search API** (`StorefrontCatalogApiController`) serving only currently published products (`Status == Active` within optional `PublishAtUtc`/`UnpublishAtUtc` windows), respecting `X-Merchello-Store`, `Accept-Language`, and active Market / Fixed Price Lists—with zero internal merchant fields (`CostOfGoods`, `ProtectedExtendedData`) exposed:
 
-When your SPA needs product listing, filtering, or PDP endpoints beyond Content Delivery API pickers, add a thin controller in your web project backed by `IProductService`, `IStorefrontContextService`, and `IMediaUrlResolver`:
+- `GET /api/merchello/storefront/catalog/products` & `GET /api/merchello/storefront/catalog/products/{slugOrId}`
+- `GET /api/merchello/storefront/catalog/collections` & `GET /api/merchello/storefront/catalog/collections/{slug}/products`
+- `GET /api/merchello/storefront/catalog/product-types` & `GET /api/merchello/storefront/catalog/filters`
+- `GET /api/merchello/storefront/catalog/search?q=...` & `GET /api/merchello/storefront/catalog/search/suggest?q=...`
+
+To restrict access to trusted frontend servers, enable `MerchelloStore.HeadlessCatalogRequireApiKey` on the store and send a `catalog:read` scoped API key in `X-Merchello-Api-Key`. See [Headless Catalog API & Product Search](../products/product-search.md) for full details.
+
+### Building a Custom Catalog Controller (Optional)
+
+When you need custom Umbraco Public Access gating, custom projections, or bespoke ERP/PIM merging beyond the built-in `/api/merchello/storefront/catalog/*` endpoints, add a thin controller in your web project backed by `IProductService`, `IStorefrontContextService`, and `IMediaUrlResolver`:
 
 ```csharp
 using Merchello.Core.Products.Services.Interfaces;
