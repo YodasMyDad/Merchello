@@ -3,6 +3,8 @@ using Merchello.Authorization;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +18,8 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class MarketsApiController(
     IMarketService marketService,
-    IPriceListService priceListService) : MerchelloApiControllerBase
+    IPriceListService priceListService,
+    IProductService? productService = null) : MerchelloApiControllerBase
 {
     [HttpGet("markets")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
@@ -89,7 +92,8 @@ public class MarketsApiController(
     public async Task<IActionResult> GetPriceLists([FromQuery] bool includeInactive = true, CancellationToken ct = default)
     {
         var items = await priceListService.GetPriceListsAsync(includeInactive, ct);
-        return Ok(items.Select(MapPriceList).ToList());
+        var lookups = await LoadEntryVariantLookupsAsync(items.SelectMany(pl => pl.Entries ?? []), ct);
+        return Ok(items.Select(pl => MapPriceList(pl, lookups)).ToList());
     }
 
     [HttpGet("price-lists/{id:guid}")]
@@ -99,7 +103,13 @@ public class MarketsApiController(
     public async Task<IActionResult> GetPriceList(Guid id, CancellationToken ct = default)
     {
         var item = await priceListService.GetPriceListByIdAsync(id, ct);
-        return item == null ? NotFound() : Ok(MapPriceList(item));
+        if (item == null)
+        {
+            return NotFound();
+        }
+
+        var lookups = await LoadEntryVariantLookupsAsync(item.Entries ?? [], ct);
+        return Ok(MapPriceList(item, lookups));
     }
 
     [HttpPost("price-lists")]
@@ -130,7 +140,8 @@ public class MarketsApiController(
             return err;
         }
 
-        return Ok(MapPriceList(result.ResultObject!));
+        var lookups = await LoadEntryVariantLookupsAsync(result.ResultObject!.Entries ?? [], ct);
+        return Ok(MapPriceList(result.ResultObject!, lookups));
     }
 
     [HttpDelete("price-lists/{id:guid}")]
@@ -163,7 +174,8 @@ public class MarketsApiController(
             return err;
         }
 
-        return Ok(result.ResultObject!.Select(MapEntry).ToList());
+        var lookups = await LoadEntryVariantLookupsAsync(result.ResultObject!, ct);
+        return Ok(result.ResultObject!.Select(e => MapEntry(e, lookups)).ToList());
     }
 
     [HttpDelete("price-lists/{id:guid}/entries/{entryId:guid}")]
@@ -202,7 +214,37 @@ public class MarketsApiController(
             DateUpdatedUtc = m.DateUpdatedUtc
         };
 
-    private static PriceListDto MapPriceList(PriceList pl) =>
+    private async Task<Dictionary<Guid, VariantLookupDto>> LoadEntryVariantLookupsAsync(
+        IEnumerable<PriceListEntry> entries,
+        CancellationToken ct)
+    {
+        if (productService == null)
+        {
+            return [];
+        }
+
+        var productIds = entries.Select(e => e.ProductId).Distinct().ToList();
+        if (productIds.Count == 0)
+        {
+            return [];
+        }
+
+        var lookups = await productService.GetVariantLookupsAsync(productIds, ct);
+        Dictionary<Guid, VariantLookupDto> byId = [];
+        foreach (var lookup in lookups)
+        {
+            if (lookup.Found)
+            {
+                byId.TryAdd(lookup.Id, lookup);
+            }
+        }
+
+        return byId;
+    }
+
+    private static PriceListDto MapPriceList(
+        PriceList pl,
+        IReadOnlyDictionary<Guid, VariantLookupDto>? variantLookups = null) =>
         new()
         {
             Id = pl.Id,
@@ -224,21 +266,39 @@ public class MarketsApiController(
                 MemberGroupKey = a.MemberGroupKey,
                 MemberGroupName = a.MemberGroupName
             }).ToList() ?? [],
-            Entries = pl.Entries?.Select(MapEntry).ToList() ?? [],
+            Entries = pl.Entries?.Select(e => MapEntry(e, variantLookups)).ToList() ?? [],
             DateCreatedUtc = pl.DateCreatedUtc,
             DateUpdatedUtc = pl.DateUpdatedUtc
         };
 
-    private static PriceListEntryDto MapEntry(PriceListEntry e) =>
-        new()
+    private static PriceListEntryDto MapEntry(
+        PriceListEntry e,
+        IReadOnlyDictionary<Guid, VariantLookupDto>? variantLookups = null)
+    {
+        string? productName = null;
+        string? productSku = null;
+        if (variantLookups != null && variantLookups.TryGetValue(e.ProductId, out var lookup))
+        {
+            productName = !string.IsNullOrWhiteSpace(lookup.RootName) &&
+                          !string.IsNullOrWhiteSpace(lookup.Name) &&
+                          !string.Equals(lookup.RootName, lookup.Name, StringComparison.OrdinalIgnoreCase)
+                ? $"{lookup.RootName} — {lookup.Name}"
+                : (lookup.RootName ?? lookup.Name);
+            productSku = lookup.Sku;
+        }
+
+        return new PriceListEntryDto
         {
             Id = e.Id,
             PriceListId = e.PriceListId,
             ProductId = e.ProductId,
+            ProductName = productName,
+            ProductSku = productSku,
             CurrencyCode = e.CurrencyCode,
             Price = e.Price,
             CompareAtPrice = e.CompareAtPrice,
             MinQuantity = e.MinQuantity,
             PricesIncludeTax = e.PricesIncludeTax
         };
+    }
 }

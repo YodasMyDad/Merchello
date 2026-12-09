@@ -33,7 +33,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _countries: CountryDto[] = [];
   @state() private _userGroups: StoreUserGroupOptionDto[] = [];
   @state() private _umbracoRoots: StoreUmbracoRootOptionDto[] = [];
-  @state() private _productNameByRootId: Record<string, string> = {};
+  @state() private _productInfoByRootId: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {};
   @state() private _selectedStore: StoreDetailDto | null = null;
   @state() private _activeTab: DetailTab = "general";
   @state() private _isLoading = true;
@@ -133,13 +133,19 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._currencies = currenciesResult.data ?? [];
     this._countries = countriesResult.data ?? [];
 
-    const nameMap: Record<string, string> = { ...this._productNameByRootId };
+    const infoMap: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {
+      ...this._productInfoByRootId,
+    };
     for (const item of productsResult.data?.items ?? []) {
       if (item.productRootId && item.rootName) {
-        nameMap[item.productRootId.toLowerCase()] = item.rootName;
+        infoMap[item.productRootId.toLowerCase()] = {
+          name: item.rootName,
+          sku: item.sku,
+          productTypeName: item.productTypeName,
+        };
       }
     }
-    this._productNameByRootId = nameMap;
+    this._productInfoByRootId = infoMap;
 
     if (this._selectedStore) {
       await this._selectStore(this._selectedStore.id, false);
@@ -292,14 +298,20 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
       const existingLower = new Set(this._editProductRootIds.map((id) => id.toLowerCase()));
       const addedIds: string[] = [];
-      const nextNames: Record<string, string> = { ...this._productNameByRootId };
+      const nextInfo: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {
+        ...this._productInfoByRootId,
+      };
 
       for (const sel of selections) {
         const rootId = sel.productRootId || sel.productId;
         if (!rootId) continue;
         const lower = rootId.toLowerCase();
         if (sel.name) {
-          nextNames[lower] = sel.name;
+          nextInfo[lower] = {
+            name: sel.name,
+            sku: sel.sku ?? nextInfo[lower]?.sku,
+            productTypeName: nextInfo[lower]?.productTypeName,
+          };
         }
         if (!existingLower.has(lower)) {
           existingLower.add(lower);
@@ -307,7 +319,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
         }
       }
 
-      this._productNameByRootId = nextNames;
+      this._productInfoByRootId = nextInfo;
       if (addedIds.length > 0) {
         this._editProductRootIds = [...this._editProductRootIds, ...addedIds];
       }
@@ -1506,12 +1518,16 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
               : html`
                   <div class="assigned-product-list ${!this._editRestrictCatalog ? "is-dimmed" : ""}">
                     ${this._editProductRootIds.map((rootId) => {
-                      const displayName = this._productNameByRootId[rootId.toLowerCase()];
+                      const info = this._productInfoByRootId[rootId.toLowerCase()];
+                      const displayName = info?.name ?? "Product";
+                      const metaParts = [info?.sku, info?.productTypeName].filter(Boolean);
                       return html`
                         <div class="assigned-product-row">
                           <div class="assigned-product-info">
-                            <strong>${displayName ?? "Product"}</strong>
-                            <span class="sub-code" title=${rootId}>${rootId}</span>
+                            <strong>${displayName}</strong>
+                            ${metaParts.length > 0
+                              ? html`<span class="sub-code">${metaParts.join(" · ")}</span>`
+                              : nothing}
                           </div>
                           ${this._canWriteSettings
                             ? html`
@@ -1519,7 +1535,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                                   compact
                                   look="outline"
                                   color="danger"
-                                  label="Remove ${displayName ?? "product"}"
+                                  label="Remove ${displayName}"
                                   ?disabled=${!this._editRestrictCatalog || this._isBusy}
                                   @click=${() => this._removeCatalogProduct(rootId)}
                                 >

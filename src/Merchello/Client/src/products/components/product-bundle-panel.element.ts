@@ -1,10 +1,14 @@
 import { LitElement, css, html, nothing, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import type { PropertyValues } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import type { ProductBundleConfigDto } from "@subscriptions/types/subscription.types.js";
+import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 
 interface DraftBundleComponent {
@@ -35,16 +39,17 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   @state() private _isBundle = false;
   @state() private _fulfilmentMode: 0 | 1 = 0;
   @state() private _components: DraftBundleComponent[] = [];
-  @state() private _searchTerm = "";
-  @state() private _searchResults: Array<{ productId: string; name: string; sku: string }> = [];
-  @state() private _newComponentId = "";
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
     });
   }
 
@@ -98,40 +103,53 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
     }));
   }
 
-  private async _searchProducts(): Promise<void> {
-    const query = this._searchTerm.trim();
-    const { data } = await MerchelloApi.getProducts({ page: 1, pageSize: 20, search: query || undefined });
-    if (!this.isConnected || !data) return;
-    const activeId = this._activeProductId;
-    const items: Array<{ productId: string; name: string; sku: string }> = [];
-    for (const root of data.items) {
-      if (root.id && root.id !== activeId) {
-        items.push({
-          productId: root.id,
-          name: root.rootName,
-          sku: root.sku || "",
-        });
+  private async _openComponentPicker(): Promise<void> {
+    if (!this.#modalManager || !this.canWrite) return;
+    const storeSettings = await getStoreSettings();
+    const excludedIds = [
+      this._activeProductId,
+      ...this._components.map((c) => c.componentProductId),
+    ].filter(Boolean);
+
+    const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
+      data: {
+        config: {
+          currencySymbol: storeSettings.currencySymbol || "$",
+          currencyCode: storeSettings.currencyCode || "USD",
+          selectRoots: false,
+          propertyEditorMode: true,
+          showAddons: false,
+          excludeProductIds: excludedIds,
+        },
+      },
+    });
+
+    try {
+      const value = await modal.onSubmit();
+      const selections = value?.selections ?? [];
+      for (const sel of selections) {
+        this._addComponent(sel.productId, sel.name, sel.sku ?? "");
       }
+    } catch {
+      // User cancelled picker
     }
-    this._searchResults = items;
   }
 
-  private _addComponentById(productId: string, name?: string, sku?: string): void {
+  private _addComponent(productId: string, name: string, sku: string): void {
     const id = productId.trim();
-    if (!id || id === this._activeProductId) return;
+    if (!id || id.toLowerCase() === this._activeProductId.toLowerCase()) return;
     if (this._components.some((c) => c.componentProductId.toLowerCase() === id.toLowerCase())) return;
     this._components = [
       ...this._components,
       {
         componentProductId: id,
-        componentName: name || id,
+        componentName: name || "Product",
         componentSku: sku || "",
         quantity: 1,
         isOptional: false,
         priceAdjustment: null,
       },
     ];
-    this._newComponentId = "";
   }
 
   private _removeComponent(idx: number): void {
@@ -186,26 +204,36 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   override render() {
     if (!this._activeProductId) return nothing;
 
+    const variantOptions = this.variants.map((v) => ({
+      name: `${v.name || v.sku || "Variant"}${v.sku && v.name ? ` (${v.sku})` : ""}`,
+      value: v.id,
+      selected: v.id.toLowerCase() === this._activeProductId.toLowerCase(),
+    }));
+
+    const fulfilmentModeOptions = [
+      {
+        name: "Pre-Packed (Bundle tracks its own SKU inventory)",
+        value: "0",
+        selected: this._fulfilmentMode === 0,
+      },
+      {
+        name: "Explode Components (Dynamic floor stock & atomic component deduction)",
+        value: "1",
+        selected: this._fulfilmentMode === 1,
+      },
+    ];
+
     return html`
       <uui-box headline="Product Bundle &amp; Kit Configuration">
         ${this.variants.length > 1
           ? html`
-              <div class="row" style="margin-bottom: var(--uui-size-space-3);">
-                <label>
-                  Variant
-                  <select
-                    .value=${this._activeProductId}
-                    @change=${(e: Event) => this._handleVariantChange((e.target as HTMLSelectElement).value)}
-                  >
-                    ${this.variants.map(
-                      (v) => html`
-                        <option value=${v.id}>
-                          ${v.name || v.sku || v.id}${v.sku ? ` (${v.sku})` : ""}
-                        </option>
-                      `,
-                    )}
-                  </select>
-                </label>
+              <div class="field variant-selector">
+                <label>Variant</label>
+                <uui-select
+                  label="Bundle variant"
+                  .options=${variantOptions}
+                  @change=${(e: Event) => this._handleVariantChange((e.target as HTMLSelectElement).value)}
+                ></uui-select>
               </div>
             `
           : nothing}
@@ -225,19 +253,25 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                 ${this._isBundle
                   ? html`
                       <div class="row">
-                        <label>
-                          Inventory &amp; Fulfilment Mode
-                          <select
-                            .value=${String(this._fulfilmentMode)}
-                            ?disabled=${!this.canWrite}
-                            @change=${(e: Event) => {
-                              this._fulfilmentMode = Number((e.target as HTMLSelectElement).value) === 1 ? 1 : 0;
-                            }}
-                          >
-                            <option value="0">Pre-Packed (Bundle tracks its own SKU inventory)</option>
-                            <option value="1">Explode Components (Dynamic floor stock &amp; atomic component deduction)</option>
-                          </select>
-                        </label>
+                        <div class="field mode-field">
+                          <label>Inventory &amp; Fulfilment Mode</label>
+                          ${this.canWrite
+                            ? html`
+                                <uui-select
+                                  label="Inventory and fulfilment mode"
+                                  .options=${fulfilmentModeOptions}
+                                  @change=${(e: Event) => {
+                                    this._fulfilmentMode =
+                                      Number((e.target as HTMLSelectElement).value) === 1 ? 1 : 0;
+                                  }}
+                                ></uui-select>
+                              `
+                            : html`
+                                <uui-tag look="secondary">
+                                  ${this._fulfilmentMode === 1 ? "Explode Components" : "Pre-Packed"}
+                                </uui-tag>
+                              `}
+                        </div>
                         ${this._config
                           ? html`
                               <div class="metrics">
@@ -246,6 +280,23 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                   ? html`<span>Available Floor Stock: <strong>${this._config.computedAvailableStock}</strong></span>`
                                   : nothing}
                               </div>
+                            `
+                          : nothing}
+                      </div>
+
+                      <div class="components-header">
+                        <span class="section-label">Bundle Components (${this._components.length})</span>
+                        ${this.canWrite
+                          ? html`
+                              <uui-button
+                                compact
+                                look="secondary"
+                                label="Select component products"
+                                @click=${() => void this._openComponentPicker()}
+                              >
+                                <uui-icon name="icon-box"></uui-icon>
+                                Select Component Products
+                              </uui-button>
                             `
                           : nothing}
                       </div>
@@ -312,7 +363,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                           <uui-table-cell>
                                             <uui-button
                                               compact
-                                              look="secondary"
+                                              look="outline"
                                               color="danger"
                                               label="Remove component"
                                               @click=${() => this._removeComponent(idx)}
@@ -327,60 +378,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                               )}
                             </uui-table>
                           `
-                        : html`<p class="hint">No component SKUs added to this bundle yet.</p>`}
-
-                      ${this.canWrite
-                        ? html`
-                            <div class="add-row">
-                              <uui-input
-                                label="Component Variant Product ID"
-                                placeholder="Variant Product GUID..."
-                                .value=${this._newComponentId}
-                                @input=${(e: Event) => (this._newComponentId = (e.target as HTMLInputElement).value)}
-                              ></uui-input>
-                              <uui-button
-                                look="secondary"
-                                label="Add Component by ID"
-                                @click=${() => this._addComponentById(this._newComponentId)}
-                              >
-                                Add Component
-                              </uui-button>
-                            </div>
-                            <div class="add-row">
-                              <uui-input
-                                label="Search products"
-                                placeholder="Search catalog to pick component..."
-                                .value=${this._searchTerm}
-                                @input=${(e: Event) => (this._searchTerm = (e.target as HTMLInputElement).value)}
-                              ></uui-input>
-                              <uui-button
-                                look="secondary"
-                                label="Search"
-                                @click=${() => void this._searchProducts()}
-                              >
-                                Search
-                              </uui-button>
-                            </div>
-                            ${this._searchResults.length > 0
-                              ? html`
-                                  <div class="results">
-                                    ${this._searchResults.map(
-                                      (r) => html`
-                                        <uui-button
-                                          compact
-                                          look="outline"
-                                          label="Add ${r.name}"
-                                          @click=${() => this._addComponentById(r.productId, r.name, r.sku)}
-                                        >
-                                          + ${r.name}${r.sku ? ` (${r.sku})` : ""}
-                                        </uui-button>
-                                      `,
-                                    )}
-                                  </div>
-                                `
-                              : nothing}
-                          `
-                        : nothing}
+                        : html`<p class="hint">No component products added yet. Click <strong>Select Component Products</strong> above to pick variants from your catalog.</p>`}
                     `
                   : nothing}
 
@@ -391,10 +389,11 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                           look="primary"
                           color="positive"
                           label="Save Bundle Configuration"
+                          .state=${this._isSaving ? "waiting" : undefined}
                           ?disabled=${this._isSaving}
                           @click=${() => void this._save()}
                         >
-                          ${this._isSaving ? "Saving..." : "Save Bundle Configuration"}
+                          Save Bundle Configuration
                         </uui-button>
                       </div>
                     `
@@ -408,12 +407,14 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   static override readonly styles = css`
     :host { display: block; }
     .stack { display: flex; flex-direction: column; gap: var(--uui-size-space-4); }
+    .variant-selector { margin-bottom: var(--uui-size-space-3); max-width: 380px; }
     .row { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--uui-size-space-4); flex-wrap: wrap; }
-    .row label { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; }
-    select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label, .section-label { font-size: var(--uui-type-small-size); font-weight: 600; color: var(--uui-color-text); }
+    .field uui-select { width: 100%; }
+    .mode-field { flex: 1; min-width: 280px; max-width: 520px; }
     .metrics { display: flex; gap: var(--uui-size-space-4); font-size: var(--uui-type-small-size); }
-    .add-row { display: flex; gap: var(--uui-size-space-2); align-items: center; flex-wrap: wrap; }
-    .results { display: flex; gap: 6px; flex-wrap: wrap; }
+    .components-header { display: flex; align-items: center; justify-content: space-between; gap: var(--uui-size-space-3); }
     .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); margin: 0; }
   `;
 }

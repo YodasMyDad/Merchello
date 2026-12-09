@@ -62,6 +62,8 @@ export interface PriceListEntryDto {
   id: string;
   priceListId: string;
   productId: string;
+  productName?: string | null;
+  productSku?: string | null;
   currencyCode: string;
   price: number;
   compareAtPrice?: number | null;
