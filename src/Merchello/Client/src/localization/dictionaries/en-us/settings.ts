@@ -85,6 +85,7 @@ export const settingsEnUs: PartialDictionaryOf<SettingsDictionary> = {
   },
   merchelloMcp: {
     guideCloudStep4Suffix: "or paste a product catalog to stage in DataSync.",
+    guidePairingHintPart2: ") for CMS modeling with Merchello's built-in",
     allowWriteProposalsDesc:
       "Allow connected AI assistants to stage guarded setup, catalog, and provider handoff proposals. Every proposal still requires explicit human approval inside Umbraco Backoffice.",
     noConnectedApps:

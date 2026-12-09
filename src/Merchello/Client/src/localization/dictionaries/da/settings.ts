@@ -1217,7 +1217,16 @@ export const settingsDa: DictionaryOf<SettingsDictionary> = {
       "eller opret en afgrænset API-nøgle nedenfor til lokale desktop- og IDE-MCP-klienter:",
     copyClaudeDesktopAria: "Kopier Claude Desktop-konfiguration",
     copyCursorAria: "Kopier Cursor-konfiguration",
+    copyVsCodeAria: "Kopier VS Code-konfiguration",
     copyClaudeCodeAria: "Kopier Claude Code-kommando",
+    guidePairingHintPart1: "Kombiner Umbracos Developer MCP (",
+    guidePairingHintPart2: ") til CMS-modellering med Merchellos indbyggede",
+    guidePairingHintPart3:
+      "til sikrede e-handelsworkflows, og brug tilstande/samlinger/slices til at holde LLM-tokenforbruget lavt:",
+    pairedUmbracoMcpHeadline: "Kombineret Umbraco MCP + Merchello MCP",
+    copyPairedUmbracoAria: "Kopier kombineret Umbraco + Merchello-konfiguration",
+    toolFilteringHeadline:
+      "Værktøjsfiltrering (tilstande, samlinger, slices og multibutik)",
     guideTunnelHintPrefix:
       "Cloud-klienter (ChatGPT og Claude.ai) kræver en offentligt tilgængelig HTTPS-URL. Under lokal udvikling kan du eksponere dit lokale Umbraco-site via en midlertidig HTTPS-tunnel og angive",
     guideTunnelHintSuffix: "ovenfor:",
@@ -1258,9 +1267,13 @@ export const settingsDa: DictionaryOf<SettingsDictionary> = {
     selfTestProtocol: "Protokol:",
     selfTestTools: "Værktøjer: %0%",
     selfTestResources: "Ressourcer: %0%",
+    selfTestTemplates: "Skabeloner: %0%",
     selfTestPrompts: "Prompts: %0%",
     tabCloud: "Claude.ai / ChatGPT",
-    tabDesktop: "Claude Desktop / Cursor / Claude Code",
+    tabDesktopAria: "Claude Desktop / Cursor / VS Code / Claude Code",
+    tabDesktop: "IDE- og desktopklienter",
+    tabPairingAria: "Umbraco MCP-kobling og filtre",
+    tabPairing: "Umbraco MCP og filtre",
     tabTunnel: "Lokal udviklingstunnel",
     connectedAppsHeadline: "Tilsluttede AI-apps (%0%)",
     noConnectedApps:

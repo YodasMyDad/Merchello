@@ -28,7 +28,7 @@ import type {
   StoreConfigurationMcpDto,
 } from "@mcp/types/mcp.types.js";
 
-type QuickConnectTab = "cloud" | "desktop" | "tunnel";
+type QuickConnectTab = "cloud" | "desktop" | "pairing" | "tunnel";
 
 const DEFAULT_MCP_CONFIG: StoreConfigurationMcpDto = {
   enabled: false,
@@ -459,6 +459,24 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               `
             : nothing}
 
+          ${snippets?.vsCodeJson
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>VS Code / GitHub Copilot (<code>.vscode/mcp.json</code>)</strong>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloMcp_copyVsCodeAria", "Copy VS Code config")}
+                      @click=${() => void this._copyText("vscode", snippets.vsCodeJson!)}>
+                      ${this._copiedTarget === "vscode" ? copiedText : copyText}
+                    </uui-button>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.vsCodeJson}</code></pre>
+                </div>
+              `
+            : nothing}
+
           ${snippets?.claudeCodeCommand
             ? html`
                 <div class="snippet-block">
@@ -479,6 +497,58 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
           ${!snippets?.claudeDesktopJson && serverUrl
             ? html`<pre class="code-snippet"><code>${serverUrl}</code></pre>`
+            : nothing}
+        </div>
+      `;
+    }
+
+    if (this._quickConnectTab === "pairing") {
+      const copiedText = localizeTerm(this, "merchelloCommon_copied", "Copied");
+      const copyText = localizeTerm(this, "merchelloCommon_copy", "Copy");
+
+      return html`
+        <div class="guide-panel" data-testid="quick-connect-pairing-panel">
+          <p class="hint">
+            ${localizeTerm(this, "merchelloMcp_guidePairingHintPart1", "Pair Umbraco's Developer MCP (")}<code>@umbraco-cms/mcp-dev</code>${localizeTerm(
+              this,
+              "merchelloMcp_guidePairingHintPart2",
+              ") for CMS modelling with Merchello's built-in",
+            )}
+            <code>/merchello/mcp</code>
+            ${localizeTerm(
+              this,
+              "merchelloMcp_guidePairingHintPart3",
+              "for guarded commerce workflows, and use modes/collections/slices to keep LLM token usage low:",
+            )}
+          </p>
+
+          ${snippets?.pairedUmbracoMcpJson
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>${localizeTerm(this, "merchelloMcp_pairedUmbracoMcpHeadline", "Paired Umbraco MCP + Merchello MCP")}</strong>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloMcp_copyPairedUmbracoAria", "Copy paired Umbraco + Merchello config")}
+                      @click=${() => void this._copyText("paired-umbraco", snippets.pairedUmbracoMcpJson!)}>
+                      ${this._copiedTarget === "paired-umbraco" ? copiedText : copyText}
+                    </uui-button>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.pairedUmbracoMcpJson}</code></pre>
+                </div>
+              `
+            : nothing}
+
+          ${snippets?.filteringHint
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>${localizeTerm(this, "merchelloMcp_toolFilteringHeadline", "Tool Filtering (Modes, Collections, Slices & Multi-Store)")}</strong>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.filteringHint}</code></pre>
+                </div>
+              `
             : nothing}
         </div>
       `;
@@ -520,7 +590,18 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     const testMcpConnectionLabel = localizeTerm(this, "merchelloMcp_testMcpConnection", "Test MCP Connection");
     const createApiKeyLabel = localizeTerm(this, "merchelloMcp_createApiKey", "Create API Key");
     const tabCloudLabel = localizeTerm(this, "merchelloMcp_tabCloud", "Claude.ai / ChatGPT");
-    const tabDesktopLabel = localizeTerm(this, "merchelloMcp_tabDesktop", "Claude Desktop / Cursor / Claude Code");
+    const tabDesktopAria = localizeTerm(
+      this,
+      "merchelloMcp_tabDesktopAria",
+      "Claude Desktop / Cursor / VS Code / Claude Code",
+    );
+    const tabDesktopLabel = localizeTerm(this, "merchelloMcp_tabDesktop", "IDE & Desktop Clients");
+    const tabPairingAria = localizeTerm(
+      this,
+      "merchelloMcp_tabPairingAria",
+      "Umbraco MCP Pairing & Filters",
+    );
+    const tabPairingLabel = localizeTerm(this, "merchelloMcp_tabPairing", "Umbraco MCP & Filters");
     const tabTunnelLabel = localizeTerm(this, "merchelloMcp_tabTunnel", "Localhost Dev Tunnel");
 
     return html`
@@ -746,6 +827,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                   <span>${localizeTerm(this, "merchelloMcp_selfTestProtocol", "Protocol:")} <code>${this._selfTestResult.protocolVersion}</code></span>
                   <span>${localizeTerm(this, "merchelloMcp_selfTestTools", "Tools: %0%", formatNumber(this._selfTestResult.toolCount, 0))}</span>
                   <span>${localizeTerm(this, "merchelloMcp_selfTestResources", "Resources: %0%", formatNumber(this._selfTestResult.resourceCount, 0))}</span>
+                  ${typeof this._selfTestResult.resourceTemplateCount === "number"
+                    ? html`<span>${localizeTerm(this, "merchelloMcp_selfTestTemplates", "Templates: %0%", formatNumber(this._selfTestResult.resourceTemplateCount, 0))}</span>`
+                    : nothing}
                   <span>${localizeTerm(this, "merchelloMcp_selfTestPrompts", "Prompts: %0%", formatNumber(this._selfTestResult.promptCount, 0))}</span>
                 </div>
                 ${this._selfTestResult.errorMessage
@@ -763,10 +847,17 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             ${tabCloudLabel}
           </uui-tab>
           <uui-tab
-            label=${tabDesktopLabel}
+            label=${tabDesktopAria}
             ?active=${this._quickConnectTab === "desktop"}
             @click=${() => (this._quickConnectTab = "desktop")}>
             ${tabDesktopLabel}
+          </uui-tab>
+          <uui-tab
+            label=${tabPairingAria}
+            data-testid="quick-connect-pairing-tab"
+            ?active=${this._quickConnectTab === "pairing"}
+            @click=${() => (this._quickConnectTab = "pairing")}>
+            ${tabPairingLabel}
           </uui-tab>
           <uui-tab
             label=${tabTunnelLabel}

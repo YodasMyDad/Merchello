@@ -23,5 +23,11 @@ public enum McpActionKind
     ManageFilterGroup = 140,
     CreateManualOrder = 150,
     AddOrderNote = 160,
-    ReleaseSupplierFulfilment = 170
+    ReleaseSupplierFulfilment = 170,
+    ProductTranslation = 180,
+    ManageMarket = 190,
+    ManagePriceList = 200,
+    ProductBundle = 210,
+    CreateDraftOrder = 220,
+    IssueGiftCard = 230
 }

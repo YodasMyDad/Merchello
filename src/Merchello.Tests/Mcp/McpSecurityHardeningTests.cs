@@ -1005,7 +1005,13 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
             new StageManageFilterGroupMcpTool(mockProposalService.Object),
             new StageCreateManualOrderMcpTool(mockProposalService.Object),
             new StageAddOrderNoteMcpTool(mockProposalService.Object),
-            new StageReleaseSupplierFulfilmentMcpTool(mockProposalService.Object)
+            new StageReleaseSupplierFulfilmentMcpTool(mockProposalService.Object),
+            new StageProductTranslationMcpTool(mockProposalService.Object),
+            new StageManageMarketMcpTool(mockProposalService.Object),
+            new StageManagePriceListMcpTool(mockProposalService.Object),
+            new StageProductBundleMcpTool(mockProposalService.Object),
+            new StageCreateDraftOrderMcpTool(mockProposalService.Object),
+            new StageIssueGiftCardMcpTool(mockProposalService.Object)
         ];
     }
 

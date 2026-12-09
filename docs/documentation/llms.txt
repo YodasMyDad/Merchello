@@ -124,7 +124,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## AI & Agents - Built-In MCP Server
 
-- [MCP Server & Guardrails](https://YodasMyDad.github.io/Merchello/ai/mcp-server/): Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 10-layer write guardrails and zero-secret provider handoffs.
+- [MCP Server & Guardrails](https://YodasMyDad.github.io/Merchello/ai/mcp-server/): Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, VS Code Copilot, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 91 tools, mode/collection/slice filtering, 10-layer write guardrails, and zero-secret provider handoffs.
 - [Developer Setup with AI](https://YodasMyDad.github.io/Merchello/ai/developer-setup-with-ai/): Go from dotnet new umbraco to a live Merchello ecommerce store in minutes by combining llms.txt, the Merchello Agent Skill, Umbraco's @umbraco-cms/mcp-dev, and Merchello's built-in MCP server.
 
 ## AI & Agents - Agentic Commerce

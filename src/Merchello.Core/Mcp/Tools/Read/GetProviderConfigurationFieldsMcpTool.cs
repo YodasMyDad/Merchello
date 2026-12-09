@@ -14,7 +14,7 @@ public class GetProviderConfigurationFieldsMcpTool(IMcpProviderInspectorService 
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Read, MerchelloPermissions.Providers.Manage];
     public bool MatchAnyPermission => true;
     public bool IsStageTool => false;
-    public string InputSchemaJson => """{"type":"object","required":["category","alias"],"properties":{"category":{"type":"string","enum":["payment","shipping","tax","fulfilment","exchange-rate","address-lookup"]},"alias":{"type":"string"}}}""";
+    public string InputSchemaJson => """{"type":"object","required":["category","alias"],"properties":{"category":{"type":"string","enum":["payment","shipping","tax","fulfilment","exchange-rate","address-lookup","search"]},"alias":{"type":"string"}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(

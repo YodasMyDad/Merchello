@@ -96,7 +96,10 @@ function createOverview(overrides: Partial<McpOverviewDto> = {}): McpOverviewDto
       mcpServerUrl: "https://shop.example.com/merchello/mcp",
       claudeDesktopJson: '{"mcpServers":{"merchello":{"command":"npx","args":["mcp-remote","https://shop.example.com/merchello/mcp"]}}}',
       cursorJson: '{"mcpServers":{"merchello":{"url":"https://shop.example.com/merchello/mcp"}}}',
+      vsCodeJson: '{"servers":{"merchello":{"type":"http","url":"https://shop.example.com/merchello/mcp"}}}',
       claudeCodeCommand: "claude mcp add --transport http merchello https://shop.example.com/merchello/mcp",
+      pairedUmbracoMcpJson: '{"mcpServers":{"umbraco-dev":{"command":"npx"},"merchello":{"url":"https://shop.example.com/merchello/mcp?modes=onboarding,catalog"}}}',
+      filteringHint: "?modes=catalog,localization | ?readonly=true | X-Merchello-Store",
       localhostTunnelHint: "devtunnel host -p 44300 --allow-anonymous",
     },
     ...overrides,
@@ -162,13 +165,14 @@ describe("mcp settings tab and api key modal", () => {
     runMcpSelfTestMock.mockResolvedValue({
       data: {
         succeeded: true,
-        protocolVersion: "2025-06-18",
+        protocolVersion: "2025-11-25",
         serverName: "Merchello",
         serverVersion: "2.0.0",
-        toolCount: 43,
-        resourceCount: 7,
-        promptCount: 8,
-        steps: ["initialize", "tools/list", "resources/list"],
+        toolCount: 65,
+        resourceCount: 9,
+        resourceTemplateCount: 5,
+        promptCount: 11,
+        steps: ["initialize", "tools/list", "resources/list", "resources/templates/list"],
       },
     });
 
@@ -184,9 +188,27 @@ describe("mcp settings tab and api key modal", () => {
 
     const output = el.shadowRoot?.querySelector('[data-testid="self-test-output"]');
     expect(output).not.toBeNull();
-    expect(output?.textContent).toContain("2025-06-18");
-    expect(output?.textContent).toContain("Tools: 43");
-    expect(output?.textContent).toContain("Resources: 7");
+    expect(output?.textContent).toContain("2025-11-25");
+    expect(output?.textContent).toContain("Tools: 65");
+    expect(output?.textContent).toContain("Resources: 9");
+    expect(output?.textContent).toContain("Templates: 5");
+  });
+
+  it("renders paired Umbraco MCP snippet and filtering guide in the pairing tab", async () => {
+    const el = new MerchelloMcpSettingsTabElement();
+    el.canWriteSettings = true;
+    document.body.appendChild(el);
+    await flushRender(el);
+
+    const pairingTab = el.shadowRoot?.querySelector<HTMLElement>('[data-testid="quick-connect-pairing-tab"]');
+    expect(pairingTab).not.toBeNull();
+    pairingTab!.click();
+    await flushRender(el);
+
+    const panel = el.shadowRoot?.querySelector('[data-testid="quick-connect-pairing-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain("umbraco-dev");
+    expect(panel?.textContent).toContain("?modes=catalog,localization");
   });
 
   it("disconnects a connected OAuth app grant", async () => {

@@ -1,3 +1,5 @@
+using Merchello.Core.Mcp.Protocol;
+
 namespace Merchello.Core.Mcp.Models;
 
 /// <summary>
@@ -32,6 +34,32 @@ public sealed class AuthenticatedMcpContext
     public long RateLimitResetUnixSeconds { get; init; }
 
     public string? ClientIpHash { get; init; }
+
+    /// <summary>
+    /// Optional per-request Umbraco-MCP-style mode, collection, slice, or read-only filter.
+    /// </summary>
+    public McpToolFilter? ToolFilter { get; init; }
+
+    public AuthenticatedMcpContext WithToolFilter(McpToolFilter? filter) =>
+        filter == null || filter.IsEmpty
+            ? this
+            : new AuthenticatedMcpContext
+            {
+                CredentialKind = CredentialKind,
+                CredentialId = CredentialId,
+                CredentialPrefix = CredentialPrefix,
+                UserKey = UserKey,
+                UserName = UserName,
+                GrantedScopes = GrantedScopes,
+                EffectiveScopes = EffectiveScopes,
+                EffectivePermissions = EffectivePermissions,
+                AllowWriteProposals = AllowWriteProposals,
+                RateLimitLimit = RateLimitLimit,
+                RateLimitRemaining = RateLimitRemaining,
+                RateLimitResetUnixSeconds = RateLimitResetUnixSeconds,
+                ClientIpHash = ClientIpHash,
+                ToolFilter = filter
+            };
 
     public bool HasScope(string scope) =>
         !string.IsNullOrWhiteSpace(scope) && EffectiveScopes.Contains(scope);
