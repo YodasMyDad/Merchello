@@ -6,6 +6,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { SearchIndexStatsDto, SearchProviderInfoDto } from "@subscriptions/types/subscription.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
 
 @customElement("merchello-search-providers-tab")
@@ -19,6 +20,7 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
 
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #storeController = new MerchelloActiveStoreController(this);
 
   constructor() {
     super();
@@ -158,8 +160,21 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }
 
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+
     return html`
       <div class="stack">
+        ${isMultiStore
+          ? html`
+              <div class="scope-notice" role="status">
+                <uui-icon name="icon-info"></uui-icon>
+                <span>
+                  <strong>System-wide setting:</strong> The active search provider and product index are shared across all stores.
+                  Storefront search queries automatically filter results to each store's assigned catalog.
+                </span>
+              </div>
+            `
+          : nothing}
         <uui-box headline="Search Index Status">
           <div class="stats-row">
             <div class="stat">
@@ -282,9 +297,11 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
   static override readonly styles = css`
     :host { display: block; }
     .stack { display: flex; flex-direction: column; gap: var(--uui-size-space-5); }
+    .scope-notice { display: flex; align-items: center; gap: var(--uui-size-space-3, 10px); padding: var(--uui-size-space-3, 12px) var(--uui-size-space-4, 16px); border-radius: var(--uui-border-radius, 4px); border: 1px solid var(--uui-color-border, #e5e5e8); background: var(--uui-color-surface-alt, #fafafb); color: var(--uui-color-text, #1b264f); font-size: var(--uui-type-small-size, 0.875rem); line-height: 1.45; }
+    .scope-notice uui-icon { flex-shrink: 0; color: var(--uui-color-interactive, #3544b1); }
     .loading { display: flex; justify-content: center; padding: var(--uui-size-space-6); }
     .stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--uui-size-space-4); }
-    .stat { display: flex; flex-direction: column; gap: 4px; }
+    .stat { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
     .stat-label { font-size: var(--uui-type-small-size); color: var(--uui-color-text-alt); }
     .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); margin: var(--uui-size-space-2) 0; }
     .actions { margin-top: var(--uui-size-space-4); }

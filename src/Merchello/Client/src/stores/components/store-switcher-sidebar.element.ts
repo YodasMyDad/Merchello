@@ -8,6 +8,7 @@ import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 import { formatStoreModeLabel, type StoreSummaryDto } from "@stores/types/store.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getStoresListHref, getStoreSettingsHref } from "@shared/utils/navigation.js";
 
 /**
  * Pinned sidebar Store Switcher rendered at the top of the Merchello section sidebar
@@ -39,13 +40,21 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
     }
   };
 
+  #onDocumentKeyDown = (event: KeyboardEvent): void => {
+    if (this._open && event.key === "Escape") {
+      this._open = false;
+    }
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener("click", this.#onDocumentClick);
+    document.addEventListener("keydown", this.#onDocumentKeyDown);
   }
 
   override disconnectedCallback(): void {
     document.removeEventListener("click", this.#onDocumentClick);
+    document.removeEventListener("keydown", this.#onDocumentKeyDown);
     super.disconnectedCallback();
   }
 
@@ -130,12 +139,8 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
     }
   }
 
-  private _navigateToManageStores(): void {
+  private _closeMenu(): void {
     this._open = false;
-    if (typeof window === "undefined") return;
-    const target = "/umbraco/section/merchello/workspace/merchello-stores/edit/stores";
-    window.history.pushState(null, "", target);
-    window.dispatchEvent(new PopStateEvent("popstate"));
   }
 
   override render() {
@@ -154,12 +159,16 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
     const modeLabel = this._isAllStoresSelected
       ? "Aggregate"
       : formatStoreModeLabel(activeStore?.storeMode ?? stores[0].storeMode);
+    const scopeOverline = this._isAllStoresSelected ? "Workspace Scope" : "Active Store";
 
     if (!canSwitchStores) {
       return html`
         <div class="switcher-wrapper">
+          <div class="scope-label">${scopeOverline}</div>
           <div class="store-badge-readonly" title="Assigned store">
-            <uui-icon name="icon-globe-alt"></uui-icon>
+            <div class="store-avatar">
+              <uui-icon name="icon-globe-alt"></uui-icon>
+            </div>
             <div class="store-meta">
               <span class="store-name">${displayName}</span>
               <span class="store-sub">${currencyBadge} · ${modeLabel}</span>
@@ -174,9 +183,10 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
     return html`
       <div class="switcher-wrapper">
+        <div class="scope-label">${scopeOverline}</div>
         <button
           type="button"
-          class="switcher-trigger"
+          class="switcher-trigger ${this._isAllStoresSelected ? "is-aggregate" : ""}"
           aria-haspopup="listbox"
           aria-expanded=${this._open ? "true" : "false"}
           ?disabled=${this._isSwitching}
@@ -184,7 +194,9 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
             this._open = !this._open;
           }}
         >
-          <uui-icon name="icon-globe-alt" class="store-icon"></uui-icon>
+          <div class="store-avatar ${this._isAllStoresSelected ? "aggregate" : ""}">
+            <uui-icon name=${this._isAllStoresSelected ? "icon-folders" : "icon-globe-alt"}></uui-icon>
+          </div>
           <div class="store-meta">
             <span class="store-name">${displayName}</span>
             <span class="store-sub">${currencyBadge} · ${modeLabel}</span>
@@ -266,14 +278,28 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                 ${canManageStores
                   ? html`
                       <div class="divider"></div>
-                      <button
-                        type="button"
-                        class="manage-link"
-                        @click=${() => this._navigateToManageStores()}
-                      >
-                        <uui-icon name="icon-settings"></uui-icon>
-                        <span>Manage Stores</span>
-                      </button>
+                      <div class="menu-footer-links">
+                        ${!this._isAllStoresSelected
+                          ? html`
+                              <a
+                                class="manage-link"
+                                href=${getStoreSettingsHref()}
+                                @click=${() => this._closeMenu()}
+                              >
+                                <uui-icon name="icon-settings"></uui-icon>
+                                <span>Store Settings</span>
+                              </a>
+                            `
+                          : nothing}
+                        <a
+                          class="manage-link"
+                          href=${getStoresListHref()}
+                          @click=${() => this._closeMenu()}
+                        >
+                          <uui-icon name="icon-globe-alt"></uui-icon>
+                          <span>Manage All Stores</span>
+                        </a>
+                      </div>
                     `
                   : nothing}
               </div>
@@ -296,6 +322,16 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       position: relative;
     }
 
+    .scope-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--uui-color-text-alt, #6b7280);
+      margin-bottom: 5px;
+      padding-left: 2px;
+    }
+
     .switcher-trigger,
     .store-badge-readonly {
       width: 100%;
@@ -314,7 +350,12 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
     .switcher-trigger {
       cursor: pointer;
-      transition: border-color 120ms ease, background-color 120ms ease;
+      transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .switcher-trigger.is-aggregate {
+      border-color: color-mix(in srgb, var(--uui-color-interactive, #3544b1) 40%, var(--uui-color-border, #d8d7d9));
+      background: color-mix(in srgb, var(--uui-color-interactive, #3544b1) 5%, var(--uui-color-surface, #fff));
     }
 
     .switcher-trigger:hover {
@@ -322,9 +363,26 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       background: var(--uui-color-surface-emphasis, #f6f6f7);
     }
 
-    .store-icon {
+    .switcher-trigger:focus-visible {
+      outline: 2px solid var(--uui-color-focus, #3544b1);
+      outline-offset: 1px;
+    }
+
+    .store-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
       flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--uui-color-interactive, #3544b1) 10%, transparent);
       color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .store-avatar.aggregate {
+      background: color-mix(in srgb, var(--uui-color-selected, #3544b1) 16%, transparent);
+      color: var(--uui-color-selected, #3544b1);
     }
 
     .store-meta {
@@ -454,11 +512,18 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       margin: var(--uui-size-space-2, 6px) 0;
     }
 
+    .menu-footer-links {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
     .manage-link {
       justify-content: flex-start;
       font-size: 0.82rem;
       font-weight: 600;
       color: var(--uui-color-interactive, #3544b1);
+      text-decoration: none;
     }
 
     .empty-search {

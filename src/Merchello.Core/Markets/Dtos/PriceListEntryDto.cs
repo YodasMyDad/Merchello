@@ -5,6 +5,8 @@ public class PriceListEntryDto
     public Guid Id { get; set; }
     public Guid PriceListId { get; set; }
     public Guid ProductId { get; set; }
+    public string? ProductName { get; set; }
+    public string? ProductSku { get; set; }
     public string CurrencyCode { get; set; } = "USD";
     public decimal Price { get; set; }
     public decimal? CompareAtPrice { get; set; }

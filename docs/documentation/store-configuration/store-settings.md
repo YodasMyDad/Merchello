@@ -6,6 +6,9 @@ description: Configure Merchello store identity, currency lock, gross/net tax di
 
 All merchant-facing store settings live in **Merchello > Configuration & Developer > Store Settings** (persisted in `MerchelloStore` and read via `IMerchelloStoreSettingsService`). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) stay in [`appsettings.json`](../getting-started/configuration-reference.md).
 
+!!! info "Multi-Store Scope: Store Settings Always Edits the Active Store"
+    Under **Configuration & Developer**, **Stores** manages your storefront directory (creating stores, domains/roots, catalog & warehouse restrictions, staff access, and provider overrides), while **Store Settings** always configures the **single store currently selected** in the sidebar **Active Store** switcher (shown in the workspace headline and Save button, with an inline quick-switcher). If **All Stores** is selected in the sidebar, Store Settings prompts you to choose a specific store first so you never overwrite the wrong store. The **Search Providers** tab is system-wide. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
+
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">

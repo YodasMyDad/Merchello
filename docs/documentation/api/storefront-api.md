@@ -15,10 +15,10 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Cookie / Header | Purpose |
 | --- | --- |
-| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. |
-| `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). |
-| `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). |
-| `X-Merchello-Store` / `Accept-Language` | Optional multi-store routing and culture negotiation headers (supported on catalog endpoints). |
+| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
+| `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). Suffixed with `_{storeKey}` on non-default stores. |
+| `X-Merchello-Store` / `?storeId=` / `Accept-Language` | Multi-store routing (`storeKey` or store `Guid`) supported across **all** `/api/merchello/storefront/*`, `/api/merchello/checkout/*`, and `/api/merchello/account/*` endpoints (returns `404` for unknown/archived stores), plus culture negotiation via `Accept-Language`. |
 | `X-Merchello-Api-Key` | Optional store-level API key when configured for `/api/merchello/storefront/catalog/*`. |
 
 !!! warning "Headless / SPA Fetch Calls Must Include Cookies"
@@ -40,7 +40,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Method | Route | Request / Query | Response (`200` unless noted) |
 | --- | --- | --- | --- |
-| `GET` | `/context` | — | Single-call bootstrap: `{ country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, basket: BasketCountDto }` |
+| `GET` | `/context` | — | Single-call bootstrap: `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket: BasketCountDto }` |
 | `POST` | `/basket/add` | `{ productId, quantity, addons?: [{ optionId, valueId }] }` *(pass variant `Product.Id`, not `ProductRoot.Id`; auto-applies active [Google Auto Discount](../product-feeds/product-feeds-overview.md) cookie)* | `BasketOperationResultDto`: `{ success, message, itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` (`400` if missing/out of stock/invalid add-ons) |
 | `GET` | `/basket` | `?includeAvailability=false&countryCode=&regionCode=` | `StorefrontBasketDto`: `items[]` (`id`, `sku`, `name`, `productRootName`, `selectedOptions[]`, `quantity`, `unitPrice`, `lineTotal`, `displayUnitPrice`, `displayLineTotal`, `formattedDisplayLineTotal`, `taxRate`, `isTaxable`, `lineItemType`, `dependentLineItemSku`, `parentLineItemId`), store totals (`subTotal`, `discount`, `tax`, `shipping`, `total`, `isTaxEstimated`, `currencySymbol`), display totals (`displaySubTotal`, `displayDiscount`, `displayTax`, `displayShipping`, `displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `itemCount`, `isEmpty`, `allItemsAvailable`, `itemAvailability` |
 | `GET` | `/basket/count` | — | `BasketCountDto`: `{ itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` |

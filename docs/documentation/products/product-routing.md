@@ -44,6 +44,13 @@ Need a URL prefix such as `/shop/{slug}` or `/products/{slug}`? You have two opt
 1. **Custom `IContentFinder`:** Disable built-in routing (`"EnableProductRendering": false`), register your own `IContentFinder` that matches paths starting with `/shop/`, and reuse `IProductService.GetByRootUrlAsync()` + `MerchelloPublishedProduct`.
 2. **Headless / custom MVC routes:** Disable `"EnableProductRendering"` and expose your own ASP.NET Core controller or frontend framework route (Next.js, Nuxt, Astro, etc.) backed by `IProductService` or your own API endpoints.
 
+### Multi-Store Path Prefixes & Catalog Filtering
+
+In multi-store setups, `ProductContentFinder` automatically resolves the active store via `StoreRoutingHelper`:
+
+- **Store path prefixes work out of the box:** If a store is bound to `/uk` (via **Merchello > Stores > Domains & Routing** or an Umbraco site root domain), `/uk/{RootUrl}` and `/uk/{RootUrl}/{VariantUrl}` automatically strip `/uk` and route to the product in the `uk` store context—with zero custom `IContentFinder` code.
+- **Restricted store catalogs return `404`:** If a store enables **Restrict catalog to assigned products** and a product is not in that store's allow-list, `ProductContentFinder` returns `false` so the product returns `404 Not Found` on that storefront. See [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md).
+
 ## View Resolution
 
 `MerchelloProductController.ResolveViewPath()` maps `ProductRoot.ViewAlias` to a Razor view inside `~/Views/Products/`:
@@ -68,7 +75,7 @@ If a product URL unexpectedly returns `404 Not Found`, check these four items in
 1. **`EnableProductRendering` is enabled:** Confirm `Merchello:EnableProductRendering` is `true` (the default) in `appsettings.json`. If set to `false`, `ProductContentFinder` is not registered.
 2. **The Razor view file exists:** Verify `~/Views/Products/Default.cshtml` (or `~/Views/Products/{ViewAlias}.cshtml` if the product uses a custom `ViewAlias`) exists in your host project. Remember that a missing view returns `404`, not `500`.
 3. **The `RootUrl` (and variant `Url`) slug matches:** Check the product's **URL** field in the backoffice. Product URLs have at most two segments (`/{RootUrl}` or `/{RootUrl}/{VariantUrl}`); extra path prefixes like `/shop/classic-cotton-tee` will 404 unless you added a custom `IContentFinder`.
-4. **No Umbraco content node is overriding the slug:** Check the Umbraco **Content** tree for a published or unpublished node using the same root URL segment, because Umbraco content nodes always take priority over `ProductContentFinder`.
+4. **No Umbraco content node is overriding the slug (or store catalog restriction):** Check the Umbraco **Content** tree for a node using the same slug, and in multi-store setups verify the product is assigned under **Merchello > Stores > Manage > Catalog & Warehouses** if catalog restriction is enabled.
 
 ## Disabling Virtual Product Routing
 

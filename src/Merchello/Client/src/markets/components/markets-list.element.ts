@@ -5,10 +5,13 @@ import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import type { CurrencyDto } from "@setup/types/setup.types.js";
+import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import {
   formatAssignmentTypeLabel,
   formatRoundingRuleLabel,
@@ -34,11 +37,23 @@ function fromTriState(val: TriState): boolean | null {
   return null;
 }
 
+function slugifyAlias(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
 @customElement("merchello-markets-list")
 export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   @state() private _activeTab: ActiveTab = "markets";
   @state() private _markets: MarketDto[] = [];
   @state() private _priceLists: PriceListDto[] = [];
+  @state() private _currencies: CurrencyDto[] = [];
+  @state() private _countries: CountryDto[] = [];
+  @state() private _segments: CustomerSegmentListItemDto[] = [];
   @state() private _isLoading = true;
   @state() private _isBusy = false;
 
@@ -47,9 +62,11 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   @state() private _showMarketForm = false;
   @state() private _mName = "";
   @state() private _mAlias = "";
+  @state() private _mAliasManuallyEdited = false;
   @state() private _mCurrency = "EUR";
   @state() private _mCulture = "";
-  @state() private _mCountriesCsv = "";
+  @state() private _mCountryCodes: string[] = [];
+  @state() private _mCountryToAdd = "";
   @state() private _mPercentage = 0;
   @state() private _mRoundingRule = 0;
   @state() private _mPricesIncludeTax: TriState = "inherit";
@@ -63,6 +80,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   @state() private _showPriceListForm = false;
   @state() private _plName = "";
   @state() private _plAlias = "";
+  @state() private _plAliasManuallyEdited = false;
   @state() private _plCurrency = "USD";
   @state() private _plPriority = 100;
   @state() private _plPricesIncludeTax: TriState = "inherit";
@@ -72,6 +90,8 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   // Selected Price List entry editor state
   @state() private _selectedPriceList: PriceListDto | null = null;
   @state() private _entryProductId = "";
+  @state() private _entryProductName = "";
+  @state() private _entryProductSku = "";
   @state() private _entryCurrency = "";
   @state() private _entryPrice = "";
   @state() private _entryCompareAtPrice = "";
@@ -82,6 +102,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   #permissions = new MerchelloPermissionsController(this);
   private readonly _onStoreChanged = () => {
     this._selectedPriceList = null;
+    this._clearSelectedEntryProduct();
     void this._loadAll();
   };
 
@@ -112,9 +133,12 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
 
   private async _loadAll(): Promise<void> {
     this._isLoading = true;
-    const [marketsRes, priceListsRes] = await Promise.all([
+    const [marketsRes, priceListsRes, currenciesRes, countriesRes, segmentsRes] = await Promise.all([
       MerchelloApi.getMarkets(true),
       MerchelloApi.getPriceLists(true),
+      MerchelloApi.getCurrencies(),
+      MerchelloApi.getCountries(),
+      MerchelloApi.getCustomerSegments(),
     ]);
     if (!this.isConnected) return;
     this._isLoading = false;
@@ -138,15 +162,58 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
           this._priceLists.find((pl) => pl.id === this._selectedPriceList?.id) ?? null;
       }
     }
+
+    this._currencies = currenciesRes.data ?? [];
+    this._countries = countriesRes.data ?? [];
+    this._segments = segmentsRes.data ?? [];
+  }
+
+  private _getCountryName(code: string): string {
+    const match = this._countries.find((c) => c.code.toUpperCase() === code.toUpperCase());
+    return match ? `${match.name} (${match.code})` : code.toUpperCase();
+  }
+
+  private _getCurrencyOptions(selectedCode: string): Array<{ name: string; value: string; selected: boolean }> {
+    const normalized = (selectedCode || "USD").toUpperCase();
+    if (this._currencies.length > 0) {
+      return this._currencies.map((c) => ({
+        name: `${c.code} (${c.symbol}) — ${c.name}`,
+        value: c.code,
+        selected: c.code.toUpperCase() === normalized,
+      }));
+    }
+    return [
+      { name: "USD ($) — US Dollar", value: "USD", selected: normalized === "USD" },
+      { name: "GBP (£) — British Pound", value: "GBP", selected: normalized === "GBP" },
+      { name: "EUR (€) — Euro", value: "EUR", selected: normalized === "EUR" },
+    ];
+  }
+
+  private _formatAssignmentDisplay(a: PriceListAssignmentDto): string {
+    const typeNum = toNumericAssignmentType(a.assignmentType);
+    if (typeNum === 0 && a.marketId) {
+      const market = this._markets.find((m) => m.id.toLowerCase() === a.marketId!.toLowerCase());
+      return market ? `Market: ${market.name}` : "Market";
+    }
+    if (typeNum === 10 && a.customerSegmentId) {
+      const segment = this._segments.find((s) => s.id.toLowerCase() === a.customerSegmentId!.toLowerCase());
+      return segment ? `Segment: ${segment.name}` : "Customer Segment";
+    }
+    if (typeNum === 20 && a.memberGroupName) {
+      return `Member Group: ${a.memberGroupName}`;
+    }
+    return formatAssignmentTypeLabel(a.assignmentType);
   }
 
   private _openCreateMarket(): void {
     this._editingMarketId = null;
     this._mName = "";
     this._mAlias = "";
+    this._mAliasManuallyEdited = false;
     this._mCurrency = "EUR";
     this._mCulture = "";
-    this._mCountriesCsv = "";
+    this._mCountryCodes = [];
+    this._mCountryToAdd = "";
     this._mPercentage = 0;
     this._mRoundingRule = 0;
     this._mPricesIncludeTax = "inherit";
@@ -161,9 +228,11 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._editingMarketId = m.id;
     this._mName = m.name;
     this._mAlias = m.alias;
+    this._mAliasManuallyEdited = true;
     this._mCurrency = m.currencyCode;
     this._mCulture = m.defaultCulture ?? "";
-    this._mCountriesCsv = (m.countryCodes ?? []).join(", ");
+    this._mCountryCodes = [...(m.countryCodes ?? [])];
+    this._mCountryToAdd = "";
     this._mPercentage = m.percentageAdjustment;
     this._mRoundingRule = toNumericRoundingRule(m.roundingRule);
     this._mPricesIncludeTax = toTriState(m.pricesIncludeTax);
@@ -174,6 +243,19 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._showMarketForm = true;
   }
 
+  private _addMarketCountry(code: string): void {
+    const normalized = code.trim().toUpperCase();
+    if (!normalized || normalized.length !== 2) return;
+    if (!this._mCountryCodes.includes(normalized)) {
+      this._mCountryCodes = [...this._mCountryCodes, normalized];
+    }
+    this._mCountryToAdd = "";
+  }
+
+  private _removeMarketCountry(code: string): void {
+    this._mCountryCodes = this._mCountryCodes.filter((c) => c !== code);
+  }
+
   private async _saveMarket(): Promise<void> {
     if (!this._mName.trim()) {
       this.#notificationContext?.peek("warning", {
@@ -182,15 +264,10 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    const countryCodes = this._mCountriesCsv
-      .split(/[\s,;]+/)
-      .map((s) => s.trim().toUpperCase())
-      .filter((s) => s.length === 2);
-
     this._isBusy = true;
     const payload = {
       name: this._mName.trim(),
-      alias: this._mAlias.trim() || null,
+      alias: (this._mAlias.trim() || slugifyAlias(this._mName)) || null,
       currencyCode: this._mCurrency.trim().toUpperCase() || "USD",
       defaultCulture: this._mCulture.trim() || null,
       pricesIncludeTax: fromTriState(this._mPricesIncludeTax),
@@ -200,7 +277,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       isDefault: this._mIsDefault,
       isActive: this._mIsActive,
       sortOrder: Number(this._mSortOrder) || 0,
-      countryCodes,
+      countryCodes: this._mCountryCodes,
     };
 
     const res = this._editingMarketId
@@ -262,6 +339,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._editingPriceListId = null;
     this._plName = "";
     this._plAlias = "";
+    this._plAliasManuallyEdited = false;
     this._plCurrency = "USD";
     this._plPriority = 100;
     this._plPricesIncludeTax = "inherit";
@@ -274,6 +352,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._editingPriceListId = pl.id;
     this._plName = pl.name;
     this._plAlias = pl.alias;
+    this._plAliasManuallyEdited = true;
     this._plCurrency = pl.currencyCode;
     this._plPriority = pl.priority;
     this._plPricesIncludeTax = toTriState(pl.pricesIncludeTax);
@@ -296,7 +375,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._isBusy = true;
     const payload = {
       name: this._plName.trim(),
-      alias: this._plAlias.trim() || null,
+      alias: (this._plAlias.trim() || slugifyAlias(this._plName)) || null,
       currencyCode: this._plCurrency.trim().toUpperCase() || "USD",
       pricesIncludeTax: fromTriState(this._plPricesIncludeTax),
       priority: Number.isFinite(Number(this._plPriority)) ? Number(this._plPriority) : 100,
@@ -342,11 +421,49 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
 
     if (this._selectedPriceList?.id === pl.id) {
       this._selectedPriceList = null;
+      this._clearSelectedEntryProduct();
     }
     this.#notificationContext?.peek("positive", {
       data: { headline: "Price list deleted", message: pl.name },
     });
     await this._loadAll();
+  }
+
+  private _clearSelectedEntryProduct(): void {
+    this._entryProductId = "";
+    this._entryProductName = "";
+    this._entryProductSku = "";
+  }
+
+  private async _pickEntryProduct(pl: PriceListDto): Promise<void> {
+    if (!this.#modalManager) return;
+    const currency = this._currencies.find((c) => c.code.toUpperCase() === pl.currencyCode.toUpperCase());
+    const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
+      data: {
+        config: {
+          currencySymbol: currency?.symbol ?? "$",
+          currencyCode: pl.currencyCode,
+          selectRoots: false,
+          propertyEditorMode: true,
+          showAddons: false,
+          maxItems: 1,
+          currentSelections: this._entryProductId ? [this._entryProductId] : [],
+        },
+      },
+    });
+    try {
+      const value = await modal.onSubmit();
+      const first = value?.selections?.[0];
+      if (!first) return;
+      this._entryProductId = first.productId;
+      this._entryProductName = first.name || "Product";
+      this._entryProductSku = first.sku ?? "";
+      if (!this._entryPrice && Number.isFinite(first.price)) {
+        this._entryPrice = String(first.price);
+      }
+    } catch {
+      // User cancelled picker
+    }
   }
 
   private async _addOrUpdateEntry(): Promise<void> {
@@ -358,16 +475,17 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
 
     if (!productId || !Number.isFinite(price) || price < 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Valid Product GUID and non-negative Price are required." },
+        data: { headline: "Validation", message: "Please select a product and enter a non-negative price." },
       });
       return;
     }
 
+    const currencyCode = this._entryCurrency.trim().toUpperCase() || this._selectedPriceList.currencyCode;
     this._isBusy = true;
     const { error } = await MerchelloApi.upsertPriceListEntries(this._selectedPriceList.id, [
       {
         productId,
-        currencyCode: this._entryCurrency.trim().toUpperCase() || this._selectedPriceList.currencyCode,
+        currencyCode,
         price,
         compareAtPrice: compareAt !== null && Number.isFinite(compareAt) ? compareAt : null,
         minQuantity,
@@ -383,12 +501,16 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this._entryProductId = "";
+    const savedLabel = this._entryProductName || "Product";
+    this._clearSelectedEntryProduct();
     this._entryPrice = "";
     this._entryCompareAtPrice = "";
     this._entryMinQty = "1";
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Price override saved", message: `Fixed price ${price} saved.` },
+      data: {
+        headline: "Price override saved",
+        message: `${savedLabel} set to ${formatCurrency(price, currencyCode)}.`,
+      },
     });
     await this._loadAll();
   }
@@ -415,24 +537,24 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   override render() {
     return html`
       <div class="markets-layout">
-        <div class="tab-bar">
-          <uui-button
-            look=${this._activeTab === "markets" ? "primary" : "secondary"}
+        <uui-tab-group>
+          <uui-tab
             label="Markets"
+            ?active=${this._activeTab === "markets"}
             @click=${() => {
               this._activeTab = "markets";
             }}>
             Markets (${this._markets.length})
-          </uui-button>
-          <uui-button
-            look=${this._activeTab === "price-lists" ? "primary" : "secondary"}
+          </uui-tab>
+          <uui-tab
             label="Price Lists"
+            ?active=${this._activeTab === "price-lists"}
             @click=${() => {
               this._activeTab = "price-lists";
             }}>
             Price Lists (${this._priceLists.length})
-          </uui-button>
-        </div>
+          </uui-tab>
+        </uui-tab-group>
 
         ${this._isLoading
           ? html`<div class="loading-row"><uui-loader-circle></uui-loader-circle> Loading markets &amp; price lists...</div>`
@@ -536,64 +658,152 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderMarketForm() {
+    const roundingOptions = [
+      { name: "None (Exact FX)", value: "0", selected: this._mRoundingRule === 0 },
+      { name: "Nearest Whole (e.g. 20.00)", value: "10", selected: this._mRoundingRule === 10 },
+      { name: ".99 Ending (e.g. 19.99)", value: "20", selected: this._mRoundingRule === 20 },
+      { name: ".95 Ending (e.g. 19.95)", value: "30", selected: this._mRoundingRule === 30 },
+    ];
+    const catalogTaxOptions = [
+      { name: "Inherit Store Setting", value: "inherit", selected: this._mPricesIncludeTax === "inherit" },
+      { name: "Gross (Prices Include Tax)", value: "true", selected: this._mPricesIncludeTax === "true" },
+      { name: "Net (Prices Exclude Tax)", value: "false", selected: this._mPricesIncludeTax === "false" },
+    ];
+    const shippingTaxOptions = [
+      { name: "Inherit Store Setting", value: "inherit", selected: this._mShippingIncludeTax === "inherit" },
+      { name: "Gross (Shipping Includes Tax)", value: "true", selected: this._mShippingIncludeTax === "true" },
+      { name: "Net (Shipping Excludes Tax)", value: "false", selected: this._mShippingIncludeTax === "false" },
+    ];
+    const availableCountryOptions = [
+      { name: "Add a country...", value: "", selected: !this._mCountryToAdd },
+      ...this._countries
+        .filter((c) => !this._mCountryCodes.includes(c.code.toUpperCase()))
+        .map((c) => ({
+          name: `${c.name} (${c.code})`,
+          value: c.code,
+          selected: this._mCountryToAdd.toUpperCase() === c.code.toUpperCase(),
+        })),
+    ];
+
     return html`
       <div class="editor-panel">
         <h4>${this._editingMarketId ? "Edit Market" : "Create Market"}</h4>
         <div class="form-grid">
           <div class="field">
             <label>Name *</label>
-            <uui-input label="Market name" placeholder="European Union" .value=${this._mName} @input=${(e: Event) => (this._mName = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input
+              label="Market name"
+              placeholder="European Union"
+              .value=${this._mName}
+              @input=${(e: Event) => {
+                const value = (e.target as HTMLInputElement).value;
+                this._mName = value;
+                if (!this._editingMarketId && !this._mAliasManuallyEdited) {
+                  this._mAlias = slugifyAlias(value);
+                }
+              }}></uui-input>
           </div>
           <div class="field">
             <label>Alias</label>
-            <uui-input label="Market alias" placeholder="eu" ?disabled=${Boolean(this._editingMarketId)} .value=${this._mAlias} @input=${(e: Event) => (this._mAlias = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input
+              label="Market alias"
+              placeholder="eu"
+              ?disabled=${Boolean(this._editingMarketId)}
+              .value=${this._mAlias}
+              @input=${(e: Event) => {
+                const value = (e.target as HTMLInputElement).value;
+                this._mAlias = value;
+                this._mAliasManuallyEdited = value.trim().length > 0;
+              }}></uui-input>
           </div>
           <div class="field">
-            <label>Currency (ISO-4217)</label>
-            <uui-input label="Currency" maxlength="3" .value=${this._mCurrency} @input=${(e: Event) => (this._mCurrency = (e.target as HTMLInputElement).value)}></uui-input>
+            <label>Currency</label>
+            <uui-select
+              label="Market currency"
+              .options=${this._getCurrencyOptions(this._mCurrency)}
+              @change=${(e: Event) => {
+                this._mCurrency = (e.target as HTMLSelectElement).value || "USD";
+              }}></uui-select>
           </div>
           <div class="field">
             <label>Default Culture (optional)</label>
-            <uui-input label="Culture" placeholder="de-DE" .value=${this._mCulture} @input=${(e: Event) => (this._mCulture = (e.target as HTMLInputElement).value)}></uui-input>
-          </div>
-          <div class="field">
-            <label>Country ISO-2 Codes (comma-separated)</label>
-            <uui-input label="Countries" placeholder="DE, FR, NL, DK" .value=${this._mCountriesCsv} @input=${(e: Event) => (this._mCountriesCsv = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input
+              label="Culture"
+              placeholder="de-DE"
+              .value=${this._mCulture}
+              @input=${(e: Event) => (this._mCulture = (e.target as HTMLInputElement).value)}></uui-input>
           </div>
           <div class="field">
             <label>Price Adjustment (%)</label>
-            <uui-input type="number" step="0.5" label="Percentage adjustment" .value=${String(this._mPercentage)} @input=${(e: Event) => (this._mPercentage = Number((e.target as HTMLInputElement).value) || 0)}></uui-input>
+            <uui-input
+              type="number"
+              step="0.5"
+              label="Percentage adjustment"
+              .value=${String(this._mPercentage)}
+              @input=${(e: Event) => (this._mPercentage = Number((e.target as HTMLInputElement).value) || 0)}></uui-input>
           </div>
           <div class="field">
             <label>Psychological Rounding</label>
-            <select class="native-select" .value=${String(this._mRoundingRule)} @change=${(e: Event) => (this._mRoundingRule = Number((e.target as HTMLSelectElement).value))}>
-              <option value="0">None (Exact FX)</option>
-              <option value="10">Nearest Whole (e.g. 20.00)</option>
-              <option value="20">.99 Ending (e.g. 19.99)</option>
-              <option value="30">.95 Ending (e.g. 19.95)</option>
-            </select>
+            <uui-select
+              label="Psychological rounding"
+              .options=${roundingOptions}
+              @change=${(e: Event) => (this._mRoundingRule = Number((e.target as HTMLSelectElement).value))}></uui-select>
           </div>
           <div class="field">
             <label>Catalog Pricing Mode Override</label>
-            <select class="native-select" .value=${this._mPricesIncludeTax} @change=${(e: Event) => (this._mPricesIncludeTax = (e.target as HTMLSelectElement).value as TriState)}>
-              <option value="inherit">Inherit Store Setting</option>
-              <option value="true">Gross (Prices Include Tax)</option>
-              <option value="false">Net (Prices Exclude Tax)</option>
-            </select>
+            <uui-select
+              label="Catalog pricing mode"
+              .options=${catalogTaxOptions}
+              @change=${(e: Event) => (this._mPricesIncludeTax = (e.target as HTMLSelectElement).value as TriState)}></uui-select>
           </div>
           <div class="field">
             <label>Shipping Pricing Mode Override</label>
-            <select class="native-select" .value=${this._mShippingIncludeTax} @change=${(e: Event) => (this._mShippingIncludeTax = (e.target as HTMLSelectElement).value as TriState)}>
-              <option value="inherit">Inherit Store Setting</option>
-              <option value="true">Gross (Shipping Includes Tax)</option>
-              <option value="false">Net (Shipping Excludes Tax)</option>
-            </select>
+            <uui-select
+              label="Shipping pricing mode"
+              .options=${shippingTaxOptions}
+              @change=${(e: Event) => (this._mShippingIncludeTax = (e.target as HTMLSelectElement).value as TriState)}></uui-select>
           </div>
           <div class="field toggles">
             <uui-toggle label="Active" .checked=${this._mIsActive} @change=${(e: Event) => (this._mIsActive = (e.target as HTMLInputElement).checked)}></uui-toggle>
             <uui-toggle label="Default Market" .checked=${this._mIsDefault} @change=${(e: Event) => (this._mIsDefault = (e.target as HTMLInputElement).checked)}></uui-toggle>
           </div>
         </div>
+
+        <div class="countries-picker">
+          <label class="section-label">Destination Countries (leave empty to match any country as fallback)</label>
+          <div class="country-add-row">
+            <uui-select
+              label="Select destination country"
+              .options=${availableCountryOptions}
+              @change=${(e: Event) => {
+                const selected = (e.target as HTMLSelectElement).value;
+                if (selected) {
+                  this._addMarketCountry(selected);
+                }
+              }}></uui-select>
+          </div>
+          ${this._mCountryCodes.length > 0
+            ? html`
+                <div class="country-chips">
+                  ${this._mCountryCodes.map(
+                    (code) => html`
+                      <span class="country-chip">
+                        <span>${this._getCountryName(code)}</span>
+                        <button
+                          type="button"
+                          class="chip-remove"
+                          aria-label="Remove ${code}"
+                          @click=${() => this._removeMarketCountry(code)}>
+                          ×
+                        </button>
+                      </span>
+                    `,
+                  )}
+                </div>
+              `
+            : html`<span class="field-hint">No specific countries selected — matches as fallback market.</span>`}
+        </div>
+
         <div class="form-actions">
           <uui-button look="primary" color="positive" label="Save Market" ?disabled=${this._isBusy} @click=${() => void this._saveMarket()}>
             Save Market
@@ -645,7 +855,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                 </uui-table-head>
                 ${this._priceLists.map(
                   (pl) => html`
-                    <uui-table-row>
+                    <uui-table-row class=${this._selectedPriceList?.id === pl.id ? "selected-row" : ""}>
                       <uui-table-cell>
                         <strong>${pl.name}</strong>
                         <div class="sub"><code>${pl.alias}</code></div>
@@ -655,7 +865,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                       <uui-table-cell>
                         ${pl.assignments.length === 0
                           ? "Unassigned"
-                          : pl.assignments.map((a) => formatAssignmentTypeLabel(a.assignmentType)).join(", ")}
+                          : pl.assignments.map((a) => this._formatAssignmentDisplay(a)).join(", ")}
                       </uui-table-cell>
                       <uui-table-cell>${pl.entries.length}</uui-table-cell>
                       <uui-table-cell>
@@ -665,7 +875,15 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                       </uui-table-cell>
                       <uui-table-cell>
                         <div class="row-actions">
-                          <uui-button compact look="secondary" label="Manage entries for ${pl.name}" @click=${() => (this._selectedPriceList = pl)}>
+                          <uui-button
+                            compact
+                            look=${this._selectedPriceList?.id === pl.id ? "primary" : "secondary"}
+                            label="Manage entries for ${pl.name}"
+                            @click=${() => {
+                              this._selectedPriceList = pl;
+                              this._entryCurrency = pl.currencyCode;
+                              this._clearSelectedEntryProduct();
+                            }}>
                             Entries (${pl.entries.length})
                           </uui-button>
                           ${this._canWriteCatalog
@@ -698,33 +916,64 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderPriceListForm() {
+    const taxOptions = [
+      { name: "Inherit Market / Store", value: "inherit", selected: this._plPricesIncludeTax === "inherit" },
+      { name: "Gross (Inc. Tax)", value: "true", selected: this._plPricesIncludeTax === "true" },
+      { name: "Net (Excl. Tax)", value: "false", selected: this._plPricesIncludeTax === "false" },
+    ];
+
     return html`
       <div class="editor-panel">
         <h4>${this._editingPriceListId ? "Edit Price List" : "Create Price List"}</h4>
         <div class="form-grid">
           <div class="field">
             <label>Name *</label>
-            <uui-input label="Price list name" placeholder="US Fixed Retail" .value=${this._plName} @input=${(e: Event) => (this._plName = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input
+              label="Price list name"
+              placeholder="US Fixed Retail"
+              .value=${this._plName}
+              @input=${(e: Event) => {
+                const value = (e.target as HTMLInputElement).value;
+                this._plName = value;
+                if (!this._editingPriceListId && !this._plAliasManuallyEdited) {
+                  this._plAlias = slugifyAlias(value);
+                }
+              }}></uui-input>
           </div>
           <div class="field">
             <label>Alias</label>
-            <uui-input label="Price list alias" placeholder="us-fixed" ?disabled=${Boolean(this._editingPriceListId)} .value=${this._plAlias} @input=${(e: Event) => (this._plAlias = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input
+              label="Price list alias"
+              placeholder="us-fixed"
+              ?disabled=${Boolean(this._editingPriceListId)}
+              .value=${this._plAlias}
+              @input=${(e: Event) => {
+                const value = (e.target as HTMLInputElement).value;
+                this._plAlias = value;
+                this._plAliasManuallyEdited = value.trim().length > 0;
+              }}></uui-input>
           </div>
           <div class="field">
-            <label>Currency (ISO-4217)</label>
-            <uui-input label="Currency" maxlength="3" .value=${this._plCurrency} @input=${(e: Event) => (this._plCurrency = (e.target as HTMLInputElement).value)}></uui-input>
+            <label>Currency</label>
+            <uui-select
+              label="Price list currency"
+              .options=${this._getCurrencyOptions(this._plCurrency)}
+              @change=${(e: Event) => (this._plCurrency = (e.target as HTMLSelectElement).value || "USD")}></uui-select>
           </div>
           <div class="field">
             <label>Priority (lower wins)</label>
-            <uui-input type="number" label="Priority" .value=${String(this._plPriority)} @input=${(e: Event) => (this._plPriority = Number((e.target as HTMLInputElement).value) || 100)}></uui-input>
+            <uui-input
+              type="number"
+              label="Priority"
+              .value=${String(this._plPriority)}
+              @input=${(e: Event) => (this._plPriority = Number((e.target as HTMLInputElement).value) || 100)}></uui-input>
           </div>
           <div class="field">
             <label>Tax Inclusion Override</label>
-            <select class="native-select" .value=${this._plPricesIncludeTax} @change=${(e: Event) => (this._plPricesIncludeTax = (e.target as HTMLSelectElement).value as TriState)}>
-              <option value="inherit">Inherit Market / Store</option>
-              <option value="true">Gross (Inc. Tax)</option>
-              <option value="false">Net (Excl. Tax)</option>
-            </select>
+            <uui-select
+              label="Tax inclusion override"
+              .options=${taxOptions}
+              @change=${(e: Event) => (this._plPricesIncludeTax = (e.target as HTMLSelectElement).value as TriState)}></uui-select>
           </div>
           <div class="field toggles">
             <uui-toggle label="Active" .checked=${this._plIsActive} @change=${(e: Event) => (this._plIsActive = (e.target as HTMLInputElement).checked)}></uui-toggle>
@@ -749,48 +998,71 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
           </div>
           ${this._plAssignments.map((a, idx) => {
             const typeNum = toNumericAssignmentType(a.assignmentType);
+            const assignmentTypeOptions = [
+              { name: "Market", value: "0", selected: typeNum === 0 },
+              { name: "Customer Segment", value: "10", selected: typeNum === 10 },
+              { name: "Umbraco Member Group", value: "20", selected: typeNum === 20 },
+            ];
+            const marketOptions = [
+              { name: "Select a market...", value: "", selected: !a.marketId },
+              ...this._markets.map((m) => ({
+                name: `${m.name} (${m.currencyCode})`,
+                value: m.id,
+                selected: Boolean(a.marketId && m.id.toLowerCase() === a.marketId.toLowerCase()),
+              })),
+            ];
+            const segmentOptions = [
+              {
+                name: this._segments.length > 0 ? "Select a customer segment..." : "No customer segments created yet",
+                value: "",
+                selected: !a.customerSegmentId,
+              },
+              ...this._segments.map((s) => ({
+                name: `${s.name} (${s.memberCount} members)`,
+                value: s.id,
+                selected: Boolean(a.customerSegmentId && s.id.toLowerCase() === a.customerSegmentId.toLowerCase()),
+              })),
+            ];
+
             return html`
               <div class="assignment-row">
-                <select
-                  class="native-select"
-                  .value=${String(typeNum)}
+                <uui-select
+                  label="Assignment type"
+                  .options=${assignmentTypeOptions}
                   @change=${(e: Event) => {
                     const nextType = Number((e.target as HTMLSelectElement).value) as 0 | 10 | 20;
                     const next = [...this._plAssignments];
-                    next[idx] = { assignmentType: nextType };
+                    next[idx] = {
+                      assignmentType: nextType,
+                      marketId: nextType === 0 ? (this._markets[0]?.id ?? null) : null,
+                      customerSegmentId: nextType === 10 ? (this._segments[0]?.id ?? null) : null,
+                    };
                     this._plAssignments = next;
-                  }}>
-                  <option value="0">Market</option>
-                  <option value="10">Customer Segment</option>
-                  <option value="20">Umbraco Member Group</option>
-                </select>
+                  }}></uui-select>
                 ${typeNum === 0
                   ? html`
-                      <select
-                        class="native-select"
-                        .value=${a.marketId ?? ""}
+                      <uui-select
+                        label="Market"
+                        .options=${marketOptions}
                         @change=${(e: Event) => {
                           const next = [...this._plAssignments];
                           next[idx] = { ...next[idx], marketId: (e.target as HTMLSelectElement).value || null };
                           this._plAssignments = next;
-                        }}>
-                        <option value="">Select a market...</option>
-                        ${this._markets.map(
-                          (m) => html`<option value=${m.id}>${m.name} (${m.currencyCode})</option>`,
-                        )}
-                      </select>
+                        }}></uui-select>
                     `
                   : typeNum === 10
                     ? html`
-                        <uui-input
-                          label="Customer Segment GUID"
-                          placeholder="Customer Segment GUID"
-                          .value=${a.customerSegmentId ?? ""}
-                          @input=${(e: Event) => {
+                        <uui-select
+                          label="Customer Segment"
+                          .options=${segmentOptions}
+                          @change=${(e: Event) => {
                             const next = [...this._plAssignments];
-                            next[idx] = { ...next[idx], customerSegmentId: (e.target as HTMLInputElement).value || null };
+                            next[idx] = {
+                              ...next[idx],
+                              customerSegmentId: (e.target as HTMLSelectElement).value || null,
+                            };
                             this._plAssignments = next;
-                          }}></uui-input>
+                          }}></uui-select>
                       `
                     : html`
                         <uui-input
@@ -831,19 +1103,105 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderPriceListEntriesBox(pl: PriceListDto) {
+    const activeEntryCurrency = this._entryCurrency || pl.currencyCode;
     return html`
       <uui-box headline=${`Price Overrides — ${pl.name} (${pl.currencyCode})`}>
+        <div slot="header-actions">
+          <uui-button compact look="outline" label="Close entries panel" @click=${() => (this._selectedPriceList = null)}>
+            Close
+          </uui-button>
+        </div>
+
         ${this._canWriteCatalog
           ? html`
-              <div class="entry-form">
-                <uui-input label="Product Variant GUID" placeholder="Product Variant GUID" .value=${this._entryProductId} @input=${(e: Event) => (this._entryProductId = (e.target as HTMLInputElement).value)}></uui-input>
-                <uui-input label="Currency" placeholder=${pl.currencyCode} maxlength="3" .value=${this._entryCurrency} @input=${(e: Event) => (this._entryCurrency = (e.target as HTMLInputElement).value)}></uui-input>
-                <uui-input type="number" step="0.01" label="Fixed Price" placeholder="29.99" .value=${this._entryPrice} @input=${(e: Event) => (this._entryPrice = (e.target as HTMLInputElement).value)}></uui-input>
-                <uui-input type="number" step="0.01" label="Compare-At Price" placeholder="Compare-at (opt)" .value=${this._entryCompareAtPrice} @input=${(e: Event) => (this._entryCompareAtPrice = (e.target as HTMLInputElement).value)}></uui-input>
-                <uui-input type="number" min="1" label="Min Qty" placeholder="Min Qty" .value=${this._entryMinQty} @input=${(e: Event) => (this._entryMinQty = (e.target as HTMLInputElement).value)}></uui-input>
-                <uui-button look="primary" color="positive" label="Save Entry" ?disabled=${this._isBusy} @click=${() => void this._addOrUpdateEntry()}>
-                  Save Override
-                </uui-button>
+              <div class="entry-editor-card">
+                <div class="entry-product-picker-row">
+                  <div class="picked-product-slot">
+                    ${this._entryProductId
+                      ? html`
+                          <div class="picked-product-pill">
+                            <uui-icon name="icon-box"></uui-icon>
+                            <div class="picked-product-meta">
+                              <strong>${this._entryProductName}</strong>
+                              ${this._entryProductSku ? html`<code>${this._entryProductSku}</code>` : nothing}
+                            </div>
+                            <uui-button
+                              compact
+                              look="outline"
+                              label="Change product"
+                              @click=${() => void this._pickEntryProduct(pl)}>
+                              Change
+                            </uui-button>
+                            <uui-button
+                              compact
+                              look="outline"
+                              color="danger"
+                              label="Clear selected product"
+                              @click=${() => this._clearSelectedEntryProduct()}>
+                              Clear
+                            </uui-button>
+                          </div>
+                        `
+                      : html`
+                          <uui-button
+                            look="secondary"
+                            label="Select product variant"
+                            @click=${() => void this._pickEntryProduct(pl)}>
+                            <uui-icon name="icon-box"></uui-icon>
+                            Select Product Variant...
+                          </uui-button>
+                        `}
+                  </div>
+                </div>
+
+                <div class="entry-form">
+                  <div class="field">
+                    <label>Currency</label>
+                    <uui-select
+                      label="Override currency"
+                      .options=${this._getCurrencyOptions(activeEntryCurrency)}
+                      @change=${(e: Event) => (this._entryCurrency = (e.target as HTMLSelectElement).value || pl.currencyCode)}></uui-select>
+                  </div>
+                  <div class="field">
+                    <label>Fixed Price *</label>
+                    <uui-input
+                      type="number"
+                      step="0.01"
+                      label="Fixed Price"
+                      placeholder="29.99"
+                      .value=${this._entryPrice}
+                      @input=${(e: Event) => (this._entryPrice = (e.target as HTMLInputElement).value)}></uui-input>
+                  </div>
+                  <div class="field">
+                    <label>Compare-At Price</label>
+                    <uui-input
+                      type="number"
+                      step="0.01"
+                      label="Compare-At Price"
+                      placeholder="Optional"
+                      .value=${this._entryCompareAtPrice}
+                      @input=${(e: Event) => (this._entryCompareAtPrice = (e.target as HTMLInputElement).value)}></uui-input>
+                  </div>
+                  <div class="field">
+                    <label>Min Qty</label>
+                    <uui-input
+                      type="number"
+                      min="1"
+                      label="Min Qty"
+                      .value=${this._entryMinQty}
+                      @input=${(e: Event) => (this._entryMinQty = (e.target as HTMLInputElement).value)}></uui-input>
+                  </div>
+                  <div class="field entry-submit">
+                    <uui-button
+                      look="primary"
+                      color="positive"
+                      label="Save Entry"
+                      ?disabled=${this._isBusy || !this._entryProductId}
+                      @click=${() => void this._addOrUpdateEntry()}>
+                      Save Override
+                    </uui-button>
+                  </div>
+                </div>
               </div>
             `
           : nothing}
@@ -853,7 +1211,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
           : html`
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Product ID</uui-table-head-cell>
+                  <uui-table-head-cell>Product</uui-table-head-cell>
                   <uui-table-head-cell>Currency</uui-table-head-cell>
                   <uui-table-head-cell>Min Qty</uui-table-head-cell>
                   <uui-table-head-cell>Fixed Price</uui-table-head-cell>
@@ -863,7 +1221,10 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
                 ${pl.entries.map(
                   (e) => html`
                     <uui-table-row>
-                      <uui-table-cell><code>${e.productId}</code></uui-table-cell>
+                      <uui-table-cell>
+                        <strong>${e.productName || "Product"}</strong>
+                        ${e.productSku ? html`<div class="sub"><code>${e.productSku}</code></div>` : nothing}
+                      </uui-table-cell>
                       <uui-table-cell>${e.currencyCode}</uui-table-cell>
                       <uui-table-cell>${e.minQuantity}+</uui-table-cell>
                       <uui-table-cell><strong>${formatCurrency(e.price, e.currencyCode)}</strong></uui-table-cell>
@@ -903,10 +1264,6 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
         flex-direction: column;
         gap: var(--uui-size-layout-1);
       }
-      .tab-bar {
-        display: flex;
-        gap: var(--uui-size-space-2);
-      }
       .intro,
       .empty {
         margin: 0 0 var(--uui-size-space-4);
@@ -928,8 +1285,14 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       .row-actions {
         display: flex;
         gap: var(--uui-size-space-2);
+        flex-wrap: nowrap;
+        white-space: nowrap;
       }
-      .editor-panel {
+      uui-table-row.selected-row {
+        background: color-mix(in srgb, var(--uui-color-selected, #3544b1) 6%, transparent);
+      }
+      .editor-panel,
+      .entry-editor-card {
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
         padding: var(--uui-size-space-4);
@@ -949,45 +1312,120 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
         flex-direction: column;
         gap: var(--uui-size-space-1);
       }
-      .field label {
+      .field label,
+      .section-label {
         font-size: var(--uui-type-small-size);
         font-weight: 600;
+        color: var(--uui-color-text);
       }
-      .toggles {
-        justify-content: center;
+      .field uui-input,
+      .field uui-select {
+        width: 100%;
+      }
+      .field.toggles {
+        justify-content: flex-end;
         gap: var(--uui-size-space-2);
       }
-      .native-select {
-        height: 36px;
-        padding: 0 var(--uui-size-space-2);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
+      .countries-picker {
+        margin-top: var(--uui-size-space-4);
+        padding-top: var(--uui-size-space-3);
+        border-top: 1px solid var(--uui-color-divider);
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
+      .country-add-row uui-select {
+        max-width: 340px;
+        width: 100%;
+      }
+      .country-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+      .country-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
         background: var(--uui-color-surface);
-        color: var(--uui-color-text);
+        border: 1px solid var(--uui-color-border);
+        font-size: var(--uui-type-small-size);
+      }
+      .chip-remove {
+        border: none;
+        background: transparent;
+        color: var(--uui-color-text-alt);
+        cursor: pointer;
+        font-size: 1rem;
+        line-height: 1;
+        padding: 0 2px;
+      }
+      .chip-remove:hover {
+        color: var(--uui-color-danger);
+      }
+      .field-hint {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
       }
       .assignments-section {
         margin-top: var(--uui-size-space-4);
+        padding-top: var(--uui-size-space-3);
+        border-top: 1px solid var(--uui-color-divider);
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-2);
       }
       .assignments-header {
         display: flex;
-        align-items: center;
         justify-content: space-between;
+        align-items: center;
+        gap: var(--uui-size-space-2);
       }
       .assignment-row {
         display: grid;
-        grid-template-columns: 180px 1fr auto;
+        grid-template-columns: 200px 1fr auto;
         gap: var(--uui-size-space-2);
         align-items: center;
       }
+      .assignment-row uui-select,
+      .assignment-row uui-input {
+        width: 100%;
+      }
+      .entry-product-picker-row {
+        margin-bottom: var(--uui-size-space-3);
+      }
+      .picked-product-pill {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-2) var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface);
+        border: 1px solid var(--uui-color-border);
+      }
+      .picked-product-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex: 1;
+        min-width: 160px;
+      }
       .entry-form {
         display: grid;
-        grid-template-columns: 2fr 90px 110px 130px 90px auto;
-        gap: var(--uui-size-space-2);
-        margin-bottom: var(--uui-size-space-4);
-        align-items: center;
+        grid-template-columns: 1.4fr 1fr 1fr 0.7fr auto;
+        gap: var(--uui-size-space-3);
+        align-items: end;
+      }
+      @media (max-width: 900px) {
+        .entry-form {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .entry-submit {
+        justify-content: flex-end;
       }
       .form-actions {
         margin-top: var(--uui-size-space-4);

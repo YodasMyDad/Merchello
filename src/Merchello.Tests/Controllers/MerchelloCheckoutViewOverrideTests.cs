@@ -102,9 +102,10 @@ public class MerchelloCheckoutViewOverrideTests
             if (content.Contains("Layout =", StringComparison.Ordinal))
             {
                 var usesLogicalCheckoutLayout = Regex.IsMatch(content, @"Layout\s*=\s*""Checkout/_Layout""");
+                var usesModelLayoutViewName = Regex.IsMatch(content, @"Layout\s*=\s*Model\.LayoutViewName\s*;");
                 var usesNullLayout = Regex.IsMatch(content, @"Layout\s*=\s*null\s*;");
-                (usesLogicalCheckoutLayout || usesNullLayout).ShouldBeTrue(
-                    $"{fileName} must use logical layout name \"Checkout/_Layout\" (or null for standalone views) to allow host override without colliding with /Views/Shared/_Layout.cshtml.");
+                (usesLogicalCheckoutLayout || usesModelLayoutViewName || usesNullLayout).ShouldBeTrue(
+                    $"{fileName} must use logical layout name \"Checkout/_Layout\", Model.LayoutViewName, or null for standalone views to allow host and per-store overrides without colliding with /Views/Shared/_Layout.cshtml.");
             }
         }
     }
@@ -157,6 +158,36 @@ public class MerchelloCheckoutViewOverrideTests
         var result = engine.FindView(actionContext, "Checkout/SinglePage", isMainPage: true);
         result.Success.ShouldBeTrue();
         result.View!.Path.ShouldBe("/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml");
+    }
+
+    [Fact]
+    public void RazorViewEngine_ResolvesPerStoreCheckoutOverride_BeforeSharedHostAndRclViews()
+    {
+        var availablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/Views/Checkout/uk/SinglePage.cshtml",
+            "/Views/Checkout/uk/_Layout.cshtml",
+            "/Views/Checkout/SinglePage.cshtml",
+            "/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml",
+            "/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml"
+        };
+
+        var engine = CreateCheckoutRazorViewEngine(availablePaths);
+        var actionContext = new ActionContext(
+            new DefaultHttpContext(),
+            new RouteData { Values = { ["controller"] = "MerchelloCheckout", ["action"] = "Index" } },
+            new ActionDescriptor());
+
+        var ukView = engine.FindView(actionContext, "Checkout/uk/SinglePage", isMainPage: true);
+        ukView.Success.ShouldBeTrue();
+        ukView.View!.Path.ShouldBe("/Views/Checkout/uk/SinglePage.cshtml");
+
+        var ukLayout = engine.FindView(actionContext, "Checkout/uk/_Layout", isMainPage: false);
+        ukLayout.Success.ShouldBeTrue();
+        ukLayout.View!.Path.ShouldBe("/Views/Checkout/uk/_Layout.cshtml");
+
+        var euView = engine.FindView(actionContext, "Checkout/eu/SinglePage", isMainPage: true);
+        euView.Success.ShouldBeFalse();
     }
 
     private static RazorViewEngine CreateCheckoutRazorViewEngine(HashSet<string> availablePaths)

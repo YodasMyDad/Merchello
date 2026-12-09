@@ -1,8 +1,11 @@
-import { html, css, customElement } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, customElement, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
+import { getStoresListHref } from "@shared/utils/navigation.js";
 
 const handledProviderHandoffIds = new Set<string>();
 
@@ -10,6 +13,7 @@ const handledProviderHandoffIds = new Set<string>();
 export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   #modalManager?: UmbModalManagerContext;
   #pendingHandoffProposalId: string | null = null;
+  #storeController = new MerchelloActiveStoreController(this);
 
   constructor() {
     super();
@@ -76,7 +80,35 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   }
 
   override render() {
-    return html`<umb-workspace-editor headline="Providers" .enforceNoFooter=${true}></umb-workspace-editor>`;
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const isAllStores = (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const activeStore = this.#storeController.activeStore;
+    const isStoreOverrideScope = isMultiStore && !isAllStores && activeStore && !activeStore.isDefault;
+
+    const headline = !isMultiStore
+      ? "Providers"
+      : isStoreOverrideScope
+        ? `Providers — ${activeStore.displayName} (Store Overrides)`
+        : "Providers — Global Defaults";
+
+    return html`
+      <umb-workspace-editor headline=${headline} .enforceNoFooter=${true}>
+        ${isMultiStore
+          ? html`
+              <uui-button
+                slot="action-menu"
+                look="outline"
+                compact
+                label="Manage Store Provider Overrides"
+                href=${getStoresListHref()}
+              >
+                <uui-icon name="icon-globe-alt"></uui-icon>
+                Stores
+              </uui-button>
+            `
+          : nothing}
+      </umb-workspace-editor>
+    `;
   }
 
   static override styles = [

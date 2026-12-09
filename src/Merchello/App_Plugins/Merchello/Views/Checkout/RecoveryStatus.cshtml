@@ -1,6 +1,6 @@
 @model Merchello.Models.CheckoutRecoveryStatusViewModel
 @{
-    Layout = "Checkout/_Layout";
+    Layout = Model.LayoutViewName;
 }
 
 <div class="max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 shadow-sm text-center">
@@ -23,7 +23,7 @@
     <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
 
     <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
-        <a href="/" class="checkout-button-primary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
+        <a href="@Model.StoreHomeUrl" class="checkout-button-primary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
             Continue shopping
         </a>
         @if (!string.IsNullOrWhiteSpace(Model.Store.Email))

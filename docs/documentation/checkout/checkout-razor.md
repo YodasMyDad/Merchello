@@ -10,7 +10,7 @@ Merchello's checkout views live in its Razor Class Library (`~/App_Plugins/Merch
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Settings** (**Store**, **Checkout**, and **Policies** tabs):
+Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Store Settings** (**Store**, **Checkout**, and **Policies** tabs; in multi-store setups, click **Customize Checkout** directly from **Merchello → Stores**):
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -24,15 +24,15 @@ Configure store branding, colors, fonts, legal policies, and consent checkboxes 
 <figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and policy consent checkboxes directly in Umbraco.</figcaption>
 </figure>
 
-- **Store tab:** Store name, logo, support email, phone, and website URL.
+- **Store tab:** Store name, logo, support email, phone, and website URL (all scoped per store in multi-store setups).
 - **Policies tab:** Terms & Conditions / Privacy Policy rich-text content and optional external URLs (`TermsUrl`, `PrivacyUrl`).
-- **Checkout tab:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, `BillingPhoneRequired`, custom script URL, confirmation redirect URL, and **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default).
+- **Checkout tab:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, `BillingPhoneRequired`, custom script URL, confirmation redirect URL, **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default), and a **Live Checkout Preview**. In multi-store setups, every branding, policy, script, and redirect setting applies independently per store.
 
 `{terms:...}` and `{privacy:...}` open side-pane modals backed by backoffice policy content (any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](../getting-started/configuration-reference.md).
 
 ### Level 2: Custom Analytics & Tracking Scripts
 
-Set **Custom Script URL** in **Merchello → Settings → Checkout** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
+Set **Custom Script URL** in **Merchello → Store Settings → Checkout** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
 
 ```javascript
 // wwwroot/js/checkout-analytics.js
@@ -90,12 +90,13 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ### Level 4: Confirmation Redirect & Full View Overrides
 
-- **Confirmation Redirect URL:** Set in **Merchello → Settings → Checkout** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
-- **View search order:** Merchello registers `/Views/{0}.cshtml` ahead of `/App_Plugins/Merchello/Views/{0}.cshtml`:
-  1. `YourProject/Views/Checkout/{ViewName}.cshtml` *(recommended)*
-  2. `YourProject/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override)*
-  3. Embedded RCL view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
-  Overriding `_Layout.cshtml`, `SinglePage.cshtml`, `_OrderSummary.cshtml`, or `Confirmation.cshtml` never collides with `/Views/Shared/_Layout.cshtml`.
+- **Confirmation Redirect URL:** Set in **Merchello → Store Settings → Checkout** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
+- **View search order (with Multi-Store overrides):** Merchello registers `/Views/{0}.cshtml` ahead of `/App_Plugins/Merchello/Views/{0}.cshtml`, and automatically probes a store-specific subfolder first using the active store's `storeKey` (e.g. `uk`, `eu`):
+  1. `YourProject/Views/Checkout/{storeKey}/{ViewName}.cshtml` *(per-store override, including `_Layout.cshtml`)*
+  2. `YourProject/Views/Checkout/{ViewName}.cshtml` *(shared override across all stores — recommended)*
+  3. `YourProject/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override)*
+  4. Embedded RCL view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
+  Overriding `_Layout.cshtml`, `SinglePage.cshtml`, `_OrderSummary.cshtml`, or `Confirmation.cshtml` never collides with `/Views/Shared/_Layout.cshtml`. The built-in `_Layout.cshtml` also emits `data-store-key="{storeKey}"` on `<body>` for simple per-store CSS overrides.
 
 !!! warning "Preserve `--color-*-rgb` and `--checkout-*` CSS variables when overriding `_Layout.cshtml`"
     Merchello's `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplets (`--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb`, generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g. `0 102 255`) plus semantic theme tokens (`--checkout-bg`, `--checkout-surface`, `--checkout-surface-subtle`, `--checkout-text`, `--checkout-text-muted`, `--checkout-border`). Stripe Elements adapters also read these custom properties so embedded payment iframes match custom themes automatically. Omitting them breaks button hovers, focus rings, alert backgrounds, and custom/dark theme contrast.
@@ -135,7 +136,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ## Next Steps
 
-- [Checkout Flow, Session & Authentication](./checkout-flow.md)
+- [Checkout Flow, Session & Authentication](./checkout-flow.md) · [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)
 - [Express Checkout](./express-checkout.md)
 - [Store Settings & Modes](../store-configuration/store-settings.md) & [Configuration Reference](../getting-started/configuration-reference.md)
 - [Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md)

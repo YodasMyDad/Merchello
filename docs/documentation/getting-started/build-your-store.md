@@ -8,7 +8,7 @@ description: Step-by-step developer guide to adding category listings, virtual p
   Once you have <a href="../installation/">installed <code>Umbraco.Community.Merchello</code></a> and called <code>.AddMerchello()</code> in <code>Program.cs</code>, Merchello already provides the <strong>backoffice</strong>, <strong>REST APIs</strong>, <strong>virtual product routing</strong>, and <strong>built-in <code>/checkout/*</code></strong>.
 </p>
 
-To turn an existing Umbraco site into a shop, add four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart** (or drop in [`<merchello-mini-cart>`](../storefront/drop-in-widgets.md)), and a **Basket page**. *(Building a headless SPA instead? See [Headless & SPA Guide](./headless-spa-guide.md).)*
+To turn an existing Umbraco site into a shop, add four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart** (or drop in [`<merchello-mini-cart>`](../storefront/drop-in-widgets.md)), and a **Basket page**. *(Building a headless SPA? See [Headless & SPA Guide](./headless-spa-guide.md). Running multiple regional or B2B stores? See [Multi-Store Overview & Setup](../global-commerce/multi-store.md) and [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md).)*
 
 ## Step 1: Prepare Catalog Essentials
 
@@ -248,4 +248,4 @@ Add an item to your basket, open `/basket` → `/checkout`, enter contact/shippi
 ## Next Steps
 
 - [Building Product Views](../products/product-views.md) | [Price Display](../storefront/price-display.md) | [Drop-In Widgets](../storefront/drop-in-widgets.md)
-- [Customizing Checkout Views](../checkout/checkout-razor.md) | [Go-Live Checklist](./go-live-checklist.md)
+- [Customizing Checkout Views](../checkout/checkout-razor.md) | [Multi-Store Guide](../global-commerce/multi-store.md) | [Go-Live Checklist](./go-live-checklist.md)

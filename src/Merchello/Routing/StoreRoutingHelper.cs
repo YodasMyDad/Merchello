@@ -2,6 +2,8 @@ using Merchello.Core;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Umbraco.Cms.Core.Routing;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Extensions;
@@ -346,5 +348,69 @@ internal static class StoreRoutingHelper
         var trimmed = domainHost.Trim();
         return string.Equals(trimmed, normalizedHost, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(trimmed, hostWithoutPort, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Resolves a store-specific checkout Razor view override (e.g. <c>Checkout/uk/SinglePage</c> or
+    /// <c>Checkout/eu/_Layout</c>) when present in the host application, falling back cleanly to the
+    /// default logical view name (e.g. <c>Checkout/SinglePage</c>).
+    /// </summary>
+    public static string ResolveStoreScopedCheckoutViewName(
+        ICompositeViewEngine? viewEngine,
+        ActionContext? actionContext,
+        string logicalViewName,
+        string? storeKey,
+        bool isMainPage = true)
+    {
+        if (viewEngine == null ||
+            actionContext == null ||
+            string.IsNullOrWhiteSpace(logicalViewName) ||
+            string.IsNullOrWhiteSpace(storeKey))
+        {
+            return logicalViewName;
+        }
+
+        var normalizedKey = storeKey.Trim().ToLowerInvariant();
+        if (!IsSafeStoreViewKey(normalizedKey))
+        {
+            return logicalViewName;
+        }
+
+        const string checkoutPrefix = "Checkout/";
+        if (!logicalViewName.StartsWith(checkoutPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return logicalViewName;
+        }
+
+        var leafName = logicalViewName[checkoutPrefix.Length..];
+        if (string.IsNullOrWhiteSpace(leafName) || leafName.Contains('/'))
+        {
+            return logicalViewName;
+        }
+
+        var storeScopedName = $"{checkoutPrefix}{normalizedKey}/{leafName}";
+        var found = viewEngine.FindView(actionContext, storeScopedName, isMainPage);
+        return found.Success ? storeScopedName : logicalViewName;
+    }
+
+    private static bool IsSafeStoreViewKey(string key)
+    {
+        if (key.Length is 0 or > 64)
+        {
+            return false;
+        }
+
+        foreach (var ch in key)
+        {
+            var isAllowed = (ch >= 'a' && ch <= 'z') ||
+                            (ch >= '0' && ch <= '9') ||
+                            ch is '-' or '_';
+            if (!isAllowed)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

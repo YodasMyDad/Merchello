@@ -15,6 +15,7 @@ public class StoreSummaryDto
     public bool IsActive { get; set; }
     public int SortOrder { get; set; }
     public int DomainCount { get; set; }
+    public List<string> DomainSummaries { get; set; } = [];
     public bool RestrictCatalogToAssignedProducts { get; set; }
     public bool RestrictWarehousesToAssigned { get; set; }
     public List<Guid> AllowedUserGroupKeys { get; set; } = [];

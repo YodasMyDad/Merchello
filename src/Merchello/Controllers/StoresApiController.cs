@@ -576,6 +576,7 @@ public class StoresApiController(
             IsActive = s.IsActive,
             SortOrder = s.SortOrder,
             DomainCount = s.Domains?.Count ?? 0,
+            DomainSummaries = BuildDomainSummaries(s.Domains),
             RestrictCatalogToAssignedProducts = s.RestrictCatalogToAssignedProducts,
             RestrictWarehousesToAssigned = s.RestrictWarehousesToAssigned,
             AllowedUserGroupKeys = s.AllowedUserGroupKeys?.ToList() ?? [],
@@ -604,6 +605,7 @@ public class StoresApiController(
             IsActive = summary.IsActive,
             SortOrder = summary.SortOrder,
             DomainCount = summary.DomainCount,
+            DomainSummaries = summary.DomainSummaries,
             RestrictCatalogToAssignedProducts = summary.RestrictCatalogToAssignedProducts,
             RestrictWarehousesToAssigned = summary.RestrictWarehousesToAssigned,
             AllowedUserGroupKeys = summary.AllowedUserGroupKeys,
@@ -617,6 +619,54 @@ public class StoresApiController(
             AssignedWarehouseIds = warehouseIds,
             ProviderOverrides = providerOverrides
         };
+    }
+
+    private static List<string> BuildDomainSummaries(ICollection<MerchelloStoreDomain>? domains)
+    {
+        if (domains == null || domains.Count == 0)
+        {
+            return [];
+        }
+
+        List<string> results = [];
+        foreach (var domain in domains.OrderByDescending(d => d.IsPrimary).ThenBy(d => d.Hostname).ThenBy(d => d.PathPrefix))
+        {
+            var host = string.IsNullOrWhiteSpace(domain.Hostname) || string.Equals(domain.Hostname.Trim(), "*", StringComparison.Ordinal)
+                ? null
+                : domain.Hostname.Trim();
+            var prefix = string.IsNullOrWhiteSpace(domain.PathPrefix)
+                ? null
+                : "/" + domain.PathPrefix.Trim().Trim('/');
+
+            string label;
+            if (!string.IsNullOrEmpty(host) && !string.IsNullOrEmpty(prefix))
+            {
+                label = $"{host}{prefix}";
+            }
+            else if (!string.IsNullOrEmpty(host))
+            {
+                label = host;
+            }
+            else if (!string.IsNullOrEmpty(prefix))
+            {
+                label = prefix;
+            }
+            else if (domain.UmbracoRootKey.HasValue)
+            {
+                label = "Umbraco root";
+            }
+            else
+            {
+                continue;
+            }
+
+            if (!results.Contains(label, StringComparer.OrdinalIgnoreCase))
+            {
+                results.Add(label);
+            }
+        }
+
+        return results;
     }
 
     private static StoreDomainDto MapDomain(MerchelloStoreDomain d) =>

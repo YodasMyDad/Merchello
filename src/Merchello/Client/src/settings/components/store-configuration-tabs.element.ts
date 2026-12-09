@@ -21,7 +21,7 @@ import type {
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi, type CountryDto, type InvoiceNumberPreviewDto } from "@api/merchello-api.js";
 import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
-import { getEmailsListHref } from "@shared/utils/navigation.js";
+import { getEmailsListHref, getStoresListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
@@ -46,7 +46,8 @@ import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortc
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
-import { ALL_STORES_TOKEN, getActiveStoreId } from "@stores/services/active-store.store.js";
+import { ALL_STORES_TOKEN, getActiveStoreId, setActiveStore } from "@stores/services/active-store.store.js";
+import { formatStoreModeLabel } from "@stores/types/store.types.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -183,12 +184,24 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const tabParam = params.get("tab")?.trim().toLowerCase();
     const proposalId = params.get("mcpProposal")?.trim();
 
-    if (tabParam === "mcp" || proposalId) {
+    if (proposalId || tabParam === "mcp") {
       this._activeTab = "mcp";
+    } else if (tabParam === "store") {
+      this._activeTab = "store";
+    } else if (tabParam === "policies") {
+      this._activeTab = "policies";
+    } else if (tabParam === "checkout") {
+      this._activeTab = "checkout";
+    } else if (tabParam === "email") {
+      this._activeTab = "email";
+    } else if (tabParam === "ucp") {
+      this._activeTab = "ucp";
     } else if (tabParam === "order-statuses") {
       this._activeTab = "order-statuses";
     } else if (tabParam === "document-templates") {
       this._activeTab = "document-templates";
+    } else if (tabParam === "search") {
+      this._activeTab = "search";
     } else if (tabParam === "config-sync") {
       this._activeTab = "config-sync";
     }
@@ -259,9 +272,53 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     await this._loadConfiguration();
   }
 
+  private _isAllStoresSelectedInMultiStore(): boolean {
+    return (
+      this.#storeController.isMultiStore &&
+      this.#storeController.stores.length > 1 &&
+      (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN
+    );
+  }
+
+  private async _handleInlineStoreSwitch(targetStoreId: string): Promise<void> {
+    if (!targetStoreId || targetStoreId.toLowerCase() === (this.#storeController.activeStoreId ?? "").toLowerCase()) {
+      return;
+    }
+
+    if (this._isDirty && this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Discard Unsaved Changes?",
+          content:
+            "You have unsaved configuration changes for this store. Switching stores will discard them. Continue?",
+          confirmLabel: "Switch Store",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        this.requestUpdate();
+        return;
+      }
+    }
+
+    await setActiveStore(targetStoreId);
+  }
+
   private async _loadConfiguration(): Promise<void> {
     const requestId = ++this.#loadRequestId;
     const loadStoreId = getActiveStoreId();
+
+    if (this._isAllStoresSelectedInMultiStore()) {
+      this._configuration = null;
+      this._isDirty = false;
+      this._errorMessage = null;
+      this._isLoading = false;
+      this.#dispatchSaveState();
+      return;
+    }
+
     this._isLoading = true;
     this._errorMessage = null;
     this.#dispatchSaveState();
@@ -1491,10 +1548,75 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _getContrastingTextColor(hexColor: string | null | undefined, fallbackTextColor: string): string {
+    const parseHex = (value: string | null | undefined): [number, number, number] | null => {
+      if (!value) return null;
+      const trimmed = value.trim();
+      const match = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+      if (!match) return null;
+      let hex = match[1];
+      if (hex.length === 3) {
+        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+      }
+      return [
+        Number.parseInt(hex.slice(0, 2), 16),
+        Number.parseInt(hex.slice(2, 4), 16),
+        Number.parseInt(hex.slice(4, 6), 16),
+      ];
+    };
+
+    const luminance = ([r, g, b]: [number, number, number]): number => {
+      const linearize = (ch: number): number => {
+        const s = ch / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+    };
+
+    const bgRgb = parseHex(hexColor);
+    if (!bgRgb) return fallbackTextColor;
+    if (luminance(bgRgb) < 0.35) return "#FFFFFF";
+
+    const fallbackRgb = parseHex(fallbackTextColor);
+    if (fallbackRgb && luminance(fallbackRgb) >= 0.5) return "#111827";
+    return fallbackTextColor;
+  }
+
   private _renderCheckoutTab(): unknown {
     const configuration = this._configuration!;
+    const checkout = configuration.checkout;
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const activeStore = this.#storeController.activeStore;
+    const previewStoreKey = activeStore?.storeKey || configuration.storeKey || "default";
+    const previewStoreName = configuration.store.name || activeStore?.displayName || "Your Store Name";
+    const previewLogoAlign =
+      checkout.logoPosition === "Center"
+        ? "center"
+        : checkout.logoPosition === "Right"
+          ? "flex-end"
+          : "flex-start";
+    const previewHeaderBg = checkout.headerBackgroundColor || checkout.backgroundColor;
+    const previewHeaderText = this._getContrastingTextColor(previewHeaderBg, checkout.textColor);
+    const previewPrimaryText = this._getContrastingTextColor(checkout.primaryColor, "#FFFFFF");
 
     return html`
+      ${isMultiStore && activeStore
+        ? html`
+            <div class="developer-scope-callout" role="note">
+              <uui-icon name="icon-brush"></uui-icon>
+              <div>
+                <strong>Per-store checkout customization for ${activeStore.displayName}</strong>
+                <p>
+                  Branding, colors, fonts, policies, scripts, and confirmation redirects saved here apply only to
+                  <strong>${activeStore.displayName}</strong>. For store-specific Razor markup or layout overrides, place files at
+                  <code>~/Views/Checkout/${previewStoreKey}/SinglePage.cshtml</code> (or <code>_Layout.cshtml</code>) or scope CSS with
+                  <code>body[data-store-key="${previewStoreKey}"]</code>.
+                </p>
+              </div>
+            </div>
+          `
+        : nothing}
+
       <uui-box headline="Checkout">
         <umb-property-dataset
           .value=${this._getCheckoutBrandingDatasetValue()}
@@ -1622,6 +1744,76 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               `
             : nothing}
         </umb-property-dataset>
+      </uui-box>
+
+      <uui-box headline="Live Checkout Preview">
+        <div
+          class="checkout-theme-preview"
+          style=${`background:${checkout.backgroundColor};color:${checkout.textColor};font-family:${checkout.bodyFontFamily}, system-ui, sans-serif;`}>
+          <div
+            class="checkout-preview-header"
+            style=${`background:${previewHeaderBg};justify-content:${previewLogoAlign};border-bottom:1px solid color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+            <span
+              class="checkout-preview-brand"
+              style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${previewHeaderText};`}>
+              ${previewStoreName}
+            </span>
+          </div>
+          <div class="checkout-preview-grid">
+            <div class="checkout-preview-main">
+              <h4
+                class="checkout-preview-heading"
+                style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${checkout.textColor};`}>
+                Contact &amp; Delivery
+              </h4>
+              <div
+                class="checkout-preview-input"
+                style=${`border-color:color-mix(in srgb, ${checkout.textColor} 20%, ${checkout.backgroundColor});`}>
+                customer@example.com
+              </div>
+              <div class="checkout-preview-error" style=${`color:${checkout.errorColor};`}>
+                Example validation message
+              </div>
+              ${checkout.orderTerms.showCheckbox
+                ? html`
+                    <div class="checkout-preview-terms">
+                      <span
+                        class="checkout-preview-checkbox"
+                        style=${`border-color:${checkout.accentColor};`}></span>
+                      <span>
+                        ${checkout.orderTerms.checkboxText
+                          .replace(/\{terms:([^}]+)\}/g, "$1")
+                          .replace(/\{privacy:([^}]+)\}/g, "$1")}
+                      </span>
+                    </div>
+                  `
+                : nothing}
+              <div class="checkout-preview-actions">
+                <span class="checkout-preview-cta" style=${`background:${checkout.primaryColor};color:${previewPrimaryText};`}>
+                  Pay Now
+                </span>
+                <span class="checkout-preview-link" style=${`color:${checkout.accentColor};`}>
+                  Return to store
+                </span>
+              </div>
+            </div>
+            <div
+              class="checkout-preview-summary"
+              style=${`background:color-mix(in srgb, ${checkout.textColor} 4%, ${checkout.backgroundColor});border-color:color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+              <strong style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;`}>
+                Order Summary
+              </strong>
+              <div class="checkout-preview-summary-line">
+                <span>Subtotal</span>
+                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+              </div>
+              <div class="checkout-preview-summary-line checkout-preview-summary-total">
+                <span>Total</span>
+                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </uui-box>
 
       <uui-box headline="Abandoned Checkout">
@@ -2228,7 +2420,59 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _renderAllStoresPicker(): unknown {
+    const stores = this.#storeController.stores;
+    return html`
+      <uui-box headline="Select a Store to Configure">
+        <div slot="header-actions">
+          <uui-button look="secondary" compact label="Manage Stores" href=${getStoresListHref()}>
+            Manage Stores
+          </uui-button>
+        </div>
+
+        <p class="all-stores-intro">
+          Store settings — including base currency, store identity, checkout branding, policies, email theme, order statuses,
+          and document templates — are configured individually per store. Choose a store below to edit its settings.
+        </p>
+
+        <div class="store-picker-grid">
+          ${stores.map(
+            (store) => html`
+              <div class="store-picker-card">
+                <div class="store-picker-meta">
+                  <div class="store-picker-title">
+                    <strong>${store.displayName}</strong>
+                    ${store.isDefault
+                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      : nothing}
+                  </div>
+                  <div class="store-picker-sub">
+                    <code>${store.storeKey}</code>
+                    <span>·</span>
+                    <span>${store.storeCurrencyCode} (${store.storeCurrencySymbol})</span>
+                    <span>·</span>
+                    <span>${formatStoreModeLabel(store.storeMode)}</span>
+                  </div>
+                </div>
+                <uui-button
+                  look="primary"
+                  label="Configure ${store.displayName}"
+                  @click=${() => void this._handleInlineStoreSwitch(store.id)}>
+                  Configure
+                </uui-button>
+              </div>
+            `,
+          )}
+        </div>
+      </uui-box>
+    `;
+  }
+
   override render() {
+    if (this._isAllStoresSelectedInMultiStore()) {
+      return this._renderAllStoresPicker();
+    }
+
     if (this._isLoading) {
       return html`
         <div class="loading">
@@ -2247,19 +2491,50 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
-    const isAllStores = (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
     const activeStore = this.#storeController.activeStore;
+    const switchOptions = this.#storeController.stores.map((s) => ({
+      name: `${s.displayName} (${s.storeCurrencyCode})`,
+      value: s.id,
+      selected: Boolean(activeStore && s.id.toLowerCase() === activeStore.id.toLowerCase()),
+    }));
 
     return html`
       ${isMultiStore && activeStore
         ? html`
             <div class="store-context-banner" role="status">
-              <uui-icon name="icon-globe-alt"></uui-icon>
-              <span>
-                ${isAllStores
-                  ? html`All Stores selected — editing <strong>${activeStore.displayName}</strong> (${activeStore.storeCurrencyCode}). Switch stores in the sidebar to configure another store.`
-                  : html`Configuring store: <strong>${activeStore.displayName}</strong> (<code>${activeStore.storeKey}</code> · ${activeStore.storeCurrencyCode})`}
-              </span>
+              <div class="store-context-left">
+                <div class="store-context-icon">
+                  <uui-icon name="icon-globe-alt"></uui-icon>
+                </div>
+                <div class="store-context-copy">
+                  <span class="store-context-kicker">Per-store configuration</span>
+                  <div class="store-context-title">
+                    <strong>${activeStore.displayName}</strong>
+                    <code class="store-key-chip">${activeStore.storeKey}</code>
+                    <uui-tag look="secondary">${activeStore.storeCurrencyCode} (${activeStore.storeCurrencySymbol})</uui-tag>
+                    <uui-tag look="secondary">${formatStoreModeLabel(activeStore.storeMode)}</uui-tag>
+                    ${activeStore.isDefault
+                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      : nothing}
+                  </div>
+                </div>
+              </div>
+              <div class="store-context-actions">
+                ${this.#storeController.canSwitchStores
+                  ? html`
+                      <uui-select
+                        class="inline-store-select"
+                        label="Switch store to configure"
+                        .options=${switchOptions}
+                        @change=${(e: Event) =>
+                          void this._handleInlineStoreSwitch((e.target as HTMLSelectElement).value)}>
+                      </uui-select>
+                    `
+                  : nothing}
+                <uui-button look="outline" compact label="Manage Stores" href=${getStoresListHref()}>
+                  Manage Stores
+                </uui-button>
+              </div>
             </div>
           `
         : nothing}
@@ -2389,14 +2664,270 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     .store-context-banner {
       display: flex;
       align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-4);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-left: 4px solid var(--uui-color-interactive, #3544b1);
+      color: var(--uui-color-text);
+    }
+
+    .store-context-left {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      min-width: 0;
+    }
+
+    .store-context-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--uui-color-interactive, #3544b1) 10%, transparent);
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .store-context-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .store-context-kicker {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-context-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
       gap: var(--uui-size-space-2);
-      margin-bottom: var(--uui-size-space-3);
-      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      font-size: 0.95rem;
+    }
+
+    .store-key-chip {
+      font-size: 0.78rem;
+      padding: 1px 6px;
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-context-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .inline-store-select {
+      min-width: 210px;
+    }
+
+    .all-stores-intro {
+      margin: 0 0 var(--uui-size-space-4);
+      color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .store-picker-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: var(--uui-size-space-3);
+    }
+
+    .store-picker-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+    }
+
+    .store-picker-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .store-picker-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .store-picker-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .developer-scope-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
       color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .developer-scope-callout uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .developer-scope-callout strong {
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .developer-scope-callout p {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+    }
+
+    .checkout-theme-preview {
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      overflow: hidden;
+      max-width: 720px;
+    }
+
+    .checkout-preview-header {
+      display: flex;
+      align-items: center;
+      padding: 14px 20px;
+    }
+
+    .checkout-preview-brand {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .checkout-preview-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 16px;
+      padding: 18px 20px;
+    }
+
+    @media (max-width: 640px) {
+      .checkout-preview-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .checkout-preview-main {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .checkout-preview-heading {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .checkout-preview-input {
+      padding: 8px 10px;
+      border: 1px solid;
+      border-radius: 4px;
+      font-size: 0.82rem;
+      opacity: 0.85;
+    }
+
+    .checkout-preview-error {
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
+
+    .checkout-preview-terms {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+    }
+
+    .checkout-preview-checkbox {
+      width: 14px;
+      height: 14px;
+      border: 2px solid;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    .checkout-preview-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 4px;
+    }
+
+    .checkout-preview-cta {
+      display: inline-block;
+      padding: 8px 18px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .checkout-preview-link {
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-decoration: underline;
+    }
+
+    .checkout-preview-summary {
+      padding: 14px;
+      border: 1px solid;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.82rem;
+      align-self: start;
+    }
+
+    .checkout-preview-summary-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .checkout-preview-summary-total {
+      padding-top: 8px;
+      border-top: 1px solid currentColor;
+      font-weight: 700;
     }
 
     .unsaved-banner {

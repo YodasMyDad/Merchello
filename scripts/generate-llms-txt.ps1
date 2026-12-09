@@ -237,6 +237,7 @@ $curatedPaths = @(
     "products/product-views.md",
     "products/product-import-export.md",
     "global-commerce/multi-store.md",
+    "global-commerce/multi-store-storefront.md",
     "global-commerce/markets-and-price-lists.md",
     "global-commerce/multi-language.md",
     "shopping/basket-service.md",

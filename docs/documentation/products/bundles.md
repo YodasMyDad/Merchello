@@ -27,10 +27,10 @@ flowchart LR
 
 ## Merchant Setup (Backoffice First)
 
-1. Open any product variant under **Catalog &amp; Marketing &gt; Products** and select the **Bundle** tab.
-2. Enable **This product is a bundle** and choose **Pre-Packed** or **Explode Components**.
-3. Pick component SKUs, set the required **Quantity** per bundle, optional **Is Optional** flag (for configurable kits), and optional **Price Adjustment**.
-4. Review the live **Computed Warehouse Availability** table and save.
+1. Open any product under **Catalog &amp; Marketing &gt; Products** (select the target variant if the product has multiple variants) and open the **Product Bundle &amp; Kit Configuration** panel.
+2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components** from the fulfilment mode selector.
+3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are automatically excluded), then set the required **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
+4. Review the live **Component COGS** and **Available Floor Stock** metrics and click **Save Bundle Configuration**.
 
 !!! tip "Automatic COGS Rollup"
     When `ExplodeComponents` is active, Merchello can compute the bundle's total component cost of goods automatically so margin reports stay accurate even when component costs change.

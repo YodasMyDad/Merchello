@@ -280,4 +280,10 @@ public class CheckoutViewModel
     /// Base checkout URL for the active store (e.g. "/checkout" or "/uk/checkout").
     /// </summary>
     public string CheckoutBaseUrl { get; init; } = "/checkout";
+
+    /// <summary>
+    /// Logical Razor layout view name for checkout pages (defaults to "Checkout/_Layout",
+    /// automatically upgraded to "Checkout/{storeKey}/_Layout" when a store-specific override exists).
+    /// </summary>
+    public string LayoutViewName { get; init; } = "Checkout/_Layout";
 }

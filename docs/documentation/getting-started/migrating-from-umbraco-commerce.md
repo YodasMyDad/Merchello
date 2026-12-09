@@ -21,7 +21,7 @@ flowchart LR
 
 | Umbraco Commerce Concept | Merchello Equivalent | Notes &amp; Improvements |
 | --- | --- | --- |
-| **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar Store Switcher (auto-hidden on single-store installs), hostname/path domain bindings, Global vs. Store Override providers, per-store RBAC. |
+| **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar **Active Store** switcher (auto-hidden on single-store installs; includes **All Stores** triage view), hostname/path/Umbraco root domain bindings, built-in catalog/warehouse pickers, Global vs. Store Override providers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, and per-store User Group RBAC. |
 | **Tax-Inclusive Prices (`PricesIncludeTax`)** | `MerchelloStore.PricesIncludeTax` &amp; `Market.PricesIncludeTax` | Penny-accurate VAT back-out, automatic B2B `TaxExempt` VAT stripping, optional EU OSS/IOSS cross-border dynamic VAT. |
 | **Per-Currency Product Prices** | **Markets &amp; Fixed Price Lists** (`IPriceResolutionService`) | Exact fixed prices (`£19.99` / `$24.99` / `€22.99`) preserved to checkout with zero reverse-FX rounding drift, plus Member Group &amp; Segment tiers. |
 | **Content-Node Products / `IProductAdapter`** | Dedicated `ProductRoot`/`Product` tables OR external `IProductAdapter` | Zero CMS tree bloat by default, plus pluggable `IProductAdapter` &amp; `IProductPricingResolver` if you keep products in Umbraco nodes or an ERP. |
@@ -40,10 +40,10 @@ flowchart LR
 
 ## Merchant Setup Checklist
 
-1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Settings**.
-2. **Create Additional Stores (if multi-store):** Open **Settings &gt; Stores** to add regional stores, bind domains/Umbraco roots, and configure per-store currencies and gross/net tax flags.
-3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets**, define country groups, exact fixed per-currency prices, and B2B member-group price lists.
-4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Settings &gt; Providers**.
+1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Overview** (or **Store Settings**).
+2. **Create Additional Stores (if multi-store):** Open **Merchello &gt; Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
+3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets &amp; Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
+4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Merchello &gt; Providers** (globally or as per-store overrides).
 5. **Import Catalog &amp; Customers:** Use **Catalog &amp; Marketing &gt; Import / Export (DataSync)** to bulk-import products, variants, and customers cleanly via CSV or custom `IImportSourceAdapter`.
 
 !!! tip "Keep CMS-Node Products If You Want"
@@ -77,7 +77,8 @@ public sealed class VipDomainRuleProvider : IDiscountRuleProvider
 
 ## Related Guides
 
-- [Multi-Store Guide](../global-commerce/multi-store.md)
+- [Multi-Store Overview &amp; Backoffice Setup](../global-commerce/multi-store.md)
+- [Multi-Store Storefront, Routing &amp; Checkout](../global-commerce/multi-store-storefront.md)
 - [Markets &amp; Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
 - [Config Sync, uSync &amp; Deploy](../extending/config-sync-and-devops.md)
 - [Automated Testing with Merchello.Testing](../extending/automated-testing.md)

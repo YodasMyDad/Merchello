@@ -61,7 +61,8 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Storefront & Merchandising - Global & Multi-Store
 
-- [Multi-Store Guide](https://YodasMyDad.github.io/Merchello/global-commerce/multi-store/): Run multiple regional brands, B2B/B2C storefronts, currencies, domains, and provider credentials from a single Umbraco installation with zero extra licensing fees.
+- [Multi-Store Overview & Setup](https://YodasMyDad.github.io/Merchello/global-commerce/multi-store/): Understand Merchello's Multi-Store architecture, when to use Multi-Store vs. Markets or Multi-Language, how Stores vs. Store Settings and All Stores work in the Backoffice, and how to configure domains, catalog scoping, provider overrides, and per-store RBAC.
+- [Multi-Store Storefront, Routing & Checkout](https://YodasMyDad.github.io/Merchello/global-commerce/multi-store-storefront/): Developer walkthrough for wiring multi-store Umbraco storefronts—routing topologies, request resolution priority, Razor and SPA store context propagation, isolated cookies, drop-in widgets, per-store checkout overrides, local dev testing, C# jobs, and troubleshooting.
 - [Markets & Fixed Price Lists](https://YodasMyDad.github.io/Merchello/global-commerce/markets-and-price-lists/): Set exact per-currency prices (£19.99 / $24.99 / €22.99) with zero FX rounding drift, psychological rounding rules, and B2B Member Group / Customer Segment tier pricing.
 - [Multi-Language & Localization](https://YodasMyDad.github.io/Merchello/global-commerce/multi-language/): Translate Merchello products, URLs (with hreflang), collections, filters, shipping options, checkout copy, and transactional emails across all Umbraco languages.
 - [Multi-Currency Overview](https://YodasMyDad.github.io/Merchello/multi-currency/multi-currency-overview/): Multi-currency storefront display, checkout exchange-rate locking, store-currency reporting, and currency rounding rules in Merchello.
