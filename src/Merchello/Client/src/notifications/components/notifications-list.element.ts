@@ -497,7 +497,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
                     ? html`
                         <span
                           class="status-chip warning"
-                          title="Multiple handlers share this priority. Execution order between those handlers is non-deterministic.">
+                          title="Multiple handlers share this priority. Execution order follows DI registration order; assign distinct priorities if ordering matters.">
                           <uui-icon name="icon-alert"></uui-icon>
                           Shared priority
                         </span>

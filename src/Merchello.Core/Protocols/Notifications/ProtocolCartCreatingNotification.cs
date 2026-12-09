@@ -20,6 +20,11 @@ public class ProtocolCartCreatingNotification : MerchelloCancelableNotification<
     }
 
     /// <summary>
+    /// The incoming cart creation request payload.
+    /// </summary>
+    public object Request => Entity;
+
+    /// <summary>
     /// The protocol being used (e.g., "ucp").
     /// </summary>
     public string Protocol { get; }

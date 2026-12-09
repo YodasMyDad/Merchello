@@ -1292,6 +1292,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid cart creation payload.");
         }
 
+        var creatingNotification = new ProtocolCartCreatingNotification(createRequest, ProtocolAliases.Ucp, agentIdentity);
+        if (await _notificationPublisher.PublishCancelableAsync(creatingNotification, ct))
+        {
+            return ProtocolResponse.BadRequest(creatingNotification.CancelReason ?? "Cart creation was cancelled.");
+        }
+
         try
         {
             var transientMessages = new List<CheckoutMessageState>();
@@ -1395,6 +1401,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.InternalError("Failed to retrieve created cart.");
             }
 
+            await _notificationPublisher.PublishAsync(
+                new ProtocolCartCreatedNotification(sessionState, ProtocolAliases.Ucp, agentIdentity),
+                ct);
+
             var cartPayload = BuildCartResponse(sessionState, stateData, agentIdentity, effectiveUcp, runtimeSettings);
             return ProtocolResponse.Created(cartPayload);
         }
@@ -1484,6 +1494,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (basket == null)
         {
             return ProtocolResponse.NotFound($"Cart '{cartId}' not found.");
+        }
+
+        var updatingNotification = new ProtocolCartUpdatingNotification(cartId, updateRequest, ProtocolAliases.Ucp, agentIdentity);
+        if (await _notificationPublisher.PublishCancelableAsync(updatingNotification, ct))
+        {
+            return ProtocolResponse.BadRequest(updatingNotification.CancelReason ?? "Cart update was cancelled.");
         }
 
         try
@@ -1588,6 +1604,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.NotFound($"Cart '{cartId}' not found.");
             }
 
+            await _notificationPublisher.PublishAsync(
+                new ProtocolCartUpdatedNotification(sessionState, ProtocolAliases.Ucp, agentIdentity),
+                ct);
+
             var cartPayload = BuildCartResponse(sessionState, stateData, agentIdentity, effectiveUcp, runtimeSettings);
             return ProtocolResponse.Ok(cartPayload);
         }
@@ -1645,6 +1665,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             await _checkoutSessionService.ClearSessionAsync(basketId, ct);
             await _checkoutService.DeleteBasket(basketId, ct);
             await _protocolSessionStore.DeleteAsync(basketId, ct);
+
+            await _notificationPublisher.PublishAsync(
+                new ProtocolCartCanceledNotification(cartId, ProtocolAliases.Ucp, agentIdentity),
+                ct);
 
             return ProtocolResponse.Ok(cartSnapshotBeforeDelete);
         }

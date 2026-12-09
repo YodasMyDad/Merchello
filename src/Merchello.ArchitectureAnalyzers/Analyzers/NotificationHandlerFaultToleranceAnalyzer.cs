@@ -14,11 +14,12 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyzer
 {
-    // Notification types that are system-level (startup/migration) where throwing is appropriate
+    // Notification types that are system-level (startup/migration/cache) where throwing is appropriate
     private static readonly string[] SystemNotificationTypes =
     [
         "UmbracoApplicationStartedNotification",
-        "UmbracoApplicationStartingNotification"
+        "UmbracoApplicationStartingNotification",
+        "MerchelloCacheRefresherNotification"
     ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
@@ -49,12 +50,16 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             return;
         }
 
-        // Collect all implemented INotificationAsyncHandler<T> interfaces
-        var handlerInterfaces = classSymbol.AllInterfaces
+        // Collect all implemented INotificationAsyncHandler<T> and INotificationHandler<T> interfaces
+        var asyncHandlerInterfaces = classSymbol.AllInterfaces
             .Where(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType && i.TypeArguments.Length == 1)
             .ToList();
 
-        if (handlerInterfaces.Count == 0)
+        var syncHandlerInterfaces = classSymbol.AllInterfaces
+            .Where(i => i.Name == "INotificationHandler" && i.IsGenericType && i.TypeArguments.Length == 1)
+            .ToList();
+
+        if (asyncHandlerInterfaces.Count == 0 && syncHandlerInterfaces.Count == 0)
         {
             return;
         }
@@ -63,32 +68,35 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             context.Compilation,
             "Umbraco.Cms.Core.Notifications.ICancelableNotification");
 
-        // Find all HandleAsync methods (a handler may implement multiple INotificationAsyncHandler<T>)
-        var handleAsyncMethods = classDecl.Members
+        // Find all HandleAsync / Handle methods (a handler may implement multiple notification interfaces)
+        var handleMethods = classDecl.Members
             .OfType<MethodDeclarationSyntax>()
-            .Where(m => m.Identifier.Text == "HandleAsync")
+            .Where(m => m.Identifier.Text is "HandleAsync" or "Handle")
             .ToList();
 
-        if (handleAsyncMethods.Count == 0)
+        if (handleMethods.Count == 0)
         {
             return;
         }
 
-        foreach (var handleAsyncMethod in handleAsyncMethods)
+        foreach (var handleMethod in handleMethods)
         {
-            if (handleAsyncMethod.Body is null && handleAsyncMethod.ExpressionBody is null)
+            if (handleMethod.Body is null && handleMethod.ExpressionBody is null)
             {
                 continue;
             }
 
-            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(handleAsyncMethod, context.CancellationToken);
+            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(handleMethod, context.CancellationToken);
             if (methodSymbol is null || methodSymbol.Parameters.Length == 0)
             {
                 continue;
             }
 
             var notificationType = methodSymbol.Parameters[0].Type;
-            var matchesImplementedInterface = handlerInterfaces.Any(i =>
+            var targetInterfaces = handleMethod.Identifier.Text == "HandleAsync"
+                ? asyncHandlerInterfaces
+                : syncHandlerInterfaces;
+            var matchesImplementedInterface = targetInterfaces.Any(i =>
                 SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], notificationType));
 
             if (!matchesImplementedInterface)
@@ -108,15 +116,15 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                 continue;
             }
 
-            var visited = new HashSet<MethodDeclarationSyntax> { handleAsyncMethod };
-            if (IsMethodFaultTolerant(handleAsyncMethod, classDecl, visited))
+            var visited = new HashSet<MethodDeclarationSyntax> { handleMethod };
+            if (IsMethodFaultTolerant(handleMethod, classDecl, visited))
             {
                 continue;
             }
 
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.NotificationHandlerFaultTolerance,
-                handleAsyncMethod.Identifier.GetLocation(),
+                handleMethod.Identifier.GetLocation(),
                 classSymbol.Name));
         }
     }

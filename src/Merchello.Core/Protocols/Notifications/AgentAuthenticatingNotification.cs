@@ -17,6 +17,11 @@ public class AgentAuthenticatingNotification : MerchelloCancelableNotification<H
     }
 
     /// <summary>
+    /// The incoming HTTP request being authenticated.
+    /// </summary>
+    public HttpRequest Request => Entity;
+
+    /// <summary>
     /// The protocol being used (e.g., "ucp").
     /// </summary>
     public string Protocol { get; }

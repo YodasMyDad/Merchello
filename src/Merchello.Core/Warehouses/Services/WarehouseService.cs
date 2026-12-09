@@ -421,7 +421,7 @@ public class WarehouseService(
         var creatingNotification = new WarehouseCreatingNotification(warehouse);
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
         {
-            result.AddErrorMessage("Warehouse creation was cancelled by a notification handler");
+            result.AddErrorMessage(creatingNotification.CancelReason ?? "Warehouse creation was cancelled by a notification handler");
             return result;
         }
 

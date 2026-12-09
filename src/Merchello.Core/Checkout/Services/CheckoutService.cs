@@ -195,7 +195,11 @@ public class CheckoutService(
             var addingNotification = new BasketItemAddingNotification(basket, newLineItem, product, newLineItem.Quantity);
             if (await notificationPublisher.PublishCancelableAsync(addingNotification, cancellationToken))
             {
-                basket.Errors.Add(new BasketError { Message = "Add to basket cancelled by notification handler", RelatedLineItemId = newLineItem.Id });
+                basket.Errors.Add(new BasketError
+                {
+                    Message = addingNotification.CancelReason ?? "Add to basket cancelled by notification handler",
+                    RelatedLineItemId = newLineItem.Id
+                });
                 return;
             }
         }
@@ -861,7 +865,7 @@ public class CheckoutService(
                     {
                         basket.Errors.Add(new BasketError
                         {
-                            Message = "Add to basket cancelled by notification handler",
+                            Message = addingNotification.CancelReason ?? "Add to basket cancelled by notification handler",
                             RelatedLineItemId = itemForAttempt.Id
                         });
                         if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
@@ -1351,6 +1355,12 @@ public class CheckoutService(
                     var changingNotification = new BasketItemQuantityChangingNotification(basket, updatedLineItem, oldQuantity, quantity);
                     if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
                     {
+                        basket.Errors.Add(new BasketError
+                        {
+                            Message = changingNotification.CancelReason ?? "Item quantity change was cancelled",
+                            RelatedLineItemId = lineItemId
+                        });
+                        if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
                         updateCancelled = true;
                         return;
                     }

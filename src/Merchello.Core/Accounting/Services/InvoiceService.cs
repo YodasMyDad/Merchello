@@ -1601,6 +1601,22 @@ public class InvoiceService(
                 }
             }
 
+            foreach (var order in orders)
+            {
+                order.Status = OrderStatus.ReadyToFulfill;
+            }
+
+            // Publish OrderSavingNotification for each order before superseding or persisting
+            foreach (var order in orders)
+            {
+                var orderSavingNotification = new OrderSavingNotification(order);
+                if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage($"Order save cancelled for warehouse {order.WarehouseId}: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
+                    return (null, [], []);
+                }
+            }
+
             // Supersede older unpaid checkout invoices for this basket (collecting their stock releases
             // to run AFTER scope.Complete() so InventoryService never nests inside this transaction).
             var (supersededIds, pendingReleases) = await SupersedePreviousUnpaidInvoicesAsync(
@@ -1609,22 +1625,6 @@ public class InvoiceService(
                 newInvoice.Id,
                 newInvoice.InvoiceNumber,
                 cancellationToken);
-
-            foreach (var order in orders)
-            {
-                order.Status = OrderStatus.ReadyToFulfill;
-            }
-
-            // Publish OrderSavingNotification for each order before persistence
-            foreach (var order in orders)
-            {
-                var orderSavingNotification = new OrderSavingNotification(order);
-                if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
-                {
-                    logger.LogWarning("Order {OrderId} save notification cancelled: {Reason}",
-                        order.Id, orderSavingNotification.CancelReason);
-                }
-            }
 
             // Atomically enforce and stage promotional discount usage limits BEFORE persisting/committing
             // (DiscountUsageLocks are held outside this scope until after commit).
@@ -4871,6 +4871,13 @@ public class InvoiceService(
                             {
                                 return OperationResult<CreateManualOrderResultDto>.Fail(
                                     $"Order creation cancelled: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
+                            }
+
+                            var orderSavingNotification = new OrderSavingNotification(order);
+                            if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
+                            {
+                                return OperationResult<CreateManualOrderResultDto>.Fail(
+                                    $"Order save cancelled: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
                             }
                         }
 

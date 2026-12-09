@@ -30,7 +30,9 @@ namespace Merchello.Core.Email.Handlers;
 public class EmailNotificationHandler(
     IEmailConfigurationService configurationService,
     IEmailService emailService,
+#pragma warning disable CS9113 // Retained for binary/DI constructor compatibility
     IOptions<EmailSettings> options,
+#pragma warning restore CS9113
     ILogger<EmailNotificationHandler> logger,
     IPaymentService? paymentService = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
@@ -64,8 +66,6 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<GiftCardExpiringNotification>,
       INotificationAsyncHandler<DraftOrderLinkSentNotification>
 {
-    private readonly IOptions<EmailSettings> _options = options;
-
     #region Orders
 
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
@@ -111,8 +111,6 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
     {
-        _ = _options;
-
         // Only send payment emails for successful payment transactions (never failed charges or refunds)
         if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
         {
