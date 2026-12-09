@@ -150,6 +150,9 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     if (this._config?.filterValueIds && this._config.filterValueIds.length > 0) {
       params.filterValueIds = this._config.filterValueIds;
     }
+    if (this._config?.ignoreStoreCatalogFilter) {
+      params.ignoreStoreCatalogFilter = true;
+    }
 
     const { data, error } = await MerchelloApi.getProducts(params);
 

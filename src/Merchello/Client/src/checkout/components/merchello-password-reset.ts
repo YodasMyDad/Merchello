@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkoutApi } from "../api/checkout-api.js";
+import { checkoutApi, resolveCheckoutBaseUrl } from "../api/checkout-api.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 @customElement("merchello-password-reset")
@@ -164,7 +164,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
             </div>
           </div>
           <div class="text-center">
-            <a href="/checkout" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
+            <a href="${resolveCheckoutBaseUrl()}" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
               Return to checkout
             </a>
           </div>
@@ -253,7 +253,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
         </button>
 
         <p class="text-center">
-          <a href="/checkout" class="text-sm text-accent hover:underline">Back to checkout</a>
+          <a href="${resolveCheckoutBaseUrl()}" class="text-sm text-accent hover:underline">Back to checkout</a>
         </p>
       </form>
     `;

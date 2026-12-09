@@ -1,6 +1,8 @@
 using Merchello.Core;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Membership;
@@ -54,29 +56,109 @@ public class MerchelloStoreContextMiddleware(
             var isAccessibleBootstrap = path.Equals("/umbraco/api/v1/stores/accessible", StringComparison.OrdinalIgnoreCase);
 
             Guid? umbracoRootKey = null;
-            if (string.IsNullOrWhiteSpace(explicitToken) &&
-                umbracoContextAccessor != null &&
-                umbracoContextAccessor.TryGetUmbracoContext(out var umbracoContext) &&
-                umbracoContext.PublishedRequest?.PublishedContent is { } publishedContent)
+            string? umbracoDomainPathPrefix = null;
+            if (string.IsNullOrWhiteSpace(explicitToken))
             {
-                var root = publishedContent.Root();
-                if (root != null)
+                // First check stashed context from virtual Merchello content finders (ProductContentFinder / CheckoutContentFinder),
+                // whose virtual IPublishedContent nodes do not have an Umbraco site root parent.
+                if (context.Items.TryGetValue(StoreRoutingHelper.StashedRootKeyItemKey, out var stashedRootObj) &&
+                    stashedRootObj is Guid stashedRootKey && stashedRootKey != Guid.Empty)
                 {
-                    umbracoRootKey = root.Key;
-                    var pickerValue = root.Value<string>(Constants.MultiStore.StorePickerPropertyAlias);
-                    if (!string.IsNullOrWhiteSpace(pickerValue))
+                    umbracoRootKey = stashedRootKey;
+                }
+
+                if (context.Items.TryGetValue(StoreRoutingHelper.StashedPickerTokenItemKey, out var stashedPickerObj) &&
+                    stashedPickerObj is string stashedPicker && !string.IsNullOrWhiteSpace(stashedPicker))
+                {
+                    explicitToken = stashedPicker.Trim();
+                }
+
+                if (umbracoContextAccessor != null &&
+                    umbracoContextAccessor.TryGetUmbracoContext(out var umbracoContext) &&
+                    umbracoContext.PublishedRequest is { } publishedRequest)
+                {
+                    if (publishedRequest.Domain?.Uri != null)
                     {
-                        explicitToken = pickerValue.Trim();
+                        umbracoDomainPathPrefix = StoreRoutingHelper.NormalizePathPrefix(publishedRequest.Domain.Uri.AbsolutePath);
+                    }
+
+                    if (publishedRequest.PublishedContent is { } publishedContent)
+                    {
+                        var root = publishedContent.Root();
+                        if (root != null)
+                        {
+                            umbracoRootKey ??= root.Key;
+                            if (string.IsNullOrWhiteSpace(explicitToken))
+                            {
+                                var pickerValue = root.Value<string>(Constants.MultiStore.StorePickerPropertyAlias);
+                                if (!string.IsNullOrWhiteSpace(pickerValue))
+                                {
+                                    explicitToken = pickerValue.Trim();
+                                }
+                            }
+                        }
+                    }
+
+                    if (!umbracoRootKey.HasValue && publishedRequest.Domain != null &&
+                        umbracoContext.Content?.GetById(publishedRequest.Domain.ContentId) is { } domainRoot)
+                    {
+                        umbracoRootKey = domainRoot.Key;
+                        if (string.IsNullOrWhiteSpace(explicitToken))
+                        {
+                            var pickerValue = domainRoot.Value<string>(Constants.MultiStore.StorePickerPropertyAlias);
+                            if (!string.IsNullOrWhiteSpace(pickerValue))
+                            {
+                                explicitToken = pickerValue.Trim();
+                            }
+                        }
                     }
                 }
             }
 
-            var (resolvedStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
-                isAllRequested ? null : explicitToken,
-                umbracoRootKey,
-                context.Request.Host.Value,
-                path,
-                context.RequestAborted);
+            MerchelloStore? resolvedStore = null;
+            var isMultiStoreActive = false;
+
+            // When Umbraco only matched a catch-all root domain (no path prefix) and no explicit header/query
+            // token was provided, let a more specific path-prefix store binding (e.g. "/eu" or "/uk") win
+            // before falling back to the root node's picker/key.
+            if (!hasExplicitRequestToken &&
+                !isBackofficeApi &&
+                string.IsNullOrEmpty(umbracoDomainPathPrefix) &&
+                !string.IsNullOrWhiteSpace(path) &&
+                !string.Equals(path, "/", StringComparison.Ordinal))
+            {
+                var (pathMatchedStore, pathMultiStore) = await multiStoreService.ResolveStoreAsync(
+                    explicitStoreToken: null,
+                    umbracoRootKey: null,
+                    context.Request.Host.Value,
+                    path,
+                    context.RequestAborted);
+                if (pathMatchedStore != null)
+                {
+                    var matchedPrefix = StoreRoutingHelper.ResolveStorePathPrefixForRequest(
+                        pathMatchedStore,
+                        context.Request.Host.Value,
+                        path);
+                    if (!string.IsNullOrEmpty(matchedPrefix) &&
+                        StoreRoutingHelper.MatchesPathPrefix(path, matchedPrefix))
+                    {
+                        resolvedStore = pathMatchedStore;
+                        isMultiStoreActive = pathMultiStore;
+                        umbracoRootKey = pathMatchedStore.Domains
+                            .FirstOrDefault(d => d.UmbracoRootKey.HasValue)?.UmbracoRootKey;
+                    }
+                }
+            }
+
+            if (resolvedStore == null)
+            {
+                (resolvedStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
+                    isAllRequested ? null : explicitToken,
+                    umbracoRootKey,
+                    context.Request.Host.Value,
+                    path,
+                    context.RequestAborted);
+            }
 
             // Fail closed when a caller explicitly targets an unknown or archived/inactive store
             // (allow the switcher bootstrap endpoint to recover stale client sessionStorage cleanly).
@@ -175,6 +257,31 @@ public class MerchelloStoreContextMiddleware(
                     isMultiStoreActive,
                     isAllStoresScope: false);
                 storeContext.SetAllowedStores(null);
+
+                // Resolve and stash effective store path prefix (e.g. "/uk") and Umbraco root key
+                // for checkout redirects and multi-store storefront URLs.
+                if (!isBackofficeApi)
+                {
+                    var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(context);
+                    var resolvedPrefix = !string.IsNullOrEmpty(stashedPrefix)
+                        ? stashedPrefix
+                        : StoreRoutingHelper.ResolveStorePathPrefixForRequest(
+                            resolvedStore,
+                            context.Request.Host.Value,
+                            path,
+                            umbracoDomainPathPrefix);
+                    context.Items[StoreRoutingHelper.StashedPathPrefixItemKey] = resolvedPrefix;
+
+                    if (umbracoRootKey.HasValue)
+                    {
+                        context.Items[StoreRoutingHelper.StashedRootKeyItemKey] = umbracoRootKey.Value;
+                    }
+                    else if (!context.Items.ContainsKey(StoreRoutingHelper.StashedRootKeyItemKey) &&
+                             resolvedStore.Domains.FirstOrDefault(d => d.UmbracoRootKey.HasValue)?.UmbracoRootKey is { } domainRootKey)
+                    {
+                        context.Items[StoreRoutingHelper.StashedRootKeyItemKey] = domainRootKey;
+                    }
+                }
             }
         }
         catch (Exception ex)

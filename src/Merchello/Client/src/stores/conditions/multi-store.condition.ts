@@ -5,6 +5,7 @@ import type {
   UmbExtensionCondition,
 } from "@umbraco-cms/backoffice/extension-api";
 import { UmbConditionBase } from "@umbraco-cms/backoffice/extension-registry";
+import { isApiAuthReady } from "@api/merchello-api.js";
 import {
   getAccessibleStores,
   isMultiStoreActive,
@@ -36,9 +37,11 @@ export class MerchelloMultiStoreCondition
       this.permitted = state.isMultiStore;
     });
 
-    void getAccessibleStores().then((state) => {
-      this.permitted = state.isMultiStore;
-    });
+    if (isApiAuthReady()) {
+      void getAccessibleStores().then((state) => {
+        this.permitted = state.isMultiStore;
+      });
+    }
   }
 
   override destroy(): void {

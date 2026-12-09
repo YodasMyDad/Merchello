@@ -5,6 +5,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Site.Shared.Helpers;
 using Merchello.Site.Shared.Services;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.PublishedCache;
@@ -67,11 +68,13 @@ public class ProductBoxViewComponent(
             }
         }
 
+        var pathPrefix = StorefrontSiteHelper.GetStorePathPrefix(HttpContext);
         var productUrl = product.ProductRoot?.RootUrl != null
-            ? (preferVariantUrl && !product.Default && !string.IsNullOrEmpty(product.Url)
-                ? $"/{product.ProductRoot.RootUrl}/{product.Url}"
-                : $"/{product.ProductRoot.RootUrl}")
-            : $"/products/{product.Id}";
+            ? StorefrontSiteHelper.BuildProductUrl(
+                pathPrefix,
+                product.ProductRoot.RootUrl,
+                preferVariantUrl && !product.Default && !string.IsNullOrEmpty(product.Url) ? product.Url : null)
+            : (string.IsNullOrEmpty(pathPrefix) ? $"/products/{product.Id}" : $"{pathPrefix}/products/{product.Id}");
 
         var normalizedHeadingTag = headingTag is "h2" or "h3" or "h4" ? headingTag : "h3";
 

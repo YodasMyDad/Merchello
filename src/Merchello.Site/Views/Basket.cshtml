@@ -1,6 +1,7 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Basket>
 @using System.Text.Json
 @using Merchello.Core.Storefront.Dtos
+@using Merchello.Site.Shared.Helpers
 @{
     Layout = "Website.cshtml";
     var basketData = (StorefrontBasketDto)ViewBag.BasketData;
@@ -9,7 +10,9 @@
     var configJson = JsonSerializer.Serialize(basketData, jsonOptions);
     var itemMetaJson = JsonSerializer.Serialize(itemMeta, jsonOptions);
 
-    var root = Umbraco.ContentAtRoot().FirstOrDefault();
+    var root = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model);
+    var homeUrl = StorefrontSiteHelper.ResolveHomeUrl(Context, root);
+    var checkoutUrl = StorefrontSiteHelper.ResolveCheckoutUrl(Context, root);
     var suggestedCategories = root?.Children()
         .Where(x => x.ContentType.Alias == "category")
         .Take(4)
@@ -24,7 +27,7 @@
 
     <nav aria-label="Breadcrumb" class="site-breadcrumb-nav">
         <ol class="breadcrumb site-breadcrumb mb-0">
-            <li class="breadcrumb-item"><a href="/">Home</a></li>
+            <li class="breadcrumb-item"><a href="@homeUrl">Home</a></li>
             <li class="breadcrumb-item active" aria-current="page">Basket</li>
         </ol>
     </nav>
@@ -41,7 +44,7 @@
             <h1 class="h3 mb-2">Your basket is empty</h1>
             <p class="text-muted mb-4">Looks like you haven&rsquo;t added any items yet. Explore our collections to get started.</p>
             <div class="d-flex flex-wrap justify-content-center gap-2">
-                <a href="/" class="btn btn-primary btn-lg">Continue Shopping</a>
+                <a href="@homeUrl" class="btn btn-primary btn-lg">Continue Shopping</a>
                 @foreach (var category in suggestedCategories)
                 {
                     <a href="@category.Url()" class="btn btn-outline-dark">@category.Name</a>
@@ -330,7 +333,7 @@
                 </template>
 
                 <div class="mt-4">
-                    <a href="/" class="btn btn-outline-dark w-100 w-lg-auto">
+                    <a href="@homeUrl" class="btn btn-outline-dark w-100 w-lg-auto">
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" class="me-2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m6-6-6 6 6 6" />
                         </svg>
@@ -400,7 +403,7 @@
                        x-show="displayPricesIncTax && taxIncludedMessage"
                        x-text="taxIncludedMessage"></p>
 
-                    <a href="/checkout"
+                    <a href="@checkoutUrl"
                        class="btn btn-primary btn-lg w-100 mt-3"
                        :class="{ 'disabled': !allItemsAvailable }"
                        :aria-disabled="!allItemsAvailable ? 'true' : null"

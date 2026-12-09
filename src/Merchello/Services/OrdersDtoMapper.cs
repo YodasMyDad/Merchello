@@ -80,6 +80,7 @@ public class OrdersDtoMapper(
         {
             Id = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
+            StoreId = invoice.StoreId,
             DateCreated = invoice.DateCreated,
             CustomerName = invoice.BillingAddress?.Name ?? "Unknown",
             Channel = invoice.Channel,

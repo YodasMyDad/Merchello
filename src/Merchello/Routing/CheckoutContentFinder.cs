@@ -1,32 +1,81 @@
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Routing;
+using Umbraco.Cms.Core.Web;
 
 namespace Merchello.Routing;
 
 /// <summary>
-/// Content finder that intercepts /checkout/* URLs (and configured RecoveryUrlBase paths)
-/// and creates virtual IPublishedContent for checkout steps.
+/// Content finder that intercepts /checkout/* (and store-prefixed /{storePrefix}/checkout/*)
+/// as well as configured RecoveryUrlBase paths, creating virtual IPublishedContent for checkout steps.
 /// Registered after Umbraco's default ContentFinderByUrl so Umbraco content is checked first.
 /// </summary>
 public class CheckoutContentFinder(
     ILogger<CheckoutContentFinder> logger,
-    IOptions<AbandonedCheckoutSettings>? abandonedCheckoutOptions = null) : IContentFinder
+    IOptions<AbandonedCheckoutSettings>? abandonedCheckoutOptions = null,
+    IServiceScopeFactory? scopeFactory = null,
+    IHttpContextAccessor? httpContextAccessor = null,
+    IUmbracoContextAccessor? umbracoContextAccessor = null) : IContentFinder
 {
     private const string CheckoutPrefix = "checkout";
 
     /// <summary>
     /// Attempts to find content for the request by matching checkout URLs.
     /// </summary>
-    public Task<bool> TryFindContent(IPublishedRequestBuilder request)
+    public async Task<bool> TryFindContent(IPublishedRequestBuilder request)
     {
-        var path = request.AbsolutePathDecoded.Trim('/');
+        var rawPath = request.AbsolutePathDecoded.Trim('/');
+        if (string.IsNullOrEmpty(rawPath))
+        {
+            return false;
+        }
+
+        string storePathPrefix = string.Empty;
+        var path = rawPath;
+
+        // Check fast-path without DB scope if path clearly isn't checkout or a store-prefixed checkout path,
+        // otherwise resolve store prefix (supports /uk/checkout, /eu/checkout/confirmation/{id}, etc.)
+        var mightBeCheckoutOrRecovery =
+            rawPath.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) ||
+            rawPath.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase) ||
+            rawPath.Contains($"/{CheckoutPrefix}", StringComparison.OrdinalIgnoreCase) ||
+            IsMatchingCustomRecoveryBase(rawPath) ||
+            HasCustomRecoverySegment(rawPath);
+
+        if (!mightBeCheckoutOrRecovery)
+        {
+            return false;
+        }
+
+        if (scopeFactory != null)
+        {
+            using var scope = scopeFactory.CreateScope();
+            var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+            var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+            var (_, _, resolvedPrefix) = await StoreRoutingHelper.ResolveForContentFinderAsync(
+                request,
+                httpContextAccessor?.HttpContext,
+                umbracoContextAccessor,
+                multiStoreService,
+                storeContext);
+            storePathPrefix = resolvedPrefix;
+            path = StoreRoutingHelper.StripPathPrefix(rawPath, storePathPrefix);
+        }
+        else if (request.Domain?.Uri != null)
+        {
+            storePathPrefix = StoreRoutingHelper.NormalizePathPrefix(request.Domain.Uri.AbsolutePath);
+            path = StoreRoutingHelper.StripPathPrefix(rawPath, storePathPrefix);
+        }
+
         if (string.IsNullOrEmpty(path))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         // Allow custom relative RecoveryUrlBase paths (e.g., /cart/recover/{token}) to route to MerchelloCheckoutController
@@ -37,7 +86,7 @@ public class CheckoutContentFinder(
             !path.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) &&
             !path.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -47,7 +96,7 @@ public class CheckoutContentFinder(
         Guid? invoiceId = null;
 
         // For confirmation and post-purchase steps, extract the invoice ID from the URL
-        // e.g., /checkout/confirmation/{invoiceId} or /checkout/post-purchase/{invoiceId}
+        // e.g., /checkout/confirmation/{invoiceId} or /uk/checkout/post-purchase/{invoiceId}
         if ((step == CheckoutStep.Confirmation || step == CheckoutStep.PostPurchase) && segments.Length > 2)
         {
             if (Guid.TryParse(segments[2], out var id))
@@ -56,12 +105,38 @@ public class CheckoutContentFinder(
             }
         }
 
-        var checkoutPage = new MerchelloCheckoutPage(step, invoiceId);
+        var checkoutPage = new MerchelloCheckoutPage(
+            step,
+            invoiceId,
+            string.IsNullOrEmpty(storePathPrefix) ? null : storePathPrefix);
         request.SetPublishedContent(checkoutPage);
 
-        logger.LogDebug("Resolved checkout step: {Step}, InvoiceId: {InvoiceId}", step, invoiceId);
+        logger.LogDebug("Resolved checkout step: {Step}, InvoiceId: {InvoiceId}, StorePrefix: {StorePrefix}", step, invoiceId, storePathPrefix);
 
-        return Task.FromResult(true);
+        return true;
+    }
+
+    private bool HasCustomRecoverySegment(string normalizedPath)
+    {
+        var configured = abandonedCheckoutOptions?.Value.RecoveryUrlBase;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return false;
+        }
+
+        var trimmed = configured.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        {
+            trimmed = absoluteUri.AbsolutePath;
+        }
+
+        var basePrefix = trimmed.Trim('/');
+        if (string.IsNullOrEmpty(basePrefix))
+        {
+            return false;
+        }
+
+        return normalizedPath.Contains($"/{basePrefix}/", StringComparison.OrdinalIgnoreCase);
     }
 
     private bool IsMatchingCustomRecoveryBase(string normalizedPath)

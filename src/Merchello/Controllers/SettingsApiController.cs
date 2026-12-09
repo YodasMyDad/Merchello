@@ -51,9 +51,11 @@ public class SettingsApiController(
         var currencyCode = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
             ? settings.Value.StoreCurrencyCode
             : runtimeSettings.Merchello.StoreCurrencyCode;
-        var currencySymbol = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.CurrencySymbol)
-            ? settings.Value.CurrencySymbol
-            : runtimeSettings.Merchello.CurrencySymbol;
+        var currencySymbol = currencyService != null
+            ? currencyService.GetCurrency(currencyCode).Symbol
+            : (string.IsNullOrWhiteSpace(runtimeSettings.Merchello.CurrencySymbol)
+                ? settings.Value.CurrencySymbol
+                : runtimeSettings.Merchello.CurrencySymbol);
 
         return Ok(new StoreSettingsDto
         {

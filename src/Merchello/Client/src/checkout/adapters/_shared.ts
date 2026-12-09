@@ -343,10 +343,37 @@ export async function fetchWithTimeout(
   timeoutMs = 30000,
 ): Promise<Response> {
   const resolvedUrl = resolveCheckoutApiUrl(url);
+  const storeKey =
+    window.MerchelloPayment?.storeKey?.trim() ||
+    window.merchelloStore?.storeKey?.trim() ||
+    (typeof document !== "undefined"
+      ? document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim() || ""
+      : "");
   const requestOptions: RequestInit = {
     credentials: "include",
     ...options,
   };
+  if (storeKey) {
+    if (requestOptions.headers instanceof Headers) {
+      const merged = new Headers(requestOptions.headers);
+      if (!merged.has("X-Merchello-Store")) {
+        merged.set("X-Merchello-Store", storeKey);
+      }
+      requestOptions.headers = merged;
+    } else if (Array.isArray(requestOptions.headers)) {
+      const hasHeader = requestOptions.headers.some(([k]) => k.toLowerCase() === "x-merchello-store");
+      if (!hasHeader) {
+        requestOptions.headers = [...requestOptions.headers, ["X-Merchello-Store", storeKey]];
+      }
+    } else {
+      const record: Record<string, string> = { ...(requestOptions.headers ?? {}) };
+      const hasHeader = Object.keys(record).some((k) => k.toLowerCase() === "x-merchello-store");
+      if (!hasHeader) {
+        record["X-Merchello-Store"] = storeKey;
+      }
+      requestOptions.headers = record;
+    }
+  }
   if (window.MerchelloPayment?.fetchWithTimeout) {
     return window.MerchelloPayment.fetchWithTimeout(resolvedUrl, requestOptions, timeoutMs);
   }

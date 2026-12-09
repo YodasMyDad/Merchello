@@ -9,10 +9,11 @@ namespace Merchello.Models;
 /// </summary>
 public class MerchelloCheckoutPage : IPublishedContent
 {
-    public MerchelloCheckoutPage(CheckoutStep step, Guid? invoiceId = null)
+    public MerchelloCheckoutPage(CheckoutStep step, Guid? invoiceId = null, string? storePathPrefix = null)
     {
         Step = step;
         InvoiceId = invoiceId;
+        StorePathPrefix = storePathPrefix;
     }
 
     /// <summary>
@@ -24,6 +25,11 @@ public class MerchelloCheckoutPage : IPublishedContent
     /// The invoice ID for the confirmation step (extracted from /checkout/confirmation/{invoiceId}).
     /// </summary>
     public Guid? InvoiceId { get; }
+
+    /// <summary>
+    /// Optional matched store path prefix (e.g. "/uk") when checkout was routed under a path-prefixed store.
+    /// </summary>
+    public string? StorePathPrefix { get; }
 
     // Route hijacking trigger - Umbraco finds MerchelloCheckoutController
     public IPublishedContentType ContentType => MerchelloCheckoutContentType.Instance;

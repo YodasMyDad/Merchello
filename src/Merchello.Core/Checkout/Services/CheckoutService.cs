@@ -412,7 +412,8 @@ public class CheckoutService(
                 }
 
                 // User is not logged in or has items added before logging in, retrieve using cookie
-                var basketId = httpContext?.Request.Cookies[Constants.Cookies.BasketId];
+                var basketCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
+                var basketId = httpContext?.Request.Cookies[basketCookieName];
                 if (!string.IsNullOrEmpty(basketId) && Guid.TryParse(basketId, out var parsedBasketId))
                 {
                     // LineItems stored as JSON, loaded automatically with basket
@@ -503,7 +504,7 @@ public class CheckoutService(
         if (mergedIntoUserBasket && basket != null && httpContext != null && !httpContext.Response.HasStarted)
         {
             httpContext.Response.Cookies.Append(
-                Constants.Cookies.BasketId,
+                StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
                 basket.Id.ToString(),
                 StorefrontCookieHelper.BuildAppendOptions(
                     _settings.Cookies,
@@ -997,7 +998,7 @@ public class CheckoutService(
         {
             var httpContext = httpContextAccessor.HttpContext;
             httpContext?.Response.Cookies.Append(
-                Constants.Cookies.BasketId,
+                StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
                 basket.Id.ToString(),
                 StorefrontCookieHelper.BuildAppendOptions(
                     _settings.Cookies,
@@ -1713,7 +1714,7 @@ public class CheckoutService(
                 }
 
                 httpContext.Response.Cookies.Delete(
-                    Constants.Cookies.BasketId,
+                    StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
                     StorefrontCookieHelper.BuildDeleteOptions(
                         _settings.Cookies,
                         httpContext,
@@ -1911,7 +1912,8 @@ public class CheckoutService(
             : currencyService.GetCurrency(storeCurrency).Symbol;
 
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext?.Request.Cookies.TryGetValue(Constants.Cookies.Currency, out var cookieCurrency) == true &&
+        var currencyCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.Currency, storeContext);
+        if (httpContext?.Request.Cookies.TryGetValue(currencyCookieName, out var cookieCurrency) == true &&
             !string.IsNullOrWhiteSpace(cookieCurrency))
         {
             var normalized = cookieCurrency.Trim().ToUpperInvariant();

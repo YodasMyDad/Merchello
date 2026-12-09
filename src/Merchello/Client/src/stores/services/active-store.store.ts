@@ -210,6 +210,11 @@ export async function setActiveStore(storeId: string | undefined): Promise<Activ
 
   notifyListeners();
 
+  // Refresh store-scoped settings and permissions BEFORE broadcasting the change event
+  // so workspace listeners reading getStoreSettings() immediately observe the new store's
+  // currency, mode, and refund caps rather than stale values from the previous store.
+  await Promise.all([refreshStoreSettings(), refreshPermissions()]);
+
   const nextState = buildState();
   if (typeof window !== "undefined") {
     window.dispatchEvent(
@@ -222,8 +227,7 @@ export async function setActiveStore(storeId: string | undefined): Promise<Activ
     );
   }
 
-  await Promise.all([refreshStoreSettings(), refreshPermissions()]);
-  return buildState();
+  return nextState;
 }
 
 export function applyAccessibleStoresSnapshot(

@@ -11,11 +11,14 @@ import type {
   StoreDetailDto,
   StoreDomainInputDto,
   StoreSummaryDto,
+  StoreUmbracoRootOptionDto,
+  StoreUserGroupOptionDto,
 } from "@stores/types/store.types.js";
 import { formatStoreModeLabel, toNumericStoreMode } from "@stores/types/store.types.js";
 import { refreshAccessibleStores, setActiveStore } from "@stores/services/active-store.store.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 
 type DetailTab = "general" | "domains" | "catalog" | "providers";
 
@@ -23,6 +26,9 @@ type DetailTab = "general" | "domains" | "catalog" | "providers";
 export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _stores: StoreSummaryDto[] = [];
   @state() private _warehouses: WarehouseListDto[] = [];
+  @state() private _userGroups: StoreUserGroupOptionDto[] = [];
+  @state() private _umbracoRoots: StoreUmbracoRootOptionDto[] = [];
+  @state() private _productNameByRootId: Record<string, string> = {};
   @state() private _selectedStore: StoreDetailDto | null = null;
   @state() private _activeTab: DetailTab = "general";
   @state() private _isLoading = true;
@@ -32,6 +38,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   // Create Store form state
   @state() private _createName = "";
   @state() private _createKey = "";
+  @state() private _createKeyManuallyEdited = false;
   @state() private _createCurrency = "USD";
   @state() private _createCountry = "US";
   @state() private _createMode: 0 | 1 = 0;
@@ -45,14 +52,14 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _editIsDefault = false;
   @state() private _editSortOrder = 0;
   @state() private _editStoreMode: 0 | 1 = 0;
-  @state() private _editAllowedGroupKeysText = "";
+  @state() private _editAllowedGroupKeys: string[] = [];
 
   // Domains draft state
   @state() private _editDomains: StoreDomainInputDto[] = [];
 
   // Catalog & Warehouses draft state
   @state() private _editRestrictCatalog = false;
-  @state() private _editProductRootIdsText = "";
+  @state() private _editProductRootIds: string[] = [];
   @state() private _editRestrictWarehouses = false;
   @state() private _editWarehouseIds: string[] = [];
 
@@ -85,9 +92,11 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _loadInitial(): Promise<void> {
     this._isLoading = true;
-    const [storesResult, warehousesResult] = await Promise.all([
+    const [storesResult, warehousesResult, optionsResult, productsResult] = await Promise.all([
       MerchelloApi.getStores(true),
       MerchelloApi.getWarehousesList(),
+      MerchelloApi.getStoreManagementOptions(),
+      MerchelloApi.getProducts({ page: 1, pageSize: 200, ignoreStoreCatalogFilter: true }),
     ]);
     if (!this.isConnected) return;
     this._isLoading = false;
@@ -101,13 +110,24 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
     this._stores = storesResult.data ?? [];
     this._warehouses = warehousesResult.data ?? [];
+    this._userGroups = optionsResult.data?.userGroups ?? [];
+    this._umbracoRoots = optionsResult.data?.umbracoRoots ?? [];
+
+    const nameMap: Record<string, string> = { ...this._productNameByRootId };
+    for (const item of productsResult.data?.items ?? []) {
+      if (item.productRootId && item.rootName) {
+        nameMap[item.productRootId.toLowerCase()] = item.rootName;
+      }
+    }
+    this._productNameByRootId = nameMap;
 
     if (this._selectedStore) {
-      await this._selectStore(this._selectedStore.id);
+      await this._selectStore(this._selectedStore.id, false);
     }
   }
 
-  private async _selectStore(storeId: string): Promise<void> {
+  private async _selectStore(storeId: string, resetTabIfChanged = true): Promise<void> {
+    const isDifferentStore = this._selectedStore?.id.toLowerCase() !== storeId.toLowerCase();
     this._isBusy = true;
     const { data, error } = await MerchelloApi.getStore(storeId);
     if (!this.isConnected) return;
@@ -120,13 +140,17 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
+    if (resetTabIfChanged && isDifferentStore) {
+      this._activeTab = "general";
+    }
+
     this._selectedStore = data;
     this._editDisplayName = data.displayName;
     this._editIsActive = data.isActive;
     this._editIsDefault = data.isDefault;
     this._editSortOrder = data.sortOrder;
     this._editStoreMode = toNumericStoreMode(data.storeMode);
-    this._editAllowedGroupKeysText = (data.allowedUserGroupKeys ?? []).join(", ");
+    this._editAllowedGroupKeys = [...(data.allowedUserGroupKeys ?? [])];
     this._editDomains = (data.domains ?? []).map((d) => ({
       umbracoRootKey: d.umbracoRootKey,
       hostname: d.hostname,
@@ -135,9 +159,21 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       isPrimary: d.isPrimary,
     }));
     this._editRestrictCatalog = data.restrictCatalogToAssignedProducts;
-    this._editProductRootIdsText = (data.assignedProductRootIds ?? []).join("\n");
+    this._editProductRootIds = [...(data.assignedProductRootIds ?? [])];
     this._editRestrictWarehouses = data.restrictWarehousesToAssigned;
     this._editWarehouseIds = [...(data.assignedWarehouseIds ?? [])];
+  }
+
+  private _resetCreateForm(): void {
+    this._createName = "";
+    this._createKey = "";
+    this._createKeyManuallyEdited = false;
+    this._createCurrency = "USD";
+    this._createCountry = "US";
+    this._createMode = 0;
+    this._createCloneFromId = "";
+    this._createHostname = "";
+    this._createPathPrefix = "";
   }
 
   private _slugifyStoreKey(name: string): string {
@@ -184,21 +220,72 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       data: { headline: "Store created", message: `${data.displayName} (${data.storeKey})` },
     });
     this._showCreateForm = false;
-    this._createName = "";
-    this._createKey = "";
-    this._createHostname = "";
-    this._createPathPrefix = "";
+    this._resetCreateForm();
     await refreshAccessibleStores();
     await this._loadInitial();
     await this._selectStore(data.id);
   }
 
-  private _parseGuidList(raw: string): string[] {
-    const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    return raw
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter((s) => guidPattern.test(s));
+  private async _handlePickCatalogProducts(): Promise<void> {
+    if (!this.#modalManager || !this._selectedStore) return;
+    const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
+      data: {
+        config: {
+          currencySymbol: this._selectedStore.storeCurrencySymbol || "$",
+          currencyCode: this._selectedStore.storeCurrencyCode || "USD",
+          selectRoots: true,
+          propertyEditorMode: true,
+          showAddons: false,
+          ignoreStoreCatalogFilter: true,
+          excludeProductIds: this._editProductRootIds,
+        },
+      },
+    });
+    try {
+      const value = await modal.onSubmit();
+      const selections = value?.selections ?? [];
+      if (selections.length === 0) return;
+
+      const existingLower = new Set(this._editProductRootIds.map((id) => id.toLowerCase()));
+      const addedIds: string[] = [];
+      const nextNames: Record<string, string> = { ...this._productNameByRootId };
+
+      for (const sel of selections) {
+        const rootId = sel.productRootId || sel.productId;
+        if (!rootId) continue;
+        const lower = rootId.toLowerCase();
+        if (sel.name) {
+          nextNames[lower] = sel.name;
+        }
+        if (!existingLower.has(lower)) {
+          existingLower.add(lower);
+          addedIds.push(rootId);
+        }
+      }
+
+      this._productNameByRootId = nextNames;
+      if (addedIds.length > 0) {
+        this._editProductRootIds = [...this._editProductRootIds, ...addedIds];
+      }
+    } catch {
+      // User cancelled picker
+    }
+  }
+
+  private _removeCatalogProduct(productRootId: string): void {
+    const target = productRootId.toLowerCase();
+    this._editProductRootIds = this._editProductRootIds.filter((id) => id.toLowerCase() !== target);
+  }
+
+  private _toggleUserGroup(groupKey: string, checked: boolean): void {
+    const lower = groupKey.toLowerCase();
+    if (checked) {
+      if (!this._editAllowedGroupKeys.some((k) => k.toLowerCase() === lower)) {
+        this._editAllowedGroupKeys = [...this._editAllowedGroupKeys, groupKey];
+      }
+    } else {
+      this._editAllowedGroupKeys = this._editAllowedGroupKeys.filter((k) => k.toLowerCase() !== lower);
+    }
   }
 
   private async _handleSaveMetadata(): Promise<void> {
@@ -210,7 +297,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       isDefault: this._editIsDefault,
       sortOrder: this._editSortOrder,
       storeMode: this._editStoreMode,
-      allowedUserGroupKeys: this._parseGuidList(this._editAllowedGroupKeysText),
+      allowedUserGroupKeys: this._editAllowedGroupKeys,
     });
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -301,27 +388,39 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   private async _handleSaveCatalogAndWarehouses(): Promise<void> {
     if (!this._selectedStore) return;
     this._isBusy = true;
-    const productRootIds = this._parseGuidList(this._editProductRootIdsText);
 
-    const [catalogRes, warehouseRes] = await Promise.all([
-      MerchelloApi.setStoreCatalog(this._selectedStore.id, {
-        restrictCatalogToAssignedProducts: this._editRestrictCatalog,
-        productRootIds,
-      }),
-      MerchelloApi.setStoreWarehouses(this._selectedStore.id, {
-        restrictWarehousesToAssigned: this._editRestrictWarehouses,
-        warehouseIds: this._editWarehouseIds,
-      }),
-    ]);
+    // Run catalog and warehouse updates sequentially so SQLite never hits a concurrent write lock
+    // updating the same merchelloStores row in parallel.
+    const catalogRes = await MerchelloApi.setStoreCatalog(this._selectedStore.id, {
+      restrictCatalogToAssignedProducts: this._editRestrictCatalog,
+      productRootIds: this._editProductRootIds,
+    });
+
+    if (!this.isConnected) return;
+    if (catalogRes.error) {
+      this._isBusy = false;
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: "Failed to save catalog scoping",
+          message: catalogRes.error.message,
+        },
+      });
+      return;
+    }
+
+    const warehouseRes = await MerchelloApi.setStoreWarehouses(this._selectedStore.id, {
+      restrictWarehousesToAssigned: this._editRestrictWarehouses,
+      warehouseIds: this._editWarehouseIds,
+    });
 
     if (!this.isConnected) return;
     this._isBusy = false;
 
-    if (catalogRes.error || warehouseRes.error) {
+    if (warehouseRes.error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to save scoping",
-          message: catalogRes.error?.message ?? warehouseRes.error?.message ?? "Unknown error",
+          headline: "Failed to save warehouse scoping",
+          message: warehouseRes.error.message,
         },
       });
       return;
@@ -407,6 +506,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                     label="Create store"
                     @click=${() => {
                       this._showCreateForm = !this._showCreateForm;
+                      this._resetCreateForm();
                     }}
                   >
                     ${this._showCreateForm ? "Cancel" : "Create Store"}
@@ -519,7 +619,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
               @input=${(e: Event) => {
                 const value = (e.target as HTMLInputElement).value;
                 this._createName = value;
-                if (!this._createKey) {
+                if (!this._createKeyManuallyEdited) {
                   this._createKey = this._slugifyStoreKey(value);
                 }
               }}
@@ -532,7 +632,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
               placeholder="uk-flagship"
               .value=${this._createKey}
               @input=${(e: Event) => {
-                this._createKey = (e.target as HTMLInputElement).value;
+                const value = (e.target as HTMLInputElement).value;
+                this._createKey = value;
+                this._createKeyManuallyEdited = value.trim().length > 0;
               }}
             ></uui-input>
           </div>
@@ -742,16 +844,30 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="field full-width">
-          <label>Allowed Umbraco User Group Keys (comma-separated GUIDs; leave empty to allow all Merchello staff)</label>
-          <uui-input
-            label="Allowed User Group Keys"
-            placeholder="Empty = all Merchello section users (Administrators always have access)"
-            .value=${this._editAllowedGroupKeysText}
-            ?disabled=${!this._canWriteSettings}
-            @input=${(e: Event) => {
-              this._editAllowedGroupKeysText = (e.target as HTMLInputElement).value;
-            }}
-          ></uui-input>
+          <label>Allowed Umbraco User Groups (leave all unchecked to allow all Merchello staff; Administrators always have access)</label>
+          ${this._userGroups.length > 0
+            ? html`
+                <div class="warehouse-checks">
+                  ${this._userGroups.map((group) => {
+                    const checked = this._editAllowedGroupKeys.some(
+                      (k) => k.toLowerCase() === group.key.toLowerCase(),
+                    );
+                    return html`
+                      <label class="check-item">
+                        <input
+                          type="checkbox"
+                          .checked=${checked}
+                          ?disabled=${!this._canWriteSettings}
+                          @change=${(e: Event) =>
+                            this._toggleUserGroup(group.key, (e.target as HTMLInputElement).checked)}
+                        />
+                        <span>${group.name} <code class="inline-code">${group.alias}</code></span>
+                      </label>
+                    `;
+                  })}
+                </div>
+              `
+            : html`<p class="hint">No Umbraco user groups returned.</p>`}
         </div>
 
         ${this._canWriteSettings
@@ -777,16 +893,35 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     return html`
       <div class="tab-content">
         <p class="hint">
-          Bind Umbraco root content keys, hostnames, and/or path prefixes (e.g. <code>shop.example.com</code> + <code>/uk</code>)
-          to resolve this store automatically on storefront requests.
+          Bind Umbraco site roots, hostnames, and/or path prefixes (e.g. <code>shop.example.com</code> + <code>/uk</code>,
+          or leave Hostname blank with Path Prefix <code>/uk</code> to match any environment/localhost) to resolve this store
+          automatically on storefront requests.
         </p>
 
+        ${this._editDomains.length > 0
+          ? html`
+              <div class="domain-row domain-header" aria-hidden="true">
+                <span>Hostname (optional)</span>
+                <span>Path Prefix</span>
+                <span>Culture</span>
+                <span>Umbraco Site Root</span>
+                <span>Primary</span>
+                <span></span>
+              </div>
+            `
+          : nothing}
+
         ${this._editDomains.map(
-          (domain, index) => html`
+          (domain, index) => {
+            const currentRootKey = (domain.umbracoRootKey ?? "").trim();
+            const hasKnownRoot =
+              !currentRootKey ||
+              this._umbracoRoots.some((r) => r.key.toLowerCase() === currentRootKey.toLowerCase());
+            return html`
             <div class="domain-row">
               <uui-input
                 label="Hostname"
-                placeholder="shop.example.com"
+                placeholder="Any host (or shop.example.com)"
                 .value=${domain.hostname ?? ""}
                 ?disabled=${!this._canWriteSettings}
                 @input=${(e: Event) => {
@@ -817,17 +952,35 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                   this._editDomains = next;
                 }}
               ></uui-input>
-              <uui-input
-                label="Umbraco Root Key"
-                placeholder="Umbraco root GUID (optional)"
-                .value=${domain.umbracoRootKey ?? ""}
+              <select
+                class="native-select"
+                aria-label="Umbraco Site Root"
+                .value=${currentRootKey}
                 ?disabled=${!this._canWriteSettings}
-                @input=${(e: Event) => {
+                @change=${(e: Event) => {
                   const next = [...this._editDomains];
-                  next[index] = { ...next[index], umbracoRootKey: (e.target as HTMLInputElement).value };
+                  next[index] = {
+                    ...next[index],
+                    umbracoRootKey: (e.target as HTMLSelectElement).value || null,
+                  };
                   this._editDomains = next;
                 }}
-              ></uui-input>
+              >
+                <option value="">None (match by host/path)</option>
+                ${this._umbracoRoots.map(
+                  (root) => html`
+                    <option
+                      value=${root.key}
+                      ?selected=${root.key.toLowerCase() === currentRootKey.toLowerCase()}
+                    >
+                      ${root.name}${root.url ? ` (${root.url})` : ""}
+                    </option>
+                  `,
+                )}
+                ${!hasKnownRoot
+                  ? html`<option value=${currentRootKey} selected>Custom (${currentRootKey})</option>`
+                  : nothing}
+              </select>
               <uui-toggle
                 label="Primary"
                 .checked=${domain.isPrimary}
@@ -856,7 +1009,8 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                   `
                 : nothing}
             </div>
-          `,
+          `;
+          },
         )}
 
         ${this._canWriteSettings
@@ -946,18 +1100,60 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             }}
           ></uui-toggle>
 
-          <div class="field full-width">
-            <label>Assigned Product Root GUIDs (one per line or comma-separated)</label>
-            <textarea
-              class="guid-textarea"
-              rows="4"
-              ?disabled=${!this._canWriteSettings || !this._editRestrictCatalog}
-              .value=${this._editProductRootIdsText}
-              @input=${(e: Event) => {
-                this._editProductRootIdsText = (e.target as HTMLTextAreaElement).value;
-              }}
-            ></textarea>
+          <div class="catalog-products-header">
+            <span class="field-label">Assigned Products (${this._editProductRootIds.length})</span>
+            ${this._canWriteSettings
+              ? html`
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label="Select products"
+                    ?disabled=${!this._editRestrictCatalog || this._isBusy}
+                    @click=${() => void this._handlePickCatalogProducts()}
+                  >
+                    Select Products
+                  </uui-button>
+                `
+              : nothing}
           </div>
+
+          ${this._editProductRootIds.length === 0
+            ? html`
+                <p class="hint">
+                  ${this._editRestrictCatalog
+                    ? "No products assigned yet. Click Select Products above (or assign stores from a product's Store Availability panel)."
+                    : "Catalog restriction is off — this store serves the full shared catalog."}
+                </p>
+              `
+            : html`
+                <div class="assigned-product-list">
+                  ${this._editProductRootIds.map((rootId) => {
+                    const displayName = this._productNameByRootId[rootId.toLowerCase()];
+                    return html`
+                      <div class="assigned-product-row">
+                        <div class="assigned-product-info">
+                          <strong>${displayName ?? "Product"}</strong>
+                          <code class="sub-code">${rootId}</code>
+                        </div>
+                        ${this._canWriteSettings
+                          ? html`
+                              <uui-button
+                                compact
+                                look="outline"
+                                color="danger"
+                                label="Remove product"
+                                ?disabled=${!this._editRestrictCatalog || this._isBusy}
+                                @click=${() => this._removeCatalogProduct(rootId)}
+                              >
+                                Remove
+                              </uui-button>
+                            `
+                          : nothing}
+                      </div>
+                    `;
+                  })}
+                </div>
+              `}
         </div>
 
         ${this._canWriteSettings
@@ -1093,12 +1289,75 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
     .row-actions,
     .form-actions,
-    .tabs,
-    .webhook-cell {
+    .tabs {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: var(--uui-size-space-2, 8px);
+    }
+
+    .webhook-cell {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: var(--uui-size-space-2, 8px);
+    }
+
+    .webhook-cell code {
+      word-break: break-all;
+    }
+
+    .webhook-cell uui-button {
+      flex-shrink: 0;
+    }
+
+    .domain-header {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--uui-color-text-alt, #6b7280);
+      margin-bottom: var(--uui-size-space-2, 6px);
+    }
+
+    .inline-code {
+      font-size: 0.78rem;
+      color: var(--uui-color-text-alt, #6b7280);
+    }
+
+    .catalog-products-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3, 12px);
+    }
+
+    .field-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--uui-color-text, #1b264f);
+    }
+
+    .assigned-product-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2, 8px);
+    }
+
+    .assigned-product-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3, 12px);
+      padding: var(--uui-size-space-2, 8px) var(--uui-size-space-3, 12px);
+      border: 1px solid var(--uui-color-border, #e9e9eb);
+      border-radius: var(--uui-border-radius, 4px);
+      background: var(--uui-color-surface, #fff);
+    }
+
+    .assigned-product-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
     }
 
     .tabs {

@@ -86,11 +86,12 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     e.preventDefault();
   };
 
-  #onWillChangeState = async (e: CustomEvent<{ url?: string }>): Promise<void> => {
+  #onWillChangeState = async (e: CustomEvent<{ url?: string | URL }>): Promise<void> => {
     if (this.#allowNavigateAway || this.#isPromptOpen) return;
     if (!this.#options.isDirty?.()) return;
 
-    const targetUrl = e.detail?.url ?? "";
+    const rawUrl = e.detail?.url;
+    const targetUrl = typeof rawUrl === "string" ? rawUrl : rawUrl ? String(rawUrl) : "";
     const prefix = this.#options.sameWorkspacePrefix?.();
     if (prefix && targetUrl.includes(prefix)) {
       return;

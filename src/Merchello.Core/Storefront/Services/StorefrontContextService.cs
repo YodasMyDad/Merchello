@@ -42,38 +42,51 @@ public class StorefrontContextService(
     IStoreContext? storeContext = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
-    private const string ShippingLocationCacheKey = "merchello:ShippingLocation";
-    private const string DisplayContextCacheKey = "merchello:DisplayContext";
+    private const string ShippingLocationCacheKeyPrefix = "merchello:ShippingLocation";
+    private const string DisplayContextCacheKeyPrefix = "merchello:DisplayContext";
     private const string BasketCacheKey = "merchello:Basket";
-    private const string ShippingCountryOverrideKey = "merchello:ShippingCountryOverride";
-    private const string ShippingRegionOverrideKey = "merchello:ShippingRegionOverride";
-    private const string CurrencyOverrideKey = "merchello:CurrencyOverride";
+    private const string ShippingCountryOverrideKeyPrefix = "merchello:ShippingCountryOverride";
+    private const string ShippingRegionOverrideKeyPrefix = "merchello:ShippingRegionOverride";
+    private const string CurrencyOverrideKeyPrefix = "merchello:CurrencyOverride";
 
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly IShippingProviderManager? _shippingProviderManager = shippingProviderManager;
 
+    private string ScopeKey(string prefix)
+    {
+        var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        return storeId == Guid.Empty ? prefix : $"{prefix}:{storeId:N}";
+    }
+
+    private string ShippingCountryCookieName => StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.ShippingCountry, storeContext);
+    private string ShippingRegionCookieName => StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.ShippingRegion, storeContext);
+    private string CurrencyCookieName => StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.Currency, storeContext);
+
     public async Task<ShippingLocation> GetShippingLocationAsync(CancellationToken ct = default)
     {
         var httpContext = httpContextAccessor.HttpContext;
+        var shippingLocationCacheKey = ScopeKey(ShippingLocationCacheKeyPrefix);
+        var shippingCountryOverrideKey = ScopeKey(ShippingCountryOverrideKeyPrefix);
+        var shippingRegionOverrideKey = ScopeKey(ShippingRegionOverrideKeyPrefix);
 
         // Cache per-request to avoid repeated DB lookups within the same HTTP request
-        if (httpContext?.Items.TryGetValue(ShippingLocationCacheKey, out var cached) == true && cached is ShippingLocation cachedLocation)
+        if (httpContext?.Items.TryGetValue(shippingLocationCacheKey, out var cached) == true && cached is ShippingLocation cachedLocation)
             return cachedLocation;
 
-        string? countryCode = httpContext?.Items.TryGetValue(ShippingCountryOverrideKey, out var countryOverride) == true
+        string? countryCode = httpContext?.Items.TryGetValue(shippingCountryOverrideKey, out var countryOverride) == true
             ? countryOverride as string
             : null;
-        string? regionCode = httpContext?.Items.TryGetValue(ShippingRegionOverrideKey, out var regionOverride) == true
+        string? regionCode = httpContext?.Items.TryGetValue(shippingRegionOverrideKey, out var regionOverride) == true
             ? regionOverride as string
             : null;
 
         // Try to read from request cookie when no in-request override exists.
         if (string.IsNullOrWhiteSpace(countryCode) &&
-            httpContext?.Request.Cookies.TryGetValue(Constants.Cookies.ShippingCountry, out var cookieCountry) == true)
+            httpContext?.Request.Cookies.TryGetValue(ShippingCountryCookieName, out var cookieCountry) == true)
         {
             countryCode = cookieCountry;
-            httpContext.Request.Cookies.TryGetValue(Constants.Cookies.ShippingRegion, out regionCode);
+            httpContext.Request.Cookies.TryGetValue(ShippingRegionCookieName, out regionCode);
         }
 
         // Validate country code against available countries
@@ -119,7 +132,7 @@ public class StorefrontContextService(
         }
 
         var location = new ShippingLocation(countryCode.ToUpperInvariant(), countryName, regionCode?.ToUpperInvariant(), regionName);
-        httpContext?.Items[ShippingLocationCacheKey] = location;
+        httpContext?.Items[shippingLocationCacheKey] = location;
         return location;
     }
 
@@ -128,9 +141,14 @@ public class StorefrontContextService(
         var httpContext = httpContextAccessor.HttpContext;
         if (httpContext == null) return;
 
+        var shippingLocationCacheKey = ScopeKey(ShippingLocationCacheKeyPrefix);
+        var displayContextCacheKey = ScopeKey(DisplayContextCacheKeyPrefix);
+        var shippingCountryOverrideKey = ScopeKey(ShippingCountryOverrideKeyPrefix);
+        var shippingRegionOverrideKey = ScopeKey(ShippingRegionOverrideKeyPrefix);
+
         // Invalidate per-request caches since location is changing
-        httpContext.Items.Remove(ShippingLocationCacheKey);
-        httpContext.Items.Remove(DisplayContextCacheKey);
+        httpContext.Items.Remove(shippingLocationCacheKey);
+        httpContext.Items.Remove(displayContextCacheKey);
         httpContext.Items.Remove(BasketCacheKey);
 
         var normalizedCountryCode = countryCode.ToUpperInvariant();
@@ -139,14 +157,14 @@ public class StorefrontContextService(
             : regionCode.ToUpperInvariant();
 
         // Keep same-request reads consistent with the just-set values.
-        httpContext.Items[ShippingCountryOverrideKey] = normalizedCountryCode;
+        httpContext.Items[shippingCountryOverrideKey] = normalizedCountryCode;
         if (normalizedRegionCode != null)
         {
-            httpContext.Items[ShippingRegionOverrideKey] = normalizedRegionCode;
+            httpContext.Items[shippingRegionOverrideKey] = normalizedRegionCode;
         }
         else
         {
-            httpContext.Items.Remove(ShippingRegionOverrideKey);
+            httpContext.Items.Remove(shippingRegionOverrideKey);
         }
 
         var cookieOptions = StorefrontCookieHelper.BuildAppendOptions(
@@ -155,16 +173,16 @@ public class StorefrontContextService(
             expires: DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
             httpOnly: false); // Allow JS to read for dropdown display
 
-        httpContext.Response.Cookies.Append(Constants.Cookies.ShippingCountry, normalizedCountryCode, cookieOptions);
+        httpContext.Response.Cookies.Append(ShippingCountryCookieName, normalizedCountryCode, cookieOptions);
 
         if (normalizedRegionCode != null)
         {
-            httpContext.Response.Cookies.Append(Constants.Cookies.ShippingRegion, normalizedRegionCode, cookieOptions);
+            httpContext.Response.Cookies.Append(ShippingRegionCookieName, normalizedRegionCode, cookieOptions);
         }
         else
         {
             httpContext.Response.Cookies.Delete(
-                Constants.Cookies.ShippingRegion,
+                ShippingRegionCookieName,
                 StorefrontCookieHelper.BuildDeleteOptions(
                     _settings.Cookies,
                     httpContext,
@@ -179,9 +197,10 @@ public class StorefrontContextService(
     public async Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
     {
         var httpContext = httpContextAccessor.HttpContext;
+        var currencyOverrideKey = ScopeKey(CurrencyOverrideKeyPrefix);
         string? currencyCode = null;
 
-        if (httpContext?.Items.TryGetValue(CurrencyOverrideKey, out var overrideCurrency) == true
+        if (httpContext?.Items.TryGetValue(currencyOverrideKey, out var overrideCurrency) == true
             && overrideCurrency is string overrideValue
             && !string.IsNullOrWhiteSpace(overrideValue))
         {
@@ -190,7 +209,7 @@ public class StorefrontContextService(
 
         // Try to read from request cookie when there is no in-request override.
         if (string.IsNullOrWhiteSpace(currencyCode)
-            && httpContext?.Request.Cookies.TryGetValue(Constants.Cookies.Currency, out var cookieCurrency) == true
+            && httpContext?.Request.Cookies.TryGetValue(CurrencyCookieName, out var cookieCurrency) == true
             && !string.IsNullOrWhiteSpace(cookieCurrency))
         {
             currencyCode = cookieCurrency;
@@ -217,8 +236,8 @@ public class StorefrontContextService(
         var normalizedCurrencyCode = currencyCode.Trim().ToUpperInvariant();
 
         // Keep same-request reads consistent and invalidate derived context cache.
-        httpContext.Items[CurrencyOverrideKey] = normalizedCurrencyCode;
-        httpContext.Items.Remove(DisplayContextCacheKey);
+        httpContext.Items[ScopeKey(CurrencyOverrideKeyPrefix)] = normalizedCurrencyCode;
+        httpContext.Items.Remove(ScopeKey(DisplayContextCacheKeyPrefix));
 
         var cookieOptions = StorefrontCookieHelper.BuildAppendOptions(
             _settings.Cookies,
@@ -226,7 +245,7 @@ public class StorefrontContextService(
             expires: DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
             httpOnly: false); // Allow JS to read for display
 
-        httpContext.Response.Cookies.Append(Constants.Cookies.Currency, normalizedCurrencyCode, cookieOptions);
+        httpContext.Response.Cookies.Append(CurrencyCookieName, normalizedCurrencyCode, cookieOptions);
     }
 
     public async Task<int> GetAvailableStockAsync(Product product, CancellationToken ct = default)
@@ -738,7 +757,8 @@ public class StorefrontContextService(
     {
         // Cache per-request to avoid repeated tax provider/currency lookups within the same HTTP request
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext?.Items.TryGetValue(DisplayContextCacheKey, out var cached) == true && cached is StorefrontDisplayContext cachedContext)
+        var displayContextCacheKey = ScopeKey(DisplayContextCacheKeyPrefix);
+        if (httpContext?.Items.TryGetValue(displayContextCacheKey, out var cached) == true && cached is StorefrontDisplayContext cachedContext)
             return cachedContext;
 
         var currencyContext = await GetCurrencyContextAsync(ct);
@@ -777,7 +797,7 @@ public class StorefrontContextService(
             ShippingTaxMode: shippingTaxConfiguration.Mode,
             CatalogPricesIncludeTax: catalogPricesIncludeTax,
             ShippingPricesIncludeTax: shippingPricesIncludeTax);
-        httpContext?.Items[DisplayContextCacheKey] = displayContext;
+        httpContext?.Items[displayContextCacheKey] = displayContext;
         return displayContext;
     }
 

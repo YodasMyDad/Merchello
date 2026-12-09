@@ -137,4 +137,10 @@ public interface IMerchelloMultiStoreService
     /// Returns the Warehouse IDs allowed for the current store, or null if the store inherits all warehouses.
     /// </summary>
     Task<HashSet<Guid>?> GetAllowedWarehouseIdsAsync(Guid storeId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ensures the default store row exists in persistence (and repairs legacy rows missing <c>IsDefault = true</c>)
+    /// so single-store installs always appear in store management and cloning selectors.
+    /// </summary>
+    Task EnsureDefaultStoreExistsAsync(CancellationToken ct = default) => Task.CompletedTask;
 }

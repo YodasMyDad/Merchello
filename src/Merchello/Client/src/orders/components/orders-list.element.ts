@@ -33,7 +33,11 @@ import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
-import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
@@ -504,17 +508,15 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   }
 
   /** Columns to show in the order table */
-  private _tableColumns: OrderColumnKey[] = [
-    "select",
-    "invoiceNumber",
-    "date",
-    "customer",
-    "channel",
-    "total",
-    "paymentStatus",
-    "fulfillmentStatus",
-    "itemCount",
-  ];
+  private _getTableColumns(): OrderColumnKey[] {
+    const isAllStores = (getActiveStoreId() ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const cols: OrderColumnKey[] = ["select", "invoiceNumber"];
+    if (isAllStores) {
+      cols.push("store");
+    }
+    cols.push("date", "customer", "channel", "total", "paymentStatus", "fulfillmentStatus", "itemCount");
+    return cols;
+  }
 
   private _renderLoadingState(): unknown {
     return html`<div class="loading"><uui-loader></uui-loader></div>`;
@@ -571,7 +573,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-order-table
         .orders=${this._orders}
-        .columns=${this._tableColumns}
+        .columns=${this._getTableColumns()}
         .selectable=${canSelectRows}
         .clickable=${true}
         .sortable=${true}

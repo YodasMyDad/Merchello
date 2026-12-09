@@ -257,6 +257,12 @@ export interface OrderListItemDto {
   dateCreated: string;
   customerName: string;
   channel: string;
+  /** Owning store ID (populated in multi-store mode) */
+  storeId?: string | null;
+  /** Owning store key (e.g., "default", "uk") */
+  storeKey?: string | null;
+  /** Owning store display name (e.g., "UK Flagship") */
+  storeName?: string | null;
   /** Source type identifier (e.g., "web", "ucp", "api", "pos") */
   sourceType?: string | null;
   /** Source name/label for display (e.g., agent name, API key name) */
@@ -1341,6 +1347,7 @@ export interface CustomerLookupResultDto {
 export type OrderColumnKey =
   | "select" // Checkbox for multi-select
   | "invoiceNumber" // Order/invoice number (always shown)
+  | "store" // Store badge (shown in All Stores aggregate mode)
   | "date" // Date created
   | "customer" // Customer name
   | "channel" // Sales channel
@@ -1353,6 +1360,7 @@ export type OrderColumnKey =
 export const ORDER_COLUMN_LABELS: Record<OrderColumnKey, string> = {
   select: "",
   invoiceNumber: "Order",
+  store: "Store",
   date: "Date",
   customer: "Customer",
   channel: "Channel",

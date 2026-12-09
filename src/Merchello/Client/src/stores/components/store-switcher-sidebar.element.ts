@@ -407,7 +407,21 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
     }
 
     .menu-option.active {
-      background: var(--uui-color-selected-emphasis, #eef0fb);
+      background: var(--uui-color-selected, #3544b1);
+      color: var(--uui-color-selected-contrast, #ffffff);
+    }
+
+    .menu-option.active:hover {
+      background: var(--uui-color-selected-emphasis, #2a3690);
+      color: var(--uui-color-selected-contrast, #ffffff);
+    }
+
+    .menu-option.active .option-detail {
+      color: color-mix(in srgb, var(--uui-color-selected-contrast, #ffffff) 82%, transparent);
+    }
+
+    .menu-option.active .check-icon {
+      color: var(--uui-color-selected-contrast, #ffffff);
     }
 
     .option-text {

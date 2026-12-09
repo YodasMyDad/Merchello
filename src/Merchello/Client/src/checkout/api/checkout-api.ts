@@ -200,6 +200,77 @@ function resolveApiUrl(url: string): string {
   return `${baseUrl.replace(/\/+$/, "")}${url}`;
 }
 
+export function resolveActiveStoreKey(): string | null {
+  const fromPayment = window.MerchelloPayment?.storeKey?.trim();
+  if (fromPayment) {
+    return fromPayment;
+  }
+  const fromStore = window.merchelloStore?.storeKey?.trim();
+  if (fromStore) {
+    return fromStore;
+  }
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
+    if (meta) {
+      return meta;
+    }
+  }
+  if (typeof window !== "undefined" && window.location?.search) {
+    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
+    if (fromQuery) {
+      return fromQuery;
+    }
+  }
+  return null;
+}
+
+export function resolveCheckoutBaseUrl(): string {
+  const raw =
+    window.MerchelloPayment?.checkoutBaseUrl?.trim() ||
+    window.merchelloStore?.checkoutUrl?.trim() ||
+    "/checkout";
+  const normalized = raw.replace(/\/+$/, "");
+  if (!normalized || !normalized.startsWith("/")) {
+    return "/checkout";
+  }
+  return normalized;
+}
+
+export function resolveStoreHomeUrl(): string {
+  const raw =
+    window.MerchelloPayment?.storeHomeUrl?.trim() ||
+    window.merchelloStore?.homeUrl?.trim() ||
+    "/";
+  return raw.startsWith("/") ? raw : "/";
+}
+
+function mergeStoreHeader(existing?: HeadersInit): HeadersInit | undefined {
+  const storeKey = resolveActiveStoreKey();
+  if (!storeKey) {
+    return existing;
+  }
+
+  if (existing instanceof Headers) {
+    const merged = new Headers(existing);
+    if (!merged.has("X-Merchello-Store")) {
+      merged.set("X-Merchello-Store", storeKey);
+    }
+    return merged;
+  }
+
+  if (Array.isArray(existing)) {
+    const hasHeader = existing.some(([k]) => k.toLowerCase() === "x-merchello-store");
+    return hasHeader ? existing : [...existing, ["X-Merchello-Store", storeKey]];
+  }
+
+  const record: Record<string, string> = { ...(existing ?? {}) };
+  const hasHeader = Object.keys(record).some((k) => k.toLowerCase() === "x-merchello-store");
+  if (!hasHeader) {
+    record["X-Merchello-Store"] = storeKey;
+  }
+  return record;
+}
+
 export async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
@@ -222,12 +293,18 @@ export async function fetchWithTimeout(
 
   const timeoutId = window.setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
 
+  const mergedHeaders = mergeStoreHeader(options.headers);
+  const requestInit: RequestInit = {
+    credentials: "include",
+    ...options,
+    signal: controller.signal,
+  };
+  if (mergedHeaders !== undefined) {
+    requestInit.headers = mergedHeaders;
+  }
+
   try {
-    return await fetch(resolveApiUrl(url), {
-      credentials: "include",
-      ...options,
-      signal: controller.signal,
-    });
+    return await fetch(resolveApiUrl(url), requestInit);
   } finally {
     window.clearTimeout(timeoutId);
     if (externalSignal) {

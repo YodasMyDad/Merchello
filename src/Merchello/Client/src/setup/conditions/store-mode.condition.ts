@@ -1,6 +1,7 @@
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import type { UmbConditionConfigBase, UmbConditionControllerArguments, UmbExtensionCondition } from "@umbraco-cms/backoffice/extension-api";
 import { UmbConditionBase } from "@umbraco-cms/backoffice/extension-registry";
+import { isApiAuthReady } from "@api/merchello-api.js";
 import { getStoreMode, getStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import type { StoreModeValue } from "@setup/types/setup.types.js";
 
@@ -26,9 +27,11 @@ export class MerchelloStoreModeCondition
       this.permitted = settings.storeMode === this.config.match;
     });
 
-    void getStoreSettings().then((settings) => {
-      this.permitted = settings.storeMode === this.config.match;
-    });
+    if (isApiAuthReady()) {
+      void getStoreSettings().then((settings) => {
+        this.permitted = settings.storeMode === this.config.match;
+      });
+    }
   }
 
   override destroy(): void {

@@ -8,6 +8,7 @@ let apiConfig = {
   baseUrl: '',
   credentials: 'same-origin' as RequestCredentials,
   storeId: undefined as (() => string | undefined) | undefined,
+  isAuthorized: undefined as (() => boolean) | undefined,
 };
 
 export function setApiConfig(config: {
@@ -15,8 +16,23 @@ export function setApiConfig(config: {
   baseUrl?: string;
   credentials?: RequestCredentials;
   storeId?: () => string | undefined;
+  isAuthorized?: () => boolean;
 }): void {
   apiConfig = { ...apiConfig, ...config };
+}
+
+/**
+ * Returns true when Backoffice API authentication has been initialized and the user is authorized.
+ * Used by extension conditions so they do not issue unauthenticated 401 requests during login/boot.
+ */
+export function isApiAuthReady(): boolean {
+  if (typeof apiConfig.token !== 'function') {
+    return false;
+  }
+  if (typeof apiConfig.isAuthorized === 'function') {
+    return apiConfig.isAuthorized();
+  }
+  return true;
 }
 
 async function getHeaders(): Promise<HeadersInit> {
@@ -835,6 +851,7 @@ import type {
   StoreDetailDto,
   StoreDomainDto,
   StoreDomainInputDto,
+  StoreManagementOptionsDto,
   StoreProviderOverrideSummaryDto,
   StoreSummaryDto,
   UpdateStoreCatalogDto,
@@ -3686,6 +3703,9 @@ export const MerchelloApi = {
 
   getStores: (includeInactive = true) =>
     apiGet<StoreSummaryDto[]>(`stores?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getStoreManagementOptions: () =>
+    apiGet<StoreManagementOptionsDto>('stores/options'),
 
   getStore: (storeId: string) =>
     apiGet<StoreDetailDto>(`stores/${encodeURIComponent(storeId)}`),

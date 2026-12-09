@@ -44,6 +44,8 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
     get updateComplete(): Promise<boolean> {
       return Promise.resolve(true);
     }
+
+    requestUpdate(): void {}
   }
 
   return {
@@ -113,7 +115,31 @@ vi.mock("@api/merchello-api.js", () => ({
 }));
 
 vi.mock("@stores/services/active-store.store.js", () => ({
+  ALL_STORES_TOKEN: "all",
   getActiveStoreId: () => activeStoreMocks.activeStoreId,
+  getActiveStoreState: () => ({
+    loaded: true,
+    isMultiStore: true,
+    canSwitchStores: true,
+    canViewAllStores: true,
+    defaultStoreId: "store-a",
+    activeStoreId: activeStoreMocks.activeStoreId,
+    activeStore: null,
+    stores: [],
+  }),
+  areAccessibleStoresLoaded: () => true,
+  getAccessibleStores: vi.fn(async () => ({
+    loaded: true,
+    isMultiStore: true,
+    canSwitchStores: true,
+    canViewAllStores: true,
+    defaultStoreId: "store-a",
+    activeStoreId: activeStoreMocks.activeStoreId,
+    activeStore: null,
+    stores: [],
+  })),
+  setActiveStore: vi.fn(),
+  subscribeActiveStore: () => () => {},
 }));
 
 vi.mock("@permissions/controllers/permissions.controller.js", () => ({

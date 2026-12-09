@@ -1,4 +1,9 @@
-import { type ApiResultBase, CheckoutApiClient, checkoutApi } from "../api/checkout-api.js";
+import {
+  type ApiResultBase,
+  CheckoutApiClient,
+  checkoutApi,
+  resolveCheckoutBaseUrl,
+} from "../api/checkout-api.js";
 import type {
   CheckoutPaymentOptionsDto,
   AddressDto,
@@ -47,11 +52,32 @@ const PAYMENT_CONTAINER_IDS: Record<number, string> = {
 };
 
 function getReturnUrl(): string {
-  return `${window.location.origin}/checkout/return`;
+  return `${window.location.origin}${resolveCheckoutBaseUrl()}/return`;
 }
 
 function getCancelUrl(): string {
-  return `${window.location.origin}/checkout/cancel`;
+  return `${window.location.origin}${resolveCheckoutBaseUrl()}/cancel`;
+}
+
+function getConfirmationUrl(invoiceId: string): string {
+  return `${resolveCheckoutBaseUrl()}/confirmation/${invoiceId}`;
+}
+
+function resolveCheckoutRedirectUrl(url: string | null | undefined, fallbackUrl: string): string {
+  const candidate = url?.trim();
+  if (!candidate) {
+    return fallbackUrl;
+  }
+
+  const checkoutBase = resolveCheckoutBaseUrl();
+  if (checkoutBase !== "/checkout") {
+    const lower = candidate.toLowerCase();
+    if (lower === "/checkout" || lower.startsWith("/checkout/") || lower.startsWith("/checkout?")) {
+      return `${checkoutBase}${candidate.slice("/checkout".length)}`;
+    }
+  }
+
+  return candidate;
 }
 
 function splitFullName(fullName: string): { firstName: string; lastName: string } {
@@ -224,6 +250,15 @@ export class CheckoutEngine extends EventTarget {
     super();
     this._api = api;
     this._paymentHost = paymentHost ?? new PaymentHost();
+    if (initial.storeKey) {
+      this._paymentHost.storeKey = initial.storeKey;
+    }
+    if (initial.checkoutBaseUrl) {
+      this._paymentHost.checkoutBaseUrl = initial.checkoutBaseUrl;
+    }
+    if (initial.storeHomeUrl) {
+      this._paymentHost.storeHomeUrl = initial.storeHomeUrl;
+    }
 
     const dto = initial.state;
     const defaultCountry = (dto.defaultCountryCode || initial.shippingCountries[0]?.code || "US").toUpperCase();
@@ -2505,7 +2540,7 @@ export class CheckoutEngine extends EventTarget {
 
         const resolvedInvoiceId = freeResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
-        safeRedirect(freeResult.redirectUrl || `/checkout/confirmation/${resolvedInvoiceId}`);
+        safeRedirect(resolveCheckoutRedirectUrl(freeResult.redirectUrl, getConfirmationUrl(resolvedInvoiceId)));
         return;
       }
 
@@ -2563,7 +2598,7 @@ export class CheckoutEngine extends EventTarget {
 
         const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
-        safeRedirect(savedResult.redirectUrl || `/checkout/confirmation/${resolvedInvoiceId}`);
+        safeRedirect(resolveCheckoutRedirectUrl(savedResult.redirectUrl, getConfirmationUrl(resolvedInvoiceId)));
         return;
       }
 
@@ -2632,9 +2667,10 @@ export class CheckoutEngine extends EventTarget {
       }
 
       this._patch({ phase: "redirecting" });
-      safeRedirect(paymentResult.redirectUrl || `/checkout/confirmation/${paymentResult.invoiceId || invoiceId}`, {
-        allowExternal: true,
-      });
+      safeRedirect(
+        resolveCheckoutRedirectUrl(paymentResult.redirectUrl, getConfirmationUrl(paymentResult.invoiceId || invoiceId)),
+        { allowExternal: true },
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : "An error occurred processing your order.";
       this._patch({
@@ -2956,7 +2992,10 @@ export class CheckoutEngine extends EventTarget {
       }
 
       if (result.success) {
-        const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`;
+        const redirectUrl = resolveCheckoutRedirectUrl(
+          result.redirectUrl,
+          getConfirmationUrl(result.invoiceId || ""),
+        );
         this._patch({ phase: "redirecting" });
         if (!options?.deferRedirect) {
           safeRedirect(redirectUrl, { allowExternal: true });

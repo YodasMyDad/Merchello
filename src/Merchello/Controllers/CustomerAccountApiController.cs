@@ -6,6 +6,7 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Subscriptions.Dtos;
@@ -34,7 +35,8 @@ public class CustomerAccountApiController(
     ISavedPaymentMethodService? savedPaymentMethodService = null,
     IDigitalProductService? digitalProductService = null,
     ISubscriptionService? subscriptionService = null,
-    IOptions<MerchelloSettings>? settings = null) : ControllerBase
+    IOptions<MerchelloSettings>? settings = null,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -127,7 +129,7 @@ public class CustomerAccountApiController(
         if (result.Success && result.BasketId.HasValue && result.BasketId.Value != Guid.Empty)
         {
             Response.Cookies.Append(
-                Core.Constants.Cookies.BasketId,
+                StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext),
                 result.BasketId.Value.ToString(),
                 StorefrontCookieHelper.BuildAppendOptions(
                     settings?.Value.Cookies,

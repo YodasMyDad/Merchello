@@ -1,6 +1,6 @@
 import { html, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import { checkoutApi } from "../api/checkout-api.js";
+import { checkoutApi, resolveCheckoutBaseUrl, resolveStoreHomeUrl } from "../api/checkout-api.js";
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -65,7 +65,7 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
       if (result.success && result.paymentId) {
         if (result.invoiceId) {
           this._status = "success";
-          const target = result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`;
+          const target = result.redirectUrl || `${resolveCheckoutBaseUrl()}/confirmation/${result.invoiceId}`;
           this._redirectTimer = window.setTimeout(() => {
             safeRedirect(target);
           }, 1200);
@@ -169,10 +169,10 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                     <h1 class="font-heading text-2xl font-semibold text-gray-900">Payment Failed</h1>
                     <p class="text-gray-600">${this._message}</p>
                     <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
-                      <a href="/checkout/payment" class="checkout-button-primary px-6 py-2.5 text-sm">
+                      <a href="${resolveCheckoutBaseUrl()}/payment" class="checkout-button-primary px-6 py-2.5 text-sm">
                         Try again
                       </a>
-                      <a href="/" class="checkout-button-secondary px-6 py-2.5 text-sm">
+                      <a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary px-6 py-2.5 text-sm">
                         Return to store
                       </a>
                     </div>

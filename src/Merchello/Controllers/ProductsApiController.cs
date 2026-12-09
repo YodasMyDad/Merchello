@@ -350,7 +350,8 @@ public class ProductsApiController(
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
             LowStockThreshold = lowStockThreshold,
-            OrderBy = MapOrderBy(query.SortBy, query.SortDir)
+            OrderBy = MapOrderBy(query.SortBy, query.SortDir),
+            IgnoreStoreCatalogFilter = query.IgnoreStoreCatalogFilter
         };
 
         if (query.ProductTypeIds is { Count: > 0 })

@@ -1,14 +1,35 @@
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
 
 namespace Merchello.Core.Shared.Helpers;
 
 /// <summary>
-/// Builds consistent <see cref="CookieOptions"/> for appending and deleting Merchello storefront/checkout cookies,
-/// ensuring cross-site SPA configurations (SameSite=None + Secure, custom Domain/Path) apply identically on writes and deletes.
+/// Builds consistent <see cref="CookieOptions"/> and store-scoped cookie names for Merchello storefront/checkout cookies,
+/// ensuring cross-site SPA configurations (SameSite=None + Secure, custom Domain/Path) apply identically on writes and deletes,
+/// and isolating baskets/currency/country cookies per store on shared hostnames (e.g. /uk vs /eu).
 /// </summary>
 public static class StorefrontCookieHelper
 {
+    /// <summary>
+    /// Resolves the effective cookie name for the current store.
+    /// Single-store installs and the default store keep the exact legacy cookie name for 100% backwards compatibility;
+    /// non-default stores receive an isolated <c>{baseCookieName}_{storeKey}</c> cookie so shared-host path-prefix stores
+    /// never overwrite each other's baskets, currencies, or shipping countries.
+    /// </summary>
+    public static string ResolveCookieName(string baseCookieName, IStoreContext? storeContext)
+    {
+        if (storeContext == null ||
+            storeContext.IsDefaultStore ||
+            storeContext.CurrentStoreId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) ||
+            string.Equals(storeContext.CurrentStoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return baseCookieName;
+        }
+
+        return $"{baseCookieName}_{storeContext.CurrentStoreKey.Trim().ToLowerInvariant()}";
+    }
     /// <summary>
     /// Builds cookie options for writing a cookie.
     /// </summary>

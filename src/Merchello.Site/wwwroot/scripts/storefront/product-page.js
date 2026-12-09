@@ -552,7 +552,7 @@ export function registerProductPage(Alpine) {
                         "Added to basket",
                         "success",
                         4500,
-                        { label: "View Basket", href: "/basket" }
+                        { label: "View Basket", href: window.merchelloStore?.basketUrl || "/basket" }
                     );
                 } else {
                     Alpine.store("toast").show(

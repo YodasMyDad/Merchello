@@ -25,7 +25,8 @@ public class MerchelloProductViewModel : IContentModel
         Product selectedVariant,
         string? culture,
         ProductRootTranslationDto? translation = null,
-        IReadOnlyList<ProductAlternateUrl>? alternateUrls = null)
+        IReadOnlyList<ProductAlternateUrl>? alternateUrls = null,
+        string? storePathPrefix = null)
     {
         Content = content;
         ProductRoot = productRoot;
@@ -36,7 +37,15 @@ public class MerchelloProductViewModel : IContentModel
         Culture = culture;
         Translation = translation;
         AlternateUrls = alternateUrls ?? [];
+        StorePathPrefix = string.IsNullOrWhiteSpace(storePathPrefix)
+            ? string.Empty
+            : "/" + storePathPrefix.Trim().Trim('/');
     }
+
+    /// <summary>
+    /// Matched store path prefix (e.g. "/uk" or empty string for root store).
+    /// </summary>
+    public string StorePathPrefix { get; }
 
     public string? Culture { get; }
 
@@ -132,7 +141,7 @@ public class MerchelloProductViewModel : IContentModel
     public string? CanonicalUrl => ProductRoot.CanonicalUrl;
 
     // URLs
-    public string ProductUrl => $"/{ProductRoot.RootUrl}";
+    public string ProductUrl => $"{StorePathPrefix}/{ProductRoot.RootUrl?.TrimStart('/')}";
     public string SelectedVariantUrl => GetVariantUrl(SelectedVariant);
 
     /// <summary>
@@ -142,7 +151,7 @@ public class MerchelloProductViewModel : IContentModel
     {
         if (string.IsNullOrEmpty(variant.Url) || variant.Default)
             return ProductUrl;
-        return $"/{ProductRoot.RootUrl}/{variant.Url}";
+        return $"{StorePathPrefix}/{ProductRoot.RootUrl?.TrimStart('/')}/{variant.Url.TrimStart('/')}";
     }
 
     /// <summary>

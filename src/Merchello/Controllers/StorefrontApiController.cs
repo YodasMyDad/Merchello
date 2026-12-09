@@ -21,6 +21,7 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
+using Merchello.Routing;
 using Merchello.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -52,7 +53,9 @@ public class StorefrontApiController(
     ICheckoutLocalizationService? checkoutLocalizationService = null,
     ICustomLineItemFileService? customLineItemFileService = null,
     IRateLimiter? rateLimiter = null,
-    ICheckoutSessionService? checkoutSessionService = null) : ControllerBase
+    ICheckoutSessionService? checkoutSessionService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -360,6 +363,36 @@ public class StorefrontApiController(
         {
             var resolvedMarket = await marketService.ResolveMarketForCountryAsync(location.CountryCode, ct);
             dto.MarketId = basket?.MarketId ?? resolvedMarket?.Id;
+        }
+
+        if (storeContext != null)
+        {
+            var activeStore = multiStoreService != null && storeContext.CurrentStoreId != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(storeContext.CurrentStoreId, ct)
+                : (multiStoreService != null ? await multiStoreService.GetDefaultStoreAsync(ct) : null);
+
+            var runtime = _storeSettingsService != null
+                ? await _storeSettingsService.GetRuntimeSettingsAsync(ct)
+                : null;
+            var storeCurrencyCode = runtime?.Merchello.StoreCurrencyCode
+                ?? activeStore?.StoreCurrencyCode
+                ?? _settings.StoreCurrencyCode;
+            var storeCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol;
+            var pathPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+
+            dto.Store = new StorefrontStoreDto
+            {
+                Id = activeStore?.Id ?? storeContext.CurrentStoreId,
+                StoreKey = activeStore?.StoreKey ?? storeContext.CurrentStoreKey,
+                DisplayName = !string.IsNullOrWhiteSpace(activeStore?.DisplayName)
+                    ? activeStore.DisplayName
+                    : (!string.IsNullOrWhiteSpace(runtime?.Merchello.Store.Name)
+                        ? runtime.Merchello.Store.Name
+                        : (activeStore?.StoreKey ?? storeContext.CurrentStoreKey)),
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                PathPrefix = string.IsNullOrEmpty(pathPrefix) ? null : pathPrefix
+            };
         }
 
         return Ok(dto);

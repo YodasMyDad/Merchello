@@ -5,6 +5,7 @@ import type {
   UmbExtensionCondition,
 } from "@umbraco-cms/backoffice/extension-api";
 import { UmbConditionBase } from "@umbraco-cms/backoffice/extension-registry";
+import { isApiAuthReady } from "@api/merchello-api.js";
 import {
   getCurrentUserPermissions,
   hasAllPermissions,
@@ -41,9 +42,11 @@ export class MerchelloPermissionCondition
       this._evaluate();
     });
 
-    void getCurrentUserPermissions().then(() => {
-      this._evaluate();
-    });
+    if (isApiAuthReady()) {
+      void getCurrentUserPermissions().then(() => {
+        this._evaluate();
+      });
+    }
   }
 
   private _evaluate(): void {
