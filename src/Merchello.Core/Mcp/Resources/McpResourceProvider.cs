@@ -1,14 +1,25 @@
 using System.Text.Json;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.HealthChecks.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services.Interfaces;
+using Merchello.Core.Mcp.Tools.Read;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Search.Providers.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -16,6 +27,7 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Mcp.Resources;
@@ -39,10 +51,28 @@ public class McpResourceProvider(
         "storeAddress",
         "name",
         "displayName",
+        "rootName",
         "title",
         "summary",
         "description",
-        "fileName"
+        "metaDescription",
+        "pageTitle",
+        "fileName",
+        "sku",
+        "gtin",
+        "supplierSku",
+        "customerName",
+        "firstName",
+        "lastName",
+        "tags",
+        "invoiceNumber",
+        "author",
+        "carrier",
+        "trackingNumber",
+        "purchaseOrder",
+        "notes",
+        "message",
+        "sourceColumn"
     };
 
     public const string StoreOverviewUri = "merchello://store/overview";
@@ -52,6 +82,14 @@ public class McpResourceProvider(
     public const string ShippingAndTaxUri = "merchello://store/shipping-and-tax";
     public const string CatalogSummaryUri = "merchello://store/catalog-summary";
     public const string RecentProposalsUri = "merchello://store/recent-proposals";
+    public const string StoresUri = "merchello://store/stores";
+    public const string MarketsAndPricingUri = "merchello://store/markets-and-pricing";
+
+    public const string ProductTemplateUri = "merchello://products/{productRootId}";
+    public const string OrderTemplateUri = "merchello://orders/{invoiceId}";
+    public const string CustomerTemplateUri = "merchello://customers/{customerId}";
+    public const string ProposalTemplateUri = "merchello://proposals/{proposalId}";
+    public const string DataSyncSessionTemplateUri = "merchello://datasync/sessions/{sessionId}";
 
     private static readonly IReadOnlyList<McpResourceDefinition> Definitions =
     [
@@ -103,7 +141,60 @@ public class McpResourceProvider(
             "Pending and recently updated AI action proposals with their Backoffice review links.",
             "application/json",
             [McpScopes.SetupRead, McpScopes.CatalogRead],
+            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read]),
+        new(
+            StoresUri,
+            "Accessible Stores",
+            "Merchello multi-store configuration, domain/path bindings, and active store context accessible to the authorizing user.",
+            "application/json",
+            [McpScopes.SetupRead],
+            [MerchelloPermissions.Settings.Read]),
+        new(
+            MarketsAndPricingUri,
+            "Markets & Price Lists",
+            "Regional sales markets, currencies, rounding rules, and fixed multi-currency/member price lists.",
+            "application/json",
+            [McpScopes.SetupRead, McpScopes.CatalogRead],
             [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read])
+    ];
+
+    private static readonly IReadOnlyList<McpResourceTemplateDefinition> TemplateDefinitions =
+    [
+        new(
+            ProductTemplateUri,
+            "Product Detail",
+            "Read a product root with its variants, prices, stock, warehouses, tax group, and collections by UUID.",
+            "application/json",
+            [McpScopes.CatalogRead],
+            [MerchelloPermissions.Catalog.Read]),
+        new(
+            OrderTemplateUri,
+            "Order / Invoice Detail",
+            "Read a PII-minimized invoice/order summary, line items, shipments, notes, and payment status by UUID.",
+            "application/json",
+            [McpScopes.OrdersRead],
+            [MerchelloPermissions.Orders.Read]),
+        new(
+            CustomerTemplateUri,
+            "Customer Profile (PII-Minimized)",
+            "Read a PII-minimized customer profile, tags, account terms, order count, and segment IDs by UUID.",
+            "application/json",
+            [McpScopes.CustomersRead],
+            [MerchelloPermissions.Customers.Read]),
+        new(
+            ProposalTemplateUri,
+            "AI Action Proposal Detail",
+            "Inspect the live status, diff preview, and Backoffice review link of a staged AI proposal by UUID.",
+            "application/json",
+            [McpScopes.McpRead],
+            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read, MerchelloPermissions.Orders.Read, MerchelloPermissions.Discounts.Read, MerchelloPermissions.Providers.Manage]),
+        new(
+            DataSyncSessionTemplateUri,
+            "DataSync Import Session",
+            "Inspect validation counts, column mappings, and auto-fix availability for an uncommitted DataSync session by UUID.",
+            "application/json",
+            [McpScopes.CatalogRead],
+            [MerchelloPermissions.Catalog.Read])
     ];
 
     public IReadOnlyList<McpResourceDefinition> ListResources(AuthenticatedMcpContext auth)
@@ -112,43 +203,62 @@ public class McpResourceProvider(
         return Definitions.Where(d => IsAuthorized(d, auth)).ToList();
     }
 
+    public IReadOnlyList<McpResourceTemplateDefinition> ListResourceTemplates(AuthenticatedMcpContext auth)
+    {
+        ArgumentNullException.ThrowIfNull(auth);
+        return TemplateDefinitions.Where(t => IsTemplateAuthorized(t, auth)).ToList();
+    }
+
     public async Task<(bool Found, bool Authorized, string? MimeType, string? Text, string? ErrorMessage)> ReadResourceAsync(
         string uri,
         AuthenticatedMcpContext auth,
         string baseUrl,
         CancellationToken ct = default)
     {
-        var def = Definitions.FirstOrDefault(d => string.Equals(d.Uri, uri?.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (def == null)
+        var trimmedUri = uri?.Trim() ?? string.Empty;
+        var def = Definitions.FirstOrDefault(d => string.Equals(d.Uri, trimmedUri, StringComparison.OrdinalIgnoreCase));
+        if (def != null)
         {
-            return (false, false, null, null, $"Unknown resource URI '{uri}'.");
+            if (!IsAuthorized(def, auth))
+            {
+                return (true, false, null, null, $"Insufficient scope or permissions to read '{def.Uri}'.");
+            }
+
+            object payload = def.Uri switch
+            {
+                StoreOverviewUri => await BuildStoreOverviewAsync(ct),
+                SetupChecklistUri => await BuildSetupChecklistAsync(ct),
+                HealthChecksUri => await BuildHealthChecksAsync(ct),
+                ProvidersUri => await BuildProvidersSummaryAsync(ct),
+                ShippingAndTaxUri => await BuildShippingAndTaxAsync(ct),
+                CatalogSummaryUri => await BuildCatalogSummaryAsync(ct),
+                RecentProposalsUri => await BuildRecentProposalsAsync(auth, baseUrl, ct),
+                StoresUri => await BuildAccessibleStoresAsync(auth, ct),
+                MarketsAndPricingUri => await BuildMarketsAndPricingAsync(ct),
+                _ => new { }
+            };
+
+            return SerializeResourcePayload(def.MimeType, payload);
         }
 
-        if (!IsAuthorized(def, auth))
-        {
-            return (true, false, null, null, $"Insufficient scope or permissions to read '{def.Uri}'.");
-        }
+        return await ReadDynamicTemplateResourceAsync(trimmedUri, auth, baseUrl, ct);
+    }
 
-        object payload = def.Uri switch
-        {
-            StoreOverviewUri => await BuildStoreOverviewAsync(ct),
-            SetupChecklistUri => await BuildSetupChecklistAsync(ct),
-            HealthChecksUri => await BuildHealthChecksAsync(ct),
-            ProvidersUri => await BuildProvidersSummaryAsync(ct),
-            ShippingAndTaxUri => await BuildShippingAndTaxAsync(ct),
-            CatalogSummaryUri => await BuildCatalogSummaryAsync(ct),
-            RecentProposalsUri => await BuildRecentProposalsAsync(baseUrl, ct),
-            _ => new { }
-        };
-
+    private static (bool Found, bool Authorized, string? MimeType, string? Text, string? ErrorMessage) SerializeResourcePayload(
+        string mimeType,
+        object payload)
+    {
         var json = JsonSerializer.Serialize(payload, JsonOptions);
         json = McpUntrustedWrapper.WrapJsonString(json, UntrustedKeys);
         json = McpOutputFilter.RedactSecrets(json);
-
-        return (true, true, def.MimeType, json, null);
+        return (true, true, mimeType, json, null);
     }
 
     private static bool IsAuthorized(McpResourceDefinition def, AuthenticatedMcpContext auth) =>
+        auth.HasAnyScope(def.RequiredAnyScopes) &&
+        def.RequiredAnyPermissions.Any(auth.HasPermission);
+
+    private static bool IsTemplateAuthorized(McpResourceTemplateDefinition def, AuthenticatedMcpContext auth) =>
         auth.HasAnyScope(def.RequiredAnyScopes) &&
         def.RequiredAnyPermissions.Any(auth.HasPermission);
 
@@ -259,6 +369,7 @@ public class McpResourceProvider(
         var fulfilmentManager = serviceProvider.GetService<IFulfilmentProviderManager>();
         var exchangeRateManager = serviceProvider.GetService<IExchangeRateProviderManager>();
         var addressLookupManager = serviceProvider.GetService<IAddressLookupProviderManager>();
+        var searchManager = serviceProvider.GetService<ISearchProviderManager>();
 
         var payment = paymentManager != null
             ? (await paymentManager.GetAvailableProvidersAsync(ct)).Select(p => new
@@ -319,6 +430,17 @@ public class McpResourceProvider(
             }).ToArray<object>()
             : [];
 
+        var search = searchManager != null
+            ? (await searchManager.GetProvidersAsync(ct)).Select(p => new
+            {
+                alias = p.Key,
+                displayName = p.DisplayName,
+                isActive = p.IsActive,
+                supportsFacets = p.SupportsFacets,
+                supportsSuggestions = p.SupportsSuggestions
+            }).ToArray<object>()
+            : [];
+
         return new
         {
             securityNote = "Sensitive provider secrets are never exposed via MCP.",
@@ -327,7 +449,8 @@ public class McpResourceProvider(
             tax,
             fulfilment,
             exchangeRates,
-            addressLookup
+            addressLookup,
+            search
         };
     }
 
@@ -339,12 +462,20 @@ public class McpResourceProvider(
         var shippingTaxConfig = taxManager != null
             ? await taxManager.GetShippingTaxConfigurationAsync(defaultCountry, null, ct)
             : null;
+        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
+            : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var data = await scope.ExecuteWithContextAsync(async db =>
         {
-            var warehouseRows = await db.Warehouses
-                .AsNoTracking()
+            var warehouseQuery = db.Warehouses.AsNoTracking();
+            if (allowedWarehouseIds != null)
+            {
+                warehouseQuery = warehouseQuery.Where(w => allowedWarehouseIds.Contains(w.Id));
+            }
+
+            var warehouseRows = await warehouseQuery
                 .OrderBy(w => w.Name)
                 .Select(w => new
                 {
@@ -376,8 +507,13 @@ public class McpResourceProvider(
                 })
                 .ToList();
 
-            var shippingOptions = await db.ShippingOptions
-                .AsNoTracking()
+            var shippingOptionsQuery = db.ShippingOptions.AsNoTracking();
+            if (allowedWarehouseIds != null)
+            {
+                shippingOptionsQuery = shippingOptionsQuery.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+            }
+
+            var shippingOptions = await shippingOptionsQuery
                 .OrderBy(o => o.Name)
                 .Select(o => new
                 {
@@ -511,38 +647,358 @@ public class McpResourceProvider(
         return summary;
     }
 
-    private async Task<object> BuildRecentProposalsAsync(string baseUrl, CancellationToken ct)
+    private async Task<object> BuildRecentProposalsAsync(AuthenticatedMcpContext auth, string baseUrl, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
-        var proposals = await scope.ExecuteWithContextAsync(async db =>
+        var rows = await scope.ExecuteWithContextAsync(async db =>
             await db.McpActionProposals
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, p => p.StoreId)
                 .OrderByDescending(p => p.DateCreatedUtc)
                 .Take(20)
-                .Select(p => new
-                {
-                    id = p.Id,
-                    actionKind = p.ActionKind.ToString(),
-                    mode = p.Mode.ToString(),
-                    status = p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now
-                        ? McpProposalStatus.Expired.ToString()
-                        : p.Status.ToString(),
-                    title = p.Title,
-                    summary = p.Summary,
-                    affectedCount = p.AffectedCount,
-                    requiresTypedConfirm = p.RequiresTypedConfirm,
-                    reviewPath = p.ReviewPath,
-                    reviewUrl = string.IsNullOrWhiteSpace(p.ReviewPath)
-                        ? baseUrl
-                        : $"{baseUrl.TrimEnd('/')}/{p.ReviewPath.TrimStart('/')}",
-                    expiresAtUtc = p.ExpiresAtUtc,
-                    dateCreatedUtc = p.DateCreatedUtc
-                })
                 .ToListAsync(ct));
         scope.Complete();
 
+        var proposals = rows
+            .Where(p => CanViewProposal(p.RequiredPermissionsJson, auth))
+            .Select(p => new
+            {
+                id = p.Id,
+                actionKind = p.ActionKind.ToString(),
+                mode = p.Mode.ToString(),
+                status = p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now
+                    ? McpProposalStatus.Expired.ToString()
+                    : p.Status.ToString(),
+                title = p.Title,
+                summary = p.Summary,
+                affectedCount = p.AffectedCount,
+                requiresTypedConfirm = p.RequiresTypedConfirm,
+                reviewPath = p.ReviewPath,
+                reviewUrl = string.IsNullOrWhiteSpace(p.ReviewPath)
+                    ? baseUrl
+                    : $"{baseUrl.TrimEnd('/')}/{p.ReviewPath.TrimStart('/')}",
+                expiresAtUtc = p.ExpiresAtUtc,
+                dateCreatedUtc = p.DateCreatedUtc
+            })
+            .ToList();
+
         return new { proposals };
     }
+
+    private async Task<object> BuildAccessibleStoresAsync(AuthenticatedMcpContext auth, CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return new
+            {
+                isMultiStoreActive = false,
+                currentStoreKey = storeContext?.CurrentStoreKey ?? "default",
+                stores = new[]
+                {
+                    new
+                    {
+                        id = storeContext?.CurrentStoreId ?? Guid.Empty,
+                        storeKey = storeContext?.CurrentStoreKey ?? "default",
+                        displayName = runtime.Merchello.Store.Name,
+                        isDefault = true,
+                        isCurrentStore = true,
+                        currencyCode = runtime.Merchello.StoreCurrencyCode,
+                        domains = Array.Empty<object>()
+                    }
+                }
+            };
+        }
+
+        var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        var userService = serviceProvider.GetService<IUserService>();
+        var permissionEvaluator = serviceProvider.GetService<IMerchelloPermissionEvaluator>();
+        if (userService != null && permissionEvaluator != null)
+        {
+            var user = await userService.GetAsync(auth.UserKey);
+            if (user != null)
+            {
+                allStores = permissionEvaluator.FilterAccessibleStores(user, allStores).ToList();
+            }
+        }
+
+        var currentStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        return new
+        {
+            isMultiStoreActive = allStores.Count > 1,
+            currentStoreId,
+            currentStoreKey = storeContext?.CurrentStoreKey ?? "default",
+            hint = "Pass header 'X-Merchello-Store: <storeKey>' (or query '?storeId=<storeKey>') on /merchello/mcp to target a specific store.",
+            stores = allStores.Select(s => new
+            {
+                id = s.Id,
+                storeKey = s.StoreKey,
+                displayName = s.DisplayName,
+                isDefault = s.IsDefault,
+                isActive = s.IsActive,
+                isCurrentStore = s.Id == currentStoreId,
+                domains = (s.Domains ?? []).Select(d => new
+                {
+                    d.Hostname,
+                    d.PathPrefix,
+                    d.UmbracoRootKey,
+                    d.IsPrimary
+                }).ToList()
+            }).ToList()
+        };
+    }
+
+    private async Task<object> BuildMarketsAndPricingAsync(CancellationToken ct)
+    {
+        var marketService = serviceProvider.GetService<IMarketService>();
+        var priceListService = serviceProvider.GetService<IPriceListService>();
+
+        var markets = marketService != null
+            ? (await marketService.GetMarketsAsync(includeInactive: true, ct)).Select(m => new
+            {
+                id = m.Id,
+                name = m.Name,
+                alias = m.Alias,
+                currencyCode = m.CurrencyCode,
+                defaultCulture = m.DefaultCulture,
+                pricesIncludeTax = m.PricesIncludeTax,
+                shippingPricesIncludeTax = m.ShippingPricesIncludeTax,
+                percentageAdjustment = m.PercentageAdjustment,
+                roundingRule = m.RoundingRule.ToString(),
+                isDefault = m.IsDefault,
+                isActive = m.IsActive,
+                countryCodes = (m.Countries ?? []).Select(c => c.CountryCode).OrderBy(c => c).ToList()
+            }).ToArray<object>()
+            : [];
+
+        var priceLists = priceListService != null
+            ? (await priceListService.GetPriceListsAsync(includeInactive: true, ct)).Select(pl => new
+            {
+                id = pl.Id,
+                name = pl.Name,
+                alias = pl.Alias,
+                currencyCode = pl.CurrencyCode,
+                pricesIncludeTax = pl.PricesIncludeTax,
+                priority = pl.Priority,
+                isActive = pl.IsActive,
+                startsAtUtc = pl.StartsAtUtc,
+                endsAtUtc = pl.EndsAtUtc,
+                entryCount = pl.Entries?.Count ?? 0,
+                assignmentCount = pl.Assignments?.Count ?? 0
+            }).ToArray<object>()
+            : [];
+
+        return new { markets, priceLists };
+    }
+
+    private async Task<(bool Found, bool Authorized, string? MimeType, string? Text, string? ErrorMessage)> ReadDynamicTemplateResourceAsync(
+        string uri,
+        AuthenticatedMcpContext auth,
+        string baseUrl,
+        CancellationToken ct)
+    {
+        if (TryExtractGuidAfterPrefix(uri, "merchello://products/", out var productRootId))
+        {
+            if (!auth.HasScope(McpScopes.CatalogRead) || !auth.HasPermission(MerchelloPermissions.Catalog.Read))
+            {
+                return (true, false, null, null, "Insufficient scope or permissions to read product resource.");
+            }
+
+            if (multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+            {
+                var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+                if (allowed != null && !allowed.Contains(productRootId))
+                {
+                    return (false, true, null, null, $"Product root '{productRootId}' was not found.");
+                }
+            }
+
+            var productService = serviceProvider.GetService<IProductService>();
+            var detail = productService != null ? await productService.GetProductRootWithDetails(productRootId, ct) : null;
+            return detail == null
+                ? (false, true, null, null, $"Product root '{productRootId}' was not found.")
+                : SerializeResourcePayload("application/json", detail);
+        }
+
+        if (TryExtractGuidAfterPrefix(uri, "merchello://orders/", out var invoiceId))
+        {
+            if (!auth.HasScope(McpScopes.OrdersRead) || !auth.HasPermission(MerchelloPermissions.Orders.Read))
+            {
+                return (true, false, null, null, "Insufficient scope or permissions to read order resource.");
+            }
+
+            var invoiceService = serviceProvider.GetService<IInvoiceService>();
+            var paymentService = serviceProvider.GetService<IPaymentService>();
+            var invoice = invoiceService != null ? await invoiceService.GetInvoiceAsync(invoiceId, ct) : null;
+            if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                return (false, true, null, null, $"Order/invoice '{invoiceId}' was not found.");
+            }
+
+            var paymentStatus = paymentService?.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+
+            return SerializeResourcePayload("application/json", new
+            {
+                invoiceId = invoice.Id,
+                invoiceNumber = invoice.InvoiceNumber,
+                dateCreatedUtc = invoice.DateCreated,
+                isCancelled = invoice.IsCancelled,
+                customerId = invoice.CustomerId,
+                customerName = invoice.BillingAddress?.Name,
+                currencyCode = invoice.CurrencyCode,
+                storeCurrencyCode = invoice.StoreCurrencyCode,
+                subTotal = invoice.SubTotal,
+                tax = invoice.Tax,
+                total = invoice.Total,
+                totalInStoreCurrency = invoice.TotalInStoreCurrency,
+                paymentStatus = paymentStatus != null
+                    ? new
+                    {
+                        status = paymentStatus.Status.ToString(),
+                        totalPaid = paymentStatus.TotalPaid,
+                        totalRefunded = paymentStatus.TotalRefunded,
+                        balanceDue = paymentStatus.BalanceDue
+                    }
+                    : null,
+                orders = (invoice.Orders ?? []).Select(o => new
+                {
+                    o.Id,
+                    status = o.Status.ToString(),
+                    o.WarehouseId,
+                    o.ShippingCost,
+                    lineItemCount = o.LineItems?.Count ?? 0,
+                    shipmentCount = o.Shipments?.Count ?? 0
+                }).ToList()
+            });
+        }
+
+        if (TryExtractGuidAfterPrefix(uri, "merchello://customers/", out var customerId))
+        {
+            if (!auth.HasScope(McpScopes.CustomersRead) || !auth.HasPermission(MerchelloPermissions.Customers.Read))
+            {
+                return (true, false, null, null, "Insufficient scope or permissions to read customer resource.");
+            }
+
+            var customerService = serviceProvider.GetService<ICustomerService>();
+            var segmentService = serviceProvider.GetService<ICustomerSegmentService>();
+            var customer = customerService != null ? await customerService.GetByIdAsync(customerId, ct) : null;
+            if (customer == null || customer.IsAnonymized)
+            {
+                return (false, true, null, null, $"Customer '{customerId}' was not found.");
+            }
+
+            var dto = await customerService!.GetDtoByIdAsync(customerId, ct);
+            var segmentIds = segmentService != null ? await segmentService.GetCustomerSegmentIdsAsync(customerId, ct) : [];
+            return SerializeResourcePayload("application/json", new
+            {
+                customer.Id,
+                customer.FirstName,
+                customer.LastName,
+                maskedEmail = SearchCustomersMcpTool.MaskEmail(customer.Email),
+                customer.AcceptsMarketing,
+                customer.HasAccountTerms,
+                customer.TaxExempt,
+                customer.Tags,
+                orderCount = dto?.OrderCount ?? 0,
+                segmentIds,
+                customer.DateCreated
+            });
+        }
+
+        if (TryExtractGuidAfterPrefix(uri, "merchello://proposals/", out var proposalId))
+        {
+            var proposalService = serviceProvider.GetService<IMcpProposalService>();
+            var proposal = proposalService != null ? await proposalService.GetProposalAsync(proposalId, ct) : null;
+            if (proposal == null)
+            {
+                return (false, true, null, null, $"Proposal '{proposalId}' was not found.");
+            }
+
+            if (!McpProposalAccessHelper.CanReadProposal(proposal.RequiredPermissions, auth))
+            {
+                return (true, false, null, null, "Insufficient permissions to read this AI action proposal.");
+            }
+
+            var cleanBase = baseUrl.TrimEnd('/');
+            var reviewUrl = string.IsNullOrWhiteSpace(proposal.ReviewPath)
+                ? cleanBase
+                : $"{cleanBase}/{proposal.ReviewPath.TrimStart('/')}";
+            return SerializeResourcePayload("application/json", new
+            {
+                proposal.Id,
+                proposal.ActionKind,
+                proposal.Mode,
+                proposal.Status,
+                proposal.StatusLabel,
+                proposal.Title,
+                proposal.Summary,
+                proposal.AffectedCount,
+                proposal.RequiresTypedConfirm,
+                proposal.ConfirmationPhrase,
+                proposal.ReviewPath,
+                reviewUrl,
+                proposal.IsExpired,
+                proposal.ExpiresAtUtc,
+                proposal.DateCreatedUtc,
+                proposal.ExecutedAtUtc,
+                proposal.ErrorCode,
+                proposal.Preview
+            });
+        }
+
+        if (TryExtractGuidAfterPrefix(uri, "merchello://datasync/sessions/", out var sessionId))
+        {
+            if (!auth.HasScope(McpScopes.CatalogRead) || !auth.HasPermission(MerchelloPermissions.Catalog.Read))
+            {
+                return (true, false, null, null, "Insufficient scope or permissions to read DataSync session resource.");
+            }
+
+            var dataSyncService = serviceProvider.GetService<IDataSyncService>();
+            var session = dataSyncService != null ? await dataSyncService.GetSessionAsync(sessionId, ct) : null;
+            if (session == null)
+            {
+                return (false, true, null, null, $"DataSync session '{sessionId}' was not found.");
+            }
+
+            var allowed = session.EntityType switch
+            {
+                DataSyncEntityType.Products or DataSyncEntityType.Inventory => auth.HasPermission(MerchelloPermissions.Catalog.Read),
+                DataSyncEntityType.Customers => auth.HasScope(McpScopes.CustomersRead) && auth.HasPermission(MerchelloPermissions.Customers.Read),
+                DataSyncEntityType.Orders => auth.HasScope(McpScopes.OrdersRead) && auth.HasPermission(MerchelloPermissions.Orders.Read),
+                _ => false
+            };
+
+            if (!allowed)
+            {
+                return (true, false, null, null, $"Insufficient permissions to read DataSync session of entity type '{session.EntityType}'.");
+            }
+
+            return SerializeResourcePayload("application/json", session);
+        }
+
+        return (false, false, null, null, $"Unknown resource URI '{uri}'.");
+    }
+
+    private static bool TryExtractGuidAfterPrefix(string uri, string prefix, out Guid id)
+    {
+        id = Guid.Empty;
+        if (!uri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var segment = uri[prefix.Length..].Trim().TrimEnd('/');
+        return Guid.TryParse(segment, out id);
+    }
+
+    private static bool CanViewProposal(string? requiredPermissionsJson, AuthenticatedMcpContext auth) =>
+        McpProposalAccessHelper.CanReadProposalJson(requiredPermissionsJson, auth);
 }

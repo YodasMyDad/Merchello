@@ -27,7 +27,7 @@ import type {
   StoreConfigurationMcpDto,
 } from "@mcp/types/mcp.types.js";
 
-type QuickConnectTab = "cloud" | "desktop" | "tunnel";
+type QuickConnectTab = "cloud" | "desktop" | "pairing" | "tunnel";
 
 const DEFAULT_MCP_CONFIG: StoreConfigurationMcpDto = {
   enabled: false,
@@ -378,6 +378,24 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               `
             : nothing}
 
+          ${snippets?.vsCodeJson
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>VS Code / GitHub Copilot (<code>.vscode/mcp.json</code>)</strong>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label="Copy VS Code config"
+                      @click=${() => void this._copyText("vscode", snippets.vsCodeJson!)}>
+                      ${this._copiedTarget === "vscode" ? "Copied" : "Copy"}
+                    </uui-button>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.vsCodeJson}</code></pre>
+                </div>
+              `
+            : nothing}
+
           ${snippets?.claudeCodeCommand
             ? html`
                 <div class="snippet-block">
@@ -398,6 +416,45 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
           ${!snippets?.claudeDesktopJson && serverUrl
             ? html`<pre class="code-snippet"><code>${serverUrl}</code></pre>`
+            : nothing}
+        </div>
+      `;
+    }
+
+    if (this._quickConnectTab === "pairing") {
+      return html`
+        <div class="guide-panel" data-testid="quick-connect-pairing-panel">
+          <p class="hint">
+            Pair Umbraco's Developer MCP (<code>@umbraco-cms/mcp-dev</code>) for CMS modeling with Merchello's built-in <code>/merchello/mcp</code> for guarded commerce workflows, and use modes/collections/slices to keep LLM token usage low:
+          </p>
+
+          ${snippets?.pairedUmbracoMcpJson
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>Paired Umbraco MCP + Merchello MCP</strong>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label="Copy paired Umbraco + Merchello config"
+                      @click=${() => void this._copyText("paired-umbraco", snippets.pairedUmbracoMcpJson!)}>
+                      ${this._copiedTarget === "paired-umbraco" ? "Copied" : "Copy"}
+                    </uui-button>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.pairedUmbracoMcpJson}</code></pre>
+                </div>
+              `
+            : nothing}
+
+          ${snippets?.filteringHint
+            ? html`
+                <div class="snippet-block">
+                  <div class="snippet-header">
+                    <strong>Tool Filtering (Modes, Collections, Slices &amp; Multi-Store)</strong>
+                  </div>
+                  <pre class="code-snippet"><code>${snippets.filteringHint}</code></pre>
+                </div>
+              `
             : nothing}
         </div>
       `;
@@ -609,6 +666,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                   <span>Protocol: <code>${this._selfTestResult.protocolVersion}</code></span>
                   <span>Tools: ${formatNumber(this._selfTestResult.toolCount, 0)}</span>
                   <span>Resources: ${formatNumber(this._selfTestResult.resourceCount, 0)}</span>
+                  ${typeof this._selfTestResult.resourceTemplateCount === "number"
+                    ? html`<span>Templates: ${formatNumber(this._selfTestResult.resourceTemplateCount, 0)}</span>`
+                    : nothing}
                   <span>Prompts: ${formatNumber(this._selfTestResult.promptCount, 0)}</span>
                 </div>
                 ${this._selfTestResult.errorMessage
@@ -626,10 +686,17 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             Claude.ai / ChatGPT
           </uui-tab>
           <uui-tab
-            label="Claude Desktop / Cursor / Claude Code"
+            label="Claude Desktop / Cursor / VS Code / Claude Code"
             ?active=${this._quickConnectTab === "desktop"}
             @click=${() => (this._quickConnectTab = "desktop")}>
-            Claude Desktop / Cursor / Claude Code
+            IDE &amp; Desktop Clients
+          </uui-tab>
+          <uui-tab
+            label="Umbraco MCP Pairing &amp; Filters"
+            data-testid="quick-connect-pairing-tab"
+            ?active=${this._quickConnectTab === "pairing"}
+            @click=${() => (this._quickConnectTab = "pairing")}>
+            Umbraco MCP &amp; Filters
           </uui-tab>
           <uui-tab
             label="Localhost Dev Tunnel"

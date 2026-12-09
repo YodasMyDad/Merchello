@@ -96,6 +96,30 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IMcpTool, ListEmailTopicsAndTemplatesMcpTool>();
         builder.Services.AddScoped<IMcpTool, ListWebhooksMcpTool>();
 
+        // Multi-Store, Introspection, Proposals, Markets, Localization, Bundles, Subscriptions, Gift Cards, Draft Orders & Config Sync
+        builder.Services.AddScoped<IMcpTool, ListStoresMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListToolCollectionsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListProposalsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetProposalMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListMarketsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListPriceListsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetPriceListMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListLanguagesMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetProductTranslationsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetCollectionTranslationMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetProductBundleMcpTool>();
+        builder.Services.AddScoped<IMcpTool, SearchSubscriptionsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetSubscriptionMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetSubscriptionMetricsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, SearchGiftCardsMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetGiftCardMcpTool>();
+        builder.Services.AddScoped<IMcpTool, SearchDraftOrdersMcpTool>();
+        builder.Services.AddScoped<IMcpTool, GetDraftOrderMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ExportStoreConfigMcpTool>();
+        builder.Services.AddScoped<IMcpTool, PreviewStoreConfigDiffMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListCustomOrderStatusesMcpTool>();
+        builder.Services.AddScoped<IMcpTool, ListDocumentTemplatesMcpTool>();
+
         // Phase 5: Proposal Handlers & Guided Setup / Zero-Secret Provider Handoff Tools
         builder.Services.AddScoped<IMcpProposalHandler, StoreSetupProposalHandler>();
         builder.Services.AddScoped<IMcpProposalHandler, UpdateStoreSettingsProposalHandler>();
@@ -125,6 +149,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IMcpProposalHandler, CreateManualOrderProposalHandler>();
         builder.Services.AddScoped<IMcpProposalHandler, AddOrderNoteProposalHandler>();
         builder.Services.AddScoped<IMcpProposalHandler, ReleaseSupplierFulfilmentProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, ProductTranslationProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, ManageMarketProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, ManagePriceListProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, ProductBundleProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, CreateDraftOrderProposalHandler>();
+        builder.Services.AddScoped<IMcpProposalHandler, IssueGiftCardProposalHandler>();
 
         builder.Services.AddScoped<IMcpTool, StageProductImportMcpTool>();
         builder.Services.AddScoped<IMcpTool, PatchDataSyncSessionMcpTool>();
@@ -138,6 +168,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IMcpTool, StageCreateManualOrderMcpTool>();
         builder.Services.AddScoped<IMcpTool, StageAddOrderNoteMcpTool>();
         builder.Services.AddScoped<IMcpTool, StageReleaseSupplierFulfilmentMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageProductTranslationMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageManageMarketMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageManagePriceListMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageProductBundleMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageCreateDraftOrderMcpTool>();
+        builder.Services.AddScoped<IMcpTool, StageIssueGiftCardMcpTool>();
 
         return builder;
     }

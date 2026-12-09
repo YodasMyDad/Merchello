@@ -9,7 +9,13 @@ public interface IMcpTool
 {
     string Name { get; }
 
+    string Title => McpToolCatalogMetadata.DeriveTitle(Name);
+
     string Description { get; }
+
+    string Collection => McpToolCatalogMetadata.DeriveCollection(Name, RequiredScope);
+
+    string Slice => McpToolCatalogMetadata.DeriveSlice(Name, IsStageTool);
 
     string RequiredScope { get; }
 
@@ -18,6 +24,10 @@ public interface IMcpTool
     bool MatchAnyPermission => false;
 
     bool IsStageTool { get; }
+
+    bool IdempotentHint => !IsStageTool;
+
+    bool OpenWorldHint => false;
 
     string InputSchemaJson { get; }
 

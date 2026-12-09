@@ -98,6 +98,7 @@ public class McpJsonRpcDispatcher(
                 "tools/list" => HandleToolsList(idValue, auth, protocolVersion),
                 "tools/call" => await HandleToolsCallAsync(idValue, hasParams ? paramsElement : default, auth, baseUrl, requestId, protocolVersion, ct),
                 "resources/list" => HandleResourcesList(idValue, auth, protocolVersion),
+                "resources/templates/list" => HandleResourceTemplatesList(idValue, auth, protocolVersion),
                 "resources/read" => await HandleResourcesReadAsync(idValue, hasParams ? paramsElement : default, auth, baseUrl, protocolVersion, ct),
                 "prompts/list" => HandlePromptsList(idValue, protocolVersion),
                 "prompts/get" => HandlePromptsGet(idValue, hasParams ? paramsElement : default, protocolVersion),
@@ -182,12 +183,12 @@ public class McpJsonRpcDispatcher(
                 method = "initialize",
                 @params = new
                 {
-                    protocolVersion = McpProtocolConstants.DefaultProtocolVersion,
+                    protocolVersion = McpProtocolConstants.LatestProtocolVersion,
                     clientInfo = new { name = "merchello-self-test", version = "1.0" },
                     capabilities = new { }
                 }
             });
-            var initResp = await DispatchAsync(initReq, auth, baseUrl, "self-test-1", McpProtocolConstants.DefaultProtocolVersion, ct);
+            var initResp = await DispatchAsync(initReq, auth, baseUrl, "self-test-1", McpProtocolConstants.LatestProtocolVersion, ct);
             if (initResp.HttpStatusCode != 200 || string.IsNullOrWhiteSpace(initResp.JsonBody))
             {
                 result.ErrorMessage = "MCP initialize probe failed.";
@@ -250,6 +251,20 @@ public class McpJsonRpcDispatcher(
                 steps.Add($"resources/read ({firstResourceUri}) -> OK");
             }
 
+            // 3b. resources/templates/list
+            var templatesResp = await DispatchAsync(
+                "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"resources/templates/list\"}",
+                auth,
+                baseUrl,
+                "self-test-3b",
+                result.ProtocolVersion,
+                ct);
+            using (var templatesDoc = JsonDocument.Parse(templatesResp.JsonBody!))
+            {
+                result.ResourceTemplateCount = templatesDoc.RootElement.GetProperty("result").GetProperty("resourceTemplates").GetArrayLength();
+            }
+            steps.Add($"resources/templates/list -> OK ({result.ResourceTemplateCount} resource templates)");
+
             // 4. prompts/list
             var promptsResp = await DispatchAsync(
                 "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"prompts/list\"}",
@@ -300,7 +315,7 @@ public class McpJsonRpcDispatcher(
                 name = McpProtocolConstants.ServerName,
                 version = McpProtocolConstants.ServerVersion
             },
-            instructions = "Merchello built-in MCP server. All mutations are staged as human-reviewed proposals or uncommitted DataSync sessions; never ask for or submit secret API keys/passwords in chat."
+            instructions = "Merchello built-in MCP server. All mutations are staged as human-reviewed proposals or uncommitted DataSync sessions (use list_proposals / get_proposal to track approval status); never ask for or submit secret API keys/passwords in chat. Filter tools per request via ?modes=, ?collections=, ?slices=, or ?readonly=true (or X-Merchello-Mcp-* headers), and target stores with X-Merchello-Store."
         };
 
         return SuccessResponse(id, result, requestedVersion);
@@ -328,13 +343,16 @@ public class McpJsonRpcDispatcher(
             toolDescriptors.Add(new
             {
                 name = tool.Name,
+                title = tool.Title,
                 description = tool.Description,
                 inputSchema = schemaNode,
                 annotations = new
                 {
+                    title = tool.Title,
                     readOnlyHint = !tool.IsStageTool,
                     destructiveHint = false,
-                    openWorldHint = false
+                    idempotentHint = tool.IdempotentHint,
+                    openWorldHint = tool.OpenWorldHint
                 }
             });
         }
@@ -369,7 +387,10 @@ public class McpJsonRpcDispatcher(
             var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
             var dailyQuota = Math.Max(1, runtimeSettings.Mcp.DailyToolCallQuota);
             var utcNow = DateTime.UtcNow;
-            var quotaKey = $"mcp-daily-quota:{utcNow:yyyy-MM-dd}";
+            var storeScopeKey = storeContext?.CurrentStoreId is { } storeId && storeId != Guid.Empty
+                ? storeId.ToString("N")
+                : "default";
+            var quotaKey = $"mcp-daily-quota:{storeScopeKey}:{utcNow:yyyy-MM-dd}";
             var quotaResult = rateLimiter.TryAcquire(quotaKey, dailyQuota, TimeSpan.FromHours(24));
 
             if (!quotaResult.IsAllowed)
@@ -466,14 +487,40 @@ public class McpJsonRpcDispatcher(
             }, ct);
         }
 
-        var payload = new
+        JsonObject? structuredContent = null;
+        if (!toolResult.IsError && McpProtocolConstants.SupportsStructuredContent(protocolVersion))
         {
-            content = new[]
+            try
             {
-                new { type = "text", text = textOutput }
-            },
-            isError = toolResult.IsError
-        };
+                if (JsonNode.Parse(textOutput) is JsonObject parsedObj)
+                {
+                    structuredContent = parsedObj;
+                }
+            }
+            catch (JsonException)
+            {
+                structuredContent = null;
+            }
+        }
+
+        object payload = structuredContent != null
+            ? new
+            {
+                content = new[]
+                {
+                    new { type = "text", text = textOutput }
+                },
+                structuredContent,
+                isError = toolResult.IsError
+            }
+            : new
+            {
+                content = new[]
+                {
+                    new { type = "text", text = textOutput }
+                },
+                isError = toolResult.IsError
+            };
 
         return SuccessResponse(id, payload, protocolVersion);
     }
@@ -491,6 +538,21 @@ public class McpJsonRpcDispatcher(
             .ToList();
 
         return SuccessResponse(id, new { resources }, protocolVersion);
+    }
+
+    private McpDispatchResult HandleResourceTemplatesList(JsonNode? id, AuthenticatedMcpContext auth, string protocolVersion)
+    {
+        var resourceTemplates = resourceProvider.ListResourceTemplates(auth)
+            .Select(t => new
+            {
+                uriTemplate = t.UriTemplate,
+                name = t.Name,
+                description = t.Description,
+                mimeType = t.MimeType
+            })
+            .ToList();
+
+        return SuccessResponse(id, new { resourceTemplates }, protocolVersion);
     }
 
     private async Task<McpDispatchResult> HandleResourcesReadAsync(
@@ -602,6 +664,8 @@ public class McpJsonRpcDispatcher(
             {
                 return trimmed;
             }
+
+            return McpProtocolConstants.LatestProtocolVersion;
         }
 
         return McpProtocolConstants.DefaultProtocolVersion;

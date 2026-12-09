@@ -3,14 +3,20 @@ namespace Merchello.Core.Mcp.Protocol;
 public static class McpProtocolConstants
 {
     public const string DefaultProtocolVersion = "2025-03-26";
-    public const string LatestProtocolVersion = "2025-06-18";
+    public const string ProtocolVersion20250618 = "2025-06-18";
+    public const string LatestProtocolVersion = "2025-11-25";
     public const string ServerName = "merchello";
 
     public static IReadOnlyList<string> SupportedProtocolVersions { get; } =
     [
         LatestProtocolVersion,
+        ProtocolVersion20250618,
         DefaultProtocolVersion
     ];
+
+    public static bool SupportsStructuredContent(string? protocolVersion) =>
+        !string.IsNullOrWhiteSpace(protocolVersion) &&
+        !string.Equals(protocolVersion.Trim(), DefaultProtocolVersion, StringComparison.Ordinal);
 
     public static string ServerVersion { get; } =
         typeof(McpProtocolConstants).Assembly.GetName().Version?.ToString(3) ?? "2.0.0";

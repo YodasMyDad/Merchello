@@ -107,6 +107,49 @@ public class McpOverviewService(
             }
         }, PrettyJsonOptions);
 
+        var vsCodeJson = JsonSerializer.Serialize(new
+        {
+            servers = new Dictionary<string, object>
+            {
+                ["merchello"] = new
+                {
+                    type = "http",
+                    url = mcpEndpointUrl,
+                    headers = new Dictionary<string, string>
+                    {
+                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
+                    }
+                }
+            }
+        }, PrettyJsonOptions);
+
+        var pairedUmbracoMcpJson = JsonSerializer.Serialize(new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["umbraco-dev"] = new
+                {
+                    command = "npx",
+                    args = new[] { "-y", "@umbraco-cms/mcp-dev" },
+                    env = new Dictionary<string, string>
+                    {
+                        ["UMBRACO_BASE_URL"] = baseUrl,
+                        ["UMBRACO_CLIENT_ID"] = "umbraco-back-office-mcp",
+                        ["UMBRACO_CLIENT_SECRET"] = "YOUR_UMBRACO_API_USER_SECRET",
+                        ["UMBRACO_INCLUDE_TOOL_COLLECTIONS"] = "document,document-type,data-type,media"
+                    }
+                },
+                ["merchello"] = new
+                {
+                    url = $"{mcpEndpointUrl}?modes=onboarding,catalog",
+                    headers = new Dictionary<string, string>
+                    {
+                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
+                    }
+                }
+            }
+        }, PrettyJsonOptions);
+
         return new McpOverviewDto
         {
             HostAllowEnable = hostAllowEnable,
@@ -128,7 +171,10 @@ public class McpOverviewService(
                 McpServerUrl = mcpEndpointUrl,
                 ClaudeDesktopJson = claudeDesktopJson,
                 CursorJson = cursorJson,
+                VsCodeJson = vsCodeJson,
                 ClaudeCodeCommand = $"claude mcp add --transport http merchello {mcpEndpointUrl} --header \"Authorization: Bearer mch_live_YOUR_API_KEY\"",
+                PairedUmbracoMcpJson = pairedUmbracoMcpJson,
+                FilteringHint = $"Keep LLM context windows small using query parameters or X-Merchello-Mcp-* headers:\n  • Workflow modes: {mcpEndpointUrl}?modes=catalog,localization (onboarding | catalog | operations | marketing | localization | devops | readonly)\n  • Specific collections: {mcpEndpointUrl}?collections=orders,draft-orders,subscriptions,gift-cards\n  • Read-only mode: {mcpEndpointUrl}?readonly=true  (or ?slices=read,list,search)\n  • Multi-store targeting: send header X-Merchello-Store: <storeKey>",
                 LocalhostTunnelHint = "For cloud Claude.ai or ChatGPT to reach localhost during development, expose your site over HTTPS using Visual Studio Dev Tunnels (`devtunnel host -p 44300 --allow-anonymous`) or Cloudflare Tunnel (`cloudflared tunnel --url https://localhost:44300`), then set the tunnel origin as your MCP Public Base URL."
             }
         };

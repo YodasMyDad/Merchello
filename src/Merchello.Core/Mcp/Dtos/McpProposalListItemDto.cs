@@ -39,4 +39,6 @@ public class McpProposalListItemDto
     public DateTime DateCreatedUtc { get; set; }
 
     public DateTime? ExecutedAtUtc { get; set; }
+
+    public List<string> RequiredPermissions { get; set; } = [];
 }
