@@ -439,7 +439,7 @@ public class PaymentWebhookController(
                             Reason = result.Reason,
                             WebhookEventId = webhookEventId
                         },
-                        cancellationToken);
+                        CancellationToken.None);
 
                     if (!failureResult.Success)
                     {
@@ -481,7 +481,7 @@ public class PaymentWebhookController(
                             Reason = result.Reason,
                             IsCumulativeAmount = result.IsCumulativeRefundAmount
                         },
-                        cancellationToken);
+                        CancellationToken.None);
 
                     if (!refundResult.Success)
                     {
@@ -526,7 +526,7 @@ public class PaymentWebhookController(
                             Outcome = result.DisputeOutcome,
                             WebhookEventId = webhookEventId
                         },
-                        cancellationToken);
+                        CancellationToken.None);
 
                     if (!disputeResult.Success)
                     {
@@ -555,7 +555,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         result.TransactionId,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!renewal.Success)
                     {
                         return renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.";
@@ -570,7 +570,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         result.Reason,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!failedResult.Success)
                     {
                         return failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.";
@@ -585,7 +585,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Cancelled,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!cancelResult.Success)
                     {
                         return cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.";
@@ -600,7 +600,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Paused,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!pauseResult.Success)
                     {
                         return pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.";
@@ -615,7 +615,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Active,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!resumeResult.Success)
                     {
                         return resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.";
@@ -630,7 +630,7 @@ public class PaymentWebhookController(
                         providerAlias,
                         result.SubscriptionData,
                         SubscriptionStatus.Ended,
-                        cancellationToken);
+                        CancellationToken.None);
                     if (!endedResult.Success)
                     {
                         return endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.";

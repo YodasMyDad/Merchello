@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -27,7 +28,7 @@ public class EuropeanPaymentProvidersTests
         new(Options.Create(new MerchelloSettings { StoreCurrencyCode = "EUR" }));
 
     private static IHttpClientFactory CreateMockHttpClientFactory(
-        Func<HttpRequestMessage, HttpResponseMessage> responder)
+        Func<HttpRequestMessage, string?, HttpResponseMessage> responder)
     {
         var handler = new DelegateHttpMessageHandler(responder);
         var factory = new Mock<IHttpClientFactory>();
@@ -49,26 +50,58 @@ public class EuropeanPaymentProvidersTests
         svg.ShouldContain("<svg");
     }
 
+    // =====================================================
+    // Buckaroo
+    // =====================================================
+
     [Fact]
-    public async Task Buckaroo_SessionWebhookValidationAndRefund_WorkEndToEnd()
+    public async Task Buckaroo_CreditCardSessionCaptureRefundVoidAndHmacWebhook_FollowRealProtocol()
     {
         var invoiceId = Guid.NewGuid();
         var seenAuthHeaders = new List<string>();
-        var httpFactory = CreateMockHttpClientFactory(req =>
+        var seenRequests = new List<(string Method, string Uri, string? Body)>();
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
             if (req.Headers.Authorization != null)
             {
                 seenAuthHeaders.Add(req.Headers.Authorization.ToString());
             }
 
-            if (req.RequestUri!.AbsoluteUri.Contains("Transaction/Status/", StringComparison.OrdinalIgnoreCase))
+            seenRequests.Add((req.Method.Method, req.RequestUri!.AbsoluteUri, body));
+
+            if (req.RequestUri.AbsoluteUri.Contains("Transaction/Status/", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { Key = "BRQ-TX-1", Invoice = invoiceId.ToString("N"), Currency = "EUR", AmountDebit = 49.50m, Status = new { Code = new { Code = 190 } } });
+                return JsonResponse(new
+                {
+                    Key = "BRQ-AUTH-1",
+                    Invoice = invoiceId.ToString("N"),
+                    ServiceCode = "mastercard",
+                    Currency = "EUR",
+                    AmountDebit = 49.50m,
+                    Status = new { Code = new { Code = 190 } },
+                    Services = new[] { new { Name = "mastercard", Action = "Authorize" } }
+                });
+            }
+
+            if (body != null && body.Contains("\"Action\":\"Capture\"", StringComparison.Ordinal))
+            {
+                return JsonResponse(new { Key = "BRQ-CAP-1", Status = new { Code = new { Code = 190 } } });
+            }
+
+            if (body != null && body.Contains("\"Action\":\"Refund\"", StringComparison.Ordinal))
+            {
+                return JsonResponse(new { Key = "BRQ-REF-1", Status = new { Code = new { Code = 190 } } });
+            }
+
+            if (body != null && body.Contains("\"Action\":\"CancelAuthorize\"", StringComparison.Ordinal))
+            {
+                return JsonResponse(new { Key = "BRQ-VOID-1", Status = new { Code = new { Code = 190 } } });
             }
 
             return JsonResponse(new
             {
-                Key = "BRQ-TX-1",
+                Key = "BRQ-AUTH-1",
                 Status = new { Code = new { Code = 190 } },
                 RequiredAction = new { RedirectURL = "https://testcheckout.buckaroo.nl/html/redirect/123" }
             });
@@ -81,38 +114,109 @@ public class EuropeanPaymentProvidersTests
 
         var fields = (await provider.GetConfigurationFieldsAsync()).ToList();
         fields.Single(f => f.Key == "secretKey").IsSensitive.ShouldBeTrue();
+        fields.ShouldContain(f => f.Key == "captureMode");
 
         await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
         {
             ["websiteKey"] = "WEBKEY123",
-            ["secretKey"] = "SUPERSECRET"
+            ["secretKey"] = "SUPERSECRET",
+            ["captureMode"] = "automatic"
         }));
 
-        var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        // 1. Credit card automatic session omits forced single-brand Services, sends ServicesSelectableByClient, and omits null PushURL
+        var cardSession = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
-            MethodAlias = "ideal",
+            MethodAlias = "creditcard",
             Amount = 49.50m,
             Currency = "EUR",
             ReturnUrl = "https://shop.test/return",
-            CancelUrl = "https://shop.test/cancel"
+            CancelUrl = "https://shop.test/cancel",
+            WebhookUrl = null
         });
-
-        session.Success.ShouldBeTrue();
-        session.SessionId.ShouldBe("BRQ-TX-1");
-        session.RedirectUrl.ShouldNotBeNull();
-        session.RedirectUrl.ShouldContain("testcheckout.buckaroo.nl");
+        cardSession.Success.ShouldBeTrue();
+        cardSession.SessionId.ShouldBe("BRQ-AUTH-1");
         seenAuthHeaders.ShouldContain(h => h.StartsWith("hmac WEBKEY123:", StringComparison.Ordinal));
 
+        var cardBody = seenRequests.Last().Body!;
+        cardBody.ShouldContain("\"ServicesSelectableByClient\":\"visa,mastercard,amex,maestro\"");
+        cardBody.ShouldNotContain("\"Services\":");
+        cardBody.ShouldNotContain("\"PushURL\"");
+
+        // 2. Manual capture mode sends Action = Authorize on afterpay & includes PushURL when supplied
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["websiteKey"] = "WEBKEY123",
+            ["secretKey"] = "SUPERSECRET",
+            ["captureMode"] = "manual"
+        }));
+
+        var afterpaySession = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            MethodAlias = "afterpay",
+            Amount = 49.50m,
+            Currency = "EUR",
+            ReturnUrl = "https://shop.test/return",
+            CancelUrl = "https://shop.test/cancel",
+            WebhookUrl = "https://shop.test/umbraco/merchello/webhooks/payments/buckaroo"
+        });
+        afterpaySession.Success.ShouldBeTrue();
+        var afterpayBody = seenRequests.Last().Body!;
+        afterpayBody.ShouldContain("\"Name\":\"afterpay\"");
+        afterpayBody.ShouldContain("\"Action\":\"Authorize\"");
+        afterpayBody.ShouldContain("\"PushURL\":\"https://shop.test/umbraco/merchello/webhooks/payments/buckaroo\"");
+
+        // 3. ProcessPaymentAsync recognizes Authorize transaction as Authorized (not Completed)
         var status = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = invoiceId,
             ProviderAlias = "buckaroo",
-            SessionId = "BRQ-TX-1"
+            SessionId = "BRQ-AUTH-1"
         });
         status.Success.ShouldBeTrue();
-        status.Status.ShouldBe(PaymentResultStatus.Completed);
+        status.Status.ShouldBe(PaymentResultStatus.Authorized);
+        status.Amount.ShouldBe(49.50m);
 
+        // 4. Full capture (amount == null) resolves ServiceCode + Invoice + AmountDebit from GET status and replaces transaction ID
+        var fullCapture = await provider.CapturePaymentAsync("BRQ-AUTH-1", amount: null);
+        fullCapture.Success.ShouldBeTrue();
+        fullCapture.TransactionId.ShouldBe("BRQ-CAP-1");
+        fullCapture.AmountCaptured.ShouldBe(49.50m);
+        fullCapture.ReplacePaymentTransactionId.ShouldBeTrue();
+        var captureBody = seenRequests.Last().Body!;
+        captureBody.ShouldContain($"\"Invoice\":\"{invoiceId:N}\"");
+        captureBody.ShouldContain("\"OriginalTransactionKey\":\"BRQ-AUTH-1\"");
+        captureBody.ShouldContain("\"Name\":\"mastercard\"");
+        captureBody.ShouldContain("\"Action\":\"Capture\"");
+
+        // 5. Refund resolves ServiceCode + Invoice from GET status and sends Services Refund action
+        var refund = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "BRQ-AUTH-1",
+            Amount = 10.00m,
+            CurrencyCode = "EUR"
+        });
+        refund.Success.ShouldBeTrue();
+        refund.RefundTransactionId.ShouldBe("BRQ-REF-1");
+        refund.AmountRefunded.ShouldBe(10.00m);
+        var refundBody = seenRequests.Last().Body!;
+        refundBody.ShouldContain($"\"Invoice\":\"{invoiceId:N}\"");
+        refundBody.ShouldContain("\"OriginalTransactionKey\":\"BRQ-AUTH-1\"");
+        refundBody.ShouldContain("\"Name\":\"mastercard\"");
+        refundBody.ShouldContain("\"Action\":\"Refund\"");
+
+        // 6. VoidPaymentAsync resolves ServiceCode + Invoice + AmountDebit and sends CancelAuthorize with AmountCredit
+        var voidResult = await provider.VoidPaymentAsync("BRQ-AUTH-1");
+        voidResult.Success.ShouldBeTrue();
+        var voidBody = seenRequests.Last().Body!;
+        voidBody.ShouldContain($"\"Invoice\":\"{invoiceId:N}\"");
+        voidBody.ShouldContain("\"AmountCredit\":49.5");
+        voidBody.ShouldContain("\"Name\":\"mastercard\"");
+        voidBody.ShouldContain("\"Action\":\"CancelAuthorize\"");
+
+        // 7. Genuine Buckaroo HMAC Authorization header validation & rejection of weak raw-body fallback
         var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
         {
             EventType = "buckaroo.transaction.190",
@@ -120,46 +224,110 @@ public class EuropeanPaymentProvidersTests
             Amount = 49.50m,
             Currency = "EUR"
         });
+        headers["Authorization"].ShouldStartWith("hmac WEBKEY123:");
         (await provider.ValidateWebhookAsync(payload, headers)).ShouldBeTrue();
         (await provider.ValidateWebhookAsync(payload + " ", headers)).ShouldBeFalse();
 
-        var webhookResult = await provider.ProcessWebhookAsync(payload, headers);
-        webhookResult.Success.ShouldBeTrue();
-        webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
-        webhookResult.InvoiceId.ShouldBe(invoiceId);
-
-        var refund = await provider.RefundPaymentAsync(new RefundRequest
+        // Weak X-Buckaroo-Signature raw hex fallback must be rejected
+        var weakHeaders = new Dictionary<string, string>
         {
-            PaymentId = Guid.NewGuid(),
-            TransactionId = "BRQ-TX-1",
-            Amount = 10.00m,
-            CurrencyCode = "EUR"
+            ["X-Buckaroo-Signature"] = BuckarooPaymentProvider.ComputeHmacSha256Hex(payload, "SUPERSECRET")
+        };
+        (await provider.ValidateWebhookAsync(payload, weakHeaders)).ShouldBeFalse();
+
+        // 8. ProcessWebhookAsync detects Authorize as IsAuthorizedOnly and filters RelatedTransactions by RelationType="refund"
+        var authPush = JsonSerializer.Serialize(new
+        {
+            Transaction = new
+            {
+                Key = "BRQ-AUTH-1",
+                Invoice = invoiceId.ToString("N"),
+                Currency = "EUR",
+                AmountDebit = 49.50m,
+                Status = new { Code = new { Code = 190 } },
+                Services = new[] { new { Name = "mastercard", Action = "Authorize" } }
+            }
         });
-        refund.Success.ShouldBeTrue();
+        var authWebhook = await provider.ProcessWebhookAsync(authPush, headers);
+        authWebhook.Success.ShouldBeTrue();
+        authWebhook.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        authWebhook.IsAuthorizedOnly.ShouldBeTrue();
+
+        var refundPush = JsonSerializer.Serialize(new
+        {
+            Transaction = new
+            {
+                Key = "BRQ-REF-1",
+                Invoice = invoiceId.ToString("N"),
+                Currency = "EUR",
+                AmountCredit = 10.00m,
+                Status = new { Code = new { Code = 190 } },
+                RelatedTransactions = new[]
+                {
+                    new { RelationType = "fee", RelatedTransactionKey = "BRQ-FEE-WRONG" },
+                    new { RelationType = "refund", RelatedTransactionKey = "BRQ-CAP-1" }
+                }
+            }
+        });
+        var refundWebhook = await provider.ProcessWebhookAsync(refundPush, headers);
+        refundWebhook.Success.ShouldBeTrue();
+        refundWebhook.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        refundWebhook.OriginalTransactionId.ShouldBe("BRQ-CAP-1");
     }
 
+    // =====================================================
+    // Nets Easy / Nexi
+    // =====================================================
+
     [Fact]
-    public async Task NetsEasy_SessionWebhookValidationCaptureAndRefund_WorkEndToEnd()
+    public async Task NetsEasy_SessionWebhooksFullCaptureRefundAndVoid_FollowRealProtocol()
     {
-        var httpFactory = CreateMockHttpClientFactory(req =>
+        var invoiceId = Guid.NewGuid();
+        var seenRequests = new List<(string Method, string Path, string? Body, string? IdempotencyKey)>();
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
             var path = req.RequestUri!.AbsolutePath;
+            var idem = req.Headers.TryGetValues("Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
+            seenRequests.Add((req.Method.Method, path, body, idem));
+
             if (path.EndsWith("/charges", StringComparison.OrdinalIgnoreCase))
             {
                 return JsonResponse(new { chargeId = "chg_nets_1" });
             }
+
             if (path.EndsWith("/refunds", StringComparison.OrdinalIgnoreCase))
             {
                 return JsonResponse(new { refundId = "ref_nets_1" });
             }
+
+            if (path.EndsWith("/cancels", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
             if (req.Method == HttpMethod.Get)
             {
+                if (path.Contains("nets_cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonResponse(new
+                    {
+                        payment = new
+                        {
+                            myReference = invoiceId.ToString("N"),
+                            orderDetails = new { currency = "DKK", reference = invoiceId.ToString("N") },
+                            summary = new { reservedAmount = 19900, chargedAmount = 0, cancelledAmount = 19900 }
+                        }
+                    });
+                }
+
                 return JsonResponse(new
                 {
                     payment = new
                     {
-                        orderDetails = new { currency = "DKK" },
-                        summary = new { chargedAmount = 19900 }
+                        myReference = invoiceId.ToString("N"),
+                        orderDetails = new { currency = "DKK", reference = invoiceId.ToString("N") },
+                        summary = new { reservedAmount = 19900, chargedAmount = 0, cancelledAmount = 0 }
                     }
                 });
             }
@@ -181,85 +349,265 @@ public class EuropeanPaymentProvidersTests
         await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
         {
             ["secretKey"] = "test-secret-key-abc",
-            ["webhookSecret"] = "nets-webhook-token-99"
+            ["webhookSecret"] = "NetsWebhookSecret1234",
+            ["autoCharge"] = "false"
         }));
 
-        var invoiceId = Guid.NewGuid();
+        // 1. Session sends myReference, itemized order.items, paymentMethodsConfiguration for Vipps, and all 5 webhooks
         var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
+            MethodAlias = "vipps",
             Amount = 199.00m,
             Currency = "DKK",
             ReturnUrl = "https://shop.dk/return",
-            CancelUrl = "https://shop.dk/cancel"
+            CancelUrl = "https://shop.dk/cancel",
+            WebhookUrl = "https://shop.dk/umbraco/merchello/webhooks/payments/nets-easy",
+            OrderLines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Nordic Sweater",
+                    Sku = "SWEAT-01",
+                    Quantity = 1,
+                    UnitPrice = 199.00m,
+                    TotalAmount = 199.00m,
+                    TaxAmount = 39.80m,
+                    TaxRate = 25m
+                }
+            ]
         });
         session.Success.ShouldBeTrue();
         session.SessionId.ShouldBe("nets_pay_1");
 
-        var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        var createBody = seenRequests.Last().Body!;
+        createBody.ShouldContain($"\"myReference\":\"{invoiceId:N}\"");
+        createBody.ShouldContain("\"name\":\"Vipps\"");
+        createBody.ShouldContain("\"reference\":\"SWEAT-01\"");
+        createBody.ShouldContain("payment.reservation.created.v2");
+        createBody.ShouldContain("payment.charge.created.v2");
+        createBody.ShouldContain("payment.charge.failed");
+        createBody.ShouldContain("payment.refund.completed");
+        createBody.ShouldContain("payment.cancel.created");
+
+        // 2. Webhook handles string amount.amount, reservation.created.v2 (IsAuthorizedOnly), charge.failed, and GET fallback for invoiceId
+        var reservationPayload = JsonSerializer.Serialize(new
         {
-            EventType = "payment.charge.created.v2",
-            InvoiceId = invoiceId,
-            Amount = 199.00m,
-            Currency = "DKK"
+            id = "evt_res_1",
+            @event = "payment.reservation.created.v2",
+            data = new
+            {
+                paymentId = "nets_pay_1",
+                amount = new { amount = "19900", currency = "DKK" }
+            }
         });
-        (await provider.ValidateWebhookAsync(payload, headers)).ShouldBeTrue();
-        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string> { ["Authorization"] = "wrong" })).ShouldBeFalse();
+        var authHeaders = new Dictionary<string, string> { ["Authorization"] = "NetsWebhookSecret1234" };
+        (await provider.ValidateWebhookAsync(reservationPayload, authHeaders)).ShouldBeTrue();
+        (await provider.ValidateWebhookAsync(reservationPayload, new Dictionary<string, string> { ["Authorization"] = "wrong" })).ShouldBeFalse();
 
-        var parsed = await provider.ProcessWebhookAsync(payload, headers);
-        parsed.Success.ShouldBeTrue();
-        parsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
-        parsed.Amount.ShouldBe(199.00m);
+        var reservationParsed = await provider.ProcessWebhookAsync(reservationPayload, authHeaders);
+        reservationParsed.Success.ShouldBeTrue();
+        reservationParsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        reservationParsed.IsAuthorizedOnly.ShouldBeTrue();
+        reservationParsed.Amount.ShouldBe(199.00m);
+        reservationParsed.InvoiceId.ShouldBe(invoiceId);
 
-        var capture = await provider.CapturePaymentAsync("nets_pay_1", 199.00m, "DKK");
-        capture.Success.ShouldBeTrue();
-        capture.TransactionId.ShouldBe("chg_nets_1");
+        var failedPayload = JsonSerializer.Serialize(new
+        {
+            id = "evt_fail_1",
+            @event = "payment.charge.failed",
+            data = new
+            {
+                paymentId = "nets_pay_1",
+                myReference = invoiceId.ToString("N"),
+                amount = new { amount = "19900", currency = "DKK" }
+            }
+        });
+        var failedParsed = await provider.ProcessWebhookAsync(failedPayload, authHeaders);
+        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentFailed);
 
+        var refundHookPayload = JsonSerializer.Serialize(new
+        {
+            id = "evt_ref_1",
+            @event = "payment.refund.completed",
+            data = new
+            {
+                paymentId = "nets_pay_1",
+                chargeId = "chg_nets_1",
+                refundId = "ref_nets_1",
+                myReference = invoiceId.ToString("N"),
+                amount = new { amount = 5000, currency = "DKK" }
+            }
+        });
+        var refundParsed = await provider.ProcessWebhookAsync(refundHookPayload, authHeaders);
+        refundParsed.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        refundParsed.TransactionId.ShouldBe("ref_nets_1");
+        refundParsed.OriginalTransactionId.ShouldBe("chg_nets_1");
+
+        // 3. ProcessPaymentAsync recognizes summary.cancelledAmount
+        var cancelledStatus = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "nets-easy",
+            SessionId = "nets_cancelled"
+        });
+        cancelledStatus.Status.ShouldBe(PaymentResultStatus.Cancelled);
+
+        // 4. Full capture (amount == null) fetches remaining reserved amount, sends orderItems + Idempotency-Key, replaces tx ID
+        var fullCapture = await provider.CapturePaymentAsync("nets_pay_1", amount: null);
+        fullCapture.Success.ShouldBeTrue();
+        fullCapture.TransactionId.ShouldBe("chg_nets_1");
+        fullCapture.AmountCaptured.ShouldBe(199.00m);
+        fullCapture.ReplacePaymentTransactionId.ShouldBeTrue();
+        var captureReq = seenRequests.Last();
+        captureReq.Body!.ShouldContain("\"orderItems\"");
+        captureReq.Body!.ShouldContain("\"amount\":19900");
+        captureReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+
+        // 5. Partial refund includes orderItems and caller's Idempotency-Key
         var refund = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = "chg_nets_1",
             Amount = 50.00m,
-            CurrencyCode = "DKK"
+            CurrencyCode = "DKK",
+            IdempotencyKey = "idem-nets-ref-1"
         });
         refund.Success.ShouldBeTrue();
         refund.RefundTransactionId.ShouldBe("ref_nets_1");
+        refund.AmountRefunded.ShouldBe(50.00m);
+        var refundReq = seenRequests.Last();
+        refundReq.Body!.ShouldContain("\"orderItems\"");
+        refundReq.Body!.ShouldContain("\"amount\":5000");
+        refundReq.IdempotencyKey.ShouldBe("idem-nets-ref-1");
+
+        // 6. VoidPaymentAsync fetches remaining reserved amount and posts to /cancels with Idempotency-Key
+        var voidResult = await provider.VoidPaymentAsync("nets_pay_1");
+        voidResult.Success.ShouldBeTrue();
+        var cancelReq = seenRequests.Last();
+        cancelReq.Path.ShouldEndWith("/payments/nets_pay_1/cancels");
+        cancelReq.Body!.ShouldContain("\"amount\":19900");
+        cancelReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
     }
 
+    // =====================================================
+    // Opayo / Elavon Pi v1
+    // =====================================================
+
     [Fact]
-    public async Task Opayo_SessionWebhookValidationCaptureAndRefund_WorkEndToEnd()
+    public async Task Opayo_HostedFieldsDeferred3dsReleaseVoidAndRefund_FollowRealProtocol()
     {
-        var httpFactory = CreateMockHttpClientFactory(req =>
+        var invoiceId = Guid.NewGuid();
+        var seenRequests = new List<(string Method, string Path, string? Body)>();
+        var abortShouldFailWith422 = false;
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
             var path = req.RequestUri!.AbsolutePath;
+            seenRequests.Add((req.Method.Method, path, body));
+
             if (path.EndsWith("merchant-session-keys", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { merchantSessionKey = "MSK-OPAYO-1" });
-            }
-            if (path.EndsWith("/instructions", StringComparison.OrdinalIgnoreCase))
-            {
-                return JsonResponse(new { instructionType = "release" });
-            }
-            if (req.Method == HttpMethod.Get)
-            {
-                return JsonResponse(new { transactionId = "opayo_tx_1", status = "Ok", currency = "GBP", amount = new { totalAmount = 2500 } });
+                return JsonResponse(new { merchantSessionKey = "MSK-OPAYO-1", expiry = "2099-01-01T00:00:00Z" });
             }
 
-            return JsonResponse(new { transactionId = "opayo_ref_1", status = "Ok" });
+            if (path.EndsWith("/3d-secure-challenge", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(new
+                {
+                    transactionId = "opayo_3ds_tx_1",
+                    transactionType = "Payment",
+                    status = "Ok",
+                    currency = "GBP",
+                    amount = new { totalAmount = 2500 }
+                });
+            }
+
+            if (path.EndsWith("/instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                if (abortShouldFailWith422 && body != null && body.Contains("\"abort\"", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage((HttpStatusCode)422)
+                    {
+                        Content = new StringContent("""{"description":"Abort only allowed for Deferred"}""", Encoding.UTF8, "application/json")
+                    };
+                }
+
+                return JsonResponse(new { instructionType = "release", status = "Ok" });
+            }
+
+            if (req.Method == HttpMethod.Get)
+            {
+                return JsonResponse(new
+                {
+                    transactionId = "opayo_tx_1",
+                    transactionType = "Deferred",
+                    vendorTxCode = invoiceId.ToString("N"),
+                    status = "Ok",
+                    currency = "GBP",
+                    amount = new { totalAmount = 2500 }
+                });
+            }
+
+            if (body != null && body.Contains("\"transactionType\":\"Refund\"", StringComparison.Ordinal))
+            {
+                return JsonResponse(new { transactionId = "opayo_ref_1", status = "Ok" });
+            }
+
+            if (body != null && body.Contains("card_3ds_challenge", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Accepted)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        transactionId = "opayo_3ds_tx_1",
+                        status = "3DAuth",
+                        acsUrl = "https://acs.bank.test/challenge",
+                        cReq = "eyJ0aHJlZURTU2VydmVyVHJhbnNJRCI6IjEyMyJ9"
+                    }), Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (body != null && body.Contains("\"transactionType\":\"Deferred\"", StringComparison.Ordinal))
+            {
+                return JsonResponse(new
+                {
+                    transactionId = "opayo_def_1",
+                    transactionType = "Deferred",
+                    status = "Ok",
+                    currency = "GBP",
+                    amount = new { totalAmount = 2500 }
+                });
+            }
+
+            return JsonResponse(new
+            {
+                transactionId = "opayo_tx_1",
+                transactionType = "Payment",
+                status = "Ok",
+                currency = "GBP",
+                amount = new { totalAmount = 2500 }
+            });
         });
 
         using var provider = new OpayoPaymentProvider(NullLogger<OpayoPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
         provider.Metadata.Alias.ShouldBe("opayo");
+        provider.Metadata.RequiresWebhook.ShouldBeFalse();
+
+        var methods = provider.GetAvailablePaymentMethods();
+        methods.Count.ShouldBe(1);
+        methods[0].Alias.ShouldBe("opayo");
+        methods[0].IntegrationType.ShouldBe(PaymentIntegrationType.HostedFields);
 
         await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
         {
             ["vendorName"] = "testvendor",
             ["integrationKey"] = "key1",
             ["integrationPassword"] = "pass1",
-            ["webhookSecret"] = "opayo-secret"
+            ["captureMode"] = "Deferred"
         }));
 
-        var invoiceId = Guid.NewGuid();
+        // 1. CreatePaymentSessionAsync returns HostedFields with MSK + adapter + SDK URL + SdkConfiguration
         var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
@@ -269,139 +617,530 @@ public class EuropeanPaymentProvidersTests
             CancelUrl = "https://shop.co.uk/cancel"
         });
         session.Success.ShouldBeTrue();
+        session.IntegrationType.ShouldBe(PaymentIntegrationType.HostedFields);
         session.SessionId.ShouldBe("MSK-OPAYO-1");
+        session.ClientToken.ShouldBe("MSK-OPAYO-1");
+        session.AdapterUrl.ShouldBe("/App_Plugins/Merchello/js/checkout/adapters/opayo-payment-adapter.js");
+        session.JavaScriptSdkUrl.ShouldBe("https://assets.opayo.cloud/assets/js/opayo-1.2.40.js");
+        session.SdkConfiguration.ShouldNotBeNull();
+        session.SdkConfiguration!["merchantSessionKey"].ShouldBe("MSK-OPAYO-1");
+        session.SdkConfiguration["restHost"].ShouldBe("sandbox.opayo.eu.elavon.com");
 
-        var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        // 2. ProcessPaymentAsync with PaymentMethodToken in Deferred mode posts POST /transactions and returns Authorized (NOT Completed)
+        var deferredResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
-            EventType = "opayo.transaction.ok",
             InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            SessionId = "MSK-OPAYO-1",
+            PaymentMethodToken = "card_tok_1",
             Amount = 25.00m,
-            Currency = "GBP"
+            CurrencyCode = "GBP",
+            CustomerName = "Jane Doe",
+            FormData = new Dictionary<string, string>
+            {
+                ["billingAddress1"] = "10 Downing Street",
+                ["billingCity"] = "London",
+                ["billingPostalCode"] = "SW1A 2AA",
+                ["billingCountryCode"] = "GB",
+                ["browserColorDepth"] = "30",
+                ["browserScreenHeight"] = "1080",
+                ["browserScreenWidth"] = "1920",
+                ["browserTZ"] = "0",
+                ["browserLanguage"] = "en-GB"
+            }
         });
-        (await provider.ValidateWebhookAsync(payload, headers)).ShouldBeTrue();
-        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string> { ["X-Opayo-Signature"] = "bad" })).ShouldBeFalse();
+        deferredResult.Success.ShouldBeTrue();
+        deferredResult.TransactionId.ShouldBe("opayo_def_1");
+        deferredResult.Status.ShouldBe(PaymentResultStatus.Authorized);
+        var txPostBody = seenRequests.Last().Body!;
+        txPostBody.ShouldContain("\"transactionType\":\"Deferred\"");
+        txPostBody.ShouldContain("\"cardIdentifier\":\"card_tok_1\"");
+        txPostBody.ShouldContain("\"browserColorDepth\":\"24\"");
 
-        var parsed = await provider.ProcessWebhookAsync(payload, headers);
-        parsed.Success.ShouldBeTrue();
-        parsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
-        parsed.Amount.ShouldBe(25.00m);
+        // 3. ProcessPaymentAsync handles 3DAuth -> RequiresAction and 3DS challenge completion
+        var threeDsResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            SessionId = "MSK-OPAYO-1",
+            PaymentMethodToken = "card_3ds_challenge",
+            Amount = 25.00m,
+            CurrencyCode = "GBP"
+        });
+        threeDsResult.Success.ShouldBeFalse();
+        threeDsResult.Status.ShouldBe(PaymentResultStatus.RequiresAction);
+        threeDsResult.ActionRequired.ShouldNotBeNull();
+        threeDsResult.ActionRequired!.ChallengeUrl.ShouldBe("https://acs.bank.test/challenge");
+        threeDsResult.ActionRequired.ChallengeData!["creq"].ShouldBe("eyJ0aHJlZURTU2VydmVyVHJhbnNJRCI6IjEyMyJ9");
 
-        var capture = await provider.CapturePaymentAsync("opayo_tx_1", 25.00m, "GBP");
-        capture.Success.ShouldBeTrue();
+        var challengeDone = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            PaymentMethodToken = "card_3ds_challenge",
+            Amount = 25.00m,
+            CurrencyCode = "GBP",
+            FormData = new Dictionary<string, string>
+            {
+                ["cRes"] = "eyJ0cmFuc1N0YXR1cyI6IlkifQ==",
+                ["transactionId"] = "opayo_3ds_tx_1"
+            }
+        });
+        challengeDone.Success.ShouldBeTrue();
+        challengeDone.Status.ShouldBe(PaymentResultStatus.Completed);
+        seenRequests.Last().Path.ShouldEndWith("/transactions/opayo_3ds_tx_1/3d-secure-challenge");
 
+        // 4. Full release (amount == null) omits amount on release instruction and resolves amount from GET
+        var fullRelease = await provider.CapturePaymentAsync("opayo_tx_1", amount: null);
+        fullRelease.Success.ShouldBeTrue();
+        fullRelease.AmountCaptured.ShouldBe(25.00m);
+        var releaseBody = seenRequests.Last().Body!;
+        releaseBody.ShouldContain("\"instructionType\":\"release\"");
+        releaseBody.ShouldNotContain("\"amount\"");
+
+        // 5. Partial release sends amount in minor units
+        var partialRelease = await provider.CapturePaymentAsync("opayo_tx_1", 12.50m, "GBP");
+        partialRelease.Success.ShouldBeTrue();
+        partialRelease.AmountCaptured.ShouldBe(12.50m);
+        seenRequests.Last().Body!.ShouldContain("\"amount\":1250");
+
+        // 6. VoidPaymentAsync sends abort and falls back to void if Opayo rejects abort on non-Deferred transaction
+        var abortResult = await provider.VoidPaymentAsync("opayo_def_1");
+        abortResult.Success.ShouldBeTrue();
+        seenRequests.Last().Body!.ShouldContain("\"instructionType\":\"abort\"");
+
+        abortShouldFailWith422 = true;
+        var voidFallbackResult = await provider.VoidPaymentAsync("opayo_tx_1");
+        voidFallbackResult.Success.ShouldBeTrue();
+        seenRequests.Last().Body!.ShouldContain("\"instructionType\":\"void\"");
+
+        // 7. Refund includes mandatory currency (even when omitted on request, resolved via GET)
         var refund = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = "opayo_tx_1",
             Amount = 10.00m,
-            CurrencyCode = "GBP"
+            CurrencyCode = null
         });
         refund.Success.ShouldBeTrue();
         refund.RefundTransactionId.ShouldBe("opayo_ref_1");
+        refund.AmountRefunded.ShouldBe(10.00m);
+        var refundBody = seenRequests.Last().Body!;
+        refundBody.ShouldContain("\"currency\":\"GBP\"");
+        refundBody.ShouldContain("\"amount\":1000");
+
+        // 8. Webhooks cleanly return false (synchronous Pi v1 provider)
+        (await provider.ValidateWebhookAsync("{}", new Dictionary<string, string>())).ShouldBeFalse();
     }
 
+    // =====================================================
+    // Kustom (formerly Klarna Checkout v3)
+    // =====================================================
+
     [Fact]
-    public async Task Kustom_AndStandaloneKlarna_SessionsWebhooksCapturesAndRefunds_WorkEndToEnd()
+    public async Task Kustom_SingleHostHppStandardWebhooksAcknowledgeCaptureAndVoid_FollowRealProtocol()
     {
-        var httpFactory = CreateMockHttpClientFactory(req =>
+        var invoiceId = Guid.NewGuid();
+        var seenRequests = new List<(string Method, string Uri, string? Body, string? IdempotencyKey)>();
+        var returnHppRedirect = true;
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
-            var path = req.RequestUri!.AbsolutePath;
+            var idem = req.Headers.TryGetValues("Klarna-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
+            seenRequests.Add((req.Method.Method, req.RequestUri!.AbsoluteUri, body, idem));
+
+            var path = req.RequestUri.AbsolutePath;
             if (path.Contains("checkout/v3/orders", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { order_id = "kustom_ord_1", redirect_url = "https://checkout.playground.kustom.co/kustom_ord_1" });
+                return JsonResponse(new { order_id = "kustom_ord_1", html_snippet = "<div>kustom</div>" });
             }
+
+            if (path.Contains("hpp/v1/sessions", StringComparison.OrdinalIgnoreCase))
+            {
+                return returnHppRedirect
+                    ? JsonResponse(new { session_id = "hpp_k_1", redirect_url = "https://pay.playground.kustom.co/hpp_k_1" })
+                    : JsonResponse(new { session_id = "hpp_k_2" });
+            }
+
+            if (path.EndsWith("/acknowledge", StringComparison.OrdinalIgnoreCase) ||
+                path.EndsWith("/cancel", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            if (path.EndsWith("/captures", StringComparison.OrdinalIgnoreCase))
+            {
+                var capResp = new HttpResponseMessage(HttpStatusCode.Created);
+                capResp.Headers.Add("Capture-Id", "k_cap_1");
+                return capResp;
+            }
+
+            if (path.EndsWith("/refunds", StringComparison.OrdinalIgnoreCase))
+            {
+                var refResp = new HttpResponseMessage(HttpStatusCode.Created);
+                refResp.Headers.Add("Refund-Id", "k_ref_1");
+                return refResp;
+            }
+
+            return JsonResponse(new
+            {
+                order_id = "kustom_ord_1",
+                status = "AUTHORIZED",
+                merchant_reference1 = invoiceId.ToString("N"),
+                purchase_currency = "EUR",
+                order_amount = 12000,
+                captured_amount = 0,
+                remaining_authorized_amount = 12000
+            });
+        });
+
+        using var kustom = new KustomPaymentProvider(NullLogger<KustomPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
+        var fields = (await kustom.GetConfigurationFieldsAsync()).ToList();
+        fields.ShouldNotContain(f => f.Key == "region");
+
+        var whsecSecret = "whsec_" + Convert.ToBase64String(Encoding.UTF8.GetBytes("kustom-standard-webhook-secret-32b"));
+        await kustom.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["username"] = "PK123",
+            ["password"] = "kustom-pass",
+            ["region"] = "NA", // Legacy config value must still route to api.playground.kustom.co (never api-na.kustom.co)
+            ["webhookSecret"] = whsecSecret
+        }));
+
+        // 1. Session uses single Kustom host, valid NL/EUR/nl-NL tuple, itemized lines, and chains HPP for redirect_url
+        var kSession = await kustom.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            Amount = 120.00m,
+            Currency = "EUR",
+            BillingCountryCode = "NL",
+            Locale = "nl-NL",
+            TaxAmount = 20.83m,
+            ReturnUrl = "https://shop.nl/return",
+            CancelUrl = "https://shop.nl/cancel",
+            WebhookUrl = "https://shop.nl/umbraco/merchello/webhooks/payments/kustom",
+            OrderLines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Dutch Bicycle Bell",
+                    Sku = "BELL-NL",
+                    Quantity = 2,
+                    UnitPrice = 60.00m,
+                    TotalAmount = 120.00m,
+                    TaxAmount = 20.83m,
+                    TaxRate = 21m
+                }
+            ]
+        });
+        kSession.Success.ShouldBeTrue();
+        kSession.SessionId.ShouldBe("kustom_ord_1");
+        kSession.RedirectUrl.ShouldBe("https://pay.playground.kustom.co/hpp_k_1");
+
+        seenRequests.ShouldAllBe(r => r.Uri.StartsWith("https://api.playground.kustom.co/", StringComparison.Ordinal));
+        var checkoutOrderReq = seenRequests.First(r => r.Uri.Contains("checkout/v3/orders"));
+        checkoutOrderReq.Body!.ShouldContain("\"purchase_country\":\"NL\"");
+        checkoutOrderReq.Body!.ShouldContain("\"locale\":\"nl-NL\"");
+        checkoutOrderReq.Body!.ShouldContain("\"order_tax_amount\":2083");
+        checkoutOrderReq.Body!.ShouldContain("\"reference\":\"BELL-NL\"");
+
+        var hppReq = seenRequests.First(r => r.Uri.Contains("hpp/v1/sessions"));
+        hppReq.Body!.ShouldContain("\"payment_session_url\":\"https://api.playground.kustom.co/checkout/v3/orders/kustom_ord_1\"");
+
+        // 2. Fails cleanly if HPP omits redirect_url (never bounces back to ReturnUrl)
+        returnHppRedirect = false;
+        var failedSession = await kustom.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            Amount = 120.00m,
+            Currency = "EUR",
+            ReturnUrl = "https://shop.nl/return",
+            CancelUrl = "https://shop.nl/cancel"
+        });
+        failedSession.Success.ShouldBeFalse();
+        failedSession.RedirectUrl.ShouldBeNull();
+        returnHppRedirect = true;
+
+        // 3. Standard Webhooks signature validation (whsec_ base64, replay check, rejects legacy X-Kustom-Signature)
+        var (kPayload, kHeaders) = await kustom.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "CHECKOUT_COMPLETE",
+            TransactionId = "kustom_ord_1",
+            InvoiceId = invoiceId,
+            Amount = 120.00m,
+            Currency = "EUR"
+        });
+        kHeaders.ShouldContainKey("webhook-id");
+        kHeaders.ShouldContainKey("webhook-timestamp");
+        kHeaders["webhook-signature"].ShouldStartWith("v1,");
+        (await kustom.ValidateWebhookAsync(kPayload, kHeaders)).ShouldBeTrue();
+
+        var staleHeaders = new Dictionary<string, string>(kHeaders, StringComparer.OrdinalIgnoreCase)
+        {
+            ["webhook-timestamp"] = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)
+        };
+        (await kustom.ValidateWebhookAsync(kPayload, staleHeaders)).ShouldBeFalse();
+
+        var legacyHeaders = new Dictionary<string, string>
+        {
+            ["X-Kustom-Signature"] = KustomPaymentProvider.ComputeHmacSha256Hex(kPayload, whsecSecret)
+        };
+        (await kustom.ValidateWebhookAsync(kPayload, legacyHeaders)).ShouldBeFalse();
+
+        // 4. ProcessWebhookAsync fetches order, calls mandatory /acknowledge, and marks AUTHORIZED as IsAuthorizedOnly = true
+        var webhookResult = await kustom.ProcessWebhookAsync(kPayload, kHeaders);
+        webhookResult.Success.ShouldBeTrue();
+        webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        webhookResult.IsAuthorizedOnly.ShouldBeTrue();
+        webhookResult.Amount.ShouldBe(120.00m);
+        seenRequests.ShouldContain(r => r.Uri.EndsWith("/ordermanagement/v1/orders/kustom_ord_1/acknowledge", StringComparison.Ordinal));
+
+        // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Klarna-Idempotency-Key, preserves order_id
+        var capture = await kustom.CapturePaymentAsync("kustom_ord_1", amount: null);
+        capture.Success.ShouldBeTrue();
+        capture.AmountCaptured.ShouldBe(120.00m);
+        capture.ReplacePaymentTransactionId.ShouldBeFalse();
+        var capReq = seenRequests.Last();
+        capReq.Body!.ShouldContain("\"captured_amount\":12000");
+        capReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+
+        // 6. VoidPaymentAsync posts to /cancel with Klarna-Idempotency-Key
+        var voidResult = await kustom.VoidPaymentAsync("kustom_ord_1");
+        voidResult.Success.ShouldBeTrue();
+        seenRequests.Last().Uri.ShouldEndWith("/ordermanagement/v1/orders/kustom_ord_1/cancel");
+        seenRequests.Last().IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+
+        // 7. Refund sends Klarna-Idempotency-Key
+        var refund = await kustom.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "kustom_ord_1",
+            Amount = 50.00m,
+            CurrencyCode = "EUR",
+            IdempotencyKey = "idem-kustom-ref-1"
+        });
+        refund.Success.ShouldBeTrue();
+        seenRequests.Last().IdempotencyKey.ShouldBe("idem-kustom-ref-1");
+    }
+
+    // =====================================================
+    // Klarna Payments Direct v1
+    // =====================================================
+
+    [Fact]
+    public async Task Klarna_HppKlarnaSignatureFraudFetchFullCaptureAndVoid_FollowRealProtocol()
+    {
+        var invoiceId = Guid.NewGuid();
+        var seenRequests = new List<(string Method, string Path, string? Body, string? IdempotencyKey)>();
+        var orderStatus = "AUTHORIZED";
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
+        {
+            var idem = req.Headers.TryGetValues("Klarna-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
+            var path = req.RequestUri!.AbsolutePath;
+            seenRequests.Add((req.Method.Method, path, body, idem));
+
             if (path.Contains("payments/v1/sessions", StringComparison.OrdinalIgnoreCase))
             {
                 return JsonResponse(new { session_id = "klarna_sess_1", client_token = "eyJ_klarna_token" });
             }
+
+            if (path.Contains("hpp/v1/sessions", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(new { session_id = "hpp_kl_1", redirect_url = "https://pay.playground.klarna.com/hpp_kl_1" });
+            }
+
             if (path.Contains("authorizations/", StringComparison.OrdinalIgnoreCase))
             {
                 return JsonResponse(new { order_id = "klarna_ord_1", fraud_status = "ACCEPTED" });
             }
 
-            var resp = JsonResponse(new { status = "CAPTURED", purchase_currency = "EUR", order_amount = 7500 });
-            resp.Headers.Add("Capture-Id", "cap_1");
-            resp.Headers.Add("Refund-Id", "ref_1");
-            return resp;
+            if (path.EndsWith("/captures", StringComparison.OrdinalIgnoreCase))
+            {
+                var capResp = new HttpResponseMessage(HttpStatusCode.Created);
+                capResp.Headers.Add("Capture-Id", "kl_cap_1");
+                return capResp;
+            }
+
+            if (path.EndsWith("/refunds", StringComparison.OrdinalIgnoreCase))
+            {
+                var refResp = new HttpResponseMessage(HttpStatusCode.Created);
+                refResp.Headers.Add("Refund-Id", "kl_ref_1");
+                return refResp;
+            }
+
+            if (path.EndsWith("/cancel", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            return JsonResponse(new
+            {
+                order_id = "klarna_ord_1",
+                status = orderStatus,
+                merchant_reference1 = invoiceId.ToString("N"),
+                purchase_currency = "EUR",
+                order_amount = 7500,
+                captured_amount = orderStatus == "CAPTURED" ? 7500 : 0,
+                remaining_authorized_amount = orderStatus == "CAPTURED" ? 0 : 7500,
+                refunded_amount = 0
+            });
         });
 
-        // 1. Kustom
-        using var kustom = new KustomPaymentProvider(NullLogger<KustomPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
-        await kustom.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
-        {
-            ["username"] = "PK123",
-            ["password"] = "kustom-pass",
-            ["region"] = "EU"
-        }));
-
-        var invoiceId = Guid.NewGuid();
-        var kSession = await kustom.CreatePaymentSessionAsync(new PaymentRequest
-        {
-            InvoiceId = invoiceId,
-            Amount = 250.00m,
-            Currency = "SEK",
-            ReturnUrl = "https://shop.se/return",
-            CancelUrl = "https://shop.se/cancel"
-        });
-        kSession.Success.ShouldBeTrue();
-        kSession.SessionId.ShouldBe("kustom_ord_1");
-
-        var (kPayload, kHeaders) = await kustom.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
-        {
-            EventType = "CHECKOUT_COMPLETE",
-            InvoiceId = invoiceId,
-            Amount = 250.00m,
-            Currency = "SEK"
-        });
-        (await kustom.ValidateWebhookAsync(kPayload, kHeaders)).ShouldBeTrue();
-        (await kustom.ProcessWebhookAsync(kPayload, kHeaders)).EventType.ShouldBe(WebhookEventType.PaymentCompleted);
-        (await kustom.CapturePaymentAsync("kustom_ord_1", 250m, "SEK")).Success.ShouldBeTrue();
-        (await kustom.RefundPaymentAsync(new RefundRequest { PaymentId = Guid.NewGuid(), TransactionId = "kustom_ord_1", Amount = 50m, CurrencyCode = "SEK" })).Success.ShouldBeTrue();
-
-        // 2. Standalone Direct Klarna
         using var klarna = new KlarnaPaymentProvider(NullLogger<KlarnaPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
         await klarna.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
         {
             ["username"] = "PK999",
             ["password"] = "klarna-pass",
-            ["region"] = "EU"
+            ["region"] = "EU",
+            ["webhookSecret"] = "secret-active,secret-previous",
+            ["autoCapture"] = "false"
         }));
 
+        // 1. Session chains Payments v1 session -> HPP v1 session with category + PLACE_ORDER + {{order_id}}
         var klSession = await klarna.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
             MethodAlias = "klarna-pay-in-3",
             Amount = 75.00m,
             Currency = "EUR",
+            BillingCountryCode = "DE",
+            Locale = "de-DE",
+            TaxAmount = 11.97m,
             ReturnUrl = "https://shop.de/return",
-            CancelUrl = "https://shop.de/cancel"
+            CancelUrl = "https://shop.de/cancel",
+            WebhookUrl = "https://shop.de/umbraco/merchello/webhooks/payments/klarna",
+            OrderLines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Berlin Coffee Grinder",
+                    Sku = "GRIND-DE",
+                    Quantity = 1,
+                    UnitPrice = 75.00m,
+                    TotalAmount = 75.00m,
+                    TaxAmount = 11.97m,
+                    TaxRate = 19m
+                }
+            ]
         });
         klSession.Success.ShouldBeTrue();
         klSession.SessionId.ShouldBe("klarna_sess_1");
         klSession.ClientToken.ShouldBe("eyJ_klarna_token");
+        klSession.RedirectUrl.ShouldBe("https://pay.playground.klarna.com/hpp_kl_1");
 
+        var paySessReq = seenRequests.First(r => r.Path.Contains("payments/v1/sessions"));
+        paySessReq.Body!.ShouldContain("\"purchase_country\":\"DE\"");
+        paySessReq.Body!.ShouldContain("\"locale\":\"de-DE\"");
+        paySessReq.Body!.ShouldContain("\"order_tax_amount\":1197");
+
+        var hppReq = seenRequests.First(r => r.Path.Contains("hpp/v1/sessions"));
+        hppReq.Body!.ShouldContain("\"place_order_mode\":\"PLACE_ORDER\"");
+        hppReq.Body!.ShouldContain("\"payment_method_category\":\"pay_over_time\"");
+        hppReq.Body!.ShouldContain("order_id={{order_id}}");
+        hppReq.Body!.ShouldContain("\"status_update\":\"https://shop.de/umbraco/merchello/webhooks/payments/klarna\"");
+
+        // 2. Authorization token order placement includes merchant_urls, order_tax_amount, and order_lines
         var klProcess = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = invoiceId,
             ProviderAlias = "klarna",
             AuthorizationToken = "auth_tok_123",
             Amount = 75.00m,
-            CurrencyCode = "EUR"
+            CurrencyCode = "EUR",
+            ReturnUrl = "https://shop.de/return",
+            Metadata = new Dictionary<string, string> { ["notificationUrl"] = "https://shop.de/webhook" }
         });
         klProcess.Success.ShouldBeTrue();
         klProcess.TransactionId.ShouldBe("klarna_ord_1");
         klProcess.Status.ShouldBe(PaymentResultStatus.Authorized);
+        var orderReq = seenRequests.Last();
+        orderReq.Body!.ShouldContain("\"merchant_urls\"");
+        orderReq.Body!.ShouldContain("\"order_tax_amount\":0");
+        orderReq.Body!.ShouldContain("\"order_lines\"");
 
-        var (klPayload, klHeaders) = await klarna.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        // 3. HPP return order_id status lookup maps AUTHORIZED, CAPTURED, PENDING, and CANCELLED/EXPIRED -> Failed
+        var authLookup = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest
         {
-            EventType = "FRAUD_RISK_ACCEPTED",
             InvoiceId = invoiceId,
-            Amount = 75.00m,
-            Currency = "EUR"
+            ProviderAlias = "klarna",
+            SessionId = "klarna_sess_1",
+            RedirectParams = new Dictionary<string, string> { ["order_id"] = "klarna_ord_1" },
+            CurrencyCode = "EUR"
         });
-        (await klarna.ValidateWebhookAsync(klPayload, klHeaders)).ShouldBeTrue();
-        (await klarna.ValidateWebhookAsync(klPayload, new Dictionary<string, string> { ["X-Klarna-Signature"] = "tampered" })).ShouldBeFalse();
-        (await klarna.ProcessWebhookAsync(klPayload, klHeaders)).EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        authLookup.Status.ShouldBe(PaymentResultStatus.Authorized);
+
+        orderStatus = "CANCELLED";
+        var cancelledLookup = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "klarna",
+            RedirectParams = new Dictionary<string, string> { ["order_id"] = "klarna_ord_1" },
+            CurrencyCode = "EUR"
+        });
+        cancelledLookup.Status.ShouldBe(PaymentResultStatus.Failed);
+        orderStatus = "AUTHORIZED";
+
+        // 4. Klarna-Signature validation (including rotated key support & rejecting invented X-Klarna-Signature)
+        var fraudMinimalPayload = JsonSerializer.Serialize(new
+        {
+            event_type = "FRAUD_RISK_ACCEPTED",
+            order_id = "klarna_ord_1"
+        });
+        var validHeaders = new Dictionary<string, string>
+        {
+            ["Klarna-Signature"] = KlarnaPaymentProvider.ComputeHmacSha256Hex(fraudMinimalPayload, "secret-previous")
+        };
+        (await klarna.ValidateWebhookAsync(fraudMinimalPayload, validHeaders)).ShouldBeTrue();
+
+        var inventedHeader = new Dictionary<string, string>
+        {
+            ["X-Klarna-Signature"] = KlarnaPaymentProvider.ComputeHmacSha256Hex(fraudMinimalPayload, "secret-active")
+        };
+        (await klarna.ValidateWebhookAsync(fraudMinimalPayload, inventedHeader)).ShouldBeFalse();
+
+        // 5. FRAUD_RISK_ACCEPTED fetches order from Order Management API & sets IsAuthorizedOnly = true when AUTHORIZED
+        var fraudResult = await klarna.ProcessWebhookAsync(fraudMinimalPayload, validHeaders);
+        fraudResult.Success.ShouldBeTrue();
+        fraudResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        fraudResult.InvoiceId.ShouldBe(invoiceId);
+        fraudResult.Amount.ShouldBe(75.00m);
+        fraudResult.CurrencyCode.ShouldBe("EUR");
+        fraudResult.IsAuthorizedOnly.ShouldBeTrue();
+
+        // 6. HPP status_update handling
+        var hppCancelledPayload = JsonSerializer.Serialize(new { session_id = "hpp_kl_1", order_id = "klarna_ord_1", status = "EXPIRED" });
+        var hppCancelled = await klarna.ProcessWebhookAsync(hppCancelledPayload, validHeaders);
+        hppCancelled.EventType.ShouldBe(WebhookEventType.PaymentCancelled);
+
+        // 7. Full capture (amount == null) resolves remaining_authorized_amount, sends Klarna-Idempotency-Key, preserves order_id
+        var fullCapture = await klarna.CapturePaymentAsync("klarna_ord_1", amount: null);
+        fullCapture.Success.ShouldBeTrue();
+        fullCapture.AmountCaptured.ShouldBe(75.00m);
+        fullCapture.ReplacePaymentTransactionId.ShouldBeFalse();
+        seenRequests.Last().Body!.ShouldContain("\"captured_amount\":7500");
+        seenRequests.Last().IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+
+        // 8. VoidPaymentAsync posts to /cancel with Klarna-Idempotency-Key
+        var voidResult = await klarna.VoidPaymentAsync("klarna_ord_1");
+        voidResult.Success.ShouldBeTrue();
+        seenRequests.Last().Path.ShouldEndWith("/ordermanagement/v1/orders/klarna_ord_1/cancel");
+        seenRequests.Last().IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+
+        // 9. Full refund (Amount == null) fetches captured amount & sends Klarna-Idempotency-Key
+        orderStatus = "CAPTURED";
+        var fullRefund = await klarna.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "klarna_ord_1",
+            Amount = null,
+            CurrencyCode = null,
+            IdempotencyKey = "idem-klarna-ref-1"
+        });
+        fullRefund.Success.ShouldBeTrue();
+        fullRefund.AmountRefunded.ShouldBe(75.00m);
+        seenRequests.Last().Body!.ShouldContain("\"refunded_amount\":7500");
+        seenRequests.Last().IdempotencyKey.ShouldBe("idem-klarna-ref-1");
     }
 
     private static HttpResponseMessage JsonResponse(object body) =>
@@ -410,9 +1149,14 @@ public class EuropeanPaymentProvidersTests
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
         };
 
-    private sealed class DelegateHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    private sealed class DelegateHttpMessageHandler(Func<HttpRequestMessage, string?, HttpResponseMessage> responder) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request));
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content != null
+                ? await request.Content.ReadAsStringAsync(cancellationToken)
+                : null;
+            return responder(request, body);
+        }
     }
 }

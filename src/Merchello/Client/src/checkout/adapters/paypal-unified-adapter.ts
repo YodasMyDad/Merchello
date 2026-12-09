@@ -1,6 +1,7 @@
 import type {
   ExpressCheckoutConfigDto,
   ExpressCheckoutMethodDto,
+  ExpressQuoteResponseDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
 } from "../types/checkout.types.js";
@@ -14,18 +15,24 @@ import type {
 } from "../types/payment-adapter.types.js";
 import {
   fetchWithTimeout,
-  formatFixedSdkAmount,
-  getPayPalDecimalPlaces,
   getCustomerContext,
   getVaultSettings,
   parseJsonResponse,
   renderAdapterError,
-  requestExpressQuote,
   safeAdapterRedirect,
 } from "./_shared.js";
 
+interface PatchPayPalExpressOrderRequest {
+  orderId: string;
+  countryCode: string;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  townCity?: string | null;
+  selectedSelectionKey?: string | null;
+}
+
 interface PayPalButtonsInstance {
-  isEligible(): boolean;
+  isEligible?(): boolean;
   render(target: string | HTMLElement): Promise<void>;
   close?(): Promise<void>;
 }
@@ -52,6 +59,53 @@ interface PayPalExpressEntry {
 const expressRenderedButtons: Record<string, PayPalExpressEntry> = {};
 let standardButtonsInstance: PayPalButtonsInstance | null = null;
 let currentContainer: HTMLElement | null = null;
+let consumedInitialOrderId: string | null = null;
+
+function buildCaptureIdempotencyKey(orderId?: string): string {
+  if (orderId && orderId.trim().length > 0) {
+    return `paypal-capture-${orderId.trim()}`;
+  }
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `paypal-capture-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function patchPayPalExpressOrder(
+  request: PatchPayPalExpressOrderRequest,
+): Promise<ExpressQuoteResponseDto> {
+  const response = await fetchWithTimeout("/api/merchello/checkout/paypal/patch-order", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+
+  const parsed = await parseJsonResponse<ExpressQuoteResponseDto>(
+    response,
+    "Unable to update PayPal order for this shipping destination.",
+  );
+
+  if (!parsed.ok || !parsed.data) {
+    return {
+      success: false,
+      isShippable: false,
+      errorMessage: parsed.errorMessage || "Unable to update PayPal order for this shipping destination.",
+      errorCode: "PATCH_FAILED",
+      currencyCode: "USD",
+      decimalPlaces: 2,
+      subTotal: 0,
+      discount: 0,
+      tax: 0,
+      shipping: 0,
+      total: 0,
+      totalMinorUnits: 0,
+      selectedShippingOptions: {},
+      shippingOptions: [],
+    };
+  }
+
+  return parsed.data;
+}
 
 function showInlineError(message: string): void {
   const el = currentContainer?.querySelector<HTMLElement>("#paypal-errors");
@@ -96,13 +150,20 @@ function extractPayPalCustomerData(
 }
 
 async function createStandardOrder(session: PaymentSessionResultDto): Promise<string> {
-  const config = (session.sdkConfiguration ?? {}) as { orderId?: string };
-  if (config.orderId) {
+  const config = (session.sdkConfiguration ?? {}) as {
+    orderId?: string;
+    savePaymentMethod?: boolean;
+  };
+  const vault = getVaultSettings();
+  const vaultChanged = Boolean(config.savePaymentMethod) !== Boolean(vault.savePaymentMethod);
+
+  // Only reuse the initial session orderId on the first attempt when vaulting selection has not changed
+  if (config.orderId && consumedInitialOrderId !== config.orderId && !vaultChanged) {
+    consumedInitialOrderId = config.orderId;
     return config.orderId;
   }
 
   const providerAlias = session.providerAlias || "paypal";
-  const vault = getVaultSettings();
 
   const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/create-order`, {
     method: "POST",
@@ -179,6 +240,8 @@ async function handleStandardApproval(
         orderId: data.orderID,
         sessionId: session.sessionId,
         invoiceId: session.invoiceId,
+        methodAlias: session.methodAlias || "paypal",
+        idempotencyKey: buildCaptureIdempotencyKey(data.orderID),
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
         acceptedTerms: consentCtx?.acceptedTerms,
@@ -321,6 +384,15 @@ async function renderStandardButton(
     }
 
     const buttons = window.paypal.Buttons(buttonsConfig);
+    if (typeof buttons.isEligible === "function" && !buttons.isEligible()) {
+      renderAdapterError(
+        container,
+        isPayLater
+          ? "PayPal Pay Later is not available for this order or currency."
+          : "PayPal is not available for this order or currency.",
+      );
+      return;
+    }
     await buttons.render(buttonHost);
     standardButtonsInstance = buttons;
   } catch (error) {
@@ -355,6 +427,7 @@ async function renderExpressButton(
       : window.paypal.FUNDING?.PAYPAL;
 
     const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
+    let activeOrderId: string | undefined;
     let selectedShippingKey: string | undefined;
     let lastShippingAddress: {
       countryCode?: string;
@@ -362,60 +435,6 @@ async function renderExpressButton(
       postalCode?: string;
       city?: string;
     } | null = null;
-
-    const buildPayPalAmountPatch = (quote: {
-      currencyCode: string;
-      decimalPlaces: number;
-      total: number;
-      subTotal: number;
-      discount: number;
-      shipping: number;
-      tax: number;
-    }): Record<string, unknown> => {
-      const ppDecimals = getPayPalDecimalPlaces(quote.currencyCode, quote.decimalPlaces);
-      const factor = Math.pow(10, ppDecimals);
-      const roundPp = (v: number): number => Math.round(v * factor) / factor;
-
-      const totalVal = roundPp(quote.total);
-      const shippingVal = roundPp(quote.shipping);
-      const taxVal = roundPp(quote.tax);
-      let itemTotalVal = roundPp(Math.max(0, quote.subTotal - quote.discount));
-
-      const sumParts = roundPp(itemTotalVal + shippingVal + taxVal);
-      const delta = roundPp(totalVal - sumParts);
-      if (delta !== 0 && itemTotalVal + delta >= 0) {
-        itemTotalVal = roundPp(itemTotalVal + delta);
-      }
-
-      const reconciledSum = roundPp(itemTotalVal + shippingVal + taxVal);
-      const amountValue: Record<string, unknown> = {
-        currency_code: quote.currencyCode,
-        value: formatFixedSdkAmount(totalVal, ppDecimals),
-      };
-
-      if (reconciledSum === totalVal) {
-        amountValue.breakdown = {
-          item_total: {
-            currency_code: quote.currencyCode,
-            value: formatFixedSdkAmount(itemTotalVal, ppDecimals),
-          },
-          shipping: {
-            currency_code: quote.currencyCode,
-            value: formatFixedSdkAmount(shippingVal, ppDecimals),
-          },
-          tax_total: {
-            currency_code: quote.currencyCode,
-            value: formatFixedSdkAmount(taxVal, ppDecimals),
-          },
-        };
-      }
-
-      return {
-        op: "replace",
-        path: "/purchase_units/@reference_id=='default'/amount",
-        value: amountValue,
-      };
-    };
 
     const buttonConfig: Record<string, unknown> = {
       style: {
@@ -425,88 +444,69 @@ async function renderExpressButton(
         label: isPayLater ? "paylater" : "paypal",
         height: expressStyle.buttonHeight,
       },
-      createOrder: () => createExpressOrder(method, config),
+      createOrder: async () => {
+        const orderId = await createExpressOrder(method, config);
+        activeOrderId = orderId;
+        return orderId;
+      },
       onShippingAddressChange: async (
-        data: { shippingAddress?: { countryCode?: string; state?: string; postalCode?: string; city?: string } },
-        actions: { reject(): Promise<void>; order?: { patch(ops: unknown[]): Promise<void> } },
+        data: {
+          orderID?: string;
+          shippingAddress?: { countryCode?: string; state?: string; postalCode?: string; city?: string };
+          selectedShippingOption?: { id?: string };
+        },
+        actions: { reject(): Promise<void> },
       ) => {
         const addr = data.shippingAddress;
         if (!addr?.countryCode) {
           return;
         }
         lastShippingAddress = addr;
-        const quote = await requestExpressQuote(
-          {
-            countryCode: addr.countryCode,
-            regionCode: addr.state ?? null,
-            postalCode: addr.postalCode ?? null,
-            townCity: addr.city ?? null,
-            selectedSelectionKey: selectedShippingKey ?? null,
-            providerAlias: "paypal",
-          },
-          checkout,
-        );
-        if (!quote.success || !quote.isShippable) {
+        const orderId = data.orderID || activeOrderId;
+        if (!orderId) {
           await actions.reject();
           return;
         }
-        selectedShippingKey = quote.selectedSelectionKey ?? undefined;
-        if (actions.order?.patch) {
-          const amountPatch = buildPayPalAmountPatch(quote);
-          const ppDecimals = getPayPalDecimalPlaces(quote.currencyCode, quote.decimalPlaces);
-          const patches: Record<string, unknown>[] = [amountPatch];
-          if (quote.shippingOptions.length > 0) {
-            const shippingOptionsValue = quote.shippingOptions.map((opt) => ({
-              id: opt.selectionKey,
-              label: opt.name,
-              type: "SHIPPING",
-              selected: opt.selectionKey === selectedShippingKey || opt.isSelected,
-              amount: {
-                currency_code: quote.currencyCode,
-                value: formatFixedSdkAmount(opt.amount, ppDecimals),
-              },
-            }));
-            patches.push({
-              op: "replace",
-              path: "/purchase_units/@reference_id=='default'/shipping/options",
-              value: shippingOptionsValue,
-            });
-          }
-
-          try {
-            await actions.order.patch(patches);
-          } catch {
-            // Fallback to amount-only patch if PayPal rejects shipping options replacement on this order
-            await actions.order.patch([amountPatch]);
-          }
+        const patched = await patchPayPalExpressOrder({
+          orderId,
+          countryCode: addr.countryCode,
+          regionCode: addr.state ?? null,
+          postalCode: addr.postalCode ?? null,
+          townCity: addr.city ?? null,
+          selectedSelectionKey: data.selectedShippingOption?.id ?? selectedShippingKey ?? null,
+        });
+        if (!patched.success || !patched.isShippable) {
+          await actions.reject();
+          return;
         }
+        selectedShippingKey = patched.selectedSelectionKey ?? selectedShippingKey;
       },
       onShippingOptionsChange: async (
-        data: { selectedShippingOption?: { id?: string } },
-        actions: { reject(): Promise<void>; order?: { patch(ops: unknown[]): Promise<void> } },
+        data: { orderID?: string; selectedShippingOption?: { id?: string } },
+        actions: { reject(): Promise<void> },
       ) => {
         if (!data.selectedShippingOption?.id) {
           return;
         }
         selectedShippingKey = data.selectedShippingOption.id;
-        const quote = await requestExpressQuote(
-          {
-            countryCode: lastShippingAddress?.countryCode || config.country || "US",
-            regionCode: lastShippingAddress?.state ?? null,
-            postalCode: lastShippingAddress?.postalCode ?? null,
-            townCity: lastShippingAddress?.city ?? null,
-            selectedSelectionKey: selectedShippingKey,
-            providerAlias: "paypal",
-          },
-          checkout,
-        );
-        if (!quote.success || !quote.isShippable) {
+        const orderId = data.orderID || activeOrderId;
+        if (!orderId) {
           await actions.reject();
           return;
         }
-        if (actions.order?.patch) {
-          await actions.order.patch([buildPayPalAmountPatch(quote)]);
+        const patched = await patchPayPalExpressOrder({
+          orderId,
+          countryCode: lastShippingAddress?.countryCode || config.country || "US",
+          regionCode: lastShippingAddress?.state ?? null,
+          postalCode: lastShippingAddress?.postalCode ?? null,
+          townCity: lastShippingAddress?.city ?? null,
+          selectedSelectionKey: selectedShippingKey,
+        });
+        if (!patched.success || !patched.isShippable) {
+          await actions.reject();
+          return;
         }
+        selectedShippingKey = patched.selectedSelectionKey ?? selectedShippingKey;
       },
       onApprove: async (
         data: { orderID?: string; payerID?: string; facilitatorAccessToken?: string },
@@ -564,7 +564,7 @@ async function renderExpressButton(
     }
 
     const buttons = window.paypal.Buttons(buttonConfig);
-    if (!buttons.isEligible()) {
+    if (typeof buttons.isEligible === "function" && !buttons.isEligible()) {
       container.style.display = "none";
       return;
     }
@@ -605,6 +605,7 @@ async function teardownStandard(): Promise<void> {
     host.replaceChildren();
   }
   currentContainer = null;
+  consumedInitialOrderId = null;
 }
 
 window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};

@@ -62,4 +62,14 @@ public class CaptureWidgetOrderDto
     /// Whether the customer authorized recurring billing (enforced server-side when order contains subscriptions).
     /// </summary>
     public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// Optional client-supplied idempotency key to prevent duplicate charges on widget capture retries.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
+
+    /// <summary>
+    /// Optional payment method metadata returned by the widget SDK (e.g. Shop Pay paymentMethodData).
+    /// </summary>
+    public Dictionary<string, string>? PaymentMethodData { get; set; }
 }

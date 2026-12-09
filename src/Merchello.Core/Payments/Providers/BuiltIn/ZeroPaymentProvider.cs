@@ -47,6 +47,11 @@ public class ZeroPaymentProvider : PaymentProviderBase
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.InvoiceId == Guid.Empty)
+        {
+            return Task.FromResult(PaymentSessionResult.Failed("Invoice ID is required."));
+        }
+
         if (request.Amount != 0m)
         {
             return Task.FromResult(PaymentSessionResult.Failed(
@@ -68,6 +73,11 @@ public class ZeroPaymentProvider : PaymentProviderBase
         ProcessPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.InvoiceId == Guid.Empty)
+        {
+            return Task.FromResult(PaymentResult.Failed("Invoice ID is required."));
+        }
+
         if (!request.Amount.HasValue || request.Amount.Value != 0m)
         {
             return Task.FromResult(PaymentResult.Failed(

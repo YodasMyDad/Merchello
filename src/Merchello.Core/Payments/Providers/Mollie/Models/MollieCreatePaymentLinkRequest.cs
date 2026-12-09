@@ -9,5 +9,11 @@ internal sealed class MollieCreatePaymentLinkRequest
 
     public required MollieAmount Amount { get; set; }
 
+    public string? RedirectUrl { get; set; }
+
+    public string? WebhookUrl { get; set; }
+
     public string? ProfileId { get; set; }
+
+    public bool? Testmode { get; set; }
 }

@@ -66,13 +66,31 @@ function buildPaymentMethodsConfig(methods: ExpressCheckoutMethodDto[]): Record<
   return pmConfig;
 }
 
-function mapQuoteShippingRates(options: ExpressQuoteShippingOptionDto[]): Record<string, unknown>[] {
+function mapQuoteShippingRates(
+  options: ExpressQuoteShippingOptionDto[],
+  currencyCode: string,
+  decimalPlaces: number,
+): Record<string, unknown>[] {
   return options.map((opt) => ({
     id: opt.selectionKey,
     displayName: opt.name,
-    amount: opt.amountMinorUnits,
+    amount: toStripeMinorUnits(opt.amount, currencyCode, decimalPlaces),
     deliveryEstimate: opt.description || undefined,
   }));
+}
+
+function notifyWalletPaymentFailed(
+  event: Record<string, unknown>,
+  reason: "fail" | "invalid_shipping_address" = "fail",
+): void {
+  const paymentFailed = event.paymentFailed as ((details: { reason: string }) => void) | undefined;
+  if (typeof paymentFailed === "function") {
+    try {
+      paymentFailed({ reason });
+    } catch {
+      // Ignore wallet sheet dismissal errors
+    }
+  }
 }
 
 function extractCustomerData(event: Record<string, unknown>): ExpressCustomerData {
@@ -144,6 +162,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         amount?: number;
         currency?: string;
         buttonHeight?: number;
+        captureMethod?: string;
       };
 
       if (!window.Stripe || !sdkConfig.publishableKey) {
@@ -181,7 +200,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         return;
       }
 
-      elementsInstance = stripeInstance.elements({
+      const elementsOptions: Record<string, unknown> = {
         mode: "payment",
         amount: minorAmount,
         currency: effectiveCurrency.toLowerCase(),
@@ -189,7 +208,12 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           theme: "stripe",
           variables: getStripeThemeVariables(),
         },
-      });
+      };
+      if (sdkConfig.captureMethod === "manual") {
+        elementsOptions.captureMethod = "manual";
+      }
+
+      elementsInstance = stripeInstance.elements(elementsOptions);
 
       const paymentMethodsConfig = buildPaymentMethodsConfig(config.methods ?? []);
       const enabledCount = Object.values(paymentMethodsConfig).filter((v) => v !== "never").length;
@@ -222,12 +246,31 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       let latestSelectedShippingKey: string | undefined;
       let latestQuotedTotal = typeof config.amount === "number" && Number.isFinite(config.amount) ? config.amount : 0;
       let latestQuotedCurrency = effectiveCurrency;
+      let currentElementCurrency = effectiveCurrency;
+      let latestShippingRates: Record<string, unknown>[] = [];
       let lastShippingAddress: {
         country?: string;
         state?: string;
         postal_code?: string;
         city?: string;
       } | null = null;
+
+      const updateElementsFromQuote = (
+        quotedTotal: number,
+        quotedCurrency: string,
+        quotedDecimalPlaces: number,
+      ): void => {
+        const quotedMinor = toStripeMinorUnits(quotedTotal, quotedCurrency, quotedDecimalPlaces);
+        if (quotedMinor <= 0) {
+          return;
+        }
+        const updateOptions: Record<string, unknown> = { amount: quotedMinor };
+        if (quotedCurrency !== currentElementCurrency) {
+          updateOptions.currency = quotedCurrency.toLowerCase();
+          currentElementCurrency = quotedCurrency;
+        }
+        elementsInstance?.update?.(updateOptions);
+      };
 
       element.on("ready", (event) => {
         container.style.minHeight = "";
@@ -239,12 +282,28 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       element.on("click", (event) => {
         const resolve = event.resolve as ((details?: Record<string, unknown>) => void) | undefined;
         if (!resolve) return;
-        const requiresShipping = config.isDigitalOnly !== true;
-        resolve({
+        const requiresShipping = config.isDigitalOnly !== true && config.requiresShipping !== false;
+        const resolveOptions: Record<string, unknown> = {
           emailRequired: true,
           phoneNumberRequired: false,
+          billingAddressRequired: true,
           shippingAddressRequired: requiresShipping,
-        });
+        };
+        if (requiresShipping) {
+          const initialShippingAmount =
+            typeof config.shipping === "number" && Number.isFinite(config.shipping) ? config.shipping : 0;
+          resolveOptions.shippingRates =
+            latestShippingRates.length > 0
+              ? latestShippingRates
+              : [
+                  {
+                    id: latestSelectedShippingKey || "shipping-standard",
+                    displayName: "Standard Shipping",
+                    amount: toStripeMinorUnits(initialShippingAmount, latestQuotedCurrency, decimals),
+                  },
+                ];
+        }
+        resolve(resolveOptions);
       });
 
       element.on("shippingaddresschange", async (event) => {
@@ -277,10 +336,14 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         latestSelectedShippingKey = quote.selectedSelectionKey ?? undefined;
         latestQuotedTotal = quote.total;
         latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
-        const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
-        elementsInstance?.update?.({ amount: quotedMinor });
+        updateElementsFromQuote(quote.total, latestQuotedCurrency, quote.decimalPlaces);
 
-        const shippingRates = mapQuoteShippingRates(quote.shippingOptions);
+        const shippingRates = mapQuoteShippingRates(
+          quote.shippingOptions,
+          latestQuotedCurrency,
+          quote.decimalPlaces,
+        );
+        latestShippingRates = shippingRates;
         resolve?.({
           shippingRates: shippingRates.length > 0 ? shippingRates : undefined,
         });
@@ -311,13 +374,13 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         latestSelectedShippingKey = quote.selectedSelectionKey ?? rate.id;
         latestQuotedTotal = quote.total;
         latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
-        const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
-        elementsInstance?.update?.({ amount: quotedMinor });
+        updateElementsFromQuote(quote.total, latestQuotedCurrency, quote.decimalPlaces);
         resolve?.();
       });
 
       element.on("confirm", async (event) => {
         if (!checkout || checkout.isProcessing || !stripeInstance || !elementsInstance) {
+          notifyWalletPaymentFailed(event, "fail");
           return;
         }
         checkout.isProcessing = true;
@@ -344,6 +407,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
               checkout,
             );
             if (!quote.success || !quote.isShippable) {
+              notifyWalletPaymentFailed(event, "invalid_shipping_address");
               checkout.error = quote.errorMessage || "Items cannot be shipped to this address.";
               checkout.isProcessing = false;
               return;
@@ -351,12 +415,12 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             latestSelectedShippingKey = quote.selectedSelectionKey ?? latestSelectedShippingKey;
             latestQuotedTotal = quote.total;
             latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
-            const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
-            elementsInstance.update?.({ amount: quotedMinor });
+            updateElementsFromQuote(quote.total, latestQuotedCurrency, quote.decimalPlaces);
           }
 
           const submitResult = elementsInstance.submit ? await elementsInstance.submit() : {};
           if (submitResult.error) {
+            notifyWalletPaymentFailed(event, "fail");
             checkout.error = submitResult.error.message || "Payment validation failed.";
             checkout.isProcessing = false;
             return;
@@ -404,19 +468,35 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             confirmParams: {
               return_url: `${window.location.origin}/checkout/return?provider=stripe`,
             },
-            redirect: "never",
+            redirect: "if_required",
           });
 
-          let resolvedIntentId = confirmResult.paymentIntent?.id || paymentIntentId;
+          let resolvedIntentId = "";
+          let resolvedIntentStatus: string | undefined;
           if (confirmResult.error) {
             const recoveredIntent = confirmResult.error.payment_intent;
             if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
               resolvedIntentId = recoveredIntent.id;
+              resolvedIntentStatus = recoveredIntent.status;
             } else {
+              notifyWalletPaymentFailed(event, "fail");
               checkout.error = confirmResult.error.message || "Payment authorization failed.";
               checkout.isProcessing = false;
               return;
             }
+          } else if (confirmResult.paymentIntent) {
+            resolvedIntentId = confirmResult.paymentIntent.id || paymentIntentId;
+            resolvedIntentStatus = confirmResult.paymentIntent.status;
+          } else {
+            // Browser is redirecting to complete authentication (redirect: "if_required").
+            return;
+          }
+
+          if (!resolvedIntentId || !isConfirmedStripePaymentIntentStatus(resolvedIntentStatus)) {
+            notifyWalletPaymentFailed(event, "fail");
+            checkout.error = "Payment could not be confirmed. Please try again.";
+            checkout.isProcessing = false;
+            return;
           }
 
           confirmedPaymentIntentId = resolvedIntentId;
@@ -439,6 +519,9 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             checkout.isProcessing = false;
           }
         } catch (error) {
+          if (!paymentConfirmed) {
+            notifyWalletPaymentFailed(event, "fail");
+          }
           const baseMessage = error instanceof Error ? error.message : "Payment failed. Please try again.";
           checkout.error = paymentConfirmed
             ? `${baseMessage} Your payment may have been authorized or charged (reference: ${confirmedPaymentIntentId}). Please contact support before trying again.`
@@ -451,9 +534,10 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         if (checkout) checkout.isProcessing = false;
       });
 
-      element.mount(`#${elementContainer.id}`);
+      element.mount(elementContainer);
       expressCheckoutElement = element;
-    } catch {
+    } catch (error) {
+      console.warn("[StripeExpressAdapter] Failed to render Express Checkout Element:", error);
       container.style.display = "none";
     }
   },

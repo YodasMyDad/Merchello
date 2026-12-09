@@ -52,4 +52,25 @@ public class CaptureWidgetOrderResultDto
     /// Populated when Success is false.
     /// </summary>
     public string? CorrelationId { get; set; }
+
+    /// <summary>
+    /// True when the widget payment was accepted asynchronously and is awaiting final webhook settlement
+    /// (e.g., Shop Pay PROCESSING receipt awaiting orders/paid).
+    /// </summary>
+    public bool IsPending { get; set; }
+
+    /// <summary>
+    /// True when additional customer action (such as 3DS or wallet redirect) is required to finalize payment.
+    /// </summary>
+    public bool RequiresAction { get; set; }
+
+    /// <summary>
+    /// Optional redirect/challenge URL when <see cref="RequiresAction"/> is true.
+    /// </summary>
+    public string? ActionUrl { get; set; }
+
+    /// <summary>
+    /// Normalized status string (e.g. "completed", "authorized", "pending", "requires_action", "failed").
+    /// </summary>
+    public string? Status { get; set; }
 }

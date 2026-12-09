@@ -13,11 +13,26 @@ internal sealed class RevolutWebhookEvent
     [JsonPropertyName("order_id")]
     public string? OrderId { get; init; }
 
+    [JsonPropertyName("merchant_order_data")]
+    public RevolutMerchantOrderData? MerchantOrderData { get; init; }
+
     [JsonPropertyName("merchant_order_ext_ref")]
     public string? MerchantOrderExtRef { get; init; }
 
     [JsonPropertyName("timestamp")]
     public string? Timestamp { get; init; }
+
+    [JsonPropertyName("dispute_id")]
+    public string? DisputeId { get; init; }
+
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+
+    [JsonPropertyName("due_by")]
+    public string? DueBy { get; init; }
+
+    [JsonPropertyName("payout_id")]
+    public string? PayoutId { get; init; }
 
     /// <summary>
     /// Optional minor-unit amount included in offline test webhook simulator payloads.

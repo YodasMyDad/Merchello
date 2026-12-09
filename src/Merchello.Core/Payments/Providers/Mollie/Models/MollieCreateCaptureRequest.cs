@@ -8,4 +8,6 @@ internal sealed class MollieCreateCaptureRequest
     public MollieAmount? Amount { get; set; }
 
     public string? Description { get; set; }
+
+    public bool? Testmode { get; set; }
 }

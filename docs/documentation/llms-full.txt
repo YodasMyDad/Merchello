@@ -329,7 +329,7 @@ Never fork `Merchello.Core` or `Merchello`; keep all customizations in your web 
     #### `Merchello/` (Web Layer) Layout
 
     - `App_Plugins/Merchello/Views/`: built-in Checkout & Email Razor views.
-    - `Client/src/`: backoffice UI (`bundle.manifests.ts`, `ai/`, `automate/`), Light-DOM Lit `checkout/` + 10 IIFE adapters, `storefront-widgets/` (`account-portal`, `mini-cart`), and `public/` static scripts → compiled to `wwwroot/App_Plugins/Merchello/`.
+    - `Client/src/`: backoffice UI (`bundle.manifests.ts`, `ai/`, `automate/`), Light-DOM Lit `checkout/` + 11 IIFE adapters, `storefront-widgets/` (`account-portal`, `mini-cart`), and `public/` static scripts → compiled to `wwwroot/App_Plugins/Merchello/`.
     - `Authorization/`, `Composers/`, `Controllers/` (backoffice `/umbraco/api/v1`, 13 storefront OpenAPI controllers, webhooks, UCP, MCP), `DependencyInjection/MerchelloBuilderExtensions.{Configuration,Host,HttpClients,Services,BackgroundJobs,Notifications,Mcp}.cs`, `Email/`, `Extensions/`, `Factories/`, `Filters/`, `Middleware/`, `Models/`, `Presence/`, `Routing/`, `Services/`, `Startup.cs`.
 
 ================================================================================
@@ -3558,9 +3558,9 @@ Merchello separates payments into three layers so gateways, wallets, and offline
 
 | Mode | Experience &amp; PCI Scope | Built-In Examples |
 |------|--------------------------|-------------------|
-| `HostedFields` | Provider card iframes embedded inline (**SAQ A / A-EP**) | Stripe Payment/Card Elements, Braintree Hosted Fields, WorldPay Access Checkout |
+| `HostedFields` | Provider card iframes embedded inline (**SAQ A / A-EP**) | Stripe Payment/Card Elements, Braintree Hosted Fields, WorldPay Access Checkout, Opayo Pi v1 Drop-in |
 | `Widget` | Branded wallet button/sheet, often one-tap Express (**SAQ A**) | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Braintree EU local methods |
-| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna |
+| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Kustom, Klarna |
 | `DirectForm` | Server-defined form/internal tender (zero card data; invoice deferred until submit) | Purchase Order (`purchaseorder`), Gift Card (`gift-card`), Zero-Value (`zero`), Manual (`manual`) |
 
 ## End-to-End Payment Flow
@@ -3609,7 +3609,7 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 - **Idempotency &amp; deduplication:** Every custom payment flow must preserve `Payment.IdempotencyKey` and `Payment.WebhookEventId`. `IPaymentIdempotencyService` checks the DB + 5-minute in-flight marker; `RecordPaymentAsync` deduplicates on `IdempotencyKey`, `WebhookEventId`, and `TransactionId` with DB unique-constraint fallback.
 - **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()`, deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
 - **Capture &amp; Void (`PaymentCaptureStatus`: `Captured`, `Authorized`, `Voided`):**
-  - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
+  - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Amazon Pay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
   - `POST /umbraco/api/v1/payments/{id}/void` (`VoidAuthorizationAsync`): releases uncaptured authorizations (`isManualVoid: true` for local recording). Requires `Merchello.Orders.Write`.
   - Authorized-only amounts appear in `TotalAuthorized` (not `TotalPaid`) and cannot be refunded until captured.
 - **Multi-currency invariant:** Always charge the authoritative invoice presentment amount derived from the locked presentment-to-store `PricingExchangeRate` (never display-currency estimates) and pass `InvoiceTotalInStoreCurrency` / `StoreCurrencyCode` to `CalculatePaymentStatus`. Settlement fields (`SettlementCurrencyCode`, `SettlementAmount`, `SettlementExchangeRate`) are informational only ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
@@ -3670,10 +3670,10 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 | **[Quickpay](#quickpay)** (`quickpay`) | Nordics &amp; Northern Europe | `Redirect` | Yes / Yes | Yes | Required | Yes | No / No |
 | **[Revolut](#revolut)** (`revolut`) | Revolut Pay + cards/wallets (UK/EU) | `Redirect` | Yes / Yes | Yes | Required | Yes | No / No |
 | **[Shop Pay](#shop-pay)** (`shoppay`) | Shopify Commerce Components | `Widget` | Yes* / Yes* | No | Required | No | No / No |
-| **[Amazon Pay](#amazon-pay)** (`amazonpay`) | Amazon buyer checkout (NA/EU/JP) | `Redirect` | **No** | No | No | No | No / No |
+| **[Amazon Pay](#amazon-pay)** (`amazonpay`) | Amazon buyer checkout (NA/EU/JP) | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
 | **[Buckaroo](#buckaroo)** (`buckaroo`) | Netherlands, Belgium &amp; EU | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
 | **[Nets Easy / Nexi](#nets-easy-nexi)** (`nets-easy`) | Nordics (DK, NO, SE, FI) | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
-| **[Opayo / Elavon](#opayo-elavon-sagepay)** (`opayo`) | UK &amp; Ireland (Pi API v1) | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
+| **[Opayo / Elavon](#opayo-elavon-sagepay)** (`opayo`) | UK &amp; Ireland (Pi API v1) | `HostedFields` | Yes / Yes | Yes | No (sync Pi v1) | No | No / No |
 | **[Kustom](#kustom-klarna-checkout)** (`kustom`) | Nordics/EU/NA (ex-Klarna Checkout) | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
 | **[Klarna (Direct)](#klarna-payments-direct)** (`klarna`) | Direct Klarna API (EU/NA/OC) | `Redirect` | Yes / Yes | Yes | Required | No | No / No |
 | **[Gift Card](#gift-card)** (`gift-card`) | Split-tender gift cards &amp; store credit | `DirectForm` | Yes / Yes | No | No | No | No / No |
@@ -3685,7 +3685,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ## Setup, Sandbox Testing &amp; Going Live
 
 1. **Read Setup Instructions (`?`):** In **Merchello → Providers → Payments**, click `?` on any provider for portal steps and test cards.
-2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe** and **Mollie** enforce key-prefix parity (`*_test_*` / `test_*` vs `*_live_*` / `live_*`) against **Test Mode** on save.
+2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe**, **Mollie**, **Nets Easy**, **Revolut**, and **Amazon Pay** enforce key-prefix parity (`*_test_*` / `test_*` / `test-*` / `sk_sandbox_*` / `SANDBOX-*` vs live prefixes) against **Test Mode** on save.
 3. **Enable &amp; order methods:** Toggle **In Checkout**, configure per-method labels/visibility under **Methods**, and inspect the live **Checkout Preview**.
 4. **Test &amp; wire webhooks:** Open the provider's **Test** modal (**Session / Payment / Express**, **Webhooks** simulator, **Payment Links / Vault**). For live sandbox webhooks on `localhost`, use the provider CLI (e.g. `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or an HTTPS tunnel. Redirect providers return to `/checkout/return` and `/checkout/cancel` (allowlist `/checkout/return` if required by the gateway).
 5. **Go Live ([Go-Live Checklist](../getting-started/go-live-checklist.md)):** Swap sandbox credentials for live keys, register the production webhook `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` with its live secret, uncheck **Test Mode**, and complete one low-value order + refund test.
@@ -3693,108 +3693,108 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ## Global &amp; Wallet Gateways
 
 ### Stripe
-**Alias:** `stripe` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = true`
+**Alias:** `stripe` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = true` · **SDK/API:** `Stripe.net 53.2.1` (`2026-11-18.endive` / `js.stripe.com/endive/stripe.js`)
 
-- **Config:** `secretKey`* (`sk_test_*`/`sk_live_*`), `publishableKey`* (`pk_test_*`/`pk_live_*`), `webhookSecret`* (`whsec_*`).
-- **Methods:** `cards-elements` (`HostedFields`, default Payment Element), `cards-hosted` (`HostedFields`, separate fields), `cards` (`Redirect`, Stripe Checkout); **Express `Widget`:** `applepay` (requires Stripe domain verification), `googlepay`, `link`, `amazonpay`, `paypal`, `klarna`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/stripe` — `checkout.session.completed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`.
+- **Config:** `secretKey`* (`sk_test_*`/`sk_live_*`), `publishableKey`* (`pk_test_*`/`pk_live_*`), `webhookSecret`* (`whsec_*`), `captureMode` (opt: `automatic` default or `manual`).
+- **Methods:** `cards-elements` (`HostedFields`, default Payment Element), `cards-hosted` (`HostedFields`, separate fields), `cards` (`Redirect`, Stripe Checkout); **Express `Widget`:** `applepay` (requires Stripe domain verification), `googlepay`, `link`.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/stripe` — `checkout.session.completed`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.amount_capturable_updated`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, plus subscription lifecycle events.
 - **Sandbox:** Test card `4242 4242 4242 4242`; rejects live/test key prefix mismatch (`sk_*`/`rk_*`/`pk_*`) on save.
 
 ### PayPal
-**Alias:** `paypal` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = false`
+**Alias:** `paypal` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = false` · **SDK:** `PayPalServerSDK 2.4.0`
 
-- **Config:** `clientId`*, `clientSecret`*, `webhookId`*, `brandName` (opt, max 127 chars).
-- **Methods (`Widget`):** `paypal` (Express), `paylater` (non-express).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/paypal` — `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`.
-- **Notes:** Uses PayPal Server SDK (Orders V2, Payments V2, Invoicing V2 for Payment Links). Test with a Merchant app + Sandbox Buyer at `developer.paypal.com`.
+- **Config:** `clientId`*, `clientSecret`*, `webhookId`*, `brandName` (opt, max 127 chars), `captureMode` (opt: `CAPTURE` default or `AUTHORIZE`).
+- **Methods (`Widget`):** `paypal` (Express; dynamic shipping/tax updates patch PayPal orders via `POST /api/merchello/checkout/paypal/patch-order`), `paylater` (non-express).
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/paypal` — `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`/`VOIDED`, `PAYMENT.CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`/`REVERSED`, `INVOICING.INVOICE.PAID`/`CANCELLED`, `CUSTOMER.DISPUTE.CREATED`/`RESOLVED`, `PAYMENT.SALE.COMPLETED`/`REFUNDED`/`REVERSED`, plus `BILLING.SUBSCRIPTION.*`.
+- **Notes:** Uses PayPal Server SDK (Orders V2, Payments V2 incl. `VoidPaymentAsync`, Invoicing V2 for Payment Links, Vault V3 `payment_source.paypal.vault_id`). Test with a Merchant app + Sandbox Buyer at `developer.paypal.com`.
 
 ### Braintree
-**Alias:** `braintree` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = true`
+**Alias:** `braintree` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = true` · **SDK:** `Braintree 5.42.0` + `braintree-web 3.148.0`
 
-- **Config:** `merchantId`*, `publicKey`*, `privateKey`*, `merchantAccountId` (opt), `merchantAccountIdsByCurrency` (opt; required for multi-currency, e.g. `USD:store_usd,GBP:store_gbp` or JSON map).
-- **Methods:** `cards` (`HostedFields` + 3DS); **Express `Widget`:** `paypal`, `applepay` (Apple developer setup), `googlepay`, `venmo` (`US` mobile); **EU `Widget`:** `ideal` (`NL`), `bancontact` (`BE`), `sepa` (`EU`), `eps` (`AT`), `p24` (`PL`).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/braintree` (`bt_signature`/`bt_payload` form-encoded) — `TransactionSettled`, `TransactionSettlementDeclined`, `DisputeOpened`/`Lost`/`Won`, plus `LocalPaymentCompleted`/`Reversed`/`Expired`.
+- **Config:** `merchantId`*, `publicKey`*, `privateKey`*, `merchantAccountId` (opt), `merchantAccountIdsByCurrency` (opt; required for multi-currency, e.g. `USD:store_usd,GBP:store_gbp` or JSON map), `googleMerchantId` (opt; Google Pay &amp; Wallet Console Merchant ID for production Google Pay), `captureMode` (opt: `automatic` default or `manual`), `requireThreeDSecure` (opt; enforces server-side 3DS2 on card nonces).
+- **Methods:** `cards` (`HostedFields` + 3DS 2.0); **Express `Widget`:** `paypal`, `applepay` (Apple developer setup), `googlepay`, `venmo` (`US` mobile); **EU `Widget`:** `ideal` (`NL`), `bancontact` (`BE`), `eps` (`AT`), `p24` (`PL`).
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/braintree` (`bt_signature`/`bt_payload` form-encoded) — `TransactionSettled`, `TransactionSettlementDeclined`, `DisputeOpened`/`Accepted`/`AutoAccepted`/`Expired`/`Lost`/`Won`, `LocalPaymentCompleted`/`Reversed`/`Expired`, and `Subscription*` events.
 - **Sandbox:** `sandbox.braintreegateway.com`, test card `4111 1111 1111 1111`; link a PayPal sandbox account before enabling PayPal.
 
 ### WorldPay
-**Alias:** `worldpay` · Access Worldpay REST API (`try.access.worldpay.com` / `access.worldpay.com`)
+**Alias:** `worldpay` · Access Worldpay REST API (`2024-06-01`; `try.access.worldpay.com` / `access.worldpay.com`)
 
-- **Config:** `serviceKey`* (Basic Auth user), `clientKey`* (Basic Auth password), `merchantEntity`* (e.g. `default`), `merchantId`* (`AccessCheckoutIdentity`), `webhookSecret`* (shared secret/HMAC — **fails closed if omitted**), `narrativeLine1` (opt, max 25 chars), `appleMerchantId`, `appleMerchantDomain` (defaults to Store `WebsiteUrl` host), `googleMerchantId`, `defaultCurrency` (default `GBP`).
-- **Methods:** `cards` (`HostedFields` + 3DS; split-origin SPAs must set **Store Website URL** so `/api/merchello/checkout/worldpay/3ds-return` targets the SPA via `postMessage` and set `window.MerchelloPayment.apiBaseUrl`), `applepay` (Express `Widget`, server validation at `POST /api/merchello/checkout/worldpay/apple-pay-validate`), `googlepay` (Express `Widget`).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/worldpay` — `authorized`, `sentForSettlement`, `refused`, `refundFailed` (provisioned via Implementation Manager).
+- **Config:** `serviceKey`* (Basic Auth user), `clientKey`* (Basic Auth password), `merchantEntity`* (e.g. `default`), `merchantId`* (`AccessCheckoutIdentity`), `webhookSecret`* (HMAC-SHA256 `Event-Signature` — **fails closed if omitted**), `captureMode` (opt: `automatic` default or `manual`), `countryCode` (opt ISO-2 override), `narrativeLine1` (opt, max 25 chars), `appleMerchantId`, `appleMerchantDomain` (defaults to Store `WebsiteUrl` host), `applePayMerchantCertPem` / `applePayMerchantKeyPem` (Apple Pay mTLS merchant identity cert &amp; key), `googleMerchantId` (WorldPay gateway ID), `googlePayBusinessMerchantId` (Google Pay &amp; Wallet Console production ID), `defaultCurrency` (default `GBP`).
+- **Methods:** `cards` (`HostedFields` + 3DS2; split-origin SPAs must set **Store Website URL** so `/api/merchello/checkout/worldpay/3ds-return` targets the SPA via `postMessage` and set `window.MerchelloPayment.apiBaseUrl`), `applepay` (Express `Widget`, direct Apple mTLS validation at `POST /api/merchello/checkout/worldpay/apple-pay-validate`), `googlepay` (Express `Widget`).
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/worldpay` (`Event-Signature: {keyId}/SHA256/{hex}` + `eventDetails.type`) — `authorized`, `sentForSettlement`, `sentForRefund`, `refunded`, `cancelled`, `refused`, `chargedBack`.
 - **Sandbox:** Cards `4444 3333 2222 1111` (standard), `4000 0000 0000 1091` (3DS challenge).
 
 ### Amazon Pay
-**Alias:** `amazonpay` · Amazon Pay API v2 Checkout Sessions
+**Alias:** `amazonpay` · Amazon Pay Checkout API v2 (`Amazon.Pay.API.SDK 2.8.0`)
 
-- **Config:** `publicKeyId`*, `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`).
-- **Methods:** `amazonpay` (`Redirect`; use Stripe's `amazonpay` for an express button). Allowlist `https://your-site.com/checkout/return`.
-- **Limitations:** No gateway refunds, webhooks, or vaulting—issue refunds in the Amazon Pay dashboard and [record manually](refunds.md).
+- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`).
+- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
+- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
 
 ### Shop Pay
-**Alias:** `shoppay` · Shopify Commerce Components (`shop-pay-payment-request.js`, `shoppay-payment-adapter.js`)
+**Alias:** `shoppay` · Shopify Commerce Components (`2026-10`; `shop-pay-payment-request.js`, `shoppay-payment-adapter.js`)
 
-- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds), `webhookSecret` (opt; `X-Shopify-Hmac-Sha256`), `apiVersion` (default `2025-10`).
-- **Methods:** `shoppay` (`Widget`, non-express).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`.
+- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; `X-Shopify-Hmac-Sha256` + `X-Shopify-Shop-Domain`), `apiVersion` (default `2026-10`).
+- **Methods:** `shoppay` (`Widget`, non-express; handles async `PROCESSING` receipts via `/checkout/return` polling + `orders/paid` webhook).
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
 ## European &amp; Regional Gateways
 
 ### Mollie
 **Alias:** `mollie` · Mollie Payments API v2
 
-- **Config:** `apiKey`* (`test_*`/`live_*`, validated against Test Mode), `profileId` (opt, `pfl_*`), `webhookSigningSecret` (opt; Next-Gen `X-Mollie-Signature` HMAC-SHA256—omit for Classic fetch-verified `id=tr_*`), `captureMode` (`automatic` default, or `manual`).
-- **Methods (`Redirect`):** `mollie` (shown; all profile methods); hidden shortcuts: `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/mollie`. Sandbox checkout offers click-to-test **Paid / Failed / Canceled**.
+- **Config:** `apiKey`* (`test_*`/`live_*`, validated against Test Mode), `profileId` (opt; OAuth/Org tokens only—omitted automatically for standard `test_`/`live_` API keys), `webhookSigningSecret` (opt; Next-Gen `X-Mollie-Signature` HMAC-SHA256 with secret-rotation support—omit for Classic fetch-verified `id=tr_*`/`pl_*`), `captureMode` (`automatic` default, or `manual` applied to capturable methods).
+- **Methods (`Redirect`):** `mollie` (shown; all profile methods); hidden shortcuts: `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24`. Supports Auth &amp; Capture, Void (`/release-authorization`), Full/Partial Refunds, Payment Links (`PATCH archived: true` fallback), and Chargeback dispute webhooks.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/mollie` (or `/{storeKey}`). Sandbox checkout offers click-to-test **Paid / Failed / Canceled**.
 
 ### Quickpay
-**Alias:** `quickpay` · Quickpay API v10 (`Accept-Version: v10`)
+**Alias:** `quickpay` · Quickpay API v10 (`Accept-Version: v10`, `?synchronized` capture/cancel/refund)
 
-- **Config:** `apiKey`* (API User Basic Auth), `privateKey`* (`QuickPay-Checksum-Sha256` verification), `autoCapture` (default `true`), `language` (default `en`), `paymentMethods` (opt CSV filter).
-- **Methods (`Redirect`):** `quickpay` (shown); hidden shortcuts: `creditcard`, `mobilepay`, `klarna`, `viabill`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/quickpay` (passed automatically via `callback_url` on public HTTPS stores).
+- **Config:** `apiKey`* (API User Basic Auth), `privateKey`* (`QuickPay-Checksum-Sha256` verification), `autoCapture` (default `true`), `language` (default `en`), `paymentMethods` (opt CSV filter). Rejects `test_mode: true` transactions when running in Live Mode.
+- **Methods (`Redirect`):** `quickpay` (shown); hidden shortcuts: `creditcard`, `mobilepay`, `klarna`, `viabill`. Supports Auth &amp; Capture, Void (`/cancel?synchronized`), Full/Partial Refunds, Payment Links (with `callback_url`), and Chargeback dispute callbacks.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/quickpay` (or `/{storeKey}`, passed automatically via `callback_url` on public HTTPS stores).
 
 ### Revolut
-**Alias:** `revolut` · Revolut Merchant API (`sandbox-merchant.revolut.com` in Test Mode)
+**Alias:** `revolut` · Revolut Merchant API (`2026-10-06`; `sandbox-merchant.revolut.com` in Test Mode)
 
-- **Config:** `secretKey`*, `webhookSigningSecret` (opt, `wsk_*`; `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 with 5-minute replay window &amp; rotation), `captureMode` (`automatic` default, or `manual`), `apiVersion` (default `2025-12-04`).
-- **Methods (`Redirect`):** `revolut` (Revolut Pay, cards, Apple Pay, Google Pay).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/revolut` — `ORDER_COMPLETED`, `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, `ORDER_PAYMENT_FAILED`, `ORDER_CANCELLED`.
+- **Config:** `secretKey`* (`sk_sandbox_*` vs live `sk_*`, validated against Test Mode), `webhookSigningSecret` (opt, `wsk_*`; `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 with 5-minute replay window &amp; rotation), `captureMode` (`automatic` default, or `manual`), `apiVersion` (default `2026-10-06`).
+- **Methods (`Redirect`):** `revolut` (Revolut Pay, cards, Apple Pay, Google Pay). Supports Auth &amp; Capture, Void (`/cancel`), Full/Partial Refunds (checking `payments[].decline_reason`), and Payment Links.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/revolut` (or `/{storeKey}`) — `ORDER_COMPLETED`, `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, `ORDER_PAYMENT_FAILED`, `ORDER_CANCELLED`, `DISPUTE_ACTION_REQUIRED`, `DISPUTE_UNDER_REVIEW`, `DISPUTE_WON`, `DISPUTE_LOST` (correlating via `merchant_order_data.reference`).
 
 ### Buckaroo
 **Alias:** `buckaroo` · Buckaroo JSON API (`testcheckout.buckaroo.nl/json/` / `checkout.buckaroo.nl/json/`)
 
-- **Config:** `websiteKey`*, `secretKey`* (HMAC-SHA256 request signing &amp; push validation), `culture` (opt, default `nl-NL`, e.g. `nl-BE`, `en-US`).
-- **Methods (`Redirect`):** `buckaroo` (shown); hidden shortcuts: `ideal`, `bancontact`, `sepadirectdebit`, `afterpay` (Riverty), `creditcard`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/buckaroo` — validates native Buckaroo Plaza `Authorization: hmac ...` push headers and `X-Buckaroo-Signature` HMAC-SHA256 (`buckaroo.transaction.190` completed, `490` failed, refunds).
+- **Config:** `websiteKey`*, `secretKey`* (HMAC-SHA256 request signing &amp; native push validation), `culture` (opt, default `nl-NL`, e.g. `nl-BE`, `en-US`), `captureMode` (opt: `automatic` default or `manual`).
+- **Methods (`Redirect`):** `buckaroo` (shown); hidden shortcuts: `ideal`, `bancontact`, `sepadirectdebit`, `afterpay` (Riverty), `creditcard` (`ServicesSelectableByClient` Visa/Mastercard/Amex/Maestro). Supports Auth &amp; Capture, Void (`CancelAuthorize`), and Full/Partial Refunds.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/buckaroo` — strictly validates native Buckaroo `Authorization: hmac {websiteKey}:{base64}:{nonce}:{timestamp}` push headers (`190` completed/authorized, `490` failed, refunds).
 
 ### Nets Easy (Nexi)
 **Alias:** `nets-easy` · Nets Easy / Nexi API v1 (`test.api.dibspayment.eu/v1/` / `api.dibspayment.eu/v1/`)
 
-- **Config:** `secretKey`*, `checkoutKey` (opt), `webhookSecret`* (8–32 char shared secret verified in constant time via `Authorization` header), `termsUrl` (opt), `autoCharge` (default `true`).
-- **Methods (`Redirect`):** `nets-easy` (shown); hidden shortcuts: `dankort`, `vipps`, `mobilepay`, `swish`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/nets-easy` — registered per payment (`payment.charge.created.v2`, `payment.refund.completed`, `payment.cancel.created`).
+- **Config:** `secretKey`* (`test-secret-key-*`/`live-secret-key-*`, validated against Test Mode), `checkoutKey` (opt), `webhookSecret`* (8–32 alphanumeric `[a-zA-Z0-9]` shared secret verified in constant time via `Authorization` header), `termsUrl` (opt), `autoCharge` (default `true`).
+- **Methods (`Redirect`):** `nets-easy` (shown); hidden shortcuts: `dankort`, `vipps`, `mobilepay`, `swish` (mapped to `paymentMethodsConfiguration`). Supports full/partial Auth &amp; Capture (with `orderItems`), Void (`/cancels`), and Full/Partial Refunds (with `orderItems` &amp; `Idempotency-Key`).
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/nets-easy` — registered per payment (`payment.reservation.created.v2`, `payment.charge.created.v2`, `payment.charge.failed`, `payment.refund.completed`, `payment.cancel.created`).
 
 ### Opayo (Elavon / SagePay)
 **Alias:** `opayo` · Opayo Pi API v1 (`sandbox.opayo.eu.elavon.com/api/v1/` / `live.opayo.eu.elavon.com/api/v1/`)
 
-- **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `webhookSecret` (opt in Test—falls back to `integrationPassword`; **required in Live** for `X-Opayo-Signature` HMAC-SHA256).
-- **Methods (`Redirect`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro), hidden shortcuts: `applepay`, `paypal`. Supports deferred capture release instructions.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/opayo` — `opayo.transaction.ok`, `opayo.transaction.rejected`, and refund events.
+- **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `captureMode` (opt: `Payment` default or `Deferred`).
+- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js`, `POST /api/v1/transactions`, and 3DSv2 challenge modal). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
+- **Webhooks:** Not required (Opayo Pi v1 uses synchronous transaction &amp; 3DSv2 completion).
 
 ### Kustom (Klarna Checkout)
-**Alias:** `kustom` · Kustom Checkout v3 + Order Management v1
+**Alias:** `kustom` · Kustom Checkout v3 + Hosted Payment Page v1 + Order Management v1 (`api.playground.kustom.co` / `api.kustom.co`)
 
-- **Config:** `username`* (UID), `password`*, `region` (opt: `EU` default or `NA`), `webhookSecret` (opt in Test—falls back to `password`; **required in Live** for `X-Kustom-Signature` HMAC-SHA256), `termsUrl` (opt).
-- **Methods (`Redirect`):** `kustom-checkout` (shown); hidden shortcuts: `pay-now`, `pay-later`, `slice-it`.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/kustom` — `CHECKOUT_COMPLETE`, `ORDER_REFUNDED`.
+- **Config:** `username`* (UID), `password`*, `webhookSecret`* (Standard Webhooks `whsec_*` signing secret), `termsUrl` (opt).
+- **Methods (`Redirect`):** `kustom-checkout` (shown); hidden shortcuts: `pay-now`, `pay-later`, `slice-it`. Chains `POST /checkout/v3/orders` → `POST /hpp/v1/sessions` for a hosted `redirect_url`, calls mandatory `/ordermanagement/v1/orders/{id}/acknowledge`, and supports Auth &amp; Capture, Void (`/cancel`), and Full/Partial Refunds.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/kustom` — verifies Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and reconciles authoritative order state (`CHECKOUT_COMPLETE`, `ORDER_CAPTURED`, `ORDER_REFUNDED`).
 
 ### Klarna Payments (Direct)
-**Alias:** `klarna` · Direct Klarna Payments API v1 + Order Management v1
+**Alias:** `klarna` · Direct Klarna Payments API v1 + Hosted Payment Page v1 + Order Management v1
 
-- **Config:** `username`*, `password`*, `region` (opt: `EU` default, `NA`, or `OC`), `webhookSecret` (opt in Test—falls back to `password`; **required in Live** for `X-Klarna-Signature` HMAC-SHA256).
-- **Methods (`Redirect`):** `klarna-pay-later` (shown); hidden shortcuts: `klarna-pay-now`, `klarna-pay-in-3`, `klarna-financing`. Exchanges `authorization_token` for a Klarna order on completion.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/klarna` — `FRAUD_RISK_ACCEPTED`, `FRAUD_RISK_REJECTED`, and refund events.
+- **Config:** `username`*, `password`*, `region` (opt: `EU` default, `NA`, or `OC`), `webhookSecret`* (`Klarna-Signature` HMAC-SHA256), `autoCapture` (opt: `false` default or `true`).
+- **Methods (`Redirect`):** `klarna-pay-later` (shown); hidden shortcuts: `klarna-pay-now`, `klarna-pay-in-3`, `klarna-financing`. Chains `POST /payments/v1/sessions` → `POST /hpp/v1/sessions` for a hosted `redirect_url` (plus `authorization_token` order exchange), and supports Auth &amp; Capture, Void (`/cancel`), and Full/Partial Refunds.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/klarna` — verifies `Klarna-Signature` and fetches authoritative order details for `FRAUD_RISK_ACCEPTED`, `FRAUD_RISK_REJECTED`, `FRAUD_RISK_STOPPED`, HPP `status_update`, and refund events.
 
 ## Built-In Internal &amp; Offline Providers
 
@@ -5610,7 +5610,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
 | `GET` | `/express-methods`, `/express-config` | Enabled express methods (`ExpressCheckoutMethodDto[]`) / SDK init config (`ExpressCheckoutConfigDto`). |
 | `POST` | `/express/quote`, `/express`, `/express-payment-intent` | Quote shipping on wallet address change (`ExpressQuoteRequestDto` → `ExpressQuoteResponseDto`); process express checkout (`ExpressCheckoutResponseDto` incl. `hasPostPurchaseOffers`); create pre-confirmation intent (optional SPA `returnUrl`/`cancelUrl`). |
-| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, returns `hasPostPurchaseOffers`); Worldpay Apple Pay merchant validation. |
+| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); server-side PayPal Express order amount/shipping patch; Worldpay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts). |
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
 ---

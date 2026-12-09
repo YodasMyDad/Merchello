@@ -1,4 +1,7 @@
+using Braintree;
+using Braintree.Exceptions;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Braintree;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -204,6 +207,172 @@ public class BraintreeVaultTests
 
         // Assert
         result.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task DeleteVaultedMethodAsync_TreatsNotFoundAsIdempotentTrue()
+    {
+        var pmGatewayMock = new Mock<IPaymentMethodGateway>();
+        pmGatewayMock
+            .Setup(p => p.DeleteAsync("missing_token"))
+            .ThrowsAsync(new NotFoundException("Payment method not found"));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.PaymentMethod).Returns(pmGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.DeleteVaultedMethodAsync("missing_token");
+
+        result.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ChargeVaultedMethodAsync_SetsOrderIdAndApiRequestKey_AndOmitsCustomFields()
+    {
+        TransactionRequest? capturedRequest = null;
+        var txMock = new Mock<Transaction>();
+        txMock.SetupGet(t => t.Id).Returns("bt_vault_tx_1");
+        txMock.SetupGet(t => t.Amount).Returns(79.00m);
+        txMock.SetupGet(t => t.CurrencyIsoCode).Returns("USD");
+        txMock.SetupGet(t => t.Status).Returns(TransactionStatus.SUBMITTED_FOR_SETTLEMENT);
+
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .Callback<TransactionRequest>(r => capturedRequest = r)
+            .ReturnsAsync(new ResultImpl<Transaction>(txMock.Object));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var invoiceId = Guid.NewGuid();
+        var result = await _provider.ChargeVaultedMethodAsync(new ChargeVaultedMethodRequest
+        {
+            InvoiceId = invoiceId,
+            CustomerId = Guid.NewGuid(),
+            ProviderMethodId = "vault_tok_1",
+            ProviderCustomerId = "merch_cust_1",
+            Amount = 79.00m,
+            CurrencyCode = "USD",
+            IdempotencyKey = "vault-idem-77"
+        });
+
+        result.Success.ShouldBeTrue();
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.CustomFields.ShouldBeEmpty();
+        capturedRequest.OrderId.ShouldBe(invoiceId.ToString());
+        capturedRequest.ApiRequestKey.ShouldBe("vault-idem-77");
+    }
+
+    [Fact]
+    public async Task ConfirmVaultSetupAsync_PassesVerificationMerchantAccountId_AndSupportsVenmoAccount()
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["merchantAccountId"] = "store_usd_acct"
+        }, isTestMode: true));
+
+        PaymentMethodRequest? capturedRequest = null;
+        var venmo = new TestVenmoAccount("venmo_tok_99", "jdoe", "uid_42", "Venmo Account");
+
+        var pmGatewayMock = new Mock<IPaymentMethodGateway>();
+        pmGatewayMock
+            .Setup(p => p.CreateAsync(It.IsAny<PaymentMethodRequest>()))
+            .Callback<PaymentMethodRequest>(r => capturedRequest = r)
+            .ReturnsAsync(new ResultImpl<PaymentMethod>(venmo));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.PaymentMethod).Returns(pmGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.ConfirmVaultSetupAsync(new VaultConfirmRequest
+        {
+            CustomerId = Guid.NewGuid(),
+            SetupSessionId = "vault_sess_1",
+            PaymentMethodToken = "venmo_nonce_1",
+            ProviderCustomerId = "merch_cust_1",
+            SetAsDefault = true
+        });
+
+        result.Success.ShouldBeTrue();
+        result.ProviderMethodId.ShouldBe("venmo_tok_99");
+        result.DisplayLabel.ShouldBe("Venmo - @jdoe");
+        result.ExtendedData!["username"].ShouldBe("jdoe");
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.Options.VerificationMerchantAccountId.ShouldBe("store_usd_acct");
+    }
+
+    [Fact]
+    public async Task CreateVaultSetupSessionAsync_PreservesMultiWordLastName_OmitsCustomFields_AndHandlesConcurrentCreateRace()
+    {
+        CustomerRequest? capturedCustomerReq = null;
+        var existingAfterRace = new Mock<Customer>();
+        existingAfterRace.SetupGet(c => c.Id).Returns("merch_race_id");
+
+        var findAttempts = 0;
+        var customerGatewayMock = new Mock<ICustomerGateway>();
+        customerGatewayMock
+            .Setup(c => c.FindAsync(It.IsAny<string>()))
+            .ReturnsAsync(() =>
+            {
+                findAttempts++;
+                if (findAttempts == 1)
+                {
+                    throw new NotFoundException("not found yet");
+                }
+
+                return existingAfterRace.Object;
+            });
+
+        var duplicateErrors = new ValidationErrors();
+        duplicateErrors.AddError("id", new ValidationError("id", "91609", "Customer ID has already been taken."));
+        var duplicateError = new ResultImpl<Customer>(duplicateErrors);
+
+        customerGatewayMock
+            .Setup(c => c.CreateAsync(It.IsAny<CustomerRequest>()))
+            .Callback<CustomerRequest>(r => capturedCustomerReq = r)
+            .ReturnsAsync(duplicateError);
+
+        var clientTokenMock = new Mock<IClientTokenGateway>();
+        clientTokenMock
+            .Setup(c => c.GenerateAsync(It.IsAny<ClientTokenRequest>()))
+            .ReturnsAsync("ct_vault_123");
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Customer).Returns(customerGatewayMock.Object);
+        gatewayMock.SetupGet(g => g.ClientToken).Returns(clientTokenMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.CreateVaultSetupSessionAsync(new VaultSetupRequest
+        {
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "jan@example.com",
+            CustomerName = "Jan van der Berg"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.ProviderCustomerId.ShouldBe("merch_race_id");
+        capturedCustomerReq.ShouldNotBeNull();
+        capturedCustomerReq!.FirstName.ShouldBe("Jan");
+        capturedCustomerReq.LastName.ShouldBe("van der Berg");
+        capturedCustomerReq.CustomFields.ShouldBeNull();
+    }
+
+    private sealed class TestVenmoAccount : VenmoAccount
+    {
+#pragma warning disable CS0618 // Braintree SDK marks parameterless VenmoAccount() ctor as 'Mock Use Only'
+        public TestVenmoAccount(string token, string username, string venmoUserId, string sourceDescription)
+#pragma warning restore CS0618
+        {
+            Token = token;
+            Username = username;
+            VenmoUserId = venmoUserId;
+            SourceDescription = sourceDescription;
+        }
     }
 
     #endregion
