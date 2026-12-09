@@ -29,6 +29,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
 | 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (best-effort 3PL cancel) |
+| 1850 | `TaxTransactionLifecycleHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceCancelledNotification`, `PaymentRefundedNotification` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s) |
 | 1900 | `FulfilmentAutoShipmentHandler` | `FulfilmentSubmittedNotification` (creates `Preparing` shipment for internal/Supplier Direct) |
 | 1900 | `PaymentLinkLifecycleHandler` | `InvoiceCancelledNotification`, `PaymentCreatedNotification` (deactivates external payment links) |
 | 2000 | `InvoiceTimelineHandler` | `OrderStatusChanged`, `ShipmentCreated`, `Payment{Created,Captured,Voided,Refunded,Failed,DisputeOpened,DisputeResolved}` |
