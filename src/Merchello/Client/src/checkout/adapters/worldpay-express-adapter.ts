@@ -233,11 +233,13 @@ async function renderApplePay(
           { deferRedirect: true },
         );
 
-        if (result.success) {
+        if (result?.success) {
           session.completePayment(ApplePayCtor.STATUS_SUCCESS);
           safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`);
         } else {
           session.completePayment(ApplePayCtor.STATUS_FAILURE);
+          checkout.error = result?.errorMessage || "Apple Pay failed. Please try again.";
+          checkout.isProcessing = false;
         }
       } catch (error) {
         session.completePayment(ApplePayCtor.STATUS_FAILURE);
@@ -400,9 +402,13 @@ async function renderGooglePay(
         const token = pmData?.tokenizationData?.token ?? "";
         const customerData = extractGooglePayCustomerData(paymentData);
 
-        await checkout.processExpressCheckout("worldpay", method.methodAlias, token, customerData, {
+        const result = await checkout.processExpressCheckout("worldpay", method.methodAlias, token, customerData, {
           selectedShippingKey: selectedShippingKey ?? "",
         });
+        if (!result?.success) {
+          checkout.error = result?.errorMessage || "Google Pay failed. Please try again.";
+          checkout.isProcessing = false;
+        }
       } catch (error) {
         if ((error as { statusCode?: string })?.statusCode === "CANCELED") {
           checkout.isProcessing = false;

@@ -208,10 +208,23 @@ public class ProductBundleService(
         CancellationToken ct = default) =>
         CalculateBundleAvailableStockAsync(bundleProductId, warehouseId, alreadyAllocatedComponentStock: null, ct);
 
+    public Task<int> CalculateBundleAvailableStockAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock,
+        CancellationToken ct = default) =>
+        CalculateBundleAvailableStockAsync(
+            bundleProductId,
+            warehouseId,
+            alreadyAllocatedComponentStock,
+            releasableComponentReservations: null,
+            ct);
+
     public async Task<int> CalculateBundleAvailableStockAsync(
         Guid bundleProductId,
         Guid warehouseId,
         IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations,
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -242,11 +255,16 @@ public class ProductBundleService(
                     continue;
                 }
 
+                var releasableOffset = releasableComponentReservations != null &&
+                    releasableComponentReservations.TryGetValue((compId, warehouseId), out var rel)
+                    ? Math.Max(0, rel)
+                    : 0;
+                var effectiveReserved = Math.Max(0, pw.ReservedStock - releasableOffset);
                 var alreadyAllocated = alreadyAllocatedComponentStock != null &&
                     alreadyAllocatedComponentStock.TryGetValue((compId, warehouseId), out var allocated)
                     ? Math.Max(0, allocated)
                     : 0;
-                var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock - alreadyAllocated);
+                var compAvail = Math.Max(0, pw.Stock - effectiveReserved - alreadyAllocated);
                 var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
                 if (kitsPossible < floorMin)
                 {

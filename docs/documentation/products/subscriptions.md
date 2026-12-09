@@ -33,6 +33,9 @@ flowchart LR
 !!! warning "Member Login &amp; Recurring Consent Required"
     Just like digital downloads, baskets containing subscription items require a signed-in Umbraco Member account and explicit recurring-billing consent at checkout (showing *"Due Today"* separately from *"Recurring Schedule"*).
 
+!!! info "Renewal Tax Handling (Net &amp; Gross Stores)"
+    On net-priced stores (`PricesIncludeTax = false`), Merchello provisions the recurring gateway amount as **net + destination tax** (stamping `SubscriptionTaxIncludedInRenewal` in `Subscription.ExtendedData`) and splits each settled renewal webhook back into accurate `SubTotal`, `Tax`, and `Total` amounts. Existing pre-fix net subscriptions without that flag remain untouched so historical gateway charges are never retroactively mis-booked. Tax-exempt authenticated B2B members are billed net with `Tax = 0`.
+
 ## Developer Customization (C#)
 
 ### Implementing Subscriptions on a Custom Payment Provider

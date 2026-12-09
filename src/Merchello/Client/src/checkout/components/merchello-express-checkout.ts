@@ -56,16 +56,32 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     void this._teardownAdapters();
   }
 
-  private _handleStateUpdate(): void {
+  private _isBlockedByState(): boolean {
     const s = this.engine?.state;
     const config = s?.expressConfig;
-    const isBlocked =
+    const requiresTermsAcceptance = Boolean(
+      s?.orderTerms?.showCheckbox && s?.orderTerms?.checkboxRequired && !s?.acceptedTerms,
+    );
+    return (
       !s ||
       !config ||
       !config.methods ||
       config.methods.length === 0 ||
       config.amount <= 0 ||
-      (s.hasDigitalProducts && !s.isLoggedIn);
+      s.isFullyCoveredByGiftCards ||
+      this.engine.hasSubscriptionItems ||
+      (s.hasDigitalProducts && !s.isLoggedIn) ||
+      requiresTermsAcceptance
+    );
+  }
+
+  private _handleStateUpdate(): void {
+    if (this._expressHost) {
+      this._error = this._expressHost.error;
+    }
+    const s = this.engine?.state;
+    const config = s?.expressConfig;
+    const isBlocked = this._isBlockedByState();
 
     if (isBlocked) {
       if (!this._lastIsBlocked) {
@@ -85,8 +101,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const becameUnblocked = this._lastIsBlocked;
     this._lastIsBlocked = false;
 
-    const amountChanged = this._lastAmount !== null && config.amount !== this._lastAmount;
-    const currencyChanged = this._lastCurrency !== null && config.currency !== this._lastCurrency;
+    const amountChanged = this._lastAmount !== null && config!.amount !== this._lastAmount;
+    const currencyChanged = this._lastCurrency !== null && config!.currency !== this._lastCurrency;
     if (becameUnblocked || amountChanged || currencyChanged) {
       if (this._reRenderTimer !== null) {
         window.clearTimeout(this._reRenderTimer);
@@ -104,8 +120,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     const config = s.expressConfig;
 
-    // Digital products require customer account, and zero-total orders cannot use express wallets
-    if ((s.hasDigitalProducts && !s.isLoggedIn) || !config || !config.methods || config.methods.length === 0 || config.amount <= 0) {
+    // Digital products require customer account; subscriptions, zero-total/GC-covered orders, or unaccepted required terms block express wallets
+    if (this._isBlockedByState() || !config) {
       this._lastIsBlocked = true;
       this._isLoading = false;
       this._hasRenderedButtons = false;
@@ -240,14 +256,43 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     const methods = s.expressConfig?.methods ?? [];
 
-    if (methods.length === 0 || !s.expressConfig || s.expressConfig.amount <= 0) {
+    if (
+      methods.length === 0 ||
+      !s.expressConfig ||
+      s.expressConfig.amount <= 0 ||
+      s.isFullyCoveredByGiftCards ||
+      this.engine.hasSubscriptionItems
+    ) {
       return nothing;
     }
 
     if (s.hasDigitalProducts && !s.isLoggedIn) {
       return html`
         <div class="mb-6 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-600">
-          Express checkout is available after signing in, since digital downloads require an account.
+          ${this.engine.t(
+            "checkout.expressDigitalSignIn",
+            "Express checkout is available after signing in, since digital downloads require an account.",
+          )}
+        </div>
+      `;
+    }
+
+    if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
+      return html`
+        <div class="mb-6 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700 flex items-start gap-2.5">
+          <input
+            type="checkbox"
+            id="express-accept-terms"
+            .checked=${s.acceptedTerms}
+            @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}
+            class="mt-0.5 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent flex-shrink-0"
+          />
+          <label for="express-accept-terms" class="cursor-pointer">
+            ${this.engine.t(
+              "checkout.expressAcceptTermsPrompt",
+              "Accept the order terms and conditions to enable Express Checkout.",
+            )}
+          </label>
         </div>
       `;
     }
@@ -255,12 +300,12 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const showSection = this._isLoading || this._hasRenderedButtons || Boolean(this._error);
 
     return html`
-      <section class="mb-6 ${showSection ? "" : "hidden"}" aria-label="Express checkout">
+      <section class="mb-6 ${showSection ? "" : "hidden"}" aria-label=${this.engine.t("checkout.expressCheckout", "Express checkout")}>
         <div class="relative rounded-xl border border-gray-200 bg-white p-4 pt-5">
           <span
             class="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-3 text-xs font-medium uppercase tracking-wider text-gray-500"
           >
-            Express checkout
+            ${this.engine.t("checkout.expressCheckout", "Express checkout")}
           </span>
 
           ${this._isLoading

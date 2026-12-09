@@ -72,7 +72,9 @@ public class DiscountEngine(
                 "Discount code is required.");
         }
 
-        var discount = await discountService.GetByCodeAsync(code, ct);
+        var discount = context.BasketId.HasValue
+            ? await discountService.GetByCodeAsync(code, context.BasketId, ct)
+            : await discountService.GetByCodeAsync(code, ct);
         if (discount == null)
         {
             return DiscountValidationResult.Invalid(
@@ -366,6 +368,7 @@ public class DiscountEngine(
             PresentmentCurrencyCode = source.PresentmentCurrencyCode,
             PresentmentToStoreRate = source.PresentmentToStoreRate,
             PricesIncludeTax = source.PricesIncludeTax,
+            IsTaxExempt = source.IsTaxExempt,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
@@ -393,6 +396,7 @@ public class DiscountEngine(
             PresentmentCurrencyCode = source.PresentmentCurrencyCode,
             PresentmentToStoreRate = source.PresentmentToStoreRate,
             PricesIncludeTax = source.PricesIncludeTax,
+            IsTaxExempt = source.IsTaxExempt,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
@@ -716,7 +720,7 @@ public class DiscountEngine(
 
             decimal discountPerUnit;
             decimal totalDiscount;
-            if (discount.ApplyAfterTax && !context.PricesIncludeTax)
+            if (discount.ApplyAfterTax && !context.PricesIncludeTax && !context.IsTaxExempt)
             {
                 var taxMultiplier = GetTaxMultiplier(item);
                 var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, context.CurrencyCode);
@@ -799,7 +803,7 @@ public class DiscountEngine(
         }
 
         decimal orderDiscount;
-        if (discount.ApplyAfterTax && !context.PricesIncludeTax)
+        if (discount.ApplyAfterTax && !context.PricesIncludeTax && !context.IsTaxExempt)
         {
             var eligibleItems = context.LineItems.Where(i => i.Quantity > 0).ToList();
             if (eligibleItems.Count == 0)

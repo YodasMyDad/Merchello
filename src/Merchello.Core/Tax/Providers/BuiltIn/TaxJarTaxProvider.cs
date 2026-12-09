@@ -295,7 +295,7 @@ public class TaxJarTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt)
+        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
@@ -313,6 +313,7 @@ public class TaxJarTaxProvider(
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
         var taxableLineItems = new List<TaxJarLineItemRequest>();
+        var submittedUnitPricesByIndex = new Dictionary<int, decimal>();
 
         for (var i = 0; i < request.LineItems.Count; i++)
         {
@@ -349,6 +350,7 @@ public class TaxJarTaxProvider(
                 }
             }
 
+            submittedUnitPricesByIndex[i] = unitPrice;
             var explicitTaxCode = NullIfWhiteSpace(item.TaxCode);
             var productTaxCode = GetTaxCodeForTaxGroup(item.TaxGroupId) ?? explicitTaxCode ?? _defaultTaxCode;
 
@@ -398,7 +400,8 @@ public class TaxJarTaxProvider(
             ToStreet = NullIfWhiteSpace(request.ShippingAddress.AddressOne),
             Shipping = roundedShipping,
             Amount = taxableLineItems.Count == 0 ? 0m : null,
-            LineItems = taxableLineItems.Count > 0 ? taxableLineItems : null
+            LineItems = taxableLineItems.Count > 0 ? taxableLineItems : null,
+            ExemptionType = request.IsTaxExempt ? "other" : null
         };
 
         try
@@ -442,7 +445,7 @@ public class TaxJarTaxProvider(
                     taxResponse.Tax.HasNexus);
             }
 
-            return MapTaxResult(request, taxResponse.Tax, currencyCode);
+            return MapTaxResult(request, taxResponse.Tax, currencyCode, submittedUnitPricesByIndex);
         }
         catch (HttpRequestException ex)
         {
@@ -500,7 +503,8 @@ public class TaxJarTaxProvider(
     private TaxCalculationResult MapTaxResult(
         TaxCalculationRequest request,
         TaxJarTaxResult tax,
-        string currencyCode)
+        string currencyCode,
+        Dictionary<int, decimal> submittedUnitPricesByIndex)
     {
         var breakdownById = new Dictionary<string, TaxJarLineItemBreakdown>(StringComparer.Ordinal);
         if (tax.Breakdown?.LineItems != null)
@@ -562,8 +566,9 @@ public class TaxJarTaxProvider(
             }
             else if (tax.Breakdown == null && tax.AmountToCollect > 0m && tax.Rate > 0m)
             {
+                var submittedUnitPrice = submittedUnitPricesByIndex.GetValueOrDefault(i, item.Amount);
                 taxRate = Math.Round(tax.Rate * 100m, 4);
-                taxAmount = _currencyService.Round(item.Amount * item.Quantity * tax.Rate, currencyCode);
+                taxAmount = _currencyService.Round(submittedUnitPrice * item.Quantity * tax.Rate, currencyCode);
             }
 
             lineResults.Add(new LineTaxResult

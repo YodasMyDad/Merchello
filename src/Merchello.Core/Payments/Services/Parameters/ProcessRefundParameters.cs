@@ -1,3 +1,5 @@
+using Umbraco.Cms.Core.Models.Membership;
+
 namespace Merchello.Core.Payments.Services.Parameters;
 
 /// <summary>
@@ -26,4 +28,11 @@ public class ProcessRefundParameters
     /// and return the cached result from the original request.</para>
     /// </summary>
     public string? IdempotencyKey { get; init; }
+
+    /// <summary>
+    /// Optional acting backoffice user or automation service account whose refund cap
+    /// must be re-evaluated authoritatively inside the per-invoice refund lock before
+    /// invoking the payment provider.
+    /// </summary>
+    public IUser? AuthorizingUser { get; init; }
 }

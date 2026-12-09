@@ -69,8 +69,8 @@ public sealed class RefundAuthorizationService(
                 var refunds = await db.Payments
                     .AsNoTracking()
                     .Where(p => p.InvoiceId == payment.InvoiceId &&
-                                p.PaymentSuccess &&
-                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
+                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
+                                (p.PaymentSuccess || p.CaptureStatus != PaymentCaptureStatus.Voided))
                     .ToListAsync(ct);
 
                 return (payment, inv, refunds);

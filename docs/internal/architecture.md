@@ -55,7 +55,7 @@ ProductRoot.TaxGroupId → LineItemFactory.CreateFromProduct() → Basket.LineIt
 ```
 
 - **Shipping tax & provider orchestration:** Canonical shipping tax modes (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`) and `ManualTaxProvider` precedence live in [shipping-tax-fulfilment.md](subsystems/shipping-tax-fulfilment.md).
-- **Tax-Inclusive (Gross) Pricing & B2B VAT Stripping:** When `MerchelloStore.PricesIncludeTax == true`, catalog prices are gross. Fixed-gross back-out computes `net = Round(gross / (1 + rate))` and `tax = gross - net`; discounts reduce gross before VAT back-out; `CalculateProportionalShippingTax` backs out VAT when `ShippingPricesIncludeTax == true`. When `Customer.TaxExempt == true`, embedded home VAT is stripped first (`gross / (1 + homeRate)`, `tax = 0`) so exempt B2B buyers never pay gross VAT. `EnableCrossBorderDynamicVat` adjusts gross across destination VAT rates.
+- **Tax-Inclusive (Gross) Pricing & B2B VAT Stripping:** When `MerchelloStore.PricesIncludeTax == true`, catalog prices are gross. Fixed-gross back-out computes `net = Round(gross / (1 + rate))` and `tax = gross - net`; discounts reduce gross before VAT back-out; `CalculateProportionalShippingTax` backs out VAT when `ShippingPricesIncludeTax == true`. When `Customer.TaxExempt == true`, embedded home VAT is stripped first on both products and gross shipping (`gross / (1 + homeRate)`, `tax = 0`) so exempt B2B buyers never pay gross VAT. On storefront checkout, `Customer.TaxExempt` requires an authenticated member-linked customer (`MemberKey != null && priorBasketCustomerId == customer.Id`; backoffice/draft orders unaffected). `EnableCrossBorderDynamicVat` adjusts gross across destination VAT rates.
 
 ## 4. Multi-Currency, Price Lists & Store Isolation
 

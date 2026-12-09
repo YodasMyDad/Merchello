@@ -95,6 +95,16 @@ public class OrderConfirmationDto
     public string FormattedTax { get; set; } = "";
 
     /// <summary>
+    /// Payment method fee / surcharge included in Total (0 when none applies).
+    /// </summary>
+    public decimal PaymentFee { get; set; }
+
+    /// <summary>
+    /// Formatted payment method fee.
+    /// </summary>
+    public string FormattedPaymentFee { get; set; } = "";
+
+    /// <summary>
     /// Order total.
     /// </summary>
     public decimal Total { get; set; }
@@ -165,6 +175,21 @@ public class OrderConfirmationDto
     /// Formatted tax in display currency.
     /// </summary>
     public string FormattedDisplayTax { get; set; } = "";
+
+    /// <summary>
+    /// Payment fee in display currency.
+    /// </summary>
+    public decimal DisplayPaymentFee { get; set; }
+
+    /// <summary>
+    /// Formatted payment fee in display currency.
+    /// </summary>
+    public string FormattedDisplayPaymentFee { get; set; } = "";
+
+    /// <summary>
+    /// Whether this invoice was tax-exempt (B2B tax exemption).
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
 
     /// <summary>
     /// Total in display currency.

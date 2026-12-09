@@ -74,4 +74,19 @@ public class CheckoutShippingOptionDto : Merchello.Core.Shipping.Dtos.ShippingOp
     /// Whether the selected delivery date is guaranteed or best effort.
     /// </summary>
     public bool IsDeliveryDateGuaranteed { get; set; }
+
+    /// <summary>
+    /// Server-computed earliest selectable delivery date (UTC date, honoring NextDayCutOffTime).
+    /// </summary>
+    public DateTime? MinDeliveryDate { get; set; }
+
+    /// <summary>
+    /// Server-computed latest selectable delivery date (UTC date).
+    /// </summary>
+    public DateTime? MaxDeliveryDate { get; set; }
+
+    /// <summary>
+    /// Optional daily UTC cutoff time (HH:mm) for next-day/earliest delivery.
+    /// </summary>
+    public string? NextDayCutOffTime { get; set; }
 }

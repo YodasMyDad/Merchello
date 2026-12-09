@@ -29,6 +29,13 @@ public interface IDiscountService
     Task<Discount?> GetByCodeAsync(string code, CancellationToken ct = default);
 
     /// <summary>
+    /// Gets a discount by code, optionally allowing single-use bulk coupon codes held solely
+    /// by an unpaid non-cancelled invoice for <paramref name="excludeBasketId"/> during checkout retries (H25).
+    /// </summary>
+    Task<Discount?> GetByCodeAsync(string code, Guid? excludeBasketId, CancellationToken ct = default) =>
+        GetByCodeAsync(code, ct);
+
+    /// <summary>
     /// Creates a new discount.
     /// </summary>
     Task<CrudResult<Discount>> CreateAsync(CreateDiscountParameters parameters, CancellationToken ct = default);

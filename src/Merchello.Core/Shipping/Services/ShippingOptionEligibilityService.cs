@@ -1,5 +1,6 @@
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Services.Interfaces;
 
 namespace Merchello.Core.Shipping.Services;
@@ -8,8 +9,10 @@ namespace Merchello.Core.Shipping.Services;
 /// Single source of truth for shipping option destination eligibility checks.
 /// </summary>
 public class ShippingOptionEligibilityService(
-    IShippingCostResolver shippingCostResolver) : IShippingOptionEligibilityService
+    IShippingCostResolver shippingCostResolver,
+    IPostcodeMatcher? postcodeMatcher = null) : IShippingOptionEligibilityService
 {
+    private readonly IPostcodeMatcher _postcodeMatcher = postcodeMatcher ?? new PostcodeMatcher();
     public IReadOnlyList<EligibleShippingOption> GetEligibleOptions(
         IEnumerable<ShippingOption> shippingOptions,
         string countryCode,
@@ -49,6 +52,28 @@ public class ShippingOptionEligibilityService(
             if (option.Warehouse != null && !option.Warehouse.CanServeRegion(countryCode, regionCode))
             {
                 continue;
+            }
+
+            // Evaluate postcode block rules BEFORE provisional tier eligibility so blocked postcodes
+            // can never slip through when PriceTiers or QuantityTiers exist (H24).
+            if (!string.IsNullOrWhiteSpace(postalCode) && option.PostcodeRules.Count > 0)
+            {
+                var ruleSnapshots = option.PostcodeRules
+                    .Select(r => new ShippingPostcodeRuleSnapshot
+                    {
+                        CountryCode = r.CountryCode,
+                        Pattern = r.Pattern,
+                        MatchType = r.MatchType,
+                        Action = r.Action,
+                        Surcharge = r.Surcharge
+                    })
+                    .ToList();
+
+                var postcodeResult = _postcodeMatcher.EvaluateRules(postalCode, countryCode, ruleSnapshots);
+                if (postcodeResult.IsBlocked)
+                {
+                    continue;
+                }
             }
 
             var usesLiveRates = usesLiveRatesLookup?.GetValueOrDefault(option.ProviderKey, false) ?? false;

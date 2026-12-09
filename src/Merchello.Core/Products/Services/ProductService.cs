@@ -1491,7 +1491,9 @@ public class ProductService(
             if (parameters.IncludeSiblingVariants)
             {
                 itemsQuery = itemsQuery.Include(x => x.ProductRoot)
-                    .ThenInclude(x => x.Products);
+                    .ThenInclude(x => x.Products)
+                        .ThenInclude(v => v.ProductWarehouses)
+                            .ThenInclude(pw => pw.Warehouse);
             }
 
             if (parameters.IncludeProductRootWarehouses)

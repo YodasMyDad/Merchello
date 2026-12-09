@@ -8,6 +8,17 @@ public static class Constants
     public const string FallbackCountryCode = "US";
 
     /// <summary>
+    /// Basket limits and safety bounds.
+    /// </summary>
+    public static class Basket
+    {
+        /// <summary>
+        /// Maximum allowed quantity for a single basket line item.
+        /// </summary>
+        public const int MaxLineItemQuantity = 10_000;
+    }
+
+    /// <summary>
     /// Umbraco backoffice section aliases registered by Merchello.
     /// </summary>
     public static class Sections
@@ -135,6 +146,10 @@ public static class Constants
         public const string GiftCardPersonalMessage = "GiftCardPersonalMessage";
         public const string DraftOrderId = "DraftOrderId";
         public const string DraftOrderNumber = "DraftOrderNumber";
+        public const string DraftShippingAmount = "DraftShippingAmount";
+        public const string DraftCurrencyCode = "DraftCurrencyCode";
+        public const string DraftPricesLocked = "DraftPricesLocked";
+        public const string PresentmentPriceOverrideCurrency = "PresentmentPriceOverrideCurrency";
         public const string BulkCouponCodeId = "BulkCouponCodeId";
         public const string PriceAdjustments = "PriceAdjustments";
 
@@ -150,12 +165,29 @@ public static class Constants
         public const string SubscriptionBillingInterval = "SubscriptionBillingInterval";
         public const string SubscriptionBillingIntervalCount = "SubscriptionBillingIntervalCount";
         public const string SubscriptionTrialDays = "SubscriptionTrialDays";
+        public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";
         public const string IsBundle = "IsBundle";
         public const string BundleComponentsSnapshot = "BundleComponentsSnapshot";
         public const string CustomPropertiesHash = "CustomPropertiesHash";
+
+        // Payment lifecycle & invoice expiration markers
+        public const string NotificationsPublished = "NotificationsPublished";
+        public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
+        public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
+        public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";
+        public const string CancelledByExpirationJob = "CancelledByExpirationJob";
+        public const string LatePaymentAfterExpiration = "LatePaymentAfterExpiration";
+        public const string LatePaymentReceivedUtc = "LatePaymentReceivedUtc";
+
+        // Basket raw shipping quote metadata (stored in Basket.ProtectedExtendedDataJson)
+        public const string RawQuotedShippingAmount = "RawQuotedShippingAmount";
+        public const string RawQuotedTaxableShippingAmount = "RawQuotedTaxableShippingAmount";
+        public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
+        public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
+        public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
     }
 
     /// <summary>

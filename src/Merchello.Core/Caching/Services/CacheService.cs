@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Text.RegularExpressions;
 using Merchello.Core.Caching.Extensions;
 using Merchello.Core.Caching.Models;
 using Merchello.Core.Caching.Refreshers;
@@ -25,9 +24,20 @@ public class CacheService(
     private readonly object _tagLock = new();
     private readonly Dictionary<string, HashSet<string>> _tagToKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _keyToTags = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DateTime> _keyExpiriesUtc = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, KeyTagMeta> _keyMeta = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, KeyLockEntry> _keyLocks = new(StringComparer.Ordinal);
     private DateTime _lastPruneUtc = DateTime.UtcNow;
+    private long _metaVersion;
+    private long _tagRegistrationWrites;
+
+    internal long TagRegistrationWriteCount => Volatile.Read(ref _tagRegistrationWrites);
+
+    private sealed class KeyTagMeta(DateTime expiryUtc, string[] tags, long version)
+    {
+        public DateTime ExpiryUtc { get; } = expiryUtc;
+        public string[] Tags { get; } = tags;
+        public long Version { get; } = version;
+    }
 
     private sealed class KeyLockEntry
     {
@@ -49,7 +59,7 @@ public class CacheService(
         var existing = appCaches.RuntimeCache.Get(key);
         if (existing is T hit)
         {
-            RegisterTags(key, tags, timeout);
+            RegisterTags(key, tags, timeout, isCacheMiss: false);
             return hit;
         }
 
@@ -63,7 +73,7 @@ public class CacheService(
                 existing = appCaches.RuntimeCache.Get(key);
                 if (existing is T secondHit)
                 {
-                    RegisterTags(key, tags, timeout);
+                    RegisterTags(key, tags, timeout, isCacheMiss: false);
                     return secondHit;
                 }
 
@@ -71,7 +81,7 @@ public class CacheService(
                 if (created is not null)
                 {
                     appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
-                    RegisterTags(key, tags, timeout);
+                    RegisterTags(key, tags, timeout, isCacheMiss: true);
                 }
 
                 return created;
@@ -110,34 +120,64 @@ public class CacheService(
         }
 
         var normalizedTag = tag.Trim();
-        List<string> keysToRemove;
+        List<(string Key, long? Version)> keysToRemove;
 
         lock (_tagLock)
         {
             PruneExpiredLocked(DateTime.UtcNow, force: false);
 
-            if (!_tagToKeys.TryGetValue(normalizedTag, out var keysForTag))
+            if (!_tagToKeys.TryGetValue(normalizedTag, out var keysForTag) || keysForTag.Count == 0)
             {
                 keysToRemove = [];
             }
             else
             {
-                keysToRemove = keysForTag.ToList();
+                keysToRemove = new List<(string Key, long? Version)>(keysForTag.Count);
+                foreach (var key in keysForTag)
+                {
+                    var version = _keyMeta.TryGetValue(key, out var meta) ? meta.Version : (long?)null;
+                    keysToRemove.Add((key, version));
+                }
+
                 _tagToKeys.Remove(normalizedTag);
             }
         }
 
-        foreach (var key in keysToRemove)
+        foreach (var (key, _) in keysToRemove)
         {
             appCaches.RuntimeCache.ClearByKey(key);
-            RemoveKeyMappings(key);
+        }
+
+        if (keysToRemove.Count > 0)
+        {
+            lock (_tagLock)
+            {
+                foreach (var (key, capturedVersion) in keysToRemove)
+                {
+                    if (!_keyMeta.TryGetValue(key, out var currentMeta) ||
+                        (capturedVersion.HasValue && currentMeta.Version == capturedVersion.Value))
+                    {
+                        RemoveKeyMappingsLocked(key);
+                    }
+                }
+            }
         }
 
         // Backward-compatible fallback for legacy key schemes that treated tags as prefixes,
         // plus explicit prefix mapping (global AND store-partitioned merchello:s:{storeId}:...).
         MerchelloCacheRefresher.ClearByTagPatterns(appCaches.RuntimeCache, normalizedTag);
 
-        TryBroadcastTagClear(normalizedTag, keysToRemove.Count > 0 ? keysToRemove.ToArray() : null);
+        string[]? broadcastKeys = null;
+        if (keysToRemove.Count > 0)
+        {
+            broadcastKeys = new string[keysToRemove.Count];
+            for (var i = 0; i < keysToRemove.Count; i++)
+            {
+                broadcastKeys[i] = keysToRemove[i].Key;
+            }
+        }
+
+        TryBroadcastTagClear(normalizedTag, broadcastKeys);
         return Task.CompletedTask;
     }
 
@@ -211,37 +251,79 @@ public class CacheService(
         }
     }
 
-    private void RegisterTags(string key, IEnumerable<string>? tags, TimeSpan timeout)
+    private void RegisterTags(string key, IEnumerable<string>? tags, TimeSpan timeout, bool isCacheMiss)
     {
         if (string.IsNullOrWhiteSpace(key) || tags == null)
         {
             return;
         }
 
-        var normalizedTags = tags
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Select(t => t.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var now = DateTime.UtcNow;
 
-        if (normalizedTags.Count == 0)
+        // Lock-free, zero-allocation fast path on cache hits when the key is already tracked with all requested tags.
+        if (!isCacheMiss && tags is IReadOnlyCollection<string> && IsAlreadyTracked(key, tags, now))
         {
             return;
         }
 
-        var now = DateTime.UtcNow;
+        List<string>? normalizedTags = null;
+        if (tags is IReadOnlyList<string> tagList)
+        {
+            for (var i = 0; i < tagList.Count; i++)
+            {
+                var raw = tagList[i];
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var trimmed = raw.Trim();
+                normalizedTags ??= new List<string>(tagList.Count);
+                if (!ContainsIgnoreCase(normalizedTags, trimmed))
+                {
+                    normalizedTags.Add(trimmed);
+                }
+            }
+        }
+        else
+        {
+            foreach (var raw in tags)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var trimmed = raw.Trim();
+                normalizedTags ??= [];
+                if (!ContainsIgnoreCase(normalizedTags, trimmed))
+                {
+                    normalizedTags.Add(trimmed);
+                }
+            }
+        }
+
+        if (normalizedTags == null || normalizedTags.Count == 0)
+        {
+            return;
+        }
+
+        if (!isCacheMiss && IsAlreadyTracked(key, normalizedTags, now))
+        {
+            return;
+        }
+
         var expiryUtc = timeout > TimeSpan.Zero ? now.Add(timeout) : now;
 
         lock (_tagLock)
         {
-            PruneExpiredLocked(now, force: _keyExpiriesUtc.Count >= MaxTrackedKeys);
+            var isNewKey = !_keyMeta.ContainsKey(key);
+            PruneExpiredLocked(now, force: isNewKey && _keyMeta.Count >= MaxTrackedKeys);
 
-            if (_keyExpiriesUtc.Count >= MaxTrackedKeys && !_keyExpiriesUtc.ContainsKey(key))
+            if (isNewKey && _keyMeta.Count >= MaxTrackedKeys)
             {
-                EvictOldestTrackedKeysLocked(_keyExpiriesUtc.Count - (MaxTrackedKeys * 9 / 10));
+                EvictOldestTrackedKeysLocked(_keyMeta.Count - (MaxTrackedKeys * 9 / 10));
             }
-
-            _keyExpiriesUtc[key] = expiryUtc;
 
             if (!_keyToTags.TryGetValue(key, out var existingTags))
             {
@@ -249,8 +331,9 @@ public class CacheService(
                 _keyToTags[key] = existingTags;
             }
 
-            foreach (var tag in normalizedTags)
+            for (var i = 0; i < normalizedTags.Count; i++)
             {
+                var tag = normalizedTags[i];
                 existingTags.Add(tag);
 
                 if (!_tagToKeys.TryGetValue(tag, out var keysForTag))
@@ -261,7 +344,81 @@ public class CacheService(
 
                 keysForTag.Add(key);
             }
+
+            var trackedArray = new string[existingTags.Count];
+            existingTags.CopyTo(trackedArray);
+            _keyMeta[key] = new KeyTagMeta(expiryUtc, trackedArray, ++_metaVersion);
+            Interlocked.Increment(ref _tagRegistrationWrites);
         }
+    }
+
+    private bool IsAlreadyTracked(string key, IEnumerable<string> tags, DateTime now)
+    {
+        if (!_keyMeta.TryGetValue(key, out var meta) || now >= meta.ExpiryUtc)
+        {
+            return false;
+        }
+
+        var tracked = meta.Tags;
+        if (tags is IReadOnlyList<string> tagList)
+        {
+            for (var i = 0; i < tagList.Count; i++)
+            {
+                var raw = tagList[i];
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                if (!ContainsTrimmedIgnoreCase(tracked, raw.AsSpan().Trim()))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        foreach (var raw in tags)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            if (!ContainsTrimmedIgnoreCase(tracked, raw.AsSpan().Trim()))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ContainsTrimmedIgnoreCase(string[] tracked, ReadOnlySpan<char> trimmedTag)
+    {
+        for (var i = 0; i < tracked.Length; i++)
+        {
+            if (tracked[i].AsSpan().Equals(trimmedTag, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsIgnoreCase(List<string> items, string value)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void RemoveKeyMappings(string key)
@@ -279,7 +436,7 @@ public class CacheService(
 
     private void RemoveKeyMappingsLocked(string key)
     {
-        _keyExpiriesUtc.Remove(key);
+        _keyMeta.TryRemove(key, out _);
 
         if (!_keyToTags.TryGetValue(key, out var tagsForKey))
         {
@@ -313,9 +470,9 @@ public class CacheService(
         _lastPruneUtc = now;
 
         List<string>? expired = null;
-        foreach (var kvp in _keyExpiriesUtc)
+        foreach (var kvp in _keyMeta)
         {
-            if (now >= kvp.Value)
+            if (now >= kvp.Value.ExpiryUtc)
             {
                 expired ??= [];
                 expired.Add(kvp.Key);
@@ -327,9 +484,9 @@ public class CacheService(
             return;
         }
 
-        foreach (var key in expired)
+        for (var i = 0; i < expired.Count; i++)
         {
-            RemoveKeyMappingsLocked(key);
+            RemoveKeyMappingsLocked(expired[i]);
         }
     }
 
@@ -340,15 +497,15 @@ public class CacheService(
             return;
         }
 
-        var oldestKeys = _keyExpiriesUtc
-            .OrderBy(kvp => kvp.Value)
+        var oldestKeys = _keyMeta
+            .OrderBy(kvp => kvp.Value.ExpiryUtc)
             .Take(count)
             .Select(kvp => kvp.Key)
             .ToList();
 
-        foreach (var key in oldestKeys)
+        for (var i = 0; i < oldestKeys.Count; i++)
         {
-            RemoveKeyMappingsLocked(key);
+            RemoveKeyMappingsLocked(oldestKeys[i]);
         }
     }
 }

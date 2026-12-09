@@ -130,7 +130,10 @@ public class DiscountService(
     }
 
     /// <inheritdoc />
-    public async Task<Discount?> GetByCodeAsync(string code, CancellationToken ct = default)
+    public Task<Discount?> GetByCodeAsync(string code, CancellationToken ct = default) =>
+        GetByCodeAsync(code, excludeBasketId: null, ct);
+
+    public async Task<Discount?> GetByCodeAsync(string code, Guid? excludeBasketId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -163,9 +166,35 @@ public class DiscountService(
             if (poolCode == null ||
                 poolCode.Discount == null ||
                 poolCode.IsRevoked ||
-                poolCode.RedemptionCount >= poolCode.MaxRedemptions ||
                 (poolCode.ExpiresAtUtc.HasValue && poolCode.ExpiresAtUtc.Value < now))
             {
+                return null;
+            }
+
+            if (poolCode.RedemptionCount >= poolCode.MaxRedemptions)
+            {
+                // Allow single-use pool codes to revalidate during embedded payment init / retry
+                // when their sole redemption belongs to an unpaid, non-cancelled invoice for this exact basket (H25).
+                if (excludeBasketId.HasValue &&
+                    excludeBasketId.Value != Guid.Empty &&
+                    poolCode.MaxRedemptions == 1 &&
+                    poolCode.RedeemedInvoiceId.HasValue)
+                {
+                    var heldByUnpaidSameBasket = await db.Invoices
+                        .AsNoTracking()
+                        .Where(i => i.Id == poolCode.RedeemedInvoiceId.Value &&
+                                    i.BasketId == excludeBasketId.Value &&
+                                    !i.IsDeleted &&
+                                    !i.IsCancelled &&
+                                    !i.Payments!.Any(p => p.PaymentSuccess && p.PaymentType == Payments.Models.PaymentType.Payment))
+                        .AnyAsync(ct);
+
+                    if (heldByUnpaidSameBasket)
+                    {
+                        return poolCode.Discount;
+                    }
+                }
+
                 return null;
             }
 
@@ -1425,132 +1454,188 @@ public class DiscountService(
         int? perCustomerLimit,
         CancellationToken ct = default)
     {
-        // Serialize limit-checked usage recording per discount to prevent TOCTOU race across concurrent checkouts
+        // Serialize limit-checked usage recording per discount within this node to reduce DB lock contention
         using var discountLock = await DiscountUsageLocks.AcquireLockAsync(discountId, ct);
 
-        using var scope = efCoreScopeProvider.CreateScope();
+        var hasLimits = totalUsageLimit.HasValue || perCustomerLimit.HasValue;
+        var recordedUsageId = Guid.Empty;
+        Guid? recordedCustomerId = null;
+        string? recordedEmail = null;
+        bool inserted;
+
         try
         {
-            var success = await scope.ExecuteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                // Check if already recorded (unique constraint will also enforce this)
-                var existingUsage = await db.DiscountUsages
-                    .FirstOrDefaultAsync(u => u.DiscountId == discountId && u.InvoiceId == invoiceId, ct);
-
-                if (existingUsage != null)
+                inserted = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    logger.LogWarning("Discount {DiscountId} already recorded for invoice {InvoiceId}", discountId, invoiceId);
-                    return false;
-                }
-
-                // Check total usage limit (excluding deleted/cancelled invoices)
-                if (totalUsageLimit.HasValue)
-                {
-                    var currentCount = await db.DiscountUsages
-                        .CountAsync(u => u.DiscountId == discountId &&
-                                         !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
-
-                    if (currentCount >= totalUsageLimit.Value)
+                    if (hasLimits)
                     {
-                        logger.LogInformation("Discount {DiscountId} has reached total usage limit of {Limit}",
-                            discountId, totalUsageLimit.Value);
-                        return false;
-                    }
-                }
-
-                // Check per-customer usage limit (enforced consistently across customer ID and billing email)
-                var effectiveCustomerId = customerId;
-                if (perCustomerLimit.HasValue)
-                {
-                    var invoiceInfo = await db.Invoices
-                        .AsNoTracking()
-                        .Where(i => i.Id == invoiceId)
-                        .Select(i => new { i.CustomerId, i.BillingAddress })
-                        .FirstOrDefaultAsync(ct);
-
-                    if (!effectiveCustomerId.HasValue && invoiceInfo != null && invoiceInfo.CustomerId != Guid.Empty)
-                    {
-                        effectiveCustomerId = invoiceInfo.CustomerId;
-                    }
-
-                    var billingEmail = invoiceInfo?.BillingAddress?.Email?.Trim();
-
-                    if (effectiveCustomerId.HasValue)
-                    {
-                        var customerCount = await db.DiscountUsages
-                            .CountAsync(u => u.DiscountId == discountId &&
-                                             u.CustomerId == effectiveCustomerId.Value &&
-                                             !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
-
-                        if (customerCount >= perCustomerLimit.Value)
+                        var lockedRows = await AcquireDiscountRowLockAsync(db, discountId, ct);
+                        if (lockedRows == 0)
                         {
-                            logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
-                                effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                            logger.LogWarning(
+                                "Cannot record usage for missing discount {DiscountId} on invoice {InvoiceId}.",
+                                discountId,
+                                invoiceId);
                             return false;
                         }
+                    }
 
-                        if (!string.IsNullOrWhiteSpace(billingEmail))
+                    // Check if already recorded (unique constraint will also enforce this)
+                    var existingUsage = await db.DiscountUsages
+                        .AsNoTracking()
+                        .AnyAsync(u => u.DiscountId == discountId && u.InvoiceId == invoiceId, ct);
+
+                    if (existingUsage)
+                    {
+                        logger.LogWarning("Discount {DiscountId} already recorded for invoice {InvoiceId}", discountId, invoiceId);
+                        return false;
+                    }
+
+                    // Check total usage limit (excluding deleted/cancelled invoices)
+                    if (totalUsageLimit.HasValue)
+                    {
+                        var currentCount = await db.DiscountUsages
+                            .AsNoTracking()
+                            .CountAsync(u => u.DiscountId == discountId &&
+                                             !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
+
+                        if (currentCount >= totalUsageLimit.Value)
+                        {
+                            logger.LogInformation("Discount {DiscountId} has reached total usage limit of {Limit}",
+                                discountId, totalUsageLimit.Value);
+                            return false;
+                        }
+                    }
+
+                    // Check per-customer usage limit (enforced consistently across customer ID and billing email)
+                    var effectiveCustomerId = customerId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
+                    string? normalizedEmail = null;
+
+                    if (perCustomerLimit.HasValue)
+                    {
+                        var invoiceInfo = await db.Invoices
+                            .AsNoTracking()
+                            .Where(i => i.Id == invoiceId)
+                            .Select(i => new { i.CustomerId, i.BillingAddress })
+                            .FirstOrDefaultAsync(ct);
+
+                        if (!effectiveCustomerId.HasValue && invoiceInfo != null && invoiceInfo.CustomerId != Guid.Empty)
+                        {
+                            effectiveCustomerId = invoiceInfo.CustomerId;
+                        }
+
+                        var billingEmail = invoiceInfo?.BillingAddress?.Email?.Trim();
+                        normalizedEmail = string.IsNullOrWhiteSpace(billingEmail) ? null : billingEmail.ToLowerInvariant();
+
+                        if (effectiveCustomerId.HasValue)
+                        {
+                            var customerCount = await db.DiscountUsages
+                                .AsNoTracking()
+                                .CountAsync(u => u.DiscountId == discountId &&
+                                                 u.CustomerId == effectiveCustomerId.Value &&
+                                                 !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
+
+                            if (customerCount >= perCustomerLimit.Value)
+                            {
+                                logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
+                                    effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                                return false;
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(normalizedEmail))
+                            {
+                                var emailCount = await CountUsageByEmailInContextAsync(
+                                    db, discountId, normalizedEmail, excludeUnpaidBasketId: null, ct);
+                                if (emailCount >= perCustomerLimit.Value)
+                                {
+                                    logger.LogInformation("Customer email has reached usage limit of {Limit} for discount {DiscountId}",
+                                        perCustomerLimit.Value, discountId);
+                                    return false;
+                                }
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(normalizedEmail))
                         {
                             var emailCount = await CountUsageByEmailInContextAsync(
-                                db, discountId, billingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, ct);
+                                db, discountId, normalizedEmail, excludeUnpaidBasketId: null, ct);
                             if (emailCount >= perCustomerLimit.Value)
                             {
-                                logger.LogInformation("Customer email has reached usage limit of {Limit} for discount {DiscountId}",
+                                logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
                                     perCustomerLimit.Value, discountId);
                                 return false;
                             }
                         }
-                    }
-                    else if (!string.IsNullOrWhiteSpace(billingEmail))
-                    {
-                        var emailCount = await CountUsageByEmailInContextAsync(
-                            db, discountId, billingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, ct);
-                        if (emailCount >= perCustomerLimit.Value)
+                        else
                         {
-                            logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
-                                perCustomerLimit.Value, discountId);
+                            // Fail closed: cannot enforce per-customer usage limit without customer identity or email
+                            logger.LogWarning(
+                                "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
+                                discountId, invoiceId);
                             return false;
                         }
                     }
-                    else
+
+                    // Record usage
+                    var usage = new DiscountUsage
                     {
-                        // Fail closed: cannot enforce per-customer usage limit without customer identity or email
-                        logger.LogWarning(
-                            "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
-                            discountId, invoiceId);
-                        return false;
-                    }
-                }
+                        Id = GuidExtensions.NewSequentialGuid,
+                        DiscountId = discountId,
+                        InvoiceId = invoiceId,
+                        CustomerId = effectiveCustomerId,
+                        Amount = amount,
+                        DateCreated = DateTime.UtcNow
+                    };
 
-                // Record usage
-                var usage = new DiscountUsage
+                    db.DiscountUsages.Add(usage);
+                    await db.SaveChangesAsync(ct);
+
+                    recordedUsageId = usage.Id;
+                    recordedCustomerId = effectiveCustomerId;
+                    recordedEmail = normalizedEmail;
+                    return true;
+                });
+
+                if (inserted)
                 {
-                    Id = Guid.NewGuid(),
-                    DiscountId = discountId,
-                    InvoiceId = invoiceId,
-                    CustomerId = effectiveCustomerId,
-                    Amount = amount,
-                    DateCreated = DateTime.UtcNow
-                };
-
-                db.DiscountUsages.Add(usage);
-                await db.SaveChangesAsync(ct);
-
-                logger.LogInformation("Recorded usage of discount {DiscountId} for invoice {InvoiceId}", discountId, invoiceId);
-                return true;
-            });
-
-            scope.Complete();
-            return success;
+                    scope.Complete();
+                }
+            }
         }
-        catch (DbUpdateException ex) when (ex.InnerException?.Message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) == true ||
-                                            ex.InnerException?.Message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) == true)
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
             // Unique constraint violation - concurrent insert detected
             logger.LogWarning(ex, "Concurrent usage recording detected for discount {DiscountId} on invoice {InvoiceId}",
                 discountId, invoiceId);
             return false;
         }
+
+        if (!inserted)
+        {
+            return false;
+        }
+
+        if (hasLimits)
+        {
+            var withinLimits = await VerifyRecordedUsageWithinLimitsOrRollbackAsync(
+                discountId,
+                invoiceId,
+                recordedUsageId,
+                recordedCustomerId,
+                recordedEmail,
+                totalUsageLimit,
+                perCustomerLimit,
+                ct);
+
+            if (!withinLimits)
+            {
+                return false;
+            }
+        }
+
+        logger.LogInformation("Recorded usage of discount {DiscountId} for invoice {InvoiceId}", discountId, invoiceId);
+        return true;
     }
 
     /// <inheritdoc />
@@ -1927,7 +2012,138 @@ public class DiscountService(
     {
         var message = ex.InnerException?.Message ?? ex.Message;
         return message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("duplicate", StringComparison.OrdinalIgnoreCase);
+               message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("2601", StringComparison.Ordinal) ||
+               message.Contains("2627", StringComparison.Ordinal);
+    }
+
+    private static Task<int> AcquireDiscountRowLockAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        CancellationToken ct)
+    {
+        // Touching the parent Discount row inside the active EF Core scope transaction acquires an
+        // exclusive row lock on SQL Server (and upgrades the write lock on SQLite) across all web nodes
+        // for the lifetime of the transaction, serializing concurrent limit checks + usage inserts
+        // without requiring a new database column or migration.
+        return db.Discounts
+            .Where(d => d.Id == discountId)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(d => d.DateUpdated, DateTime.UtcNow),
+                ct);
+    }
+
+    private async Task<bool> VerifyRecordedUsageWithinLimitsOrRollbackAsync(
+        Guid discountId,
+        Guid invoiceId,
+        Guid usageId,
+        Guid? effectiveCustomerId,
+        string? normalizedEmail,
+        int? totalUsageLimit,
+        int? perCustomerLimit,
+        CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var withinLimits = await scope.ExecuteWithContextAsync(async db =>
+            await VerifyUsageWithinLimitsOrRollbackInContextAsync(
+                db,
+                discountId,
+                invoiceId,
+                usageId,
+                effectiveCustomerId,
+                normalizedEmail,
+                totalUsageLimit,
+                perCustomerLimit,
+                logger,
+                ct));
+        scope.Complete();
+        return withinLimits;
+    }
+
+    internal static async Task<bool> VerifyUsageWithinLimitsOrRollbackInContextAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        Guid invoiceId,
+        Guid usageId,
+        Guid? effectiveCustomerId,
+        string? normalizedEmail,
+        int? totalUsageLimit,
+        int? perCustomerLimit,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var withinLimits = true;
+
+        if (totalUsageLimit.HasValue)
+        {
+            var limit = Math.Max(0, totalUsageLimit.Value);
+            var winningUsageIds = await db.DiscountUsages
+                .AsNoTracking()
+                .Where(u => u.DiscountId == discountId &&
+                            !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                .OrderBy(u => u.DateCreated)
+                .ThenBy(u => u.Id)
+                .Take(limit)
+                .Select(u => u.Id)
+                .ToListAsync(ct);
+
+            if (!winningUsageIds.Contains(usageId))
+            {
+                withinLimits = false;
+            }
+        }
+
+        if (withinLimits && perCustomerLimit.HasValue && effectiveCustomerId.HasValue)
+        {
+            var limit = Math.Max(0, perCustomerLimit.Value);
+            var winningCustomerUsageIds = await db.DiscountUsages
+                .AsNoTracking()
+                .Where(u => u.DiscountId == discountId &&
+                            u.CustomerId == effectiveCustomerId.Value &&
+                            !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                .OrderBy(u => u.DateCreated)
+                .ThenBy(u => u.Id)
+                .Take(limit)
+                .Select(u => u.Id)
+                .ToListAsync(ct);
+
+            if (!winningCustomerUsageIds.Contains(usageId))
+            {
+                withinLimits = false;
+            }
+        }
+
+        if (withinLimits && perCustomerLimit.HasValue && !string.IsNullOrWhiteSpace(normalizedEmail))
+        {
+            var withinEmailLimit = await IsUsageWithinEmailLimitInContextAsync(
+                db,
+                discountId,
+                usageId,
+                normalizedEmail,
+                Math.Max(0, perCustomerLimit.Value),
+                ct);
+
+            if (!withinEmailLimit)
+            {
+                withinLimits = false;
+            }
+        }
+
+        if (!withinLimits)
+        {
+            await db.DiscountUsages
+                .Where(u => u.Id == usageId)
+                .ExecuteDeleteAsync(CancellationToken.None);
+
+            logger.LogInformation(
+                "Rolled back excess discount usage {UsageId} for discount {DiscountId} on invoice {InvoiceId} after concurrent limit check.",
+                usageId,
+                discountId,
+                invoiceId);
+            return false;
+        }
+
+        return true;
     }
 
     internal static async Task<bool> TryStageUsageInDbContextAsync(
@@ -1944,6 +2160,19 @@ public class DiscountService(
         CancellationToken ct)
     {
         var excludedIds = excludedInvoiceIds is { Count: > 0 } ? excludedInvoiceIds : null;
+
+        if (totalUsageLimit.HasValue || perCustomerLimit.HasValue)
+        {
+            var lockedRows = await AcquireDiscountRowLockAsync(db, discountId, ct);
+            if (lockedRows == 0)
+            {
+                logger.LogWarning(
+                    "Cannot stage usage for missing discount {DiscountId} on invoice {InvoiceId}.",
+                    discountId,
+                    invoiceId);
+                return false;
+            }
+        }
 
         // Check if already recorded (unique constraint will also enforce this)
         var existingUsage = await db.DiscountUsages
@@ -2041,7 +2270,7 @@ public class DiscountService(
         // Stage usage row (saved atomically with caller's SaveChangesAsync)
         var usage = new DiscountUsage
         {
-            Id = Guid.NewGuid(),
+            Id = GuidExtensions.NewSequentialGuid,
             DiscountId = discountId,
             InvoiceId = invoiceId,
             CustomerId = effectiveCustomerId,
@@ -2051,6 +2280,47 @@ public class DiscountService(
 
         db.DiscountUsages.Add(usage);
         return true;
+    }
+
+    private static async Task<bool> IsUsageWithinEmailLimitInContextAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        Guid usageId,
+        string normalizedEmail,
+        int perCustomerLimit,
+        CancellationToken ct)
+    {
+        var matchingCustomerIds = await db.Customers
+            .AsNoTracking()
+            .Where(c => c.Email.ToLower() == normalizedEmail)
+            .Select(c => c.Id)
+            .ToListAsync(ct);
+
+        var customerIdSet = matchingCustomerIds.ToHashSet();
+
+        var usages = await (
+            from u in db.DiscountUsages.AsNoTracking()
+            join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+            where u.DiscountId == discountId && !i.IsDeleted && !i.IsCancelled
+            orderby u.DateCreated, u.Id
+            select new
+            {
+                u.Id,
+                u.CustomerId,
+                InvoiceCustomerId = i.CustomerId,
+                i.BillingAddress
+            }).ToListAsync(ct);
+
+        var winningEmailUsageIds = usages
+            .Where(x =>
+                (x.CustomerId.HasValue && customerIdSet.Contains(x.CustomerId.Value)) ||
+                (x.InvoiceCustomerId != Guid.Empty && customerIdSet.Contains(x.InvoiceCustomerId)) ||
+                string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))
+            .Take(perCustomerLimit)
+            .Select(x => x.Id)
+            .ToHashSet();
+
+        return winningEmailUsageIds.Contains(usageId);
     }
 
     private static Task<int> CountUsageByEmailInContextAsync(

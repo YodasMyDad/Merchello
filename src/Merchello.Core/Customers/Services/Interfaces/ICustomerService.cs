@@ -35,6 +35,17 @@ public interface ICustomerService
     Task<Customer?> GetByMemberKeyAsync(Guid memberKey, CancellationToken ct = default);
 
     /// <summary>
+    /// Checks whether a customer record already has prior history or privileged attributes
+    /// (non-deleted invoices, saved addresses, saved payment methods, subscriptions, or tax-exempt status)
+    /// that must block unverified automatic linking to a member account.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to <c>true</c> (fail-closed) for implementations that do not override this method.
+    /// </remarks>
+    Task<bool> HasCustomerHistoryAsync(Guid customerId, CancellationToken ct = default) =>
+        Task.FromResult(true);
+
+    /// <summary>
     /// Creates a new customer
     /// </summary>
     Task<CrudResult<Customer>> CreateAsync(CreateCustomerParameters parameters, CancellationToken ct = default);

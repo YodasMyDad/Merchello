@@ -180,13 +180,13 @@ public class CheckoutDiscountService(
         }
 
         var resolvedCountryCode = parameters.CountryCode ?? basket.ShippingAddress?.CountryCode;
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (shippingOverride, taxableShippingOverride) = await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
 
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = resolvedCountryCode,
-            ShippingAmountOverride = basket.Shipping,
+            ShippingAmountOverride = shippingOverride,
             TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
@@ -236,12 +236,12 @@ public class CheckoutDiscountService(
             return;
         }
 
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (shippingOverride, taxableShippingOverride) = await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
+            ShippingAmountOverride = shippingOverride,
             TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
@@ -288,12 +288,12 @@ public class CheckoutDiscountService(
                 cancellationToken);
         }
 
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (shippingOverride, taxableShippingOverride) = await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
+            ShippingAmountOverride = shippingOverride,
             TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
@@ -390,12 +390,12 @@ public class CheckoutDiscountService(
             return result;
         }
 
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (shippingOverride, taxableShippingOverride) = await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
+            ShippingAmountOverride = shippingOverride,
             TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
@@ -412,13 +412,14 @@ public class CheckoutDiscountService(
 
         if (!appliedDiscountSurvived)
         {
+            var displayCode = !string.IsNullOrWhiteSpace(submittedCode) ? submittedCode : discount.Code;
             var rejectionMessage = refreshResult.Messages
                 .FirstOrDefault(m =>
                     !string.IsNullOrWhiteSpace(m.Message) &&
-                    !string.IsNullOrWhiteSpace(discount.Code) &&
-                    m.Message.Contains(discount.Code, StringComparison.OrdinalIgnoreCase))?.Message
+                    !string.IsNullOrWhiteSpace(displayCode) &&
+                    m.Message.Contains(displayCode, StringComparison.OrdinalIgnoreCase))?.Message
                 ?? refreshResult.Messages.FirstOrDefault()?.Message
-                ?? $"Discount code '{discount.Code}' could not be combined with other discounts.";
+                ?? $"Discount code '{displayCode}' could not be combined with other discounts.";
 
             result.AddErrorMessage(rejectionMessage);
             result.ResultObject = basket;
@@ -455,9 +456,23 @@ public class CheckoutDiscountService(
     }
 
     /// <inheritdoc />
-    public async Task<CrudResult<Basket>> RefreshPromotionalDiscountsAsync(
+    public Task<CrudResult<Basket>> RefreshPromotionalDiscountsAsync(
         Basket basket,
         string? countryCode = null,
+        CancellationToken cancellationToken = default) =>
+        RefreshPromotionalDiscountsAsync(
+            basket,
+            countryCode,
+            shippingAmountOverride: null,
+            taxableShippingAmountOverride: null,
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Basket>> RefreshPromotionalDiscountsAsync(
+        Basket basket,
+        string? countryCode,
+        decimal? shippingAmountOverride,
+        decimal? taxableShippingAmountOverride,
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Basket>();
@@ -481,14 +496,17 @@ public class CheckoutDiscountService(
             basket.LineItems.Remove(lineItem);
         }
 
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (preservedShippingOverride, preservedTaxableShippingOverride) =
+            await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
+        var effectiveShippingOverride = shippingAmountOverride ?? preservedShippingOverride;
+        var effectiveTaxableShippingOverride = taxableShippingAmountOverride ?? preservedTaxableShippingOverride;
 
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
-            TaxableShippingAmountOverride = taxableShippingOverride
+            ShippingAmountOverride = effectiveShippingOverride,
+            TaxableShippingAmountOverride = effectiveTaxableShippingOverride
         }, cancellationToken);
 
         // Revalidate persisted code discounts against base basket context.
@@ -541,6 +559,7 @@ public class CheckoutDiscountService(
 
         // Apply selected discounts in priority order with per-line remaining amounts,
         // running subtotal, and remaining shipping total (deducting non-promotional / Google auto discounts first).
+        // PaymentFee discounts run in Pass 2 after recalculating the post-discount payment fee (M11).
         var remainingLineTotals = baseContext.LineItems.ToDictionary(
             li => li.LineItemId,
             li => Math.Max(0m, li.LineTotal));
@@ -550,7 +569,10 @@ public class CheckoutDiscountService(
 
         ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
 
-        foreach (var discount in filteredDiscounts)
+        var primaryDiscounts = filteredDiscounts.Where(d => d.RewardType != DiscountRewardType.PaymentFee).ToList();
+        var paymentFeeDiscounts = filteredDiscounts.Where(d => d.RewardType == DiscountRewardType.PaymentFee).ToList();
+
+        foreach (var discount in primaryDiscounts)
         {
             var workingContext = CreateWorkingContext(
                 baseContext,
@@ -595,12 +617,75 @@ public class CheckoutDiscountService(
             }
         }
 
+        // Pass 2: Recalculate percentage-based payment fee on post-discount basket totals before applying PaymentFee discounts (M11)
+        if (paymentFeeDiscounts.Count > 0)
+        {
+            if (primaryDiscounts.Count > 0)
+            {
+                await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = basket,
+                    CountryCode = countryCode,
+                    ShippingAmountOverride = effectiveShippingOverride,
+                    TaxableShippingAmountOverride = effectiveTaxableShippingOverride
+                }, cancellationToken);
+                remainingPaymentFeeTotal = Math.Max(0m, basket.PaymentFee ?? 0m);
+            }
+
+            foreach (var discount in paymentFeeDiscounts)
+            {
+                var workingContext = CreateWorkingContext(
+                    baseContext,
+                    runningSubTotal,
+                    remainingShippingTotal,
+                    remainingPaymentFeeTotal,
+                    remainingLineTotals,
+                    discount.Category);
+
+                var calculationResult = await discountEngine.CalculateAsync(discount, workingContext, cancellationToken);
+                if (!calculationResult.Success || calculationResult.TotalDiscountAmount <= 0)
+                {
+                    continue;
+                }
+
+                var cappedResult = CapCalculationResultToRemaining(
+                    discount,
+                    calculationResult,
+                    remainingLineTotals,
+                    ref runningSubTotal,
+                    ref remainingShippingTotal,
+                    ref remainingPaymentFeeTotal,
+                    baseContext.CurrencyCode);
+
+                if (cappedResult == null || cappedResult.TotalDiscountAmount <= 0m)
+                {
+                    continue;
+                }
+
+                var isAutomatic = !codeByDiscountId.ContainsKey(discount.Id);
+                codeByDiscountId.TryGetValue(discount.Id, out var code);
+                var addErrors = AddCalculatedDiscountLineItems(
+                    basket,
+                    discount,
+                    cappedResult,
+                    isAutomatic,
+                    code,
+                    baseContext.CurrencyCode);
+                if (addErrors.Count > 0)
+                {
+                    result.AddWarningMessage(addErrors.First());
+                }
+            }
+        }
+
+        var (finalPreservedShippingOverride, finalPreservedTaxableShippingOverride) =
+            await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
-            TaxableShippingAmountOverride = taxableShippingOverride
+            ShippingAmountOverride = shippingAmountOverride ?? finalPreservedShippingOverride,
+            TaxableShippingAmountOverride = taxableShippingAmountOverride ?? finalPreservedTaxableShippingOverride
         }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
 
@@ -656,12 +741,12 @@ public class CheckoutDiscountService(
             basket.LineItems.Remove(lineItem);
         }
 
-        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        var (shippingOverride, taxableShippingOverride) = await ResolvePreservedShippingOverridesAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping,
+            ShippingAmountOverride = shippingOverride,
             TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
@@ -757,10 +842,22 @@ public class CheckoutDiscountService(
 
         if (warehouseService != null && selectedWarehouseByLineItemId.Count > 0)
         {
-            foreach (var warehouseId in selectedWarehouseByLineItemId.Values.Distinct())
+            var distinctWarehouseIds = selectedWarehouseByLineItemId.Values.Distinct().ToHashSet();
+            if (distinctWarehouseIds.Count == 1)
             {
+                var warehouseId = distinctWarehouseIds.First();
                 var warehouse = await warehouseService.GetWarehouseByIdAsync(warehouseId, cancellationToken);
                 supplierByWarehouseId[warehouseId] = warehouse?.SupplierId;
+            }
+            else
+            {
+                // Batch-load warehouses in a single query to avoid N+1 DB lookups on multi-warehouse baskets (H5)
+                var allWarehouses = await warehouseService.GetWarehouses(cancellationToken);
+                var lookup = allWarehouses.ToDictionary(w => w.Id, w => w.SupplierId);
+                foreach (var warehouseId in distinctWarehouseIds)
+                {
+                    supplierByWarehouseId[warehouseId] = lookup.GetValueOrDefault(warehouseId);
+                }
             }
         }
 
@@ -794,6 +891,9 @@ public class CheckoutDiscountService(
             }
         }
 
+        var isTaxExemptBasket = basket.IsTaxExempt ||
+            (basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
+             bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
@@ -807,6 +907,7 @@ public class CheckoutDiscountService(
             PresentmentCurrencyCode = presentmentCurrency,
             PresentmentToStoreRate = presentmentToStoreRate,
             PricesIncludeTax = basket.PricesIncludeTax,
+            IsTaxExempt = isTaxExemptBasket,
             OrderExtendedData = orderExtendedData,
             ShippingAddress = basket.ShippingAddress,
             BillingAddress = basket.BillingAddress,
@@ -1217,6 +1318,7 @@ public class CheckoutDiscountService(
             PresentmentCurrencyCode = source.PresentmentCurrencyCode,
             PresentmentToStoreRate = source.PresentmentToStoreRate,
             PricesIncludeTax = source.PricesIncludeTax,
+            IsTaxExempt = source.IsTaxExempt,
             ShippingAddress = source.ShippingAddress,
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
@@ -1357,35 +1459,42 @@ public class CheckoutDiscountService(
         return calculationResult;
     }
 
-    private async Task<decimal?> ResolveTaxableShippingOverrideAsync(Basket basket, CancellationToken ct)
+    private async Task<(decimal? ShippingAmountOverride, decimal? TaxableShippingAmountOverride)> ResolvePreservedShippingOverridesAsync(
+        Basket basket,
+        CancellationToken ct)
     {
-        if (basket.TaxableShipping.HasValue)
+        // When BasketCalculationService has already stored raw shipping metadata on the basket,
+        // omit overrides so BasketCalculationService reuses the raw (pre-VAT-adjustment) shipping
+        // when the cart/destination signature matches, or re-quotes cleanly if items/destination changed.
+        var protectedData = basket.GetProtectedExtendedData();
+        if (protectedData.ContainsKey(Constants.ExtendedDataKeys.RawQuotedShippingAmount))
         {
-            return Math.Clamp(basket.TaxableShipping.Value, 0m, Math.Max(0m, basket.Shipping));
+            return (null, null);
         }
 
-        if (checkoutSessionService == null)
+        // Legacy fallback when no raw shipping metadata is persisted on the basket yet:
+        // prefer raw session-quoted shipping costs rather than potentially VAT-adjusted basket.Shipping.
+        if (checkoutSessionService != null)
         {
-            return null;
+            var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+            if (session.QuotedShippingCosts.Count > 0)
+            {
+                var rawTotal = session.QuotedShippingCosts.Values.Sum(q => Math.Max(0m, q.Cost));
+                var hasTaxInclusiveProvider = session.QuotedShippingCosts.Values.Any(q => q.RatesIncludeTax);
+                if (!hasTaxInclusiveProvider)
+                {
+                    return (rawTotal, rawTotal);
+                }
+
+                var taxableSum = session.QuotedShippingCosts.Values
+                    .Where(q => !q.RatesIncludeTax)
+                    .Sum(q => Math.Max(0m, q.Cost));
+
+                return (rawTotal, Math.Clamp(taxableSum, 0m, rawTotal));
+            }
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
-        if (session.QuotedShippingCosts.Count == 0)
-        {
-            return null;
-        }
-
-        // Only override when quoted shipping costs include at least one tax-inclusive provider
-        if (!session.QuotedShippingCosts.Values.Any(q => q.RatesIncludeTax))
-        {
-            return null;
-        }
-
-        var taxableSum = session.QuotedShippingCosts.Values
-            .Where(q => !q.RatesIncludeTax)
-            .Sum(q => Math.Max(0m, q.Cost));
-
-        return Math.Clamp(taxableSum, 0m, Math.Max(0m, basket.Shipping));
+        return (null, null);
     }
 
     private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)

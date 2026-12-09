@@ -158,155 +158,528 @@ public class StorefrontCatalogService(
         var nowUtc = DateTime.UtcNow;
         var normalizedCulture = string.IsNullOrWhiteSpace(parameters.Culture) ? null : parameters.Culture.Trim();
         var neutralCulture = normalizedCulture?.Split('-')[0];
+        var normalizedSort = (parameters.SortBy ?? "name-asc").Trim().ToLowerInvariant();
 
-        List<ProductRoot> roots;
-        Dictionary<Guid, ProductRootTranslation> translationsByRoot = [];
-        Dictionary<Guid, string> collectionNamesById = [];
+        var isPriceSort = normalizedSort is "price-asc" or "price_asc" or "price-desc" or "price_desc";
+        var hasPriceFilter = parameters.MinPrice.HasValue || parameters.MaxPrice.HasValue;
+        var needsLocalizedSort = !string.IsNullOrWhiteSpace(normalizedCulture);
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // Fast pure-SQL paging path: filter, count, sort, and Skip/Take in SQL, then hydrate ONLY the pageSize winning roots.
+        if (!isPriceSort && !hasPriceFilter && !needsLocalizedSort)
         {
-            (roots, translationsByRoot, collectionNamesById) = await scope.ExecuteWithContextAsync(async db =>
+            var canUsePureSql = true;
+            var total = 0;
+            List<Guid> pageRootIds = [];
+            List<ProductRoot> pageRoots = [];
+            Dictionary<Guid, ProductRootTranslation> translationsByRoot = [];
+            Dictionary<Guid, string> collectionNamesById = [];
+
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                IQueryable<ProductRoot> query = db.RootProducts
-                    .AsNoTracking()
-                    .Where(pr => pr.Status == ProductStatus.Active &&
-                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
-
-                if (allowedProductIds != null)
-                {
-                    var allowedList = allowedProductIds.ToList();
-                    query = query.Where(pr => allowedList.Contains(pr.Id));
-                }
-
-                if (parameters.ProductTypeId.HasValue)
-                {
-                    var typeId = parameters.ProductTypeId.Value;
-                    query = query.Where(pr => pr.ProductTypeId == typeId);
-                }
-                else if (!string.IsNullOrWhiteSpace(parameters.ProductTypeAlias))
-                {
-                    var aliasLower = parameters.ProductTypeAlias.Trim().ToLower();
-                    query = query.Where(pr => pr.ProductType != null &&
-                                              pr.ProductType.Alias != null &&
-                                              pr.ProductType.Alias.ToLower() == aliasLower);
-                }
-
-                if (parameters.CollectionId.HasValue)
-                {
-                    var collId = parameters.CollectionId.Value;
-                    query = query.Where(pr => pr.Collections.Any(c => c.Id == collId));
-                }
-
-                if (parameters.FilterIds is { Count: > 0 } filterIds)
-                {
-                    query = query.Where(pr => pr.Products.Any(p => p.Filters.Any(f => filterIds.Contains(f.Id))));
-                }
-
-                if (!string.IsNullOrWhiteSpace(parameters.Query))
-                {
-                    var searchLower = parameters.Query.Trim().ToLower();
-                    query = query.Where(pr =>
-                        (pr.RootName != null && pr.RootName.ToLower().Contains(searchLower)) ||
-                        (pr.Description != null && pr.Description.ToLower().Contains(searchLower)) ||
-                        pr.Products.Any(p => p.Sku != null && p.Sku.ToLower().Contains(searchLower)));
-                }
-
-                var foundRoots = await query
-                    .Include(pr => pr.ProductType)
-                    .Include(pr => pr.Collections)
-                    .Include(pr => pr.ProductRootWarehouses)
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.ProductWarehouses)
-                    .AsSplitQuery()
-                    .ToListAsync(ct);
-
-                var trMap = new Dictionary<Guid, ProductRootTranslation>();
-                var collMap = new Dictionary<Guid, string>();
-                if (!string.IsNullOrWhiteSpace(normalizedCulture) && foundRoots.Count > 0)
-                {
-                    var rootIds = foundRoots.Select(r => r.Id).ToList();
-                    var trRows = await db.ProductRootTranslations
-                        .AsNoTracking()
-                        .Where(t => rootIds.Contains(t.ProductRootId) &&
-                                    (t.Culture == normalizedCulture ||
-                                     (neutralCulture != null &&
-                                      (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))))
-                        .ToListAsync(ct);
-
-                    foreach (var group in trRows.GroupBy(t => t.ProductRootId))
+                (canUsePureSql, total, pageRootIds, pageRoots, translationsByRoot, collectionNamesById) =
+                    await scope.ExecuteWithContextAsync(async db =>
                     {
-                        trMap[group.Key] = group.FirstOrDefault(t =>
-                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
-                            ?? group.First();
-                    }
+                        var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
 
-                    var collIds = foundRoots.SelectMany(r => r.Collections).Select(c => c.Id).Distinct().ToList();
-                    if (collIds.Count > 0)
-                    {
-                        var collTrRows = await db.ProductCollectionTranslations
-                            .AsNoTracking()
-                            .Where(t => collIds.Contains(t.ProductCollectionId) &&
-                                        (t.Culture == normalizedCulture ||
-                                         (neutralCulture != null &&
-                                          (t.Culture == neutralCulture || t.Culture.StartsWith(neutralCulture + "-")))))
+                        if (parameters.InStockOnly == true)
+                        {
+                            var hasExplodeBundles = productBundleService != null &&
+                                await query.AnyAsync(pr => pr.Products.Any(p =>
+                                    p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents), ct);
+                            if (hasExplodeBundles)
+                            {
+                                return (false, 0, new List<Guid>(), new List<ProductRoot>(),
+                                    new Dictionary<Guid, ProductRootTranslation>(), new Dictionary<Guid, string>());
+                            }
+
+                            query = ApplySqlInStockFilter(query);
+                        }
+
+                        var count = await query.CountAsync(ct);
+                        if (count == 0)
+                        {
+                            return (true, 0, new List<Guid>(), new List<ProductRoot>(),
+                                new Dictionary<Guid, ProductRootTranslation>(), new Dictionary<Guid, string>());
+                        }
+
+                        var orderedQuery = normalizedSort is "name-desc" or "name_desc"
+                            ? query
+                                .OrderByDescending(pr => (pr.RootName ?? string.Empty).ToLower())
+                                .ThenByDescending(pr => pr.RootName ?? string.Empty)
+                                .ThenBy(pr => pr.Id)
+                            : query
+                                .OrderBy(pr => (pr.RootName ?? string.Empty).ToLower())
+                                .ThenBy(pr => pr.RootName ?? string.Empty)
+                                .ThenBy(pr => pr.Id);
+
+                        var ids = await orderedQuery
+                            .Skip((page - 1) * pageSize)
+                            .Take(pageSize)
+                            .Select(pr => pr.Id)
                             .ToListAsync(ct);
 
-                        foreach (var group in collTrRows.GroupBy(t => t.ProductCollectionId))
+                        var (hydratedRoots, trMap, collMap) = await HydrateCatalogRootsAsync(
+                            db, ids, normalizedCulture, neutralCulture, ct);
+
+                        return (true, count, ids, hydratedRoots, trMap, collMap);
+                    });
+                scope.Complete();
+            }
+
+            if (canUsePureSql)
+            {
+                var pageItems = await MapOrderedSummariesAsync(
+                    pageRootIds, pageRoots, translationsByRoot, collectionNamesById, pricingCtx, ct);
+                return new CatalogProductPageDto(pageItems, total, page, pageSize);
+            }
+        }
+
+        // Lightweight candidate path (price sort/filter, localized name sort, or InStockOnly with explode-component bundles):
+        // project ONLY minimal scalar columns (no heavy includes/descriptions/JSON, no SQLite Min/Max in EF projections),
+        // filter & sort lightweight candidates in memory, then hydrate ONLY the pageSize winning roots.
+        List<LightweightVariantRow> variantRows;
+        Dictionary<Guid, string> localizedNamesByRoot = [];
+        Dictionary<Guid, List<Guid>> bundleWarehousesByRoot = [];
+        Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
+        var requiresBundleStockEvaluation = false;
+
+        using (var candidateScope = efCoreScopeProvider.CreateScope())
+        {
+            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant) =
+                await candidateScope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
+                    var hasExplodeBundles = false;
+
+                    if (parameters.InStockOnly == true)
+                    {
+                        hasExplodeBundles = productBundleService != null &&
+                            await query.AnyAsync(pr => pr.Products.Any(p =>
+                                p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents), ct);
+                        if (!hasExplodeBundles)
+                        {
+                            query = ApplySqlInStockFilter(query);
+                        }
+                    }
+
+                    var rows = await query
+                        .SelectMany(pr => pr.Products, (pr, p) => new LightweightVariantRow
+                        {
+                            RootId = pr.Id,
+                            RootName = pr.RootName,
+                            IsDigitalProduct = pr.IsDigitalProduct,
+                            VariantId = p.Id,
+                            VariantName = p.Name,
+                            IsDefault = p.Default,
+                            Price = p.Price,
+                            PreviousPrice = p.PreviousPrice,
+                            AvailableForPurchase = p.AvailableForPurchase,
+                            CanPurchase = p.CanPurchase,
+                            IsBundle = p.IsBundle,
+                            BundleFulfilmentMode = p.BundleFulfilmentMode,
+                            HasRegularStock = !p.ProductWarehouses.Any(pw => pw.TrackStock) ||
+                                              p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock)
+                        })
+                        .ToListAsync(ct);
+
+                    if (rows.Count == 0)
+                    {
+                        return (rows, new Dictionary<Guid, string>(), false,
+                            new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>());
+                    }
+
+                    var locNames = new Dictionary<Guid, string>();
+                    if (!string.IsNullOrWhiteSpace(normalizedCulture))
+                    {
+                        var matchingRootIdsQuery = query.Select(pr => pr.Id);
+                        var neutral = neutralCulture!;
+                        var neutralPrefix = neutral + "-";
+                        var trRows = await db.ProductRootTranslations
+                            .AsNoTracking()
+                            .Where(t => matchingRootIdsQuery.Contains(t.ProductRootId) &&
+                                        t.RootName != null &&
+                                        (t.Culture == normalizedCulture ||
+                                         t.Culture == neutral ||
+                                         t.Culture.StartsWith(neutralPrefix)))
+                            .Select(t => new { t.ProductRootId, t.Culture, t.RootName })
+                            .ToListAsync(ct);
+
+                        foreach (var group in trRows.GroupBy(t => t.ProductRootId))
                         {
                             var chosen = group.FirstOrDefault(t =>
                                     string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
                                 ?? group.First();
-                            if (!string.IsNullOrWhiteSpace(chosen.Name))
+                            if (!string.IsNullOrWhiteSpace(chosen.RootName))
                             {
-                                collMap[group.Key] = chosen.Name;
+                                locNames[group.Key] = chosen.RootName;
                             }
+                        }
+                    }
+
+                    var rootWhMap = new Dictionary<Guid, List<Guid>>();
+                    var varWhMap = new Dictionary<Guid, List<Guid>>();
+                    if (hasExplodeBundles)
+                    {
+                        var explodeVariantIds = rows
+                            .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                            .Select(r => r.VariantId)
+                            .Distinct()
+                            .ToList();
+                        var explodeRootIds = rows
+                            .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                            .Select(r => r.RootId)
+                            .Distinct()
+                            .ToList();
+
+                        if (explodeRootIds.Count > 0)
+                        {
+                            var rootWhRows = await db.ProductRootWarehouses
+                                .AsNoTracking()
+                                .Where(prw => explodeRootIds.Contains(prw.ProductRootId))
+                                .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
+                                .ToListAsync(ct);
+                            foreach (var grp in rootWhRows.GroupBy(x => x.ProductRootId))
+                            {
+                                rootWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
+                            }
+
+                            var varWhRows = await db.ProductWarehouses
+                                .AsNoTracking()
+                                .Where(pw => explodeVariantIds.Contains(pw.ProductId))
+                                .Select(pw => new { pw.ProductId, pw.WarehouseId })
+                                .ToListAsync(ct);
+                            foreach (var grp in varWhRows.GroupBy(x => x.ProductId))
+                            {
+                                varWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
+                            }
+                        }
+                    }
+
+                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap);
+                });
+            candidateScope.Complete();
+        }
+
+        if (variantRows.Count == 0)
+        {
+            return new CatalogProductPageDto([], 0, page, pageSize);
+        }
+
+        var variantsByRoot = new Dictionary<Guid, List<LightweightVariantRow>>();
+        foreach (var row in variantRows)
+        {
+            if (!variantsByRoot.TryGetValue(row.RootId, out var list))
+            {
+                list = [];
+                variantsByRoot[row.RootId] = list;
+            }
+            list.Add(row);
+        }
+
+        var candidates = new List<CatalogSortCandidate>(variantsByRoot.Count);
+        foreach (var (rootId, variants) in variantsByRoot)
+        {
+            var first = variants[0];
+
+            if (requiresBundleStockEvaluation && parameters.InStockOnly == true)
+            {
+                var inStock = first.IsDigitalProduct;
+                if (!inStock)
+                {
+                    foreach (var v in variants)
+                    {
+                        if (!v.AvailableForPurchase || !v.CanPurchase)
+                        {
+                            continue;
+                        }
+
+                        if (v.IsBundle &&
+                            v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+                            productBundleService != null)
+                        {
+                            var warehouseIds = new HashSet<Guid>();
+                            if (bundleWarehousesByRoot.TryGetValue(rootId, out var rWh))
+                            {
+                                warehouseIds.UnionWith(rWh);
+                            }
+                            if (bundleWarehousesByVariant.TryGetValue(v.VariantId, out var vWh))
+                            {
+                                warehouseIds.UnionWith(vWh);
+                            }
+
+                            foreach (var whId in warehouseIds)
+                            {
+                                var avail = await productBundleService.CalculateBundleAvailableStockAsync(v.VariantId, whId, ct);
+                                if (avail > 0)
+                                {
+                                    inStock = true;
+                                    break;
+                                }
+                            }
+
+                            if (inStock)
+                            {
+                                break;
+                            }
+                        }
+                        else if (v.HasRegularStock)
+                        {
+                            inStock = true;
+                            break;
                         }
                     }
                 }
 
-                return (foundRoots, trMap, collMap);
-            });
-            scope.Complete();
+                if (!inStock)
+                {
+                    continue;
+                }
+            }
+
+            decimal minPrice = 0m;
+            if (isPriceSort || hasPriceFilter)
+            {
+                minPrice = decimal.MaxValue;
+                var maxPrice = decimal.MinValue;
+                foreach (var v in variants)
+                {
+                    var (resolvedPrice, _) = await ResolveUnitPriceAsync(v.VariantId, v.Price, v.PreviousPrice, pricingCtx, ct);
+                    if (resolvedPrice < minPrice) minPrice = resolvedPrice;
+                    if (resolvedPrice > maxPrice) maxPrice = resolvedPrice;
+                }
+
+                if (parameters.MinPrice.HasValue && maxPrice < parameters.MinPrice.Value)
+                {
+                    continue;
+                }
+                if (parameters.MaxPrice.HasValue && minPrice > parameters.MaxPrice.Value)
+                {
+                    continue;
+                }
+            }
+
+            var defaultVariant = variants.FirstOrDefault(v => v.IsDefault) ?? first;
+            var displayName = localizedNamesByRoot.TryGetValue(rootId, out var localizedName) && !string.IsNullOrWhiteSpace(localizedName)
+                ? localizedName
+                : (first.RootName ?? defaultVariant.VariantName ?? string.Empty);
+
+            candidates.Add(new CatalogSortCandidate(rootId, displayName, minPrice));
         }
 
-        var summaries = new List<CatalogProductSummaryDto>();
-        foreach (var root in roots)
+        var orderedCandidates = normalizedSort switch
         {
-            if (root.Products.Count == 0)
+            "price-asc" or "price_asc" => candidates
+                .OrderBy(c => c.MinPrice)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            "price-desc" or "price_desc" => candidates
+                .OrderByDescending(c => c.MinPrice)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            "name-desc" or "name_desc" => candidates
+                .OrderByDescending(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            _ => candidates
+                .OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList()
+        };
+
+        var totalCandidates = orderedCandidates.Count;
+        var skip = (page - 1) * pageSize;
+        if (skip >= totalCandidates)
+        {
+            return new CatalogProductPageDto([], totalCandidates, page, pageSize);
+        }
+
+        var winningIds = orderedCandidates
+            .GetRange(skip, Math.Min(pageSize, totalCandidates - skip))
+            .Select(c => c.RootId)
+            .ToList();
+
+        List<ProductRoot> winningRoots;
+        Dictionary<Guid, ProductRootTranslation> winningTranslations;
+        Dictionary<Guid, string> winningCollections;
+        using (var hydrateScope = efCoreScopeProvider.CreateScope())
+        {
+            (winningRoots, winningTranslations, winningCollections) =
+                await hydrateScope.ExecuteWithContextAsync(db =>
+                    HydrateCatalogRootsAsync(db, winningIds, normalizedCulture, neutralCulture, ct));
+            hydrateScope.Complete();
+        }
+
+        var winningItems = await MapOrderedSummariesAsync(
+            winningIds, winningRoots, winningTranslations, winningCollections, pricingCtx, ct);
+        return new CatalogProductPageDto(winningItems, totalCandidates, page, pageSize);
+    }
+
+    private static IQueryable<ProductRoot> BuildCatalogRootsQuery(
+        MerchelloDbContext db,
+        CatalogQueryParameters parameters,
+        HashSet<Guid>? allowedProductIds,
+        DateTime nowUtc)
+    {
+        IQueryable<ProductRoot> query = db.RootProducts
+            .AsNoTracking()
+            .Where(pr => pr.Status == ProductStatus.Active &&
+                         (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                         (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                         pr.Products.Any());
+
+        if (allowedProductIds != null)
+        {
+            var allowedList = allowedProductIds.ToList();
+            query = query.Where(pr => allowedList.Contains(pr.Id));
+        }
+
+        if (parameters.ProductTypeId.HasValue)
+        {
+            var typeId = parameters.ProductTypeId.Value;
+            query = query.Where(pr => pr.ProductTypeId == typeId);
+        }
+        else if (!string.IsNullOrWhiteSpace(parameters.ProductTypeAlias))
+        {
+            var aliasLower = parameters.ProductTypeAlias.Trim().ToLower();
+            query = query.Where(pr => pr.ProductType != null &&
+                                      pr.ProductType.Alias != null &&
+                                      pr.ProductType.Alias.ToLower() == aliasLower);
+        }
+
+        if (parameters.CollectionId.HasValue)
+        {
+            var collId = parameters.CollectionId.Value;
+            query = query.Where(pr => pr.Collections.Any(c => c.Id == collId));
+        }
+
+        if (parameters.FilterIds is { Count: > 0 } filterIds)
+        {
+            query = query.Where(pr => pr.Products.Any(p => p.Filters.Any(f => filterIds.Contains(f.Id))));
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Query))
+        {
+            var searchLower = parameters.Query.Trim().ToLower();
+            query = query.Where(pr =>
+                (pr.RootName != null && pr.RootName.ToLower().Contains(searchLower)) ||
+                (pr.Description != null && pr.Description.ToLower().Contains(searchLower)) ||
+                pr.Products.Any(p => p.Sku != null && p.Sku.ToLower().Contains(searchLower)));
+        }
+
+        return query;
+    }
+
+    private static IQueryable<ProductRoot> ApplySqlInStockFilter(IQueryable<ProductRoot> query) =>
+        query.Where(pr =>
+            pr.IsDigitalProduct ||
+            pr.Products.Any(p =>
+                p.AvailableForPurchase && p.CanPurchase &&
+                (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
+                 p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock))));
+
+    private static async Task<(
+        List<ProductRoot> Roots,
+        Dictionary<Guid, ProductRootTranslation> TranslationsByRoot,
+        Dictionary<Guid, string> CollectionNamesById)> HydrateCatalogRootsAsync(
+        MerchelloDbContext db,
+        List<Guid> rootIds,
+        string? normalizedCulture,
+        string? neutralCulture,
+        CancellationToken ct)
+    {
+        if (rootIds.Count == 0)
+        {
+            return ([], [], []);
+        }
+
+        var foundRoots = await db.RootProducts
+            .AsNoTracking()
+            .Where(pr => rootIds.Contains(pr.Id))
+            .Include(pr => pr.ProductType)
+            .Include(pr => pr.Collections)
+            .Include(pr => pr.ProductRootWarehouses)
+            .Include(pr => pr.Products)
+                .ThenInclude(p => p.ProductWarehouses)
+            .AsSplitQuery()
+            .ToListAsync(ct);
+
+        var trMap = new Dictionary<Guid, ProductRootTranslation>();
+        var collMap = new Dictionary<Guid, string>();
+        if (!string.IsNullOrWhiteSpace(normalizedCulture) && foundRoots.Count > 0)
+        {
+            var neutral = neutralCulture!;
+            var neutralPrefix = neutral + "-";
+            var trRows = await db.ProductRootTranslations
+                .AsNoTracking()
+                .Where(t => rootIds.Contains(t.ProductRootId) &&
+                            (t.Culture == normalizedCulture ||
+                             t.Culture == neutral ||
+                             t.Culture.StartsWith(neutralPrefix)))
+                .ToListAsync(ct);
+
+            foreach (var group in trRows.GroupBy(t => t.ProductRootId))
+            {
+                trMap[group.Key] = group.FirstOrDefault(t =>
+                        string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                    ?? group.First();
+            }
+
+            var collIds = foundRoots.SelectMany(r => r.Collections).Select(c => c.Id).Distinct().ToList();
+            if (collIds.Count > 0)
+            {
+                var collTrRows = await db.ProductCollectionTranslations
+                    .AsNoTracking()
+                    .Where(t => collIds.Contains(t.ProductCollectionId) &&
+                                (t.Culture == normalizedCulture ||
+                                 t.Culture == neutral ||
+                                 t.Culture.StartsWith(neutralPrefix)))
+                    .ToListAsync(ct);
+
+                foreach (var group in collTrRows.GroupBy(t => t.ProductCollectionId))
+                {
+                    var chosen = group.FirstOrDefault(t =>
+                            string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                        ?? group.First();
+                    if (!string.IsNullOrWhiteSpace(chosen.Name))
+                    {
+                        collMap[group.Key] = chosen.Name;
+                    }
+                }
+            }
+        }
+
+        return (foundRoots, trMap, collMap);
+    }
+
+    private async Task<List<CatalogProductSummaryDto>> MapOrderedSummariesAsync(
+        List<Guid> orderedRootIds,
+        List<ProductRoot> roots,
+        Dictionary<Guid, ProductRootTranslation> translationsByRoot,
+        Dictionary<Guid, string> collectionNamesById,
+        PricingContext pricingCtx,
+        CancellationToken ct)
+    {
+        if (orderedRootIds.Count == 0 || roots.Count == 0)
+        {
+            return [];
+        }
+
+        var rootsById = roots.ToDictionary(r => r.Id);
+        var items = new List<CatalogProductSummaryDto>(orderedRootIds.Count);
+        foreach (var rootId in orderedRootIds)
+        {
+            if (!rootsById.TryGetValue(rootId, out var root) || root.Products.Count == 0)
             {
                 continue;
             }
 
             translationsByRoot.TryGetValue(root.Id, out var rootTr);
-            var summary = await MapSummaryAsync(root, rootTr, collectionNamesById, pricingCtx, ct);
-            if (parameters.MinPrice.HasValue && summary.MaxPrice < parameters.MinPrice.Value)
-            {
-                continue;
-            }
-            if (parameters.MaxPrice.HasValue && summary.MinPrice > parameters.MaxPrice.Value)
-            {
-                continue;
-            }
-            if (parameters.InStockOnly == true && !summary.InStock)
-            {
-                continue;
-            }
-
-            summaries.Add(summary);
+            items.Add(await MapSummaryAsync(root, rootTr, collectionNamesById, pricingCtx, ct));
         }
 
-        var ordered = (parameters.SortBy ?? "name-asc").ToLowerInvariant() switch
-        {
-            "price-asc" => summaries.OrderBy(s => s.MinPrice).ThenBy(s => s.Name),
-            "price-desc" => summaries.OrderByDescending(s => s.MinPrice).ThenBy(s => s.Name),
-            "name-desc" => summaries.OrderByDescending(s => s.Name),
-            _ => summaries.OrderBy(s => s.Name)
-        };
-
-        var total = summaries.Count;
-        var pageItems = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-        return new CatalogProductPageDto(pageItems, total, page, pageSize);
+        return items;
     }
 
     public async Task<CatalogProductDetailDto?> GetProductAsync(
@@ -530,23 +903,58 @@ public class StorefrontCatalogService(
     {
         var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
         var nowUtc = DateTime.UtcNow;
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var collections = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductCollections
+        var rows = await scope.ExecuteWithContextAsync(async db =>
+        {
+            if (allowedProductIds is { Count: 0 })
+            {
+                return await db.ProductCollections
+                    .AsNoTracking()
+                    .Select(c => new { c.Id, c.Name, ProductCount = 0 })
+                    .ToListAsync(ct);
+            }
+
+            if (allowedProductIds != null)
+            {
+                var allowedList = allowedProductIds.ToList();
+                return await db.ProductCollections
+                    .AsNoTracking()
+                    .Select(c => new
+                    {
+                        c.Id,
+                        c.Name,
+                        ProductCount = c.Products.Count(pr =>
+                            pr.Status == ProductStatus.Active &&
+                            (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                            (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                            allowedList.Contains(pr.Id))
+                    })
+                    .ToListAsync(ct);
+            }
+
+            return await db.ProductCollections
                 .AsNoTracking()
-                .Include(c => c.Products)
-                .ToListAsync(ct));
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Name,
+                    ProductCount = c.Products.Count(pr =>
+                        pr.Status == ProductStatus.Active &&
+                        (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                        (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                })
+                .ToListAsync(ct);
+        });
         scope.Complete();
 
-        return collections
+        return rows
             .Select(c => new CatalogCollectionDto
             {
                 Id = c.Id,
                 Name = c.Name ?? string.Empty,
                 Slug = slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N")),
-                ProductCount = c.Products.Count(pr =>
-                    pr.IsCurrentlyPublished(nowUtc) &&
-                    (allowedProductIds == null || allowedProductIds.Contains(pr.Id)))
+                ProductCount = c.ProductCount
             })
             .OrderBy(c => c.Name)
             .ToList();
@@ -599,12 +1007,39 @@ public class StorefrontCatalogService(
     {
         var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
         var nowUtc = DateTime.UtcNow;
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var types = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductTypes
+        var (types, countsByType) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var typeRows = await db.ProductTypes
                 .AsNoTracking()
-                .Include(t => t.Products)
-                .ToListAsync(ct));
+                .Select(t => new { t.Id, t.Name, t.Alias })
+                .ToListAsync(ct);
+
+            if (allowedProductIds is { Count: 0 })
+            {
+                return (typeRows, new Dictionary<Guid, int>());
+            }
+
+            var publishedRoots = db.RootProducts
+                .AsNoTracking()
+                .Where(pr => pr.Status == ProductStatus.Active &&
+                             (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                             (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
+
+            if (allowedProductIds != null)
+            {
+                var allowedList = allowedProductIds.ToList();
+                publishedRoots = publishedRoots.Where(pr => allowedList.Contains(pr.Id));
+            }
+
+            var counts = await publishedRoots
+                .GroupBy(pr => pr.ProductTypeId)
+                .Select(g => new { ProductTypeId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.ProductTypeId, x => x.Count, ct);
+
+            return (typeRows, counts);
+        });
         scope.Complete();
 
         return types
@@ -613,9 +1048,7 @@ public class StorefrontCatalogService(
                 Id = t.Id,
                 Name = t.Name ?? string.Empty,
                 Alias = t.Alias,
-                ProductCount = t.Products.Count(pr =>
-                    pr.IsCurrentlyPublished(nowUtc) &&
-                    (allowedProductIds == null || allowedProductIds.Contains(pr.Id)))
+                ProductCount = countsByType.GetValueOrDefault(t.Id, 0)
             })
             .OrderBy(t => t.Name)
             .ToList();
@@ -947,8 +1380,16 @@ public class StorefrontCatalogService(
         return (inStock, availableStock);
     }
 
-    private async Task<(decimal Price, decimal? CompareAtPrice)> ResolveUnitPriceAsync(
+    private Task<(decimal Price, decimal? CompareAtPrice)> ResolveUnitPriceAsync(
         Product variant,
+        PricingContext pricingCtx,
+        CancellationToken ct) =>
+        ResolveUnitPriceAsync(variant.Id, variant.Price, variant.PreviousPrice, pricingCtx, ct);
+
+    private async Task<(decimal Price, decimal? CompareAtPrice)> ResolveUnitPriceAsync(
+        Guid variantId,
+        decimal basePriceInStoreCurrency,
+        decimal? compareAtPriceInStoreCurrency,
         PricingContext pricingCtx,
         CancellationToken ct)
     {
@@ -956,9 +1397,9 @@ public class StorefrontCatalogService(
         {
             var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
             {
-                ProductId = variant.Id,
-                BasePriceInStoreCurrency = variant.Price,
-                CompareAtPriceInStoreCurrency = variant.PreviousPrice,
+                ProductId = variantId,
+                BasePriceInStoreCurrency = basePriceInStoreCurrency,
+                CompareAtPriceInStoreCurrency = compareAtPriceInStoreCurrency,
                 StoreCurrencyCode = pricingCtx.StoreCurrencyCode,
                 TargetCurrencyCode = pricingCtx.TargetCurrencyCode,
                 CountryCode = pricingCtx.CountryCode,
@@ -970,7 +1411,7 @@ public class StorefrontCatalogService(
             return (resolved.UnitPrice, resolved.CompareAtPrice);
         }
 
-        return (variant.Price, variant.PreviousPrice);
+        return (basePriceInStoreCurrency, compareAtPriceInStoreCurrency);
     }
 
     private async Task<PricingContext> ResolvePricingContextAsync(
@@ -1062,6 +1503,25 @@ public class StorefrontCatalogService(
             memberGroupKeys,
             memberGroupNames);
     }
+
+    private sealed class LightweightVariantRow
+    {
+        public Guid RootId { get; init; }
+        public string? RootName { get; init; }
+        public bool IsDigitalProduct { get; init; }
+        public Guid VariantId { get; init; }
+        public string? VariantName { get; init; }
+        public bool IsDefault { get; init; }
+        public decimal Price { get; init; }
+        public decimal? PreviousPrice { get; init; }
+        public bool AvailableForPurchase { get; init; }
+        public bool CanPurchase { get; init; }
+        public bool IsBundle { get; init; }
+        public BundleFulfilmentMode BundleFulfilmentMode { get; init; }
+        public bool HasRegularStock { get; init; }
+    }
+
+    private sealed record CatalogSortCandidate(Guid RootId, string DisplayName, decimal MinPrice);
 
     private sealed record PricingContext(
         string StoreCurrencyCode,

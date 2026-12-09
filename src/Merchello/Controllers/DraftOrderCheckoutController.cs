@@ -11,9 +11,11 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using System.Globalization;
 using Umbraco.Cms.Api.Common.Attributes;
 
 namespace Merchello.Controllers;
@@ -33,7 +35,8 @@ public class DraftOrderCheckoutController(
     IOptions<MerchelloSettings> settings,
     IRateLimiter? rateLimiter = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStorefrontContextService? storefrontContext = null) : ControllerBase
 {
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxDraftLinkAttemptsPerMinute = 20;
@@ -97,6 +100,7 @@ public class DraftOrderCheckoutController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status410Gone)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> StartDraftCheckout(string token, CancellationToken ct = default)
     {
         if (!TryAcquireRateLimit("start"))
@@ -136,13 +140,19 @@ public class DraftOrderCheckoutController(
         var isMultiCurrency = !string.Equals(draft.CurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
 
         decimal presentmentToStoreRate = 1m;
-        if (isMultiCurrency && exchangeRateCache != null)
+        if (isMultiCurrency)
         {
-            var rate = await exchangeRateCache.GetRateAsync(draft.CurrencyCode, storeCurrencyCode, ct);
-            if (rate is > 0m)
+            var rate = exchangeRateCache != null
+                ? await exchangeRateCache.GetRateAsync(draft.CurrencyCode, storeCurrencyCode, ct)
+                : null;
+            if (rate is not > 0m)
             {
-                presentmentToStoreRate = rate.Value;
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new { error = $"Unable to start checkout: no exchange rate is available for {draft.CurrencyCode} to {storeCurrencyCode}." });
             }
+
+            presentmentToStoreRate = rate.Value;
         }
 
         decimal ToStoreAmount(decimal presentmentAmount) =>
@@ -153,15 +163,17 @@ public class DraftOrderCheckoutController(
         var basket = checkoutService.CreateBasket(draft.CurrencyCode, draft.CurrencySymbol, draft.CustomerId);
         basket.BillingAddress = draft.BillingAddress;
         basket.ShippingAddress = draft.ShippingSameAsBilling ? draft.BillingAddress : draft.ShippingAddress;
+        var storeShippingAmount = ToStoreAmount(draft.ShippingAmount);
         var draftProtected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [Core.Constants.ExtendedDataKeys.DraftOrderId] = draft.Id.ToString(),
-            [Core.Constants.ExtendedDataKeys.DraftOrderNumber] = draft.DraftNumber
+            [Core.Constants.ExtendedDataKeys.DraftOrderNumber] = draft.DraftNumber,
+            [Core.Constants.ExtendedDataKeys.DraftCurrencyCode] = draft.CurrencyCode,
+            [Core.Constants.ExtendedDataKeys.DraftPricesLocked] = "true",
+            [Core.Constants.ExtendedDataKeys.DraftShippingAmount] = storeShippingAmount.ToString("G29", CultureInfo.InvariantCulture),
+            // Persist explicit true/false so merchant taxable quotes (TaxExempt=false) are never overridden by customer.TaxExempt
+            [Core.Constants.ExtendedDataKeys.IsTaxExempt] = draft.TaxExempt ? "true" : "false"
         };
-        if (draft.TaxExempt)
-        {
-            draftProtected[Core.Constants.ExtendedDataKeys.IsTaxExempt] = "true";
-        }
         basket.SetProtectedExtendedData(draftProtected);
 
         foreach (var item in draft.LineItems.OrderBy(li => li.SortOrder))
@@ -183,6 +195,7 @@ public class DraftOrderCheckoutController(
             if (isMultiCurrency)
             {
                 li.PresentmentUnitPriceOverride = item.UnitPrice;
+                li.ExtendedData[Core.Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = draft.CurrencyCode;
             }
 
             li.ExtendedData[Core.Constants.ExtendedDataKeys.DraftOrderId] = draft.Id.ToString();
@@ -203,7 +216,7 @@ public class DraftOrderCheckoutController(
             Basket = basket,
             CountryCode = basket.ShippingAddress.CountryCode,
             RegionCode = basket.ShippingAddress.CountyState?.RegionCode,
-            ShippingAmountOverride = ToStoreAmount(draft.ShippingAmount)
+            ShippingAmountOverride = storeShippingAmount
         }, ct);
 
         await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
@@ -214,6 +227,22 @@ public class DraftOrderCheckoutController(
             Shipping = basket.ShippingAddress,
             SameAsBilling = draft.ShippingSameAsBilling
         }, ct);
+
+        // Align storefront cookies to the quoted draft order's currency and shipping country
+        if (storefrontContext != null)
+        {
+            if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+            {
+                storefrontContext.SetShippingCountry(
+                    basket.ShippingAddress.CountryCode,
+                    basket.ShippingAddress.CountyState?.RegionCode);
+            }
+
+            if (!string.IsNullOrWhiteSpace(draft.CurrencyCode))
+            {
+                storefrontContext.SetCurrency(draft.CurrencyCode);
+            }
+        }
 
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,

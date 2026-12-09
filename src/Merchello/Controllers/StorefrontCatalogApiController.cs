@@ -1,3 +1,5 @@
+using System.Globalization;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
@@ -10,20 +12,24 @@ namespace Merchello.Controllers;
 /// <summary>
 /// Public Headless Storefront Catalog &amp; Search API for SPA / Next.js / Nuxt / Astro / mobile storefronts (P5.4).
 /// Honors <c>X-Merchello-Store</c>, <c>Accept-Language</c>, Market pricing, published lifecycle visibility,
-/// and optional store-level <c>X-Merchello-Api-Key</c> authentication.
+/// per-IP rate limiting, and optional store-level <c>X-Merchello-Api-Key</c> authentication.
 /// </summary>
 [ApiController]
 [Route("api/merchello/storefront/catalog")]
 [ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
 [MapToApi(Core.Constants.StorefrontApiName)]
 public class StorefrontCatalogApiController(
-    IStorefrontCatalogService catalogService) : ControllerBase
+    IStorefrontCatalogService catalogService,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
     private const string ApiKeyHeaderName = "X-Merchello-Api-Key";
+    private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
+    private const int MaxRequestsPerMinute = 120;
 
     [HttpGet("products")]
     [ProducesResponseType<CatalogProductPageDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetProducts(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 24,
@@ -41,6 +47,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] string? country = null,
         CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
 
         var result = await catalogService.GetProductsAsync(new CatalogQueryParameters
@@ -68,6 +75,7 @@ public class StorefrontCatalogApiController(
     [ProducesResponseType<CatalogProductDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetProduct(
         string slugOrId,
         [FromQuery] string? culture = null,
@@ -75,6 +83,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] string? country = null,
         CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
 
         var product = await catalogService.GetProductAsync(slugOrId, ResolveCulture(culture), currency, country, ct);
@@ -89,8 +98,10 @@ public class StorefrontCatalogApiController(
     [HttpGet("collections")]
     [ProducesResponseType<List<CatalogCollectionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetCollections(CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.GetCollectionsAsync(ct));
     }
@@ -99,6 +110,7 @@ public class StorefrontCatalogApiController(
     [ProducesResponseType<CatalogProductPageDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetCollectionProducts(
         string slug,
         [FromQuery] int page = 1,
@@ -113,6 +125,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] string? country = null,
         CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
 
         var result = await catalogService.GetCollectionProductsAsync(slug, new CatalogQueryParameters
@@ -135,8 +148,10 @@ public class StorefrontCatalogApiController(
     [HttpGet("product-types")]
     [ProducesResponseType<List<CatalogProductTypeDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetProductTypes(CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.GetProductTypesAsync(ct));
     }
@@ -144,8 +159,10 @@ public class StorefrontCatalogApiController(
     [HttpGet("filters")]
     [ProducesResponseType<List<CatalogFilterGroupDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetFilters(CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.GetFiltersAsync(ct));
     }
@@ -153,6 +170,7 @@ public class StorefrontCatalogApiController(
     [HttpGet("search")]
     [ProducesResponseType<CatalogSearchResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Search(
         [FromQuery] string? q = null,
         [FromQuery] int page = 1,
@@ -169,6 +187,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] string? country = null,
         CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
 
         var result = await catalogService.SearchAsync(new CatalogQueryParameters
@@ -194,14 +213,41 @@ public class StorefrontCatalogApiController(
     [HttpGet("search/suggest")]
     [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Suggest(
         [FromQuery] string q,
         [FromQuery] int maxResults = 8,
         [FromQuery] string? culture = null,
         CancellationToken ct = default)
     {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
+    }
+
+    private IActionResult? CheckRateLimit()
+    {
+        if (rateLimiter == null)
+        {
+            return null;
+        }
+
+        var ip = HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var result = rateLimiter.TryAcquire($"storefront-catalog:{ip}", MaxRequestsPerMinute, RateLimitWindow);
+        if (result.IsAllowed)
+        {
+            return null;
+        }
+
+        if (result.RetryAfter.HasValue && Response != null)
+        {
+            var retrySeconds = Math.Max(1, (int)Math.Ceiling(result.RetryAfter.Value.TotalSeconds));
+            Response.Headers.RetryAfter = retrySeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return StatusCode(
+            StatusCodes.Status429TooManyRequests,
+            new { error = "Too many catalog requests. Please wait a moment and try again." });
     }
 
     private Task<bool> IsAuthorizedAsync(CancellationToken ct)

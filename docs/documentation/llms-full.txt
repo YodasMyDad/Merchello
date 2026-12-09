@@ -1149,7 +1149,7 @@ Configure permissions under **Users > User Groups > [Group] > Merchello permissi
 Merchello registers a native Umbraco granular permission (`MerchelloRefundCap`, mapped via `MerchelloRefundCapPermissionMapper`) that lets administrators cap the maximum refund amount members of a User Group can issue:
 
 - **Store-currency evaluation:** All refund caps are configured and enforced in your **store base currency**. For multi-currency invoices, Merchello converts the requested presentment-currency refund into store currency using the invoice's locked `PricingExchangeRate` before comparing against the cap.
-- **Per-refund vs cumulative per-invoice:** Toggle **Enforce cumulatively per invoice** (`EnforcePerInvoiceCumulative`) to prevent splitting a large refund into multiple smaller refunds beneath the cap. When enabled, Merchello sums prior successful refunds on the invoice (in store currency) plus the requested refund amount.
+- **Per-refund vs cumulative per-invoice:** Toggle **Enforce cumulatively per invoice** (`EnforcePerInvoiceCumulative`) to prevent splitting a large refund into multiple smaller refunds beneath the cap. When enabled, Merchello sums prior successful and pending non-voided refunds on the invoice (in store currency) plus the requested refund amount inside a per-invoice critical section so concurrent refund requests cannot bypass the limit.
 - **Multi-group precedence:** When a user belongs to multiple groups with `Merchello.Payments.Refund`, any group without a refund cap grants unlimited refunds; if all refund-granting groups define caps, the highest `MaxRefundAmount` applies (and cumulative enforcement applies only if every highest-cap group requires it).
 - **UI & API enforcement:** `POST /umbraco/api/v1/payments/{id}/preview-refund` returns `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason` so the refund modal warns operators immediately. `POST /umbraco/api/v1/payments/{id}/refund` re-evaluates the cap server-side via `IRefundAuthorizationService` before contacting any payment provider and returns `403 Forbidden` (`ProblemDetails`) if exceeded.
 
@@ -1178,7 +1178,7 @@ Bound from `Merchello:Authorization` in `appsettings.json` to [`MerchelloAuthori
 ## Zero-Breaking-Change Upgrades & Privilege Guard
 
 - **Automatic one-time backfill (`EnsureMerchelloPermissionsHandler`):** On first startup after upgrading to Merchello `v2.3` / `v3.3`, Merchello runs an idempotent backfill tracked by the Umbraco key-value flag `Merchello.GranularPermissionsSeeded.v1`. Every existing User Group that already has `Merchello.Section` access receives all 18 `Merchello.*` permission verbs automatically, so no existing editor, store manager, or API user loses access on upgrade. You can then narrow permissions per group at your own pace.
-- **Privilege escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Subscribes to Umbraco's `UserGroupSavingNotification` and blocks non-Administrator users from granting any `Merchello.*` permission verb or raising/removing a `MerchelloRefundCap` beyond what they themselves hold.
+- **Privilege escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Subscribes to Umbraco's `UserGroupSavingNotification`, blocks non-Administrator users from granting any `Merchello.*` permission verb, raising/removing a `MerchelloRefundCap`, or disabling `EnforcePerInvoiceCumulative` (even at a lower per-refund amount) beyond what they themselves hold, and fails closed by cancelling the save if validation encounters an unexpected error.
 
 ## Extending with Custom Permissions
 
@@ -1702,6 +1702,9 @@ flowchart LR
 !!! warning "Member Login &amp; Recurring Consent Required"
     Just like digital downloads, baskets containing subscription items require a signed-in Umbraco Member account and explicit recurring-billing consent at checkout (showing *"Due Today"* separately from *"Recurring Schedule"*).
 
+!!! info "Renewal Tax Handling (Net &amp; Gross Stores)"
+    On net-priced stores (`PricesIncludeTax = false`), Merchello provisions the recurring gateway amount as **net + destination tax** (stamping `SubscriptionTaxIncludedInRenewal` in `Subscription.ExtendedData`) and splits each settled renewal webhook back into accurate `SubTotal`, `Tax`, and `Total` amounts. Existing pre-fix net subscriptions without that flag remain untouched so historical gateway charges are never retroactively mis-booked. Tax-exempt authenticated B2B members are billed net with `Tax = 0`.
+
 ## Developer Customization (C#)
 
 ### Implementing Subscriptions on a Custom Payment Provider
@@ -1808,9 +1811,12 @@ var created = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParame
 ### Storefront Checkout Gift Card Endpoints
 
 - `GET /api/merchello/checkout/gift-cards` — returns applied gift cards and recalculated remaining balance due for the active checkout session
-- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session
+- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session (shares a per-IP rate-limit bucket with `check-balance` and enforces a per-card lockout after 5 failed PIN attempts per 15 minutes)
 - `DELETE /api/merchello/checkout/gift-cards/{giftCardId}` — removes an applied gift card from the session
-- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (rate-limited)
+- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (shares the per-IP rate-limit bucket and per-card PIN lockout)
+
+!!! tip "Split-Tender Safety &amp; Abandoned Redirect Reversal"
+    If a primary payment method is declined after a gift card was redeemed for split-tender checkout, Merchello voids the captured gift card payment and immediately credits the balance back (leaving the invoice `Unpaid` and retryable). If a shopper abandons a hosted redirect or 3DS challenge after applying a gift card, `UnpaidInvoiceExpirationJob` automatically refunds the gift card balance and releases reserved inventory once the invoice expires.
 
 ### AI &amp; Automation Integration
 
@@ -2202,7 +2208,7 @@ public class CustomStoreReportJob(
 ### Multi-Store AI &amp; Automation
 
 - **`Umbraco.AI`:** Every Merchello Copilot tool accepts optional `storeKey` / `storeId` filtering and enforces per-store User Group access via `IMerchelloAIToolAuthorizer`.
-- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), and all 30 actions accept an optional `StoreId` setting using the built-in **Store Picker**!
+- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), `MerchelloAutomateAuthorizationMiddleware` enforces per-store User Group access across all 30 actions, and store-targeted actions (such as `Pause Subscription` and `Cancel Subscription`) accept an optional `StoreId` setting using the built-in **Store Picker**.
 
 ================================================================================
 TITLE: Markets & Fixed Price Lists
@@ -5062,7 +5068,7 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 | `GET` | `/shipping/countries`, `/shipping/regions/{countryCode}` | `CountryDto[]` (`code`, `name`) / `RegionDto[]` (`countryCode`, `regionCode`, `name`) filtered by warehouse service regions. |
 | `GET` | `/billing/countries`, `/billing/regions/{countryCode}` | Unrestricted `CountryDto[]` / `RegionDto[]`. |
 | `GET` | `/saved-addresses` | `CustomerAddressDto[]` for signed-in member's customer (empty array for guests). |
-| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, password? }` (`password` creates/links Umbraco member). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode`, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket }`; `400` `{ success: false, message, errors }`. *(Digital items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
+| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, password? }` (`password` creates/links Umbraco member). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` unless destination is a postal-code-optional country such as `HK`/`IE`/`AE`, `regionCode`/`countyState` when the country defines regions, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket }`; `400` `{ success: false, message, errors }`. *(Digital & subscription items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
 | `GET` | `/address-lookup/config` | `AddressLookupClientConfigDto` (`isEnabled`, `providerAlias`, `providerName`, `supportedCountries`, `minQueryLength`, `maxSuggestions`). |
 | `POST` | `/address-lookup/suggestions` | Req: `{ query, countryCode, limit, sessionId }` → `{ success, errorMessage, suggestions: [{ id, label, description }] }`. |
 | `POST` | `/address-lookup/resolve` | Req: `{ id, countryCode, sessionId }` → `{ success, errorMessage, address: { company, addressOne, addressTwo, townCity, countyState, regionCode, postalCode, country, countryCode } }`. |
@@ -5075,7 +5081,7 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 | --- | --- | --- |
 | `POST` | `/initialize` | Sets country/state, syncs currency, groups by warehouse, restores `previousShippingSelections`, optionally auto-selects shipping. Req (`InitializeCheckoutRequestDto`): `{ countryCode, stateCode?, autoSelectShipping, email?, previousShippingSelections? }`. Res (`InitializeCheckoutResponseDto`): `{ success, basket, shippingGroups: [{ groupId, groupName, warehouseId, lineItems, shippingOptions: [{ id, selectionKey, name, cost, formattedCost, providerKey, serviceCode, isFallbackRate }], selectedShippingOptionId, hasFallbackRates }], combinedShippingTotal, formattedCombinedShippingTotal, shippingAutoSelected, currencyDecimalPlaces }`. `400` missing country/empty basket; `422` unshippable (`basket.errors`). |
 | `GET` | `/shipping-groups` | `SelectShippingResponseDto` (`success`, `basket`, `shippingGroups`; `400` no basket, `422` grouping failure). |
-| `POST` | `/shipping` | `SelectShippingRequestDto`: `{ selections: { [groupId]: "so:{guid}" \| "dyn:{provider}:{serviceCode}" }, deliveryDates?: { [groupId]: "YYYY-MM-DD" } }`. Returns `200` updated `basket` & `shippingGroups`, `400` no basket, `422` invalid/missing selection. |
+| `POST` | `/shipping` | `SelectShippingRequestDto`: `{ selections: { [groupId]: "so:{guid}" \| "dyn:{provider}:{serviceCode}" }, deliveryDates?: { [groupId]: "YYYY-MM-DD" } }`. Validates requested delivery dates against UTC `minDeliveryDate`/`maxDeliveryDate`/`NextDayCutOffTime` and allowed weekdays. Returns `200` updated `basket` & `shippingGroups`, `400` no basket, `422` invalid/missing selection or delivery date. |
 
 ```javascript
 // Initialize & save shipping selections
@@ -5139,8 +5145,8 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |
 | `POST` | `/process-payment` | `HostedFields`/tokenized completion (`ProcessPaymentDto`: `{ invoiceId, providerAlias, methodAlias, paymentMethodToken, formData, savePaymentMethod, setAsDefaultMethod }`) → `ProcessPaymentResultDto` (`success`, `invoiceId`, `paymentId`, `transactionId`, `redirectUrl`, `hasPostPurchaseOffers`, `paymentMethodSaved`). |
 | `POST` | `/process-direct-payment` | `DirectForm` completion (e.g., PO; `ProcessDirectPaymentDto`: `{ invoiceId?, providerAlias, methodAlias, formData }`) → `ProcessPaymentResultDto`. |
-| `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. |
-| `POST` | `/complete-free-order` | Completes checkout when net balance due is `0` (100% discount, free items, or full gift-card coverage). Optional `CompleteZeroTotalCheckoutDto` → `ProcessPaymentResultDto` (`400` if balance > 0). |
+| `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey, confirmedPaymentIntentId? }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. If `status` is `"RequiresAction"`, complete the 3DS challenge using `actionRequired.clientSecret` (or `redirectUrl`) and resubmit with `confirmedPaymentIntentId`. |
+| `POST` | `/complete-free-order` | Completes checkout when net balance due is `0` (100% discount, free items, or full gift-card coverage; **subscription baskets are rejected** because recurring billing requires a subscription payment provider). Optional `CompleteZeroTotalCheckoutDto` → `ProcessPaymentResultDto` (`400` if balance > 0 or basket contains subscriptions). |
 | `GET` | `/return` & `/cancel` | Redirect callback (`PaymentReturnQueryDto`: `invoiceId`, `transactionId`, `sessionId`, `provider`) → `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`). |
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
 | `GET` | `/express-methods`, `/express-config` | Enabled express methods (`ExpressCheckoutMethodDto[]`) / SDK init config (`ExpressCheckoutConfigDto`). |

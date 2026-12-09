@@ -127,6 +127,12 @@ public class Basket
     public decimal PaymentFeeTax { get; set; }
 
     /// <summary>
+    /// Transient indicator of whether tax exemption was applied during the most recent calculation. Not persisted to DB.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool IsTaxExempt { get; set; }
+
+    /// <summary>
     /// Portion of <see cref="Shipping"/> that is subject to tax calculation
     /// (excludes shipping providers whose rates already include tax). Not persisted to DB.
     /// </summary>

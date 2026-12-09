@@ -2,6 +2,7 @@
 @using System.Text.Json
 @using Merchello.Extensions
 @using Merchello.Models
+@using Merchello.Core.Checkout.Extensions
 @using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Shared.Extensions
@@ -9,6 +10,9 @@
     Layout = null;
     var settings = Model.Settings;
     var store = Model.Store;
+
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
 
     var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
     var headingFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.HeadingFontFamily);
@@ -52,46 +56,57 @@
             --color-accent-rgb: @accentRgb;
             --color-error: @errorColor;
             --color-error-rgb: @errorRgb;
+            --checkout-bg: @backgroundColor;
+            --checkout-text: @textColor;
+            --checkout-text-muted: color-mix(in srgb, @textColor 68%, @backgroundColor);
+            --checkout-surface: @backgroundColor;
+            --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
+            --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
+            --checkout-header-bg: @(headerBgColor ?? backgroundColor);
             --font-heading: @headingFontFamily, system-ui, sans-serif;
             --font-body: @bodyFontFamily, system-ui, sans-serif;
         }
 
         body {
-            background-color: @backgroundColor;
-            color: @textColor;
+            background-color: var(--checkout-bg);
+            color: var(--checkout-text);
         }
 
         .checkout-header {
+            background-color: var(--checkout-header-bg);
+            border-color: var(--checkout-border);
             @if (!string.IsNullOrEmpty(headerBgImageUrl))
             {
                 <text>background-image: url('@headerBgImageUrl');</text>
                 <text>background-size: cover;</text>
                 <text>background-position: center;</text>
             }
-            else if (!string.IsNullOrEmpty(headerBgColor))
-            {
-                <text>background-color: @headerBgColor;</text>
-            }
+        }
+
+        .checkout-footer {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text-muted);
         }
     </style>
 </head>
 <body class="font-body antialiased min-h-screen flex flex-col">
     <!-- Header with Logo -->
-    <header class="checkout-header border-b border-gray-200 bg-white">
+    <header class="checkout-header border-b">
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-4">
             <div class="flex items-center @Model.LogoPositionClass">
                 @if (!string.IsNullOrEmpty(store.LogoUrl))
                 {
                     <a href="/" class="block">
                         <img src="@store.LogoUrl"
-                             alt="@(store.Name ?? "Store")"
+                             alt="@(store.Name ?? T("checkout.store", "Store"))"
                              style="max-width: @(settings.LogoMaxWidth)px;"
                              class="h-auto" />
                     </a>
                 }
                 else if (!string.IsNullOrEmpty(store.Name))
                 {
-                    <a href="/" class="font-heading text-xl font-semibold text-gray-900 hover:text-gray-700">
+                    <a href="/" class="font-heading text-xl font-semibold hover:opacity-80" style="color: var(--checkout-text);">
                         @store.Name
                     </a>
                 }
@@ -115,31 +130,31 @@
     </main>
 
     <!-- Footer -->
-    <footer class="border-t border-gray-200 bg-gray-50@(Model.IsSinglePageCheckout ? " pb-32 lg:pb-0" : "")">
+    <footer class="checkout-footer border-t@(Model.IsSinglePageCheckout ? " pb-32 lg:pb-0" : "")">
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-6">
-            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm text-gray-600">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
                 <div class="flex flex-wrap items-center gap-4">
                     @if (!string.IsNullOrEmpty(store.TermsUrl))
                     {
-                        <a href="@store.TermsUrl" class="hover:text-gray-900 hover:underline">Terms &amp; Conditions</a>
+                        <a href="@store.TermsUrl" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
                     }
                     @if (!string.IsNullOrEmpty(store.PrivacyUrl))
                     {
-                        <a href="@store.PrivacyUrl" class="hover:text-gray-900 hover:underline">Privacy Policy</a>
+                        <a href="@store.PrivacyUrl" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
                     }
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
                     @if (!string.IsNullOrEmpty(store.Email))
                     {
-                        <a href="mailto:@store.Email" class="hover:text-gray-900">
-                            <span class="sr-only">Email:</span>
+                        <a href="mailto:@store.Email" class="hover:underline">
+                            <span class="sr-only">@T("checkout.email", "Email"):</span>
                             @store.Email
                         </a>
                     }
                     @if (!string.IsNullOrEmpty(store.Phone))
                     {
-                        <a href="tel:@store.Phone" class="hover:text-gray-900">
-                            <span class="sr-only">Phone:</span>
+                        <a href="tel:@store.Phone" class="hover:underline">
+                            <span class="sr-only">@T("checkout.phone", "Phone"):</span>
                             @store.Phone
                         </a>
                     }
@@ -147,8 +162,8 @@
             </div>
             @if (!string.IsNullOrEmpty(store.Name))
             {
-                <p class="mt-4 text-xs text-gray-500">
-                    &copy; @DateTime.Now.Year @store.Name. All rights reserved.
+                <p class="mt-4 text-xs opacity-80">
+                    &copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")
                 </p>
             }
         </div>
@@ -177,18 +192,20 @@
             tax = hasDisplayCurrency ? Model.DisplayTax : Model.Basket.Tax,
             shipping = hasDisplayCurrency ? Model.DisplayShipping : Model.Basket.Shipping,
             discount = hasDisplayCurrency ? Model.DisplayDiscount : Model.Basket.Discount,
-            item_count = Model.Basket.LineItems?.Count(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Addon) ?? 0,
+            item_count = Model.Basket.LineItems?.Count(li => li.LineItemType is LineItemType.Product or LineItemType.Addon or LineItemType.Custom or LineItemType.GiftCard) ?? 0,
             coupon = Model.Basket.LineItems?.FirstOrDefault(li => li.LineItemType == LineItemType.Discount)?.ExtendedData?.GetValueOrDefault("DiscountCode")?.UnwrapJsonElement()?.ToString() ?? "",
             items = Model.Basket.LineItems?
-                .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Addon)
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Addon or LineItemType.Custom or LineItemType.GiftCard)
                 .Select(li => new
                 {
                     item_id = li.Sku ?? li.Id.ToString(),
                     item_name = li.Name,
-                    price = Math.Round(li.Amount * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero),
+                    price = li.HasMatchingPresentmentOverride(analyticsCurrency)
+                        ? Math.Round(li.PresentmentUnitPriceOverride!.Value, analyticsDecimals, MidpointRounding.AwayFromZero)
+                        : Math.Round(li.Amount * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero),
                     quantity = li.Quantity,
-                    discount = li.OriginalAmount.HasValue
-                        ? Math.Round((li.OriginalAmount.Value - li.Amount) * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero)
+                    discount = li.OriginalAmount is decimal origAmount && !li.HasMatchingPresentmentOverride(analyticsCurrency)
+                        ? Math.Round((origAmount - li.Amount) * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero)
                         : 0m
                 }) ?? Enumerable.Empty<object>()
         };

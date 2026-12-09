@@ -77,8 +77,15 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  #loadRequestId = 0;
+  #selectRequestId = 0;
   private readonly _onStoreChanged = () => {
+    this.#selectRequestId++;
     this._selected = null;
+    this._items = [];
+    this._metrics = null;
+    this._totalItems = 0;
+    this._totalPages = 1;
     this._page = 1;
     void this._loadData();
   };
@@ -109,6 +116,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   private async _loadData(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._loading = true;
     this._errorMessage = null;
     try {
@@ -122,7 +130,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
         MerchelloApi.getSubscriptionMetrics(),
       ]);
 
-      if (!this.isConnected) return;
+      if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (pageRes.error) {
         this._errorMessage = pageRes.error.message;
       } else if (pageRes.data) {
@@ -134,15 +142,18 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
         this._metrics = metricsRes.data;
       }
     } finally {
-      this._loading = false;
+      if (this.isConnected && requestId === this.#loadRequestId) {
+        this._loading = false;
+      }
     }
   }
 
   private async _selectSubscription(id: string): Promise<void> {
+    const requestId = ++this.#selectRequestId;
     this._busyId = id;
     try {
       const { data, error } = await MerchelloApi.getSubscription(id);
-      if (!this.isConnected) return;
+      if (!this.isConnected || requestId !== this.#selectRequestId) return;
       if (error || !data) {
         this.#notificationContext?.peek("danger", {
           data: { headline: "Error", message: error?.message ?? "Unable to load subscription details." },
@@ -152,7 +163,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       this._selected = data;
       this._editQuantity = String(data.quantity);
     } finally {
-      this._busyId = null;
+      if (this.isConnected && requestId === this.#selectRequestId) {
+        this._busyId = null;
+      }
     }
   }
 

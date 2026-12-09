@@ -23,4 +23,5 @@ public class CreateSubscriptionParameters
     public DateTime? FirstBillingDateUtc { get; init; }
     public string? ReturnUrl { get; init; }
     public string? CancelUrl { get; init; }
+    public bool? TaxIncludedInRenewalAmount { get; init; }
 }

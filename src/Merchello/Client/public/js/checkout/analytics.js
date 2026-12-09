@@ -252,24 +252,29 @@
     }
 
     // ============================================
-    // Public API
+    // Public API (preserve any existing properties/listeners created by checkout-app.js)
     // ============================================
 
-    window.MerchelloCheckout = {
-        // Event subscription
-        on: on,
-        onAny: onAny,
-        off: off,
-
-        // Internal emit (used by checkout views)
-        emit: emit,
-        hasEmitted: hasEmitted,
-
-        // Helper methods for analytics providers
-        mapToGA4Item: mapToGA4Item,
-        mapToMetaContents: mapToMetaContents,
-        getContentIds: getContentIds,
-        getTotalQuantity: getTotalQuantity
-    };
+    var existing = window.MerchelloCheckout;
+    if (existing && typeof existing.on === 'function' && typeof existing.emit === 'function') {
+        // Attach analytics helper methods onto the already-initialized API without overwriting
+        // registerAdapter/registerExpressAdapter or dropping listeners registered by checkout-app.js.
+        existing.mapToGA4Item = existing.mapToGA4Item || mapToGA4Item;
+        existing.mapToMetaContents = existing.mapToMetaContents || mapToMetaContents;
+        existing.getContentIds = existing.getContentIds || getContentIds;
+        existing.getTotalQuantity = existing.getTotalQuantity || getTotalQuantity;
+    } else {
+        var api = existing && typeof existing === 'object' ? existing : {};
+        api.on = on;
+        api.onAny = onAny;
+        api.off = off;
+        api.emit = emit;
+        api.hasEmitted = hasEmitted;
+        api.mapToGA4Item = mapToGA4Item;
+        api.mapToMetaContents = mapToMetaContents;
+        api.getContentIds = getContentIds;
+        api.getTotalQuantity = getTotalQuantity;
+        window.MerchelloCheckout = api;
+    }
 
 })();

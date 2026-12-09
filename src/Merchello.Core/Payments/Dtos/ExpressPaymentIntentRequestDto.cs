@@ -54,4 +54,14 @@ public class ExpressPaymentIntentRequestDto
     /// Optional cancel URL for headless/SPA storefronts overriding the default /checkout path.
     /// </summary>
     public string? CancelUrl { get; set; }
+
+    /// <summary>
+    /// Whether the customer accepted store order terms (enforced server-side when required).
+    /// </summary>
+    public bool? AcceptedTerms { get; set; }
+
+    /// <summary>
+    /// Whether the customer authorized recurring billing (enforced server-side when order contains subscriptions).
+    /// </summary>
+    public bool? AcceptedRecurringBilling { get; set; }
 }

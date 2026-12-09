@@ -12,7 +12,10 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Authorization;
@@ -32,7 +35,8 @@ public class PaymentsApiController(
     ICurrencyService currencyService,
     IPaymentProviderManager paymentProviderManager,
     IRefundAuthorizationService? refundAuthorizationService = null,
-    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IPaymentProviderManager _paymentProviderManager = paymentProviderManager;
@@ -45,12 +49,22 @@ public class PaymentsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetInvoicePayments(Guid invoiceId, CancellationToken cancellationToken = default)
     {
-        // Verify invoice exists
-        var invoiceExists = await invoiceService.InvoiceExistsAsync(invoiceId, cancellationToken);
-
-        if (!invoiceExists)
+        if (IsStoreScoped)
         {
-            return NotFound("Invoice not found.");
+            if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+            {
+                return scopeError;
+            }
+        }
+        else
+        {
+            // Verify invoice exists
+            var invoiceExists = await invoiceService.InvoiceExistsAsync(invoiceId, cancellationToken);
+
+            if (!invoiceExists)
+            {
+                return NotFound("Invoice not found.");
+            }
         }
 
         var payments = await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken);
@@ -77,13 +91,13 @@ public class PaymentsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPayment(Guid id, CancellationToken cancellationToken = default)
     {
-        var payment = await paymentService.GetPaymentAsync(id, cancellationToken);
-        if (payment == null)
+        var (payment, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+        if (scopeError != null)
         {
-            return NotFound();
+            return scopeError;
         }
 
-        return Ok(await MapToPaymentDtoAsync(payment, cancellationToken));
+        return Ok(await MapToPaymentDtoAsync(payment!, cancellationToken));
     }
 
     /// <summary>
@@ -98,7 +112,7 @@ public class PaymentsApiController(
         // Get invoice
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
 
-        if (invoice == null)
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             return NotFound("Invoice not found.");
         }
@@ -250,6 +264,11 @@ public class PaymentsApiController(
             return BadRequest("PaymentMethod is required.");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await paymentService.RecordManualPaymentAsync(
             new RecordManualPaymentParameters
             {
@@ -287,8 +306,20 @@ public class PaymentsApiController(
             return BadRequest("Refund amount must be greater than zero.");
         }
 
+        if (IsStoreScoped)
+        {
+            var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+            if (scopeError != null)
+            {
+                return scopeError;
+            }
+        }
+
+        var currentUser = currentUserPermissionService?.GetCurrentUser();
+
         // Enforce per-group refund cap (in store currency) before touching any payment provider.
-        if (refundAuthorizationService != null && currentUserPermissionService?.GetCurrentUser() is { } currentUser)
+        // Authoritative re-evaluation also runs inside PaymentService's per-invoice refund lock.
+        if (refundAuthorizationService != null && currentUser != null)
         {
             var decision = await refundAuthorizationService.AuthorizeRefundAsync(
                 new AuthorizeRefundParameters
@@ -345,7 +376,8 @@ public class PaymentsApiController(
                 PaymentId = id,
                 Amount = amount,
                 Reason = request.Reason,
-                IdempotencyKey = request.IdempotencyKey
+                IdempotencyKey = request.IdempotencyKey,
+                AuthorizingUser = currentUser
             }, cancellationToken);
         }
         else
@@ -356,11 +388,28 @@ public class PaymentsApiController(
                 PaymentId = id,
                 Amount = request.Amount,
                 Reason = request.Reason,
-                IdempotencyKey = request.IdempotencyKey
+                IdempotencyKey = request.IdempotencyKey,
+                AuthorizingUser = currentUser
             }, cancellationToken);
         }
 
-        if (CrudError(result) is { } error) return error;
+        if (!result.Success)
+        {
+            var errorMessage = result.Messages
+                .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+            if (IsRefundAuthorizationError(errorMessage))
+            {
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Refund limit exceeded",
+                    Detail = errorMessage ?? "You are not authorized to issue a refund of this amount."
+                };
+                return StatusCode(StatusCodes.Status403Forbidden, problem);
+            }
+
+            if (CrudError(result) is { } error) return error;
+        }
 
         return Ok(await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken));
     }
@@ -379,6 +428,15 @@ public class PaymentsApiController(
         [FromBody] PreviewRefundRequestDto? request,
         CancellationToken cancellationToken = default)
     {
+        if (IsStoreScoped)
+        {
+            var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+            if (scopeError != null)
+            {
+                return scopeError;
+            }
+        }
+
         var result = await paymentService.PreviewRefundAsync(new PreviewRefundParameters
         {
             PaymentId = id,
@@ -431,6 +489,15 @@ public class PaymentsApiController(
             return BadRequest("Capture amount must be greater than zero.");
         }
 
+        if (IsStoreScoped)
+        {
+            var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+            if (scopeError != null)
+            {
+                return scopeError;
+            }
+        }
+
         var result = await paymentService.CapturePaymentAsync(new CapturePaymentParameters
         {
             PaymentId = id,
@@ -457,6 +524,15 @@ public class PaymentsApiController(
         [FromBody] VoidPaymentDto? request,
         CancellationToken cancellationToken = default)
     {
+        if (IsStoreScoped)
+        {
+            var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+            if (scopeError != null)
+            {
+                return scopeError;
+            }
+        }
+
         var result = await paymentService.VoidAuthorizationAsync(new VoidPaymentParameters
         {
             PaymentId = id,
@@ -627,5 +703,53 @@ public class PaymentsApiController(
 
         // Provider can refund
         return (true, null, provider.Metadata.SupportsPartialRefunds);
+    }
+
+    private static bool IsRefundAuthorizationError(string? message) =>
+        !string.IsNullOrWhiteSpace(message) &&
+        (message.Contains("refund limit", StringComparison.OrdinalIgnoreCase) ||
+         message.Contains("permission to process refunds", StringComparison.OrdinalIgnoreCase) ||
+         message.Contains("not authorized to issue a refund", StringComparison.OrdinalIgnoreCase) ||
+         message.Contains("verify your refund limit", StringComparison.OrdinalIgnoreCase));
+
+    private bool IsStoreScoped =>
+        storeContext != null && !storeContext.GetScopeFilter().IsUnrestrictedAllStores;
+
+    private async Task<IActionResult?> EnsureInvoiceInStoreScopeAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Invoice not found.");
+        }
+
+        return null;
+    }
+
+    private async Task<(Payment? Payment, IActionResult? Error)> EnsurePaymentInStoreScopeAsync(
+        Guid paymentId,
+        CancellationToken cancellationToken)
+    {
+        var payment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
+        if (payment == null)
+        {
+            return (null, NotFound());
+        }
+
+        if (IsStoreScoped)
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken);
+            if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                return (null, NotFound());
+            }
+        }
+
+        return (payment, null);
     }
 }

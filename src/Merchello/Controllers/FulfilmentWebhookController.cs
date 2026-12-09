@@ -97,15 +97,15 @@ public class FulfilmentWebhookController(
             }
         }
 
-        // Get the provider
+        // Get the enabled provider (disabled providers must not accept webhooks)
         var registeredProvider = await providerManager.GetProviderAsync(
             providerKey,
-            requireEnabled: false, // Allow webhooks even if provider is disabled (might be mid-transition)
+            requireEnabled: true,
             cancellationToken);
 
         if (registeredProvider == null)
         {
-            logger.LogWarning("Fulfilment webhook received for unknown provider: {Provider}", providerKey);
+            logger.LogWarning("Fulfilment webhook received for unknown or disabled provider: {Provider}", providerKey);
             return NotFound($"Provider '{providerKey}' not found.");
         }
 

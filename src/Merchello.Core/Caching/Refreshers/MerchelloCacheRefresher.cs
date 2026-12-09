@@ -29,7 +29,8 @@ public sealed class MerchelloCacheRefresher(
     public override string Name => "Merchello Cache Refresher";
 
     /// <summary>
-    /// Called when receiving from OTHER servers (via IServerMessenger).
+    /// Called on all servers (including the originating server via <see cref="IServerMessenger"/>)
+    /// when a distributed cache refresh payload is processed.
     /// </summary>
     public override void Refresh(MerchelloCachePayload[] payloads)
     {
@@ -38,7 +39,7 @@ public sealed class MerchelloCacheRefresher(
     }
 
     /// <summary>
-    /// Called on the ORIGINATING server (before sending to others).
+    /// Called directly on the originating server for local-only refreshes.
     /// </summary>
     public override void RefreshInternal(MerchelloCachePayload[] payloads)
     {

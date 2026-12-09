@@ -45,7 +45,9 @@ public class CheckoutPaymentGuardService(
     IDataProtectionProvider? dataProtectionProvider = null,
     ICurrencyService? currencyService = null,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutPaymentGuardService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -173,14 +175,28 @@ public class CheckoutPaymentGuardService(
             return "This invoice has already been paid.";
         }
 
-        if (statusDetails.Status == InvoicePaymentStatus.Authorized &&
+        if (statusDetails.TotalAuthorized > 0m &&
             invoice.Total > 0m &&
-            statusDetails.TotalAuthorized >= invoice.Total)
+            statusDetails.TotalAuthorized >= statusDetails.BalanceDue)
         {
             return "This invoice already has an authorized payment awaiting capture.";
         }
 
         return null;
+    }
+
+    /// <inheritdoc />
+    public bool IsInvoiceInActiveStore(Invoice invoice)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope)
+        {
+            return true;
+        }
+
+        var activeStoreId = storeContext.GetStampStoreId();
+        return activeStoreId == null
+            ? !invoice.StoreId.HasValue
+            : invoice.StoreId == activeStoreId;
     }
 
     /// <inheritdoc />
@@ -193,6 +209,17 @@ public class CheckoutPaymentGuardService(
         CancellationToken cancellationToken = default,
         Guid? requiredCustomerId = null)
     {
+        if (!IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "{Operation}: cross-store invoice access blocked for invoice {InvoiceId} (InvoiceStoreId={InvoiceStoreId}, ActiveStoreId={ActiveStoreId}).",
+                operationName,
+                invoiceId,
+                invoice.StoreId,
+                storeContext?.CurrentStoreId);
+            return (false, "You do not have permission to pay this invoice.");
+        }
+
         if (currentBasket == null)
         {
             logger.LogWarning(
@@ -242,6 +269,16 @@ public class CheckoutPaymentGuardService(
         Invoice invoice,
         CancellationToken cancellationToken = default)
     {
+        if (!IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "HandleReturn: cross-store invoice access blocked for invoice {InvoiceId} (InvoiceStoreId={InvoiceStoreId}, ActiveStoreId={ActiveStoreId}).",
+                invoice.Id,
+                invoice.StoreId,
+                storeContext?.CurrentStoreId);
+            return false;
+        }
+
         var currentBasket = await checkoutService.GetBasket(
             new GetBasketParameters(), cancellationToken);
 
@@ -490,6 +527,15 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public string? ResolveMediaUrl(Guid mediaKey)
     {
+        if (mediaUrlResolver != null)
+        {
+            var resolved = mediaUrlResolver.ResolveMediaUrl(mediaKey);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
         var media = mediaService.GetById(mediaKey);
         if (media == null)
         {

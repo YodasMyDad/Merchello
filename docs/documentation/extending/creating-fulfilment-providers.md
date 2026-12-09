@@ -116,7 +116,10 @@ public class AcmeFulfilmentProvider(IHttpClientFactory httpClientFactory) : Fulf
 
 ### Inbound Webhooks
 
-[`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) (`POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` or `/{providerKey}/{storeKey}`) buffers the body, calls `ValidateWebhookAsync`, atomically deduplicates via `IFulfilmentService.TryLogWebhookAsync()` (`webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload hash), then calls `ProcessWebhookAsync`:
+[`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) (`POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` or `/{providerKey}/{storeKey}`) requires an enabled provider, buffers the body, calls `ValidateWebhookAsync`, atomically deduplicates via `IFulfilmentService.TryLogWebhookAsync()` (`webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload hash), then calls `ProcessWebhookAsync`:
+
+!!! warning "`ValidateWebhookAsync` Fails Closed by Default"
+    `FulfilmentProviderBase.ValidateWebhookAsync` returns `false` by default (matching `PaymentProviderBase`). Any provider setting `SupportsWebhooks = true` **must** override `ValidateWebhookAsync` to verify the provider's cryptographic signature.
 
 ```csharp
 public override async Task<bool> ValidateWebhookAsync(HttpRequest request, CancellationToken ct = default)
@@ -152,6 +155,7 @@ public override async Task<FulfilmentWebhookResult> ProcessWebhookAsync(HttpRequ
 ## Common Mistakes to Avoid
 
 - **`CreatesShipmentOnSubmission = true` + webhook `ShipmentUpdates`:** Creates duplicate shipments — set `false` if webhooks emit shipments.
+- **Forgetting to override `ValidateWebhookAsync()` when `SupportsWebhooks = true`:** The base default returns `false`, rejecting all webhooks with `401`/`400`.
 - **Not resetting `request.Body.Position = 0` (or omitting `leaveOpen: true`)** in `ValidateWebhookAsync()`: leaves an empty stream for `ProcessWebhookAsync()`.
 - **Throwing from `SubmitOrderAsync()`:** Catch errors and return `FulfilmentOrderResult.Failed(msg)` so `FulfilmentRetryJob` schedules retries.
 - **Caching `HttpClient` in a field:** Call `httpClientFactory.CreateClient(...)` per request.

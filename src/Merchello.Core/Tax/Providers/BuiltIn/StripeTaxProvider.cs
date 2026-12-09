@@ -214,7 +214,7 @@ public class StripeTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt)
+        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
@@ -309,7 +309,7 @@ public class StripeTaxProvider(
             {
                 Address = MapAddress(request.ShippingAddress),
                 AddressSource = "shipping",
-                TaxabilityOverride = "none"
+                TaxabilityOverride = request.IsTaxExempt ? "customer_exempt" : "none"
             },
             LineItems = stripeLineItems,
             ShippingCost = shippingCost,

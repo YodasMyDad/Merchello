@@ -100,6 +100,59 @@ public class CustomerService(
     }
 
     /// <inheritdoc />
+    public async Task<bool> HasCustomerHistoryAsync(Guid customerId, CancellationToken ct = default)
+    {
+        if (customerId == Guid.Empty)
+        {
+            return false;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasHistory = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var customer = await db.Customers
+                .AsNoTracking()
+                .Where(c => c.Id == customerId)
+                .Select(c => new { c.TaxExempt })
+                .FirstOrDefaultAsync(ct);
+
+            if (customer == null)
+            {
+                return false;
+            }
+
+            if (customer.TaxExempt)
+            {
+                return true;
+            }
+
+            if (await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == customerId && !i.IsDeleted, ct))
+            {
+                return true;
+            }
+
+            if (await db.CustomerAddresses.AsNoTracking().AnyAsync(a => a.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.SavedPaymentMethods.AsNoTracking().AnyAsync(pm => pm.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.Subscriptions.AsNoTracking().AnyAsync(s => s.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            return false;
+        });
+        scope.Complete();
+        return hasHistory;
+    }
+
+    /// <inheritdoc />
     public async Task<CrudResult<Customer>> CreateAsync(CreateCustomerParameters parameters, CancellationToken ct = default)
     {
         var result = new CrudResult<Customer>();
@@ -262,6 +315,12 @@ public class CustomerService(
         GetOrCreateCustomerParameters parameters,
         CancellationToken ct)
     {
+        // Never mutate GDPR-anonymized customer records
+        if (existing.IsAnonymized)
+        {
+            return;
+        }
+
         var updated = false;
 
         // Update name if we have newer info from billing address and current is empty

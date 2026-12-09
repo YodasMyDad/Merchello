@@ -326,4 +326,43 @@ public class UcpAgentProfileServiceTests
             It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task FetchProfileAsync_ForceRefresh_PrunesExpiredOriginsAndEnforcesHardCap()
+    {
+        UcpAgentProfileService.ClearCachesForTesting();
+
+        var profileJson = """
+        {
+            "name": "Bounded Agent",
+            "ucp": {
+                "version": "2026-08-25",
+                "capabilities": {}
+            }
+        }
+        """;
+        _mockHandler.ResponseContent = profileJson;
+        _mockHandler.ResponseStatusCode = HttpStatusCode.OK;
+
+        // Seed an expired origin entry (> ForceRefreshCooldown ago) and verify a write prunes it
+        UcpAgentProfileService.SeedForceRefreshEntryForTesting(
+            "https://93.184.216.34:9000",
+            DateTimeOffset.UtcNow.AddMinutes(-5));
+        UcpAgentProfileService.ForceRefreshEntryCount.ShouldBe(1);
+
+        var first = await _service.FetchProfileAsync("https://93.184.216.34:9001/profile", forceRefresh: true);
+        first.Success.ShouldBeTrue();
+        UcpAgentProfileService.ForceRefreshEntryCount.ShouldBe(1);
+
+        // Flood with more distinct origins than MaxForceRefreshEntries using literal public IPv4 + ports (no DNS calls)
+        var totalDistinctOrigins = UcpAgentProfileService.MaxForceRefreshEntries + 250;
+        for (var i = 1; i <= totalDistinctOrigins; i++)
+        {
+            var result = await _service.FetchProfileAsync($"https://93.184.216.34:{10000 + i}/profile", forceRefresh: true);
+            result.Success.ShouldBeTrue();
+        }
+
+        UcpAgentProfileService.ForceRefreshEntryCount.ShouldBeGreaterThan(0);
+        UcpAgentProfileService.ForceRefreshEntryCount.ShouldBeLessThanOrEqualTo(UcpAgentProfileService.MaxForceRefreshEntries);
+    }
 }

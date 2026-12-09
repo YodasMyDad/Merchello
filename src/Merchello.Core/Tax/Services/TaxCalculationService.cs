@@ -111,15 +111,15 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             }
             else
             {
-                // ShippingTaxRate is null - use weighted average of taxable line item tax rates
-                // This is EU/UK VAT compliant for mixed-rate orders
+                // ShippingTaxRate is null - use weighted average across all sellable line items (non-taxable weighted at 0%)
+                // This is EU/UK VAT compliant for mixed taxable/non-taxable/multi-rate orders
                 // Important: Use pre-discount item totals and rates so discounts don't affect shipping tax
-                var taxableForShipping = input.TaxableItems.Where(i => i.IsTaxable).ToList();
-                var totalTaxableAmount = taxableForShipping.Sum(i => i.ItemTotal);
-                if (totalTaxableAmount > 0)
+                var totalItemAmount = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal));
+                if (totalItemAmount > 0m)
                 {
                     // Calculate weighted average tax rate from item rates (not affected by discounts)
-                    var weightedTaxRate = taxableForShipping.Sum(i => i.ItemTotal * Math.Max(0m, i.TaxRate)) / totalTaxableAmount;
+                    var weightedTaxRate = input.TaxableItems.Sum(i =>
+                        Math.Max(0m, i.ItemTotal) * (i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m)) / totalItemAmount;
                     if (weightedTaxRate > 0m)
                     {
                         rawShippingTax = input.ShippingAmount * (weightedTaxRate / 100m);
@@ -309,8 +309,11 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         decimal rawShippingTax = 0m;
         if (input.IsTaxExempt && input.ShippingPricesIncludeTax && input.ShippingAmount > 0m)
         {
-            // Strip embedded home VAT from gross shipping for B2B tax-exempt customers
-            var shippingHomeRate = input.ShippingTaxRate ?? input.HomeTaxRate ?? 0m;
+            // Strip embedded home VAT from gross shipping for B2B tax-exempt customers.
+            // Prefer explicit HomeTaxRate over ShippingTaxRate (which callers often zero for exempt orders).
+            var shippingHomeRate = input.HomeTaxRate is > 0m
+                ? input.HomeTaxRate.Value
+                : (input.ShippingTaxRate is > 0m ? input.ShippingTaxRate.Value : 0m);
             if (shippingHomeRate <= 0m)
             {
                 var taxableForHome = input.TaxableItems.Where(i => i.IsTaxable && (i.HomeTaxRate ?? i.TaxRate) > 0m).ToList();
@@ -367,20 +370,21 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 }
                 else
                 {
-                    var taxableForShipping = input.TaxableItems.Where(i => i.IsTaxable).ToList();
-                    var totalTaxableWeight = taxableForShipping.Sum(i =>
-                        input.PricesIncludeTax && i.TaxRate > 0m
-                            ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                            : i.ItemTotal);
-                    if (totalTaxableWeight > 0m)
+                    var allItemsForShipping = input.TaxableItems;
+                    var totalWeight = allItemsForShipping.Sum(i =>
+                        input.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
+                            ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
+                            : Math.Max(0m, i.ItemTotal));
+                    if (totalWeight > 0m)
                     {
-                        destShippingRate = taxableForShipping.Sum(i =>
+                        destShippingRate = allItemsForShipping.Sum(i =>
                         {
-                            var weight = input.PricesIncludeTax && i.TaxRate > 0m
-                                ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                                : i.ItemTotal;
-                            return weight * Math.Max(0m, i.TaxRate);
-                        }) / totalTaxableWeight;
+                            var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
+                            var weight = input.PricesIncludeTax && rate > 0m
+                                ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                                : Math.Max(0m, i.ItemTotal);
+                            return weight * rate;
+                        }) / totalWeight;
                     }
                 }
             }
@@ -412,22 +416,23 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             }
             else
             {
-                // Under gross pricing, weight proportional shipping VAT by NET taxable values so higher-VAT lines
-                // do not disproportionately skew the blended shipping VAT rate.
-                var taxableForShipping = input.TaxableItems.Where(i => i.IsTaxable).ToList();
-                var totalTaxableWeight = taxableForShipping.Sum(i =>
-                    input.PricesIncludeTax && i.TaxRate > 0m
-                        ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                        : i.ItemTotal);
-                if (totalTaxableWeight > 0m)
+                // Under gross pricing, weight proportional shipping VAT by NET values across all sellable items
+                // (weighting non-taxable items at 0% per EU/UK VAT mixed-goods apportionment).
+                var allItemsForShipping = input.TaxableItems;
+                var totalWeight = allItemsForShipping.Sum(i =>
+                    input.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
+                        ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
+                        : Math.Max(0m, i.ItemTotal));
+                if (totalWeight > 0m)
                 {
-                    effectiveShippingRate = taxableForShipping.Sum(i =>
+                    effectiveShippingRate = allItemsForShipping.Sum(i =>
                     {
-                        var weight = input.PricesIncludeTax && i.TaxRate > 0m
-                            ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                            : i.ItemTotal;
-                        return weight * Math.Max(0m, i.TaxRate);
-                    }) / totalTaxableWeight;
+                        var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
+                        var weight = input.PricesIncludeTax && rate > 0m
+                            ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                            : Math.Max(0m, i.ItemTotal);
+                        return weight * rate;
+                    }) / totalWeight;
                 }
             }
 

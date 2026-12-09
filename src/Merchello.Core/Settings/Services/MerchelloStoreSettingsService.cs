@@ -221,6 +221,17 @@ public class MerchelloStoreSettingsService(
         }
 
         var normalizedStoreKey = GetActiveStoreKey();
+        if (!string.IsNullOrWhiteSpace(configuration.StoreKey))
+        {
+            var requestedStoreKey = NormalizeStoreKey(configuration.StoreKey);
+            if (!string.Equals(requestedStoreKey, normalizedStoreKey, StringComparison.OrdinalIgnoreCase))
+            {
+                result.AddErrorMessage(
+                    $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{normalizedStoreKey}'. Reload settings and try again.");
+                return result;
+            }
+        }
+
         var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
         var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);

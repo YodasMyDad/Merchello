@@ -1,3 +1,6 @@
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Shared.Models;
+
 namespace Merchello.Models;
 
 /// <summary>
@@ -24,4 +27,24 @@ public class PasswordResetViewModel
     /// Error message if the token is invalid or expired.
     /// </summary>
     public string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// Resolved runtime checkout branding settings (populated asynchronously by controller).
+    /// </summary>
+    public CheckoutSettings? CheckoutSettings { get; set; }
+
+    /// <summary>
+    /// Resolved runtime store settings (populated asynchronously by controller).
+    /// </summary>
+    public StoreSettings? StoreSettings { get; set; }
+
+    /// <summary>
+    /// Culture code for localization.
+    /// </summary>
+    public string Culture { get; set; } = "en";
+
+    /// <summary>
+    /// Localized checkout strings for the view.
+    /// </summary>
+    public Dictionary<string, string> LocalizedStrings { get; set; } = [];
 }

@@ -221,8 +221,9 @@ public class AvalaraTaxProvider(ILogger<AvalaraTaxProvider>? logger = null) : Ta
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        // Handle tax-exempt transactions first (no API call needed)
-        if (request.IsTaxExempt)
+        // Handle tax-exempt transactions first (skip API call for estimates or when no exemption certificate is present;
+        // authoritative SalesInvoice transactions with an exemption number are submitted with exemptionNo for compliance audit).
+        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }

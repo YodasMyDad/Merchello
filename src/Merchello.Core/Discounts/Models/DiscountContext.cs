@@ -100,6 +100,12 @@ public class DiscountContext
     public bool PricesIncludeTax { get; set; }
 
     /// <summary>
+    /// When true, the buyer is tax-exempt (B2B VAT/sales-tax exemption), so ApplyAfterTax discounts
+    /// under net pricing must NOT divide by (1 + taxRate) (H26).
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
+
+    /// <summary>
     /// Optional shopper presentment currency code (e.g., "EUR" on a "USD" store) for resolving
     /// per-currency fixed amount overrides (<see cref="Discount.CurrencyValues"/>).
     /// </summary>

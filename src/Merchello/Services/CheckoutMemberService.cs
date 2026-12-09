@@ -8,6 +8,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -123,6 +124,18 @@ public class CheckoutMemberService(
             return existingMember.Key;
         }
 
+        // 2b. Prevent unverified account creation over an unlinked guest customer record with existing history
+        var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, ct);
+        if (existingCustomer != null &&
+            !existingCustomer.MemberKey.HasValue &&
+            await customerService.HasCustomerHistoryAsync(existingCustomer.Id, ct))
+        {
+            logger.LogWarning(
+                "Blocked unverified member creation for email {Email} because unlinked guest customer record ({CustomerId}) has existing history.",
+                parameters.Email, existingCustomer.Id);
+            return null;
+        }
+
         // 3. Create member
         var identityUser = MemberIdentityUser.CreateNew(
             username: parameters.Email,
@@ -183,12 +196,15 @@ public class CheckoutMemberService(
         await memberSignInManager.SignOutAsync();
     }
 
+    private ISession? TryGetHttpSession() =>
+        httpContextAccessor.HttpContext?.Features.Get<ISessionFeature>()?.Session;
+
     /// <summary>
     /// Increments failed login attempt counter in session.
     /// </summary>
     private int IncrementFailedAttempts(string email)
     {
-        var session = httpContextAccessor.HttpContext?.Session;
+        var session = TryGetHttpSession();
         var key = $"checkout_login_attempts_{email.ToLowerInvariant()}";
         var attempts = session?.GetInt32(key) ?? 0;
         attempts++;
@@ -201,7 +217,7 @@ public class CheckoutMemberService(
     /// </summary>
     private void ClearFailedAttempts(string email)
     {
-        var session = httpContextAccessor.HttpContext?.Session;
+        var session = TryGetHttpSession();
         var key = $"checkout_login_attempts_{email.ToLowerInvariant()}";
         session?.Remove(key);
     }

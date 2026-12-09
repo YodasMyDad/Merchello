@@ -11,6 +11,7 @@ using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
 using Merchello.Core.Warehouses.Models;
@@ -78,6 +79,11 @@ public class DefaultOrderGroupingStrategy(
             .Where(p => p.Provider.Metadata.ConfigCapabilities?.UsesLiveRates == true)
             .Select(p => p.Provider.Metadata.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var providerRatesIncludeTax = enabledProviders
+            .ToDictionary(
+                p => p.Provider.Metadata.Key,
+                p => p.Provider.Metadata.RatesIncludeTax,
+                StringComparer.OrdinalIgnoreCase);
 
         // Pre-load WarehouseProviderConfig for candidate warehouses so we can evaluate warehouse shippability
         // during warehouse selection and reuse the configs for flat-rate markup/exclusions and dynamic quotes.
@@ -87,7 +93,7 @@ public class DefaultOrderGroupingStrategy(
                 .Select(prw => prw.WarehouseId))
             .Distinct()
             .ToList();
-        var warehouseConfigsByWarehouse = await LoadWarehouseProviderConfigsAsync(candidateWarehouseIds, cancellationToken);
+        var warehouseConfigsByWarehouse = await LoadWarehouseProviderConfigsAsync(candidateWarehouseIds, context, cancellationToken);
 
         List<OrderGroup> orderGroups = [];
         List<string> errors = [];
@@ -180,6 +186,7 @@ public class DefaultOrderGroupingStrategy(
                     lineItem.Quantity,
                     lineItem.Amount,
                     enabledProviderKeys,
+                    providerRatesIncludeTax,
                     isSimpleMode);
             }
             // Handle multi-warehouse fulfillment (split across multiple warehouses)
@@ -223,6 +230,7 @@ public class DefaultOrderGroupingStrategy(
                         allocatedQuantity,
                         lineItem.Amount,
                         enabledProviderKeys,
+                        providerRatesIncludeTax,
                         isSimpleMode);
                 }
             }
@@ -274,9 +282,11 @@ public class DefaultOrderGroupingStrategy(
         int quantity,
         decimal amount,
         HashSet<string> enabledProviderKeys,
+        IReadOnlyDictionary<string, bool> providerRatesIncludeTax,
         bool isSimpleMode)
     {
         var groupDisplayName = isSimpleMode ? "Shipping" : $"Shipment from {warehouseName}";
+        var allowExternalCarrier = product.ProductRoot?.AllowExternalCarrierShipping ?? true;
         // Get allowed shipping options for this product scoped to the selected warehouse
         var productWarehouseOptions = product.ShippingOptions
             .Where(so => so.WarehouseId == Guid.Empty || so.WarehouseId == warehouseId)
@@ -286,7 +296,11 @@ public class DefaultOrderGroupingStrategy(
             : warehouseShippingOptions;
 
         var allowedShippingOptions = product.GetAllowedShippingOptions(baseShippingOptions).ToList();
-        var resolvedAllowedShippingOptions = ResolveShippingOptions(allowedShippingOptions, context, enabledProviderKeys);
+        var resolvedAllowedShippingOptions = ResolveShippingOptions(
+            allowedShippingOptions,
+            context,
+            enabledProviderKeys,
+            providerRatesIncludeTax);
         var resolvedAllowedShippingOptionIds = resolvedAllowedShippingOptions
             .Select(so => so.ShippingOptionId)
             .OrderBy(id => id)
@@ -331,7 +345,7 @@ public class DefaultOrderGroupingStrategy(
                 var optionIds = shippingOptionsForGroup.Select(so => so.ShippingOptionId).OrderBy(id => id).ToList();
                 group = new OrderGroup
                 {
-                    GroupId = GenerateDeterministicGroupId(warehouseId, optionIds),
+                    GroupId = GenerateDeterministicGroupId(warehouseId, optionIds, allowExternalCarrier),
                     GroupName = groupDisplayName,
                     WarehouseId = warehouseId,
                     SelectedShippingOptionId = lineItemSelectionKey,
@@ -345,9 +359,9 @@ public class DefaultOrderGroupingStrategy(
         {
             // Check if there's a selected shipping option for this warehouse that this product supports
             // The frontend sends selections keyed by groupId (not warehouseId), so we need to:
-            // 1. Generate the expected groupId for this warehouse's available options
+            // 1. Generate the expected groupId for this warehouse's available options + external-carrier eligibility
             // 2. Look up the selection using that groupId
-            var expectedGroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds);
+            var expectedGroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds, allowExternalCarrier);
             var groupSelectionKey = context.SelectedShippingOptions.GetValueOrDefault(expectedGroupId);
 
             // Fallback: try looking up by WarehouseId (handles key mismatch when GroupId changes between PRE/POST selection)
@@ -368,22 +382,20 @@ public class DefaultOrderGroupingStrategy(
                 (selectedOptionId.HasValue
                     ? resolvedAllowedShippingOptions.Any(so => so.ShippingOptionId == selectedOptionId.Value) // Flat-rate: check available options for destination
                     : SelectionKeyExtensions.IsDynamicProvider(groupSelectionKey) &&
-                      (product.ProductRoot?.AllowExternalCarrierShipping ?? true)); // Dynamic: only supported if product allows external carriers
+                      allowExternalCarrier); // Dynamic: only supported if product allows external carriers
 
             if (productSupportsSelected)
             {
-                // Selection exists: Group by warehouse + all available options (same as PRE-SELECTION)
-                // but mark which option is selected. This allows users to see all options and change their selection.
-                // Use consistent GroupId based on all options so the key is stable.
+                // Selection exists: Group by warehouse + GroupId (same options & external-carrier capability)
                 group = orderGroups.FirstOrDefault(g =>
                     g.WarehouseId == warehouseId &&
-                    g.AvailableShippingOptions.Select(so => so.ShippingOptionId).OrderBy(id => id).SequenceEqual(resolvedAllowedShippingOptionIds));
+                    g.GroupId == expectedGroupId);
 
                 if (group == null)
                 {
                     group = new OrderGroup
                     {
-                        GroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds),
+                        GroupId = expectedGroupId,
                         GroupName = groupDisplayName,
                         WarehouseId = warehouseId,
                         SelectedShippingOptionId = groupSelectionKey,
@@ -399,19 +411,17 @@ public class DefaultOrderGroupingStrategy(
             }
             else
             {
-                // PRE-SELECTION: Group by warehouse + available options (for UI to show choices)
-                // allowedShippingOptionIds is already calculated above for the groupId lookup
-
+                // PRE-SELECTION: Group by warehouse + GroupId (same options & external-carrier capability)
                 group = orderGroups.FirstOrDefault(g =>
                     g.WarehouseId == warehouseId &&
-                    string.IsNullOrEmpty(g.SelectedShippingOptionId) &&
-                    g.AvailableShippingOptions.Select(so => so.ShippingOptionId).OrderBy(id => id).SequenceEqual(resolvedAllowedShippingOptionIds));
+                    g.GroupId == expectedGroupId &&
+                    string.IsNullOrEmpty(g.SelectedShippingOptionId));
 
                 if (group == null)
                 {
                     group = new OrderGroup
                     {
-                        GroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds),
+                        GroupId = expectedGroupId,
                         GroupName = groupDisplayName,
                         WarehouseId = warehouseId,
                         AvailableShippingOptions = resolvedAllowedShippingOptions
@@ -440,12 +450,17 @@ public class DefaultOrderGroupingStrategy(
     }
 
     /// <summary>
-    /// Generates a deterministic GroupId based on warehouse and available shipping options.
-    /// This ensures the same combination always produces the same GroupId across requests.
+    /// Generates a deterministic GroupId based on warehouse, available shipping options,
+    /// and external-carrier eligibility so mixed products never collide on the same GroupId (H23).
     /// </summary>
-    private static Guid GenerateDeterministicGroupId(Guid warehouseId, List<Guid> shippingOptionIds)
+    private static Guid GenerateDeterministicGroupId(
+        Guid warehouseId,
+        List<Guid> shippingOptionIds,
+        bool allowExternalCarrier = true)
     {
-        var combinedString = $"{warehouseId}|{string.Join(",", shippingOptionIds)}";
+        var combinedString = allowExternalCarrier
+            ? $"{warehouseId}|{string.Join(",", shippingOptionIds)}"
+            : $"{warehouseId}|{string.Join(",", shippingOptionIds)}|no-ext";
 
         using var md5 = System.Security.Cryptography.MD5.Create();
         var hash = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(combinedString));
@@ -474,19 +489,38 @@ public class DefaultOrderGroupingStrategy(
             }
 
             var totalWeightKg = BuildPackagesForGroup(group, context).Sum(p => p.WeightKg);
-            var groupSubTotal = group.LineItems.Sum(li => li.Amount * li.Quantity);
-            var groupQuantity = group.LineItems.Sum(li => Math.Max(0, li.Quantity));
             var isTaxExemptBasket = context.Basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
                                     bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
-            var groupTax = context.Basket.PricesIncludeTax || isTaxExemptBasket
-                ? 0m
-                : group.LineItems.Sum(li =>
+            decimal groupSubTotal = 0m;
+            decimal groupTax = 0m;
+            foreach (var li in group.LineItems)
+            {
+                var lineAmount = li.Amount * li.Quantity;
+                groupSubTotal += lineAmount;
+                var basketItem = context.Basket.LineItems.FirstOrDefault(b => b.Id == li.LineItemId);
+                if (!context.Basket.PricesIncludeTax && !isTaxExemptBasket && basketItem is { IsTaxable: true, TaxRate: > 0m })
                 {
-                    var basketItem = context.Basket.LineItems.FirstOrDefault(b => b.Id == li.LineItemId);
-                    return basketItem is { IsTaxable: true, TaxRate: > 0m }
-                        ? li.Amount * li.Quantity * (basketItem.TaxRate / 100m)
-                        : 0m;
-                });
+                    groupTax += lineAmount * (basketItem.TaxRate / 100m);
+                }
+
+                // Include linked add-ons in group subtotal & tax for price-tier evaluation (M8)
+                if (basketItem != null)
+                {
+                    var splitRatio = basketItem.Quantity > 0
+                        ? (decimal)li.Quantity / basketItem.Quantity
+                        : 1m;
+                    foreach (var addon in context.Basket.LineItems.Where(a => a.IsAddonLinkedToParent(basketItem)))
+                    {
+                        var addonAmount = addon.Amount * addon.Quantity * splitRatio;
+                        groupSubTotal += addonAmount;
+                        if (!context.Basket.PricesIncludeTax && !isTaxExemptBasket && addon is { IsTaxable: true, TaxRate: > 0m })
+                        {
+                            groupTax += addonAmount * (addon.TaxRate / 100m);
+                        }
+                    }
+                }
+            }
+            var groupQuantity = group.LineItems.Sum(li => Math.Max(0, li.Quantity));
 
             for (var i = group.AvailableShippingOptions.Count - 1; i >= 0; i--)
             {
@@ -641,6 +675,14 @@ public class DefaultOrderGroupingStrategy(
         foreach (var group in orderGroups.Where(g => g.WarehouseId.HasValue))
         {
             await FetchDynamicRatesForGroupAsync(group, context, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
+
+            // Clear stale/unavailable SelectedShippingOptionId (including dynamic keys whose live rates vanished) (H23)
+            if (!string.IsNullOrEmpty(group.SelectedShippingOptionId) &&
+                !group.AvailableShippingOptions.Any(o =>
+                    string.Equals(o.SelectionKey, group.SelectedShippingOptionId, StringComparison.OrdinalIgnoreCase)))
+            {
+                group.SelectedShippingOptionId = null;
+            }
         }
     }
 
@@ -701,7 +743,7 @@ public class DefaultOrderGroupingStrategy(
         var configByProvider = warehouseConfigs.ToDictionary(c => c.ProviderKey, StringComparer.OrdinalIgnoreCase);
 
         // Build packages from line items in this group
-        var packages = BuildPackagesForGroup(group, context);
+        var packages = BuildPackagesForGroup(group, context, cancellationToken);
         if (packages.Count == 0)
         {
             return;
@@ -747,6 +789,7 @@ public class DefaultOrderGroupingStrategy(
                         existing.EstimatedDeliveryDate = serviceLevel.EstimatedDeliveryDate;
                         existing.IsFallbackRate = quote.IsFallbackRate;
                         existing.FallbackReason = quote.FallbackReason;
+                        existing.RatesIncludeTax = quote.Metadata?.RatesIncludeTax == true;
 
                         // Update transit days from carrier API if not already set
                         // (enables InferServiceCategory for fulfilment routing)
@@ -787,7 +830,8 @@ public class DefaultOrderGroupingStrategy(
                             FallbackReason = quote.FallbackReason,
                             DaysFrom = daysFrom,
                             DaysTo = daysTo,
-                            IsNextDay = daysFrom <= 1 && daysFrom > 0
+                            IsNextDay = daysFrom <= 1 && daysFrom > 0,
+                            RatesIncludeTax = quote.Metadata?.RatesIncludeTax == true
                         };
                         group.AvailableShippingOptions.Add(dynamicOption);
                     }
@@ -813,12 +857,17 @@ public class DefaultOrderGroupingStrategy(
     /// <summary>
     /// Builds ShipmentPackage objects from line items in a group for carrier API calls.
     /// </summary>
-    private List<ShipmentPackage> BuildPackagesForGroup(OrderGroup group, OrderGroupingContext context)
+    private List<ShipmentPackage> BuildPackagesForGroup(
+        OrderGroup group,
+        OrderGroupingContext context,
+        CancellationToken cancellationToken = default)
     {
         var packages = new List<ShipmentPackage>();
 
         foreach (var lineItem in group.LineItems)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Find the product for this line item
             var basketLineItem = context.Basket.LineItems.FirstOrDefault(li => li.Id == lineItem.LineItemId);
             if (basketLineItem?.ProductId == null)
@@ -838,53 +887,31 @@ public class DefaultOrderGroupingStrategy(
                 .Where(li => li.IsAddonLinkedToParent(basketLineItem))
                 .ToList();
             var addonWeightPerUnit = dependentAddons
-                .Select(addon => GetDecimalFromExtendedData(addon.ExtendedData, "WeightKg"))
+                .Select(addon => GetDecimalFromExtendedData(addon.ExtendedData, Constants.ExtendedDataKeys.WeightKg))
                 .Where(weight => weight > 0m)
                 .Sum();
             var quantity = Math.Max(lineItem.Quantity, 1);
 
             // Merge add-on weight into the first package per unit so carriers receive real package counts.
-            AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit);
+            AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit, cancellationToken);
         }
 
         return packages;
     }
 
-    private static void AddPackagesForLineItem(
+    internal static void AddPackagesForLineItem(
         List<ShipmentPackage> packages,
         List<ProductPackage> productPackages,
         int quantity,
-        decimal addonWeightPerUnit)
+        decimal addonWeightPerUnit,
+        CancellationToken cancellationToken = default)
     {
-        for (var qty = 0; qty < quantity; qty++)
-        {
-            var unitPackages = productPackages
-                .Select(pkg => new ShipmentPackage(
-                    pkg.Weight,
-                    pkg.LengthCm,
-                    pkg.WidthCm,
-                    pkg.HeightCm))
-                .ToList();
-
-            if (addonWeightPerUnit > 0m)
-            {
-                if (unitPackages.Count > 0)
-                {
-                    var firstPackage = unitPackages[0];
-                    unitPackages[0] = new ShipmentPackage(
-                        firstPackage.WeightKg + addonWeightPerUnit,
-                        firstPackage.LengthCm,
-                        firstPackage.WidthCm,
-                        firstPackage.HeightCm);
-                }
-                else
-                {
-                    unitPackages.Add(new ShipmentPackage(addonWeightPerUnit));
-                }
-            }
-
-            packages.AddRange(unitPackages);
-        }
+        ShippingQuoteService.AddPackagesForLineItem(
+            packages,
+            productPackages,
+            quantity,
+            addonWeightPerUnit,
+            cancellationToken);
     }
 
     /// <summary>
@@ -946,11 +973,19 @@ public class DefaultOrderGroupingStrategy(
 
     private async Task<Dictionary<Guid, List<WarehouseProviderConfig>>> LoadWarehouseProviderConfigsAsync(
         IReadOnlyCollection<Guid> warehouseIds,
+        OrderGroupingContext context,
         CancellationToken cancellationToken)
     {
         var configsByWarehouse = new Dictionary<Guid, List<WarehouseProviderConfig>>();
         foreach (var warehouseId in warehouseIds)
         {
+            if (context.Warehouses.TryGetValue(warehouseId, out var warehouse) &&
+                warehouse.ProviderConfigs is { Count: > 0 })
+            {
+                configsByWarehouse[warehouseId] = warehouse.ProviderConfigs.ToList();
+                continue;
+            }
+
             var configs = await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken);
             configsByWarehouse[warehouseId] = configs?.ToList() ?? [];
         }
@@ -1074,11 +1109,13 @@ public class DefaultOrderGroupingStrategy(
     private List<ShippingOptionInfo> ResolveShippingOptions(
         IEnumerable<ShippingOption> shippingOptions,
         OrderGroupingContext context,
-        HashSet<string> enabledProviderKeys)
+        HashSet<string> enabledProviderKeys,
+        IReadOnlyDictionary<string, bool>? providerRatesIncludeTax = null)
     {
         var countryCode = context.ShippingAddress.CountryCode!;
         var regionCode = context.ShippingAddress.CountyState?.RegionCode;
         var postalCode = context.ShippingAddress.PostalCode;
+        var utcNow = DateTime.UtcNow;
 
         var eligibleOptions = shippingOptionEligibilityService.GetEligibleOptions(
             shippingOptions,
@@ -1089,20 +1126,36 @@ public class DefaultOrderGroupingStrategy(
 
         return eligibleOptions
             .Where(x => x.Cost.HasValue)
-            .Select(x => new ShippingOptionInfo
+            .Select(x =>
             {
-                ShippingOptionId = x.Option.Id,
-                Name = x.Option.Name ?? string.Empty,
-                DaysFrom = x.Option.DaysFrom,
-                DaysTo = x.Option.DaysTo,
-                IsNextDay = x.Option.IsNextDay,
-                Cost = x.Cost!.Value,
-                ProviderKey = x.Option.ProviderKey,
-                AllowsDeliveryDateSelection = x.Option.AllowsDeliveryDateSelection,
-                MinDeliveryDays = x.Option.MinDeliveryDays,
-                MaxDeliveryDays = x.Option.MaxDeliveryDays,
-                AllowedDaysOfWeek = x.Option.AllowedDaysOfWeek,
-                IsDeliveryDateGuaranteed = x.Option.IsDeliveryDateGuaranteed
+                var info = new ShippingOptionInfo
+                {
+                    ShippingOptionId = x.Option.Id,
+                    Name = x.Option.Name ?? string.Empty,
+                    DaysFrom = x.Option.DaysFrom,
+                    DaysTo = x.Option.DaysTo,
+                    IsNextDay = x.Option.IsNextDay,
+                    Cost = x.Cost!.Value,
+                    ProviderKey = x.Option.ProviderKey,
+                    AllowsDeliveryDateSelection = x.Option.AllowsDeliveryDateSelection,
+                    MinDeliveryDays = x.Option.MinDeliveryDays,
+                    MaxDeliveryDays = x.Option.MaxDeliveryDays,
+                    NextDayCutOffTime = x.Option.NextDayCutOffTime,
+                    AllowedDaysOfWeek = x.Option.AllowedDaysOfWeek,
+                    IsDeliveryDateGuaranteed = x.Option.IsDeliveryDateGuaranteed,
+                    RatesIncludeTax = providerRatesIncludeTax != null &&
+                                      providerRatesIncludeTax.TryGetValue(x.Option.ProviderKey, out var incTax) &&
+                                      incTax
+                };
+
+                if (info.AllowsDeliveryDateSelection)
+                {
+                    var (minDate, maxDate) = ShippingOptionInfo.ComputeDeliveryDateBoundsUtc(info, utcNow);
+                    info.MinDeliveryDate = minDate;
+                    info.MaxDeliveryDate = maxDate;
+                }
+
+                return info;
             })
             .ToList();
     }

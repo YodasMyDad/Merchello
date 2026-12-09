@@ -54,10 +54,14 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  #loadRequestId = 0;
+  #selectRequestId = 0;
   #searchTimer: number | null = null;
   private readonly _onStoreChanged = () => {
+    this.#selectRequestId++;
     this._selectedCard = null;
     this._selectedIds = [];
+    this._items = [];
     this._oneTimePin = null;
     this._bulkGeneratedResult = null;
     void this._loadGiftCards();
@@ -103,37 +107,53 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadGiftCards(): Promise<void> {
-    this._isLoading = true;
-    const { data, error } = await MerchelloApi.getGiftCards({
-      search: this._search.trim() || undefined,
-      status: this._statusFilter ? Number(this._statusFilter) : undefined,
-      page: 1,
-      pageSize: 100,
-    });
-    if (!this.isConnected) return;
-    this._isLoading = false;
-    if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
-      });
-      return;
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
     }
-    this._items = data?.items ?? [];
+    const requestId = ++this.#loadRequestId;
+    this._isLoading = true;
+    try {
+      const { data, error } = await MerchelloApi.getGiftCards({
+        search: this._search.trim() || undefined,
+        status: this._statusFilter ? Number(this._statusFilter) : undefined,
+        page: 1,
+        pageSize: 100,
+      });
+      if (!this.isConnected || requestId !== this.#loadRequestId) return;
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Error", message: error.message },
+        });
+        return;
+      }
+      this._items = data?.items ?? [];
+    } finally {
+      if (this.isConnected && requestId === this.#loadRequestId) {
+        this._isLoading = false;
+      }
+    }
   }
 
   private async _selectCard(id: string): Promise<void> {
+    const requestId = ++this.#selectRequestId;
     this._isBusy = true;
     this._oneTimePin = null;
-    const { data, error } = await MerchelloApi.getGiftCard(id);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error?.message ?? "Unable to load gift card." },
-      });
-      return;
+    try {
+      const { data, error } = await MerchelloApi.getGiftCard(id);
+      if (!this.isConnected || requestId !== this.#selectRequestId) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Error", message: error?.message ?? "Unable to load gift card." },
+        });
+        return;
+      }
+      this._selectedCard = data;
+    } finally {
+      if (this.isConnected && requestId === this.#selectRequestId) {
+        this._isBusy = false;
+      }
     }
-    this._selectedCard = data;
   }
 
   private _toggleSelectedId(id: string, checked: boolean): void {

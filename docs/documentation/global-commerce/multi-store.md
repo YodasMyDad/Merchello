@@ -73,7 +73,7 @@ public class CustomStoreReportJob(
 ### Multi-Store AI &amp; Automation
 
 - **`Umbraco.AI`:** Every Merchello Copilot tool accepts optional `storeKey` / `storeId` filtering and enforces per-store User Group access via `IMerchelloAIToolAuthorizer`.
-- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), and all 30 actions accept an optional `StoreId` setting using the built-in **Store Picker**!
+- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), `MerchelloAutomateAuthorizationMiddleware` enforces per-store User Group access across all 30 actions, and store-targeted actions (such as `Pause Subscription` and `Cancel Subscription`) accept an optional `StoreId` setting using the built-in **Store Picker**.
 
 ## Related Guides
 

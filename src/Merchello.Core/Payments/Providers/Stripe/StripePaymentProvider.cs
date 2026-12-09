@@ -2517,33 +2517,70 @@ public class StripePaymentProvider(
         try
         {
             var paymentIntentService = new PaymentIntentService(_client);
+            PaymentIntent paymentIntent;
 
-            var options = new PaymentIntentCreateOptions
+            if (!string.IsNullOrWhiteSpace(request.ConfirmedPaymentIntentId) &&
+                request.ConfirmedPaymentIntentId.StartsWith("pi_", StringComparison.Ordinal))
             {
-                Amount = ConvertToStripeAmount(request.Amount, request.CurrencyCode),
-                Currency = request.CurrencyCode.ToLowerInvariant(),
-                Customer = request.ProviderCustomerId,
-                PaymentMethod = request.ProviderMethodId,
-                OffSession = true, // Critical for off-session charges
-                Confirm = true,    // Immediately confirm the payment
-                Description = request.Description ?? $"Invoice #{request.InvoiceId}",
-                Metadata = new Dictionary<string, string>
+                // Verify an on-session 3DS / SCA confirmed PaymentIntent belonging to this customer & invoice
+                paymentIntent = await paymentIntentService.GetAsync(
+                    request.ConfirmedPaymentIntentId,
+                    cancellationToken: cancellationToken);
+
+                if (!string.Equals(paymentIntent.CustomerId, request.ProviderCustomerId, StringComparison.Ordinal))
                 {
-                    ["invoiceId"] = request.InvoiceId.ToString(),
-                    ["merchelloCustomerId"] = request.CustomerId.ToString(),
-                    ["source"] = "merchello-vaulted"
+                    return PaymentResult.Failed(
+                        "PaymentIntent does not belong to this customer.",
+                        "customer_mismatch");
                 }
-            };
 
-            // Add idempotency key if provided
-            var requestOptions = new RequestOptions();
-            if (!string.IsNullOrEmpty(request.IdempotencyKey))
-            {
-                requestOptions.IdempotencyKey = request.IdempotencyKey;
+                if (paymentIntent.Metadata == null ||
+                    !paymentIntent.Metadata.TryGetValue("invoiceId", out var intentInvoiceId) ||
+                    !Guid.TryParse(intentInvoiceId, out var parsedInvoiceId) ||
+                    parsedInvoiceId != request.InvoiceId)
+                {
+                    return PaymentResult.Failed(
+                        "PaymentIntent does not belong to this invoice.",
+                        "invoice_mismatch");
+                }
+
+                var expectedMinorUnits = ConvertToStripeAmount(request.Amount, request.CurrencyCode);
+                if (paymentIntent.Amount != expectedMinorUnits)
+                {
+                    return PaymentResult.Failed(
+                        "PaymentIntent amount does not match invoice amount.",
+                        "amount_mismatch");
+                }
             }
+            else
+            {
+                var options = new PaymentIntentCreateOptions
+                {
+                    Amount = ConvertToStripeAmount(request.Amount, request.CurrencyCode),
+                    Currency = request.CurrencyCode.ToLowerInvariant(),
+                    Customer = request.ProviderCustomerId,
+                    PaymentMethod = request.ProviderMethodId,
+                    OffSession = true, // Critical for off-session charges
+                    Confirm = true,    // Immediately confirm the payment
+                    Description = request.Description ?? $"Invoice #{request.InvoiceId}",
+                    Metadata = new Dictionary<string, string>
+                    {
+                        ["invoiceId"] = request.InvoiceId.ToString(),
+                        ["merchelloCustomerId"] = request.CustomerId.ToString(),
+                        ["source"] = "merchello-vaulted"
+                    }
+                };
 
-            var paymentIntent = await paymentIntentService.CreateAsync(
-                options, requestOptions, cancellationToken);
+                // Add idempotency key if provided
+                var requestOptions = new RequestOptions();
+                if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    requestOptions.IdempotencyKey = request.IdempotencyKey;
+                }
+
+                paymentIntent = await paymentIntentService.CreateAsync(
+                    options, requestOptions, cancellationToken);
+            }
 
             if (!string.IsNullOrWhiteSpace(paymentIntent.Currency) &&
                 !string.Equals(paymentIntent.Currency, request.CurrencyCode, StringComparison.OrdinalIgnoreCase))
@@ -2583,22 +2620,52 @@ public class StripePaymentProvider(
                     Success = false,
                     Status = PaymentResultStatus.RequiresAction,
                     TransactionId = paymentIntent.Id,
-                    ErrorMessage = "Payment requires additional authentication. Customer must complete payment on-session."
+                    ErrorMessage = "Payment requires additional authentication. Customer must complete payment on-session.",
+                    ActionRequired = !string.IsNullOrWhiteSpace(paymentIntent.ClientSecret)
+                        ? new PaymentActionRequired
+                        {
+                            Type = "3ds_challenge",
+                            ClientSecret = paymentIntent.ClientSecret,
+                            ChallengeData = new Dictionary<string, string?>
+                            {
+                                ["clientSecret"] = paymentIntent.ClientSecret,
+                                ["paymentIntentId"] = paymentIntent.Id,
+                                ["publishableKey"] = _publishableKey,
+                                ["providerAlias"] = "stripe"
+                            }
+                        }
+                        : null
                 },
                 _ => PaymentResult.Failed($"Payment failed with status: {paymentIntent.Status}")
             };
         }
         catch (StripeException ex)
         {
-            // Handle authentication required errors specially
+            // Handle authentication required errors specially, surfacing PaymentIntent ClientSecret for on-session SCA/3DS recovery
             if (ex.StripeError?.Code == "authentication_required")
             {
+                var failedPi = ex.StripeError.PaymentIntent;
                 return new PaymentResult
                 {
                     Success = false,
                     Status = PaymentResultStatus.RequiresAction,
+                    TransactionId = failedPi?.Id,
                     ErrorMessage = "This payment requires additional authentication. Customer must complete payment on-session.",
-                    ErrorCode = ex.StripeError.Code
+                    ErrorCode = ex.StripeError.Code,
+                    ActionRequired = !string.IsNullOrWhiteSpace(failedPi?.ClientSecret)
+                        ? new PaymentActionRequired
+                        {
+                            Type = "3ds_challenge",
+                            ClientSecret = failedPi.ClientSecret,
+                            ChallengeData = new Dictionary<string, string?>
+                            {
+                                ["clientSecret"] = failedPi.ClientSecret,
+                                ["paymentIntentId"] = failedPi.Id,
+                                ["publishableKey"] = _publishableKey,
+                                ["providerAlias"] = "stripe"
+                            }
+                        }
+                        : null
                 };
             }
 

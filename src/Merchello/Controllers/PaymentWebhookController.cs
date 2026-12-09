@@ -313,6 +313,10 @@ public class PaymentWebhookController(
 
                     if (existingPayment == null)
                     {
+                        // Verified provider settlement webhook: use CancellationToken.None so a webhook
+                        // client timeout cannot abort recording or deferred notification delivery, and allow
+                        // reinstating an invoice cancelled by the automatic expiration job.
+                        var postSettlementCt = CancellationToken.None;
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
@@ -331,14 +335,15 @@ public class PaymentWebhookController(
                                 SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource,
-                                CaptureStatus = captureStatus
+                                CaptureStatus = captureStatus,
+                                AllowRecordOnExpiredInvoice = true
                             },
-                            cancellationToken);
+                            postSettlementCt);
 
                         if (paymentResult.Success && paymentResult.ResultObject != null)
                         {
                             // Publish deferred invoice/order notifications now that payment is confirmed
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(result.InvoiceId.Value, cancellationToken);
+                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(result.InvoiceId.Value, postSettlementCt);
 
                             logger.LogInformation(
                                 "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, CaptureStatus={CaptureStatus}, RiskScore={RiskScore}",
@@ -363,6 +368,7 @@ public class PaymentWebhookController(
                              (hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
                              (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
                     {
+                        var postSettlementCt = CancellationToken.None;
                         // Transition authorized -> captured or backfill settlement/risk data reported asynchronously by the webhook
                         var backfillResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
@@ -380,7 +386,7 @@ public class PaymentWebhookController(
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus
                             },
-                            cancellationToken);
+                            postSettlementCt);
 
                         if (!backfillResult.Success)
                         {
@@ -389,12 +395,25 @@ public class PaymentWebhookController(
                                 result.TransactionId,
                                 backfillResult.Messages.FirstOrDefault()?.Message);
                         }
+
+                        if (existingPayment.PaymentSuccess || backfillResult.ResultObject?.PaymentSuccess == true)
+                        {
+                            // Idempotently ensure deferred notifications ran in case an earlier request aborted after commit
+                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                        }
                     }
                     else
                     {
                         logger.LogInformation(
                             "Payment already exists for TransactionId={TransactionId}",
                             result.TransactionId);
+
+                        if (existingPayment.PaymentSuccess)
+                        {
+                            // Idempotently re-drive deferred notifications in case the original checkout request
+                            // disconnected between payment commit and deferred notification publish.
+                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                        }
                     }
                 }
                 break;

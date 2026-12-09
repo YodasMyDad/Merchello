@@ -6,6 +6,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Automate.Core.Actions;
 
@@ -74,6 +75,7 @@ public sealed class ProcessRefundAction(
                     $"Refund exceeded configured cap but proceeded because Merchello refund authorization is in AuditOnly mode: {refundDecision.DenialReason}");
             }
 
+            var serviceAccount = await authorizer.ResolveServiceAccountAsync(context, cancellationToken);
             var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
             var reason = settings.Reason.Trim();
@@ -102,7 +104,8 @@ public sealed class ProcessRefundAction(
                         PaymentId = paymentId,
                         Amount = manualAmount,
                         Reason = reason,
-                        IdempotencyKey = idempotencyKey
+                        IdempotencyKey = idempotencyKey,
+                        AuthorizingUser = serviceAccount
                     },
                     cancellationToken);
             }
@@ -114,13 +117,28 @@ public sealed class ProcessRefundAction(
                         PaymentId = paymentId,
                         Amount = settings.Amount,
                         Reason = reason,
-                        IdempotencyKey = idempotencyKey
+                        IdempotencyKey = idempotencyKey,
+                        AuthorizingUser = serviceAccount
                     },
                     cancellationToken);
             }
 
             if (!result.Success || result.ResultObject is null)
             {
+                var errorMessage = result.Messages
+                    .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+                if (!string.IsNullOrWhiteSpace(errorMessage) &&
+                    (errorMessage.Contains("refund limit", StringComparison.OrdinalIgnoreCase) ||
+                     errorMessage.Contains("permission to process refunds", StringComparison.OrdinalIgnoreCase) ||
+                     errorMessage.Contains("not authorized to issue a refund", StringComparison.OrdinalIgnoreCase) ||
+                     errorMessage.Contains("verify your refund limit", StringComparison.OrdinalIgnoreCase)))
+                {
+                    context.LogError(errorMessage);
+                    return ActionResult.Failed(
+                        new UnauthorizedAccessException(errorMessage),
+                        StepRunErrorCategory.Authentication);
+                }
+
                 return FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
             }
 

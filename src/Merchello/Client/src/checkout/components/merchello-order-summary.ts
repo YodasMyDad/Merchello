@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout.types.js";
-import { formatCurrency, getEffectiveDiscount } from "../utils/formatting.js";
+import { formatCurrency, formatCustomPropertyValue, getEffectiveDiscount } from "../utils/formatting.js";
 import { buildUpsellElementStyle } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -10,8 +10,10 @@ function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
   return (
     item.lineItemType === 0 ||
     item.lineItemType === 1 ||
+    item.lineItemType === 5 ||
     item.lineItemType === "Product" ||
-    item.lineItemType === "Custom"
+    item.lineItemType === "Custom" ||
+    item.lineItemType === "GiftCard"
   );
 }
 
@@ -40,13 +42,14 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     const b = s.basket;
     const symbol = b.displayCurrencySymbol || b.currencySymbol || "£";
     const decimals = s.currencyDecimalPlaces;
+    const locale = s.culture;
 
     const productItems = b.lineItems.filter(isProductOrCustomLine);
     const addonItems = b.lineItems.filter(isAddonLine);
 
     const formattedSubTotal = b.displayPricesIncTax
-      ? b.formattedTaxInclusiveDisplaySubTotal || formatCurrency(b.taxInclusiveDisplaySubTotal, symbol, decimals)
-      : b.formattedDisplaySubTotal || formatCurrency(b.displaySubTotal, symbol, decimals);
+      ? b.formattedTaxInclusiveDisplaySubTotal || formatCurrency(b.taxInclusiveDisplaySubTotal, symbol, decimals, locale)
+      : b.formattedDisplaySubTotal || formatCurrency(b.displaySubTotal, symbol, decimals, locale);
 
     const effectiveDiscount = getEffectiveDiscount(
       b.displayPricesIncTax,
@@ -54,33 +57,41 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
       b.displayDiscount,
     );
     const formattedDiscount = b.displayPricesIncTax && b.taxInclusiveDisplayDiscount > 0
-      ? b.formattedTaxInclusiveDisplayDiscount || formatCurrency(b.taxInclusiveDisplayDiscount, symbol, decimals)
-      : b.formattedDisplayDiscount || formatCurrency(effectiveDiscount, symbol, decimals);
+      ? b.formattedTaxInclusiveDisplayDiscount || formatCurrency(b.taxInclusiveDisplayDiscount, symbol, decimals, locale)
+      : b.formattedDisplayDiscount || formatCurrency(effectiveDiscount, symbol, decimals, locale);
 
-    const formattedTotal = b.formattedDisplayTotal || formatCurrency(b.displayTotal, symbol, decimals);
-    const formattedTax = b.formattedDisplayTax || formatCurrency(b.displayTax, symbol, decimals);
-    const formattedShipping = b.formattedDisplayShipping || formatCurrency(b.displayShipping, symbol, decimals);
+    const formattedTotal = b.formattedDisplayTotal || formatCurrency(b.displayTotal, symbol, decimals, locale);
+    const formattedRemainingDue =
+      s.appliedGiftCards.length > 0
+        ? s.formattedRemainingBalanceDue || formatCurrency(s.remainingBalanceDue, symbol, decimals, locale)
+        : formattedTotal;
+    const formattedTax = b.formattedDisplayTax || formatCurrency(b.displayTax, symbol, decimals, locale);
+    const formattedShipping = b.formattedDisplayShipping || formatCurrency(b.displayShipping, symbol, decimals, locale);
     const displayPaymentFee = b.displayPaymentFee ?? b.paymentFee ?? 0;
     const formattedPaymentFee =
       b.formattedDisplayPaymentFee ||
       b.formattedPaymentFee ||
-      formatCurrency(displayPaymentFee, symbol, decimals);
+      formatCurrency(displayPaymentFee, symbol, decimals, locale);
 
     return html`
-      <div class="-mx-4 lg:mx-0 bg-[#fafafa] lg:bg-transparent">
+      <div class="-mx-4 lg:mx-0 checkout-summary-bg lg:bg-transparent">
         <!-- Mobile Top Collapsible Order Summary Header (with live Total!) -->
         <button
           type="button"
           @click=${() => this.engine.toggleMobileSummary()}
           aria-expanded=${s.isMobileSummaryExpanded ? "true" : "false"}
           aria-controls="order-summary-content"
-          class="lg:hidden w-full px-4 py-3.5 flex items-center justify-between gap-3 checkout-touch-target bg-[#fafafa] border-y border-gray-200"
+          class="lg:hidden w-full px-4 py-3.5 flex items-center justify-between gap-3 checkout-touch-target checkout-summary-bg border-y border-gray-200"
         >
           <span class="flex items-center gap-2 text-accent text-sm font-medium min-w-0">
             <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path>
             </svg>
-            <span class="truncate">${s.isMobileSummaryExpanded ? "Hide order summary" : "Show order summary"}</span>
+            <span class="truncate">
+              ${s.isMobileSummaryExpanded
+                ? this.engine.t("checkout.hideOrderSummary", "Hide order summary")
+                : this.engine.t("checkout.showOrderSummary", "Show order summary")}
+            </span>
             <svg
               class="w-4 h-4 flex-shrink-0 transition-transform duration-200 ${s.isMobileSummaryExpanded ? "rotate-180" : ""}"
               fill="none"
@@ -91,7 +102,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
             </svg>
           </span>
-          <span class="text-base font-semibold text-gray-900 flex-shrink-0">${formattedTotal}</span>
+          <span class="text-base font-semibold text-gray-900 flex-shrink-0">${formattedRemainingDue}</span>
         </button>
 
         <!-- Order Summary Body -->
@@ -114,7 +125,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   <div class="pt-1">
                     <div class="flex gap-2">
                       <div class="flex-1">
-                        <label for="checkout-discount-code" class="sr-only">Discount code</label>
+                        <label for="checkout-discount-code" class="sr-only">${this.engine.t("checkout.discountCode", "Discount code")}</label>
                         <input
                           id="checkout-discount-code"
                           type="text"
@@ -128,7 +139,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             }
                           }}
                           ?disabled=${s.isApplyingDiscount}
-                          placeholder="Discount code"
+                          placeholder=${this.engine.t("checkout.discountCode", "Discount code")}
                           class="checkout-input-compact bg-white"
                         />
                       </div>
@@ -138,7 +149,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                         ?disabled=${!s.discountCodeInput.trim() || s.isApplyingDiscount}
                         class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        ${s.isApplyingDiscount ? "Applying..." : "Apply"}
+                        ${s.isApplyingDiscount
+                          ? this.engine.t("checkout.applying", "Applying...")
+                          : this.engine.t("checkout.apply", "Apply")}
                       </button>
                     </div>
                     ${s.discountError
@@ -301,15 +314,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   `
                 : nothing}
 
-              ${!s.isDigitalOnly
+              ${s.requiresShipping
                 ? html`
                     <div class="flex justify-between">
                       <span class="text-gray-600">${this.engine.t("checkout.shipping", "Shipping")}</span>
                       ${b.displayShipping > 0
                         ? html`<span class="font-medium text-gray-900">${formattedShipping}</span>`
                         : this.engine.allShippingSelected
-                          ? html`<span class="font-medium text-green-700">FREE</span>`
-                          : html`<span class="text-xs text-gray-500">Enter shipping address</span>`}
+                          ? html`<span class="font-medium text-green-700">${this.engine.t("checkout.free", "FREE")}</span>`
+                          : html`<span class="text-xs text-gray-500">${this.engine.t("checkout.enterShippingAddress", "Enter shipping address")}</span>`}
                     </div>
                   `
                 : nothing}
@@ -317,7 +330,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${displayPaymentFee > 0
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">Payment fee</span>
+                      <span class="text-gray-600">${this.engine.t("checkout.paymentFee", "Payment fee")}</span>
                       <span class="font-medium text-gray-900">${formattedPaymentFee}</span>
                     </div>
                   `
@@ -325,11 +338,18 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
               ${!b.displayPricesIncTax
                 ? html`
-                    <div class="flex justify-between">
-                      <span class="text-gray-600">
-                        ${b.isTaxEstimated ? "Estimated tax" : this.engine.t("checkout.tax", "Tax")}
-                      </span>
-                      <span class="font-medium text-gray-900">${formattedTax}</span>
+                    <div>
+                      <div class="flex justify-between">
+                        <span class="text-gray-600" title=${b.isTaxEstimated && b.taxEstimationReason ? b.taxEstimationReason : nothing}>
+                          ${b.isTaxEstimated
+                            ? this.engine.t("checkout.estimatedTax", "Estimated tax")
+                            : this.engine.t("checkout.tax", "Tax")}
+                        </span>
+                        <span class="font-medium text-gray-900">${formattedTax}</span>
+                      </div>
+                      ${b.isTaxEstimated && b.taxEstimationReason
+                        ? html`<p class="text-[11px] text-gray-500 mt-0.5">${b.taxEstimationReason}</p>`
+                        : nothing}
                     </div>
                   `
                 : nothing}
@@ -337,8 +357,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${s.appliedGiftCards.length > 0 && s.giftCardTotal > 0
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">Gift cards</span>
-                      <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals)}</span>
+                      <span class="text-gray-600">${this.engine.t("checkout.giftCards", "Gift cards")}</span>
+                      <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals, locale)}</span>
                     </div>
                   `
                 : nothing}
@@ -356,9 +376,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                     ? html`<span class="text-xs font-medium text-gray-500 mr-1.5">${b.displayCurrencyCode}</span>`
                     : nothing}
                   <span class="text-xl font-semibold text-gray-900">
-                    ${s.appliedGiftCards.length > 0
-                      ? s.formattedRemainingBalanceDue || formatCurrency(s.remainingBalanceDue, symbol, decimals)
-                      : formattedTotal}
+                    ${formattedRemainingDue}
                   </span>
                 </div>
               </div>
@@ -445,7 +463,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             : nothing}
           ${item.customProperties && Object.keys(item.customProperties).length > 0
             ? Object.entries(item.customProperties).map(
-                ([key, val]) => html`<p class="text-xs text-gray-500 mt-0.5">${key}: ${val}</p>`,
+                ([key, val]) => html`<p class="text-xs text-gray-500 mt-0.5">${key}: ${formatCustomPropertyValue(val)}</p>`,
               )
             : nothing}
           ${linkedAddons.map(
@@ -514,8 +532,12 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     const s = this.engine.state;
     const primaryHeading =
       visibleSuggestions.length === 1
-        ? visibleSuggestions[0].heading || "You might also like"
-        : "Recommended for you";
+        ? visibleSuggestions[0].heading || this.engine.t("checkout.youMightAlsoLike", "You might also like")
+        : this.engine.t("checkout.recommendedForYou", "Recommended for you");
+    const singleHeadingStyle =
+      visibleSuggestions.length === 1
+        ? buildUpsellElementStyle(visibleSuggestions[0].displayStyles?.checkoutInline?.heading)
+        : "";
 
     return html`
       <div class="border-t border-gray-200 pt-4">
@@ -526,8 +548,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           @click=${() => this.engine.toggleInlineUpsells()}
           class="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2.5"
         >
-          <span>${primaryHeading}</span>
-          <span>${s.isInlineUpsellsCollapsed ? "Show" : "Hide"}</span>
+          <span style=${singleHeadingStyle || nothing}>${primaryHeading}</span>
+          <span>${s.isInlineUpsellsCollapsed ? this.engine.t("checkout.show", "Show") : this.engine.t("checkout.hide", "Hide")}</span>
         </button>
 
         ${!s.isInlineUpsellsCollapsed
@@ -563,7 +585,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                         const isAdded =
                           Boolean(this.engine.findMatchingBasketLineItem(product)) ||
                           s.addedUpsellRootIds.includes(product.productRootId);
-                        const isAdding = s.addingUpsellProductId === product.productId;
+                        const isAdding =
+                          s.addingUpsellProductId === product.productId ||
+                          Boolean(product.variants?.some((v) => v.productId === s.addingUpsellProductId));
                         const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
                         const chosenVariant = selectedVariant
                           ? product.variants?.find((v) => v.productId === selectedVariant)
@@ -587,8 +611,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               : nothing}
                             <div class="flex-1 min-w-0">
                               <p class="text-xs font-medium text-gray-900 truncate" style=${nameStyle || nothing}>${product.name}</p>
-                              <div class="flex items-baseline gap-1.5 mt-0.5">
+                              <div class="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
                                 <span class="text-xs font-semibold text-gray-800" style=${priceStyle || nothing}>${displayPrice}</span>
+                                ${product.priceIncludesTax
+                                  ? html`<span class="text-[10px] text-gray-500">${this.engine.t("checkout.incTax", "inc. tax")}</span>`
+                                  : nothing}
                                 ${showPreviousPrice
                                   ? html`<span class="text-[11px] text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
                                   : nothing}

@@ -1,3 +1,5 @@
+using Umbraco.Cms.Core.Models.Membership;
+
 namespace Merchello.Core.Payments.Services.Parameters;
 
 /// <summary>
@@ -24,4 +26,11 @@ public class RecordManualRefundParameters
     /// Optional idempotency key to prevent duplicate manual refunds
     /// </summary>
     public string? IdempotencyKey { get; init; }
+
+    /// <summary>
+    /// Optional acting backoffice user or automation service account whose refund cap
+    /// must be re-evaluated authoritatively inside the per-invoice refund lock before
+    /// persisting the manual refund.
+    /// </summary>
+    public IUser? AuthorizingUser { get; init; }
 }

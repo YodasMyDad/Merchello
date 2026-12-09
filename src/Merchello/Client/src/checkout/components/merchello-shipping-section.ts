@@ -17,12 +17,13 @@ export class MerchelloShippingSectionElement extends LightDomElement {
     const stockErrors = s.basket.errors.filter((e) => e.isStockError);
     const shippingErrors = s.basket.errors.filter((e) => e.isShippingError && !e.isStockError);
 
-    // Digital-only orders skip shipping selection, but must still surface stock/availability errors
-    if (s.isDigitalOnly) {
+    // Non-shipping orders (digital-only, gift-card-only, non-shippable custom items) skip shipping selection,
+    // but must still surface stock/availability errors.
+    if (!s.requiresShipping) {
       return html`
         <section class="checkout-section" aria-labelledby="checkout-shipping-heading">
           <h2 id="checkout-shipping-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
-            Delivery
+            ${this.engine.t("checkout.delivery", "Delivery")}
           </h2>
           ${stockErrors.length > 0
             ? html`
@@ -32,7 +33,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                       <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.168 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
                     </svg>
                     <div>
-                      <p class="text-sm font-semibold text-amber-900">Some items are out of stock or unavailable</p>
+                      <p class="text-sm font-semibold text-amber-900">${this.engine.t("checkout.outOfStockHeading", "Some items are out of stock or unavailable")}</p>
                       <ul class="mt-1.5 space-y-1">
                         ${stockErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
                       </ul>
@@ -46,9 +47,21 @@ export class MerchelloShippingSectionElement extends LightDomElement {
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
             </svg>
             <div>
-              <p class="text-sm font-medium text-green-900">Instant digital delivery</p>
+              <p class="text-sm font-medium text-green-900">
+                ${s.hasDigitalProducts
+                  ? this.engine.t("checkout.instantDigitalDelivery", "Instant digital delivery")
+                  : this.engine.t("checkout.noShippingRequired", "No shipping required")}
+              </p>
               <p class="text-xs text-green-700 mt-0.5">
-                No shipping required. Your download links will be ready immediately on your order confirmation page and sent by email.
+                ${s.hasDigitalProducts
+                  ? this.engine.t(
+                      "checkout.instantDigitalDeliveryBody",
+                      "No shipping required. Your download links will be ready immediately on your order confirmation page and sent by email.",
+                    )
+                  : this.engine.t(
+                      "checkout.noShippingRequiredBody",
+                      "Your order does not require physical shipping and will be delivered electronically upon confirmation.",
+                    )}
               </p>
             </div>
           </div>
@@ -62,12 +75,12 @@ export class MerchelloShippingSectionElement extends LightDomElement {
       <section class="checkout-section" aria-labelledby="checkout-shipping-heading">
         <div class="flex items-center justify-between gap-2 mb-3">
           <h2 id="checkout-shipping-heading" class="font-heading text-lg font-semibold text-gray-900">
-            Shipping method
+            ${this.engine.t("checkout.shippingMethod", "Shipping method")}
           </h2>
-          ${s.shippingGroups.length > 1 && !s.isSimpleMode
+          ${s.shippingGroups.length > 1
             ? html`
                 <span class="text-xs font-medium text-gray-500">
-                  ${s.shippingGroups.length} shipments
+                  ${s.shippingGroups.length} ${this.engine.t("checkout.shipments", "shipments")}
                 </span>
               `
             : nothing}
@@ -172,7 +185,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
               : nothing}
 
             <!-- Multi-warehouse info banner -->
-            ${!s.isShippingLoading && s.shippingGroups.length > 1 && !s.isSimpleMode
+            ${!s.isShippingLoading && s.shippingGroups.length > 1
               ? html`
                   <div class="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 mb-3 text-xs text-blue-900">
                     Your order will ship in ${s.shippingGroups.length} separate shipments with individual tracking.
@@ -212,7 +225,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
     const s = this.engine.state;
     const selectedKey = s.shippingSelections[group.groupId] ?? "";
     const selectedOption = group.shippingOptions.find((o) => o.selectionKey === selectedKey);
-    const showGroupHeader = totalGroups > 1 && !s.isSimpleMode;
+    const showGroupHeader = totalGroups > 1;
 
     return html`
       <div class="rounded-xl border border-gray-200 bg-white overflow-hidden">
@@ -332,10 +345,12 @@ export class MerchelloShippingSectionElement extends LightDomElement {
           min=${constraints.minDate}
           max=${constraints.maxDate ?? nothing}
           .value=${chosenDate}
+          aria-invalid=${dateError ? "true" : "false"}
+          aria-describedby=${dateError ? `delivery-date-error-${groupId}` : nothing}
           @change=${(e: Event) => void this.engine.selectDeliveryDate(groupId, (e.target as HTMLInputElement).value)}
           class="checkout-input-compact bg-white ${dateError ? "checkout-input-error" : ""}"
         />
-        ${dateError ? html`<p role="alert" class="checkout-error text-xs">${dateError}</p>` : nothing}
+        ${dateError ? html`<p id="delivery-date-error-${groupId}" role="alert" class="checkout-error text-xs">${dateError}</p>` : nothing}
       </div>
     `;
   }

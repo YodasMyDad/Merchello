@@ -12,4 +12,9 @@ public class AppliedGiftCardSessionItem
     public string CurrencyCode { get; set; } = "USD";
     public decimal AppliedAmount { get; set; }
     public decimal AvailableBalance { get; set; }
+    /// <summary>
+    /// Optional explicit cap requested by the customer when applying the gift card.
+    /// Null means the customer applied the full available balance (scales up if basket total grows).
+    /// </summary>
+    public decimal? MaxApplyAmount { get; set; }
 }
