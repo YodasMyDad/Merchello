@@ -60,7 +60,7 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             LineItems = request.LineItems,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = request.TrackingUrl,
+            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: false),
             MarkAsShipped = request.MarkAsShipped
         };
 
@@ -70,7 +70,7 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             ShipmentId = shipmentId,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = request.TrackingUrl,
+            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true),
             ActualDeliveryDate = request.ActualDeliveryDate,
             ClearActualDeliveryDate = request.ClearActualDeliveryDate
         };
@@ -82,7 +82,7 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             NewStatus = request.NewStatus,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = request.TrackingUrl
+            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true)
         };
 
     public OutstandingInvoicesQueryParameters MapOutstandingInvoicesQuery(
@@ -116,6 +116,27 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             Reference = dto.Reference,
             DateReceived = dto.DateReceived
         };
+
+    private static string? SanitizeTrackingUrl(string? trackingUrl, bool preserveEmpty)
+    {
+        if (trackingUrl is null)
+        {
+            return null;
+        }
+
+        var trimmed = trackingUrl.Trim();
+        if (trimmed.Length == 0)
+        {
+            return preserveEmpty ? string.Empty : null;
+        }
+
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               !string.IsNullOrEmpty(uri.Host) &&
+               (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            ? trimmed
+            : null;
+    }
 
     private static InvoiceOrderBy MapOrderBy(string? sortBy, string? sortDir)
     {

@@ -1,532 +1,192 @@
 ---
-description: Complete Storefront API reference for Merchello baskets, location and currency cookies, product availability, upsells, and customer saved payment methods.
+description: Complete Storefront API reference covering baskets (with JS recipes), location/currency cookies, headless catalog & search, customer account portal, upsells, saved payment methods, and HMAC-signed digital downloads.
 ---
 
-# Storefront API Reference
+# Storefront, Account & Downloads API Reference
 
-Public JSON API for server-rendered and headless storefronts: baskets, location/currency preferences, stock availability, upsells, and saved payment methods.
+Public JSON APIs for server-rendered and headless storefronts: baskets, location/currency preferences, stock availability, headless catalog & search, customer self-service account portal, upsells, vaulted payment methods, and HMAC-signed digital downloads.
 
-**Base URL:** `/api/merchello/storefront`  
-**Authentication:** Anonymous by default unless noted.
+**Base URLs:** `/api/merchello/storefront`, `/api/merchello/account`, `/api/merchello/downloads` · **Authentication:** Anonymous unless noted.
 
-## Sessions, Cookies & Headless Usage
+!!! info "REST API vs. C# Service"
+    Use these REST endpoints from browser JS and headless SPAs (Add to Basket buttons, mini-cart drawers, live quantity steppers, account portals). For server-side Razor rendering or backend basket mutations (e.g., merging guest carts on login), use [Basket Service (`ICheckoutService`)](../shopping/basket-service.md).
 
-Merchello tracks shopper context across requests using cookies (or the authenticated Umbraco member record when signed in):
+## Cookies, Headers & Headless Usage
 
-| Cookie | Purpose |
+| Cookie / Header | Purpose |
 | --- | --- |
-| `MerchBasketId` | `HttpOnly` basket identifier for guest shoppers (30-day sliding expiry). Automatically merged when a guest signs in. |
-| `Merchello.ShippingCountry` | Selected ISO alpha-2 shipping country (drives tax display, warehouse availability, and default currency). |
-| `Merchello.ShippingRegion` | Selected state/province/region code (when applicable). |
-| `Merchello.Currency` | Explicit display currency override (basket amounts always remain stored in store currency). |
+| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
+| `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). Suffixed with `_{storeKey}` on non-default stores. |
+| `X-Merchello-Store` / `?storeId=` / `Accept-Language` | Multi-store routing (`storeKey` or store `Guid`) supported across **all** `/api/merchello/storefront/*`, `/api/merchello/checkout/*`, and `/api/merchello/account/*` endpoints (returns `404` for unknown/archived stores), plus culture negotiation via `Accept-Language`. |
+| `X-Merchello-Api-Key` | Optional store-level API key when configured for `/api/merchello/storefront/catalog/*`. |
 
 !!! warning "Headless / SPA Fetch Calls Must Include Cookies"
-    Always pass `credentials: "include"` on `fetch()` requests (or `withCredentials: true` in Axios) so `MerchBasketId` and location/currency cookies persist across calls. If your storefront runs on a separate origin from Umbraco, configure ASP.NET Core CORS with explicit origins and `.AllowCredentials()` (never `AllowAnyOrigin()` with credentials) and set `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json`. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md) for the complete setup.
+    Always pass `credentials: "include"` on `fetch()` (or `withCredentials: true` in Axios). For cross-origin SPAs, configure CORS with explicit origins + `.AllowCredentials()` and set `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json` (see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ## Typical 5-Step Storefront Flow
 
-1. **Bootstrap context on page load:** Call `GET /context` once to fetch country, region, currency, and basket badge count in a single round-trip.
-2. **Switch location or currency (optional):** Call `POST /shipping/country` (auto-updates display currency) or `POST /currency` (explicit currency override).
-3. **Check variant availability on product pages:** Call `GET /products/{productId}/availability` before enabling "Add to Basket".
-4. **Mutate the basket:** Call `POST /basket/add`, `POST /basket/update`, or `DELETE /basket/{lineItemId}` and update your header badge from the returned `itemCount` and `formattedTotal`.
-5. **Render the cart & enter checkout:** Call `GET /basket?includeAvailability=true` to review items, display totals, and stock/shipping eligibility, then transition to the [Checkout API](checkout-api.md).
+1. **Bootstrap:** Call `GET /api/merchello/storefront/context` once for country, region, currency, `displayPricesIncTax`, member status, and basket count.
+2. **Switch location/currency (optional):** `POST /shipping/country` (auto-updates display currency) or `POST /currency`.
+3. **Check product availability:** `GET /products/{productId}/availability` before enabling "Add to Basket".
+4. **Mutate basket:** `POST /basket/add`, `POST /basket/update`, or `DELETE /basket/{lineItemId}` (update badges from returned `itemCount` & `formattedDisplayTotal`).
+5. **Review cart & enter checkout:** `GET /basket?includeAvailability=true`, then transition to [Checkout API](checkout-api.md).
 
 ---
 
-## Storefront Context
+## Context, Basket, Location & Currency (`/api/merchello/storefront`)
 
-### GET `/context`
+### Endpoints
 
-Bootstrap endpoint returning the customer's shipping location, currency, tax-inclusive display preference, member authentication status, and multi-currency basket summary in a single request (avoids separate `/shipping/country`, `/currency`, and `/basket/count` calls).
-
-```json
-{
-  "country": { "code": "GB", "name": "United Kingdom" },
-  "regionCode": null,
-  "regionName": null,
-  "currency": { "currencyCode": "GBP", "currencySymbol": "£", "decimalPlaces": 2 },
-  "displayPricesIncTax": true,
-  "isLoggedIn": true,
-  "memberEmail": "shopper@example.com",
-  "basket": {
-    "itemCount": 3,
-    "total": 89.97,
-    "formattedTotal": "£89.97",
-    "displayTotal": 89.97,
-    "formattedDisplayTotal": "£89.97",
-    "displayCurrencyCode": "GBP",
-    "displayCurrencySymbol": "£"
-  }
-}
-```
-
----
-
-## Basket
-
-### POST `/basket/add`
-
-Add a product variant (and optional non-variant add-ons) to the basket. If a matching [Google Auto Discount](../advanced/google-auto-discount.md) cookie is active, it is applied automatically.
-
-**Request:**
-
-```json
-{
-  "productId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "quantity": 2,
-  "addons": [{ "optionId": "...", "valueId": "..." }]
-}
-```
-
-**Response (`200`; `BasketOperationResultDto`):**
-
-```json
-{
-  "success": true,
-  "message": "Added to basket",
-  "itemCount": 3,
-  "total": 89.97,
-  "formattedTotal": "£89.97",
-  "displayTotal": 89.97,
-  "formattedDisplayTotal": "£89.97",
-  "displayCurrencyCode": "GBP",
-  "displayCurrencySymbol": "£"
-}
-```
-
-Returns `400` (same shape with `success: false`) if the product is missing, out of stock, or add-on selections are invalid.
-
-### GET `/basket`
-
-Get full basket line items, store-currency and display-currency totals, tax-inclusive display amounts, and optional stock/shipping availability.
-
-| Query parameter | Type | Default | Description |
+| Method | Route | Request / Query | Response (`200` unless noted) |
 | --- | --- | --- | --- |
-| `includeAvailability` | bool | `false` | Include per-item stock and location eligibility |
-| `countryCode` | string | null | Override country for availability check |
-| `regionCode` | string | null | Override region for availability check |
+| `GET` | `/context` | — | Single-call bootstrap: `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket: BasketCountDto }` |
+| `POST` | `/basket/add` | `{ productId, quantity, addons?: [{ optionId, valueId }] }` *(pass variant `Product.Id`, not `ProductRoot.Id`; auto-applies active [Google Auto Discount](../product-feeds/product-feeds-overview.md) cookie)* | `BasketOperationResultDto`: `{ success, message, itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` (`400` if missing/out of stock/invalid add-ons) |
+| `GET` | `/basket` | `?includeAvailability=false&countryCode=&regionCode=` | `StorefrontBasketDto`: `items[]` (`id`, `sku`, `name`, `productRootName`, `selectedOptions[]`, `quantity`, `unitPrice`, `lineTotal`, `displayUnitPrice`, `displayLineTotal`, `formattedDisplayLineTotal`, `taxRate`, `isTaxable`, `lineItemType`, `dependentLineItemSku`, `parentLineItemId`), store totals (`subTotal`, `discount`, `tax`, `shipping`, `total`, `isTaxEstimated`, `currencySymbol`), display totals (`displaySubTotal`, `displayDiscount`, `displayTax`, `displayShipping`, `displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `itemCount`, `isEmpty`, `allItemsAvailable`, `itemAvailability` |
+| `GET` | `/basket/count` | — | `BasketCountDto`: `{ itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` |
+| `POST` | `/basket/update` | `{ lineItemId, quantity }` (`<= 0` removes row) | `BasketOperationResultDto` |
+| `DELETE` | `/basket/{lineItemId}` | `lineItemId` (Guid) | `BasketOperationResultDto` — **prefer over `quantity: 0`** because it also cleans up linked add-on and product-discount line items |
+| `POST` | `/basket/clear` | — | `BasketOperationResultDto` (`itemCount: 0`, `total: 0`) |
+| `GET` | `/basket/availability` | `?countryCode=&regionCode=` | `BasketAvailabilityDto`: `{ allItemsAvailable, items: [{ lineItemId, productId, canShipToLocation, hasStock, message }] }` |
+| `GET` | `/basket/estimated-shipping` | `?countryCode=&regionCode=` | `EstimatedShippingDto`: `{ success, estimatedShipping, formattedEstimatedShipping, displayEstimatedShipping, formattedDisplayEstimatedShipping, displayTotal, formattedDisplayTotal, displayTax, formattedDisplayTax, displayPricesIncTax, groupCount, message }` (+ `taxInclusiveDisplay*` & `taxIncludedMessage` when inc-tax). Soft errors (empty basket/no location) return `200` with `success: false`. |
+| `GET` | `/shipping/countries` | — | `ShippingCountriesDto`: `{ countries: CountryDto[], current, currentRegionCode, currentRegionName, currency }` (derived from active warehouse service regions) |
+| `GET` | `/shipping/country` | — | `CountryDto`: `{ code, name }` |
+| `POST` | `/shipping/country` | `{ countryCode, regionCode? }` | `SetCountryResultDto`: `{ countryCode, countryName, currencyCode, currencySymbol }` (`400` if invalid or no FX rate) |
+| `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
+| `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
+| `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
+| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels }` (`404` if missing) |
 
-**Response (`200`; `StorefrontBasketDto`):**
+### JavaScript Basket Recipes
 
-```json
-{
-  "items": [
-    {
-      "id": "...",
-      "sku": "WIDGET-01",
-      "name": "Widget",
-      "productRootName": "Widget",
-      "selectedOptions": [{ "optionName": "Size", "valueName": "M" }],
-      "quantity": 2,
-      "unitPrice": 29.99,
-      "lineTotal": 59.98,
-      "displayUnitPrice": 29.99,
-      "displayLineTotal": 59.98,
-      "formattedDisplayLineTotal": "£59.98",
-      "taxRate": 20,
-      "isTaxable": true,
-      "lineItemType": "Product",
-      "dependentLineItemSku": null,
-      "parentLineItemId": null
-    }
-  ],
-  "subTotal": 89.97,
-  "discount": 0,
-  "tax": 18.00,
-  "shipping": 5.99,
-  "total": 113.96,
-  "isTaxEstimated": false,
-  "currencySymbol": "£",
-  "displaySubTotal": 89.97,
-  "displayDiscount": 0,
-  "displayTax": 18.00,
-  "displayShipping": 5.99,
-  "displayTotal": 113.96,
-  "formattedDisplayTotal": "£113.96",
-  "displayCurrencyCode": "GBP",
-  "displayCurrencySymbol": "£",
-  "exchangeRate": 1.0,
-  "displayPricesIncTax": false,
-  "itemCount": 3,
-  "isEmpty": false,
-  "allItemsAvailable": true,
-  "itemAvailability": {
-    "<lineItemId>": { "canShipToLocation": true, "hasStock": true, "message": null }
-  }
+```javascript
+// 1. Add variant to basket (pass Product.Id, NOT ProductRoot.Id)
+async function addToBasket(variantId, quantity = 1, addons = []) {
+  const res = await fetch('/api/merchello/storefront/basket/add', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ productId: variantId, quantity, addons })
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) throw new Error(data.message || 'Could not add item');
+  return data;
+}
+
+// 2. Refresh header mini-cart badge (or use GET /context on initial load)
+async function refreshMiniCart() {
+  const { itemCount, formattedDisplayTotal } = await fetch('/api/merchello/storefront/basket/count', {
+    credentials: 'include'
+  }).then(r => r.json());
+  document.querySelector('#cart-count').textContent = itemCount;
+  document.querySelector('#cart-total').textContent = formattedDisplayTotal;
+}
+
+// 3. Load full cart, update quantity, remove item, or estimate shipping
+const loadBasket = () => fetch('/api/merchello/storefront/basket?includeAvailability=true', { credentials: 'include' }).then(r => r.json());
+async function removeItem(lineItemId) {
+  await fetch(`/api/merchello/storefront/basket/${lineItemId}`, { method: 'DELETE', credentials: 'include' });
+  return loadBasket();
+}
+async function estimateShipping(countryCode = '', regionCode = '') {
+  const params = new URLSearchParams({ ...(countryCode && { countryCode }), ...(regionCode && { regionCode }) });
+  const data = await fetch(`/api/merchello/storefront/basket/estimated-shipping?${params}`, { credentials: 'include' }).then(r => r.json());
+  return data.success ? data : { error: data.message }; // render data.formattedDisplayTotal directly
 }
 ```
 
-### GET `/basket/count`
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/basket</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
 
-Lightweight badge/header summary (`BasketCountDto`, includes both store-currency and display-currency totals):
+![Interactive Storefront Basket Powered by Basket API](../assets/screenshots/storefront-basket.png){ loading=lazy }
 
-```json
-{
-  "itemCount": 3,
-  "total": 89.97,
-  "formattedTotal": "£89.97",
-  "displayTotal": 89.97,
-  "formattedDisplayTotal": "£89.97",
-  "displayCurrencyCode": "GBP",
-  "displayCurrencySymbol": "£"
-}
-```
-
-### POST `/basket/update`
-
-Update a line item's quantity.
-
-**Request:** `{ "lineItemId": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "quantity": 3 }`  
-**Response (`200`):** `BasketOperationResultDto` (`success`, `message`, `itemCount`, `total`, `formattedTotal`).
-
-### DELETE `/basket/{lineItemId}`
-
-Remove a line item (`lineItemId`: Guid).  
-**Response (`200`):** `BasketOperationResultDto`.
-
-### POST `/basket/clear`
-
-Delete the current basket.  
-**Response (`200`):** `BasketOperationResultDto` (`itemCount: 0`, `total: 0`).
-
-### GET `/basket/availability`
-
-Check stock and shipping eligibility for every item in the basket.
-
-| Query parameter | Type | Description |
-| --- | --- | --- |
-| `countryCode` | string | Destination country (uses storefront location if omitted) |
-| `regionCode` | string | Destination region |
-
-**Response (`200`; `BasketAvailabilityDto`):**
-
-```json
-{
-  "allItemsAvailable": true,
-  "items": [
-    {
-      "lineItemId": "...",
-      "productId": "...",
-      "canShipToLocation": true,
-      "hasStock": true,
-      "message": null
-    }
-  ]
-}
-```
-
-### GET `/basket/estimated-shipping`
-
-Estimate shipping cost by selecting the cheapest option per warehouse group.
-
-| Query parameter | Type | Description |
-| --- | --- | --- |
-| `countryCode` | string | Destination country (defaults to current storefront location) |
-| `regionCode` | string | Destination region |
-
-**Response (`200`; `EstimatedShippingDto`):**
-
-```json
-{
-  "success": true,
-  "estimatedShipping": 5.99,
-  "formattedEstimatedShipping": "£5.99",
-  "displayEstimatedShipping": 5.99,
-  "formattedDisplayEstimatedShipping": "£5.99",
-  "displayTotal": 113.96,
-  "formattedDisplayTotal": "£113.96",
-  "displayTax": 18.00,
-  "formattedDisplayTax": "£18.00",
-  "displayPricesIncTax": false,
-  "groupCount": 1,
-  "message": null
-}
-```
-
-When estimation is unavailable (empty basket or no location), returns `200` with `success: false` and `message`. Also includes `taxInclusiveDisplaySubTotal`, `taxInclusiveDisplayShipping`, `taxInclusiveDisplayDiscount`, and `taxIncludedMessage` when `displayPricesIncTax` is enabled.
+<figcaption><strong>Cookie-Backed Storefront Basket:</strong> Powered directly by <code>/api/merchello/storefront/basket/*</code>; live quantity steppers, item removal, shipping estimator, automatic discounts, and upsells.</figcaption>
+</figure>
 
 ---
 
-## Shipping & Location
+## Headless Catalog & Search (`/api/merchello/storefront/catalog`)
 
-### GET `/shipping/countries`
+Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / mobile storefronts. Honors `X-Merchello-Store`, `Accept-Language` (or `?culture=`), Market pricing (`?currency=`, `?country=`), published lifecycle visibility, and optional store-level `X-Merchello-Api-Key` (`401` if required and invalid).
 
-Available shipping countries (derived from active warehouse service regions), current selection, and currency (`ShippingCountriesDto`):
-
-```json
-{
-  "countries": [
-    { "code": "GB", "name": "United Kingdom" },
-    { "code": "US", "name": "United States" }
-  ],
-  "current": { "code": "GB", "name": "United Kingdom" },
-  "currentRegionCode": null,
-  "currentRegionName": null,
-  "currency": { "currencyCode": "GBP", "currencySymbol": "£", "decimalPlaces": 2 }
-}
-```
-
-### GET `/shipping/country`
-
-Current shipping country (`CountryDto`): `{ "code": "GB", "name": "United Kingdom" }`.
-
-### POST `/shipping/country`
-
-Set the customer's shipping country/region. Updates the currency cookie automatically from country-to-currency mapping and validates that an exchange rate exists for the basket's display currency.
-
-**Request:** `{ "countryCode": "US", "regionCode": "CA" }`  
-**Response (`200`; `SetCountryResultDto`):**
-
-```json
-{ "countryCode": "US", "countryName": "United States", "currencyCode": "USD", "currencySymbol": "$" }
-```
-
-Returns `400` if the country code is invalid or no exchange rate is available.
-
-!!! note "Store Currency vs Display Currency"
-    Basket amounts always remain stored in **store currency**. Changing country or currency updates the display currency preference; display amounts are calculated on-the-fly at the current exchange rate.
-
-### GET `/shipping/countries/{countryCode}/regions`
-
-Available regions for an ISO country code (e.g., `US`, `CA`). Returns a JSON array (`RegionDto[]`):
-
-```json
-[
-  { "countryCode": "US", "regionCode": "CA", "name": "California" },
-  { "countryCode": "US", "regionCode": "NY", "name": "New York" }
-]
-```
-
----
-
-## Currency
-
-### GET `/currency`
-
-Current storefront display currency (`StorefrontCurrencyDto`):
-
-```json
-{ "currencyCode": "GBP", "currencySymbol": "£", "decimalPlaces": 2 }
-```
-
-### POST `/currency`
-
-Override the display currency preference (sets the currency cookie and updates `Basket.Currency`; stored basket amounts remain in store currency).
-
-**Request:** `{ "currencyCode": "EUR" }`  
-**Response (`200`):** `StorefrontCurrencyDto`. Returns `400` if the currency is invalid or no exchange rate is available.
-
----
-
-## Product Availability
-
-### GET `/products/{productId}/availability`
-
-Check stock and shipping eligibility for a product variant (`productId`: Guid).
-
-| Query parameter | Type | Default | Description |
+| Method | Route | Key Query Parameters | Response |
 | --- | --- | --- | --- |
-| `countryCode` | string | null | Destination country (uses storefront location if omitted) |
-| `regionCode` | string | null | Destination region |
-| `quantity` | int | `1` | Quantity to check |
-
-**Response (`200`; `ProductAvailabilityDto`):**
-
-```json
-{
-  "canShipToLocation": true,
-  "hasStock": true,
-  "availableStock": 12,
-  "message": null,
-  "showStockLevels": true
-}
-```
-
-Returns `404` if the product is not found.
+| `GET` | `/products` | `page` (`1`), `pageSize` (`24`), `q`, `collectionId`, `productTypeId`, `productTypeAlias`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`name-asc`), `culture`, `currency`, `country` | `CatalogProductPageDto` |
+| `GET` | `/products/{*slugOrId}` | `culture`, `currency`, `country` | `CatalogProductDetailDto` (`404` if unpublished/missing) |
+| `GET` | `/collections` | — | `CatalogCollectionDto[]` |
+| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy`, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
+| `GET` | `/product-types` | — | `CatalogProductTypeDto[]` |
+| `GET` | `/filters` | — | `CatalogFilterGroupDto[]` |
+| `GET` | `/search` | `q`, `page`, `pageSize`, `collectionId`, `productTypeId`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`relevance`), `culture`, `currency`, `country` | `CatalogSearchResultDto` (routed through active `ISearchProvider`) |
+| `GET` | `/search/suggest` | `q`, `maxResults` (`8`), `culture` | `string[]` autocomplete suggestions |
 
 ---
 
-## Upsells
+## Upsells (`/api/merchello/storefront/upsells`)
 
-**Base URL:** `/api/merchello/storefront/upsells`
+| Method | Route | Parameters / Request | Response / Limits |
+| --- | --- | --- | --- |
+| `GET` | `/` | `?location=<UpsellDisplayLocation>&countryCode=&regionCode=` (`1` Checkout, `2` Basket, `4` ProductPage, `8` Email, `16` Confirmation, `31` All) | `UpsellSuggestionDto[]` (`upsellRuleId`, `heading`, `message`, `checkoutMode` [`Inline`/`Interstitial`/`OrderBump`/`PostPurchase`], `defaultChecked`, `displayStyles`, `products[]`). Auto-records basket session impressions. |
+| `GET` | `/product/{productId}` | `productId` (Guid), `?countryCode=&regionCode=` | `UpsellSuggestionDto[]` for `ProductPage`. |
+| `POST` | `/events` | `{ events: [{ upsellRuleId, displayLocation, productId, eventType }] }` (`displayLocation` = int flag; `eventType` = `"Impression"` \| `"Click"`) | `204 No Content`. Max **50 events/batch** (`400`); **60 req/min/IP** (`429`, key `upsell-events:{ip}`). |
 
-### GET `/`
+---
 
-Get upsell suggestions for the current basket at a display location. Automatically records basket session impressions for conversion attribution.
+## Saved Payment Methods (`/api/merchello/storefront/payment-methods`)
 
-| Query parameter | Type | Description |
+All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods (`404` otherwise).
+
+| Method | Route | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/` | — | `StorefrontSavedMethodDto[]`: `id`, `providerAlias`, `methodType` (`0` Card, `1` PayPal, `2` BankAccount, `3` Other), `cardBrand`, `last4`, `expiryFormatted`, `isExpired`, `displayLabel`, `isDefault`, `iconHtml` |
+| `POST` | `/setup` | `VaultSetupRequestDto`: `{ providerAlias, methodAlias, returnUrl, cancelUrl }` | `VaultSetupResponseDto`: `{ success, setupSessionId, clientSecret, redirectUrl, providerCustomerId, sdkConfig }` (`400` on error) |
+| `POST` | `/confirm` | `VaultConfirmRequestDto`: `{ providerAlias, setupSessionId, paymentMethodToken, providerCustomerId, setAsDefault }` | `{ success: true, paymentMethod: StorefrontSavedMethodDto }` (`400` on error) |
+| `POST` | `/{id}/set-default` | `id` (Guid) | `{ success, message }` (`404` / `400`) |
+| `DELETE` | `/{id}` | `id` (Guid) | `{ success, message }` (`404` / `400`) |
+| `GET` | `/providers` | — | Enabled vault-capable providers: `[{ alias, displayName, iconHtml, requiresProviderCustomerId }]` |
+
+---
+
+## Customer Account Portal (`/api/merchello/account`)
+
+Self-service endpoints backing the drop-in `<merchello-account-portal>` widget and custom SPA account portals (`CustomerAccountApiController`). All endpoints require Umbraco member authentication (`401` JSON when unauthenticated) and enforce strict customer ownership.
+
+| Area | Method & Route | Purpose |
 | --- | --- | --- |
-| `location` | `UpsellDisplayLocation` | Bitwise flags enum: `Checkout` (`1`), `Basket` (`2`), `ProductPage` (`4`), `Email` (`8`), `Confirmation` (`16`), `All` (`31`) |
-| `countryCode` | string | Optional override for tax/availability |
-| `regionCode` | string | Optional override for tax/availability |
-
-**Response (`200`; `UpsellSuggestionDto[]`):**
-
-```json
-[
-  {
-    "upsellRuleId": "...",
-    "heading": "You might also like",
-    "message": "Customers also bought...",
-    "checkoutMode": "Inline",
-    "defaultChecked": false,
-    "displayStyles": null,
-    "products": [
-      {
-        "productId": "...",
-        "productRootId": "...",
-        "name": "Widget Pro",
-        "sku": "WIDGET-PRO",
-        "price": 29.99,
-        "formattedPrice": "£29.99",
-        "priceIncludesTax": false,
-        "taxRate": 20,
-        "imageUrl": "/media/widget-pro.jpg",
-        "availableForPurchase": true,
-        "hasVariants": false
-      }
-    ]
-  }
-]
-```
-
-`checkoutMode` (`CheckoutUpsellMode`) values: `Inline`, `Interstitial`, `OrderBump`, `PostPurchase`.
-
-### GET `/product/{productId}`
-
-Get `ProductPage` upsell suggestions for a product (`productId`: Guid). Accepts `countryCode` and `regionCode` query parameters. Returns `UpsellSuggestionDto[]` (records basket session impressions if the shopper already has an active basket).
-
-### POST `/events`
-
-Record batched upsell `Impression` or `Click` analytics events. Returns `204 No Content`.
-
-- **Limits:** Maximum **50 events per batch** (`400 Bad Request` if exceeded) and **60 requests/minute per IP** (`429 Too Many Requests`, key `upsell-events:{ip}`).
-
-```json
-{
-  "events": [
-    {
-      "upsellRuleId": "...",
-      "displayLocation": 4,
-      "productId": "...",
-      "eventType": "Click"
-    }
-  ]
-}
-```
-
-!!! note "Enum Serialization"
-    `displayLocation` serializes as the `UpsellDisplayLocation` integer flag (`1` Checkout, `2` Basket, `4` ProductPage, `8` Email, `16` Confirmation), while `eventType` accepts string values (`"Impression"`, `"Click"`).
+| **Profile** | `GET /profile`, `PUT /profile` | Read or update customer profile (`UpdateCustomerProfileDto`) |
+| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, and one-click reorder into basket |
+| **Addresses** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` | Saved address book CRUD (`CreateCustomerAddressDto`, `UpdateCustomerAddressDto`) and default toggle |
+| **Gift Cards, Downloads & Cards** | `GET /gift-cards`, `GET /downloads`, `GET /payment-methods` | List customer's gift cards/balances, digital downloads, and vaulted payment methods |
+| **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/portal` | Inspect recurring subscriptions, self-service cancel/pause/resume, and open provider billing portal sessions |
 
 ---
 
-## Saved Payment Methods
+## Digital Downloads (`/api/merchello/downloads`)
 
-**Base URL:** `/api/merchello/storefront/payment-methods`  
-**Authentication:** All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods.
+HMAC-SHA256 signed file delivery for purchased [digital products](../products/digital-products.md) (`DownloadsController`). All endpoints explicitly enforce Umbraco member authentication and return **`401 Unauthorized` JSON** (`{ "error": "Please sign in to access your downloads." }`) rather than an HTML redirect. Digital products require a customer account (no guest checkout).
 
-### GET `/`
+On payment, links inherit `ProductRoot.ExtendedData` (`DownloadLinkExpiryDays`, `MaxDownloadsPerLink`) with fallbacks `Merchello:DefaultDownloadLinkExpiryDays` (`30`) and `Merchello:DefaultMaxDownloadsPerLink` (`0` = unlimited).
 
-List the authenticated customer's saved payment methods (`StorefrontSavedMethodDto[]`):
+| Method | Route | Behavior & Status Codes |
+| --- | --- | --- |
+| `GET` | `/{token}` | Verifies member auth, HMAC signature, customer ownership, expiry, download limit, and `wwwroot` path containment, then records download and streams file (`Content-Disposition` + MIME type: `.pdf`, `.zip`, `.mp3`, `.mp4`, `.jpg`/`.jpeg`, `.png`, `.gif`, `.doc`/`.docx`, `.xls`/`.xlsx`, `.epub`, `.mobi`, fallback `application/octet-stream`). Rate limit: `"downloads"` policy (**30 req/min**, queue 5, oldest-first). Errors: `400` token failure, `401` unauthenticated/no customer, `403` limit reached or path escape, `404` invalid/foreign/expired token or missing file. |
+| `GET` | `/customer` | Lists customer's download links (`?includeExpired=false`) → `DownloadLinkDto[]` (`id`, `fileName`, `downloadUrl`, `expiresUtc`, `productName`, `maxDownloads`, `downloadCount`, `remainingDownloads`, `lastDownloadUtc`, `isExpired`, `isDownloadLimitReached`; nullable when unlimited/unused). `401` unauthenticated, `404` no linked customer. |
+| `GET` | `/invoice/{invoiceId}` | Lists download links for `invoiceId` (Guid) → `DownloadLinkDto[]`. `401` unauthenticated, `403` foreign invoice, `404` missing. |
 
-```json
-[
-  {
-    "id": "...",
-    "providerAlias": "stripe",
-    "methodType": 0,
-    "cardBrand": "Visa",
-    "last4": "4242",
-    "expiryFormatted": "12/26",
-    "isExpired": false,
-    "displayLabel": "Visa ending in 4242",
-    "isDefault": true,
-    "iconHtml": "<svg>...</svg>"
-  }
-]
-```
-
-`methodType` (`SavedPaymentMethodType`) values: `0` (`Card`), `1` (`PayPal`), `2` (`BankAccount`), `3` (`Other`).
-
-### POST `/setup`
-
-Create a provider vault setup session (e.g., Stripe SetupIntent).
-
-**Request (`VaultSetupRequestDto`):**
-
-```json
-{
-  "providerAlias": "stripe",
-  "methodAlias": "cards-elements",
-  "returnUrl": "https://example.com/account/payment-methods",
-  "cancelUrl": "https://example.com/account/payment-methods"
+```javascript
+const downloads = await fetch('/api/merchello/downloads/customer', { credentials: 'include' }).then(r => r.json());
+for (const d of downloads) {
+  if (!d.isExpired && !d.isDownloadLimitReached) renderDownloadLink(d.downloadUrl, d.fileName, d.downloadCount, d.maxDownloads);
 }
-```
-
-**Response (`200`; `VaultSetupResponseDto`):**
-
-```json
-{
-  "success": true,
-  "setupSessionId": "...",
-  "clientSecret": "seti_..._secret_...",
-  "redirectUrl": null,
-  "providerCustomerId": "cus_...",
-  "sdkConfig": {}
-}
-```
-
-Returns `400` with `success: false` and `errorMessage` on failure.
-
-### POST `/confirm`
-
-Confirm vault setup and persist the saved payment method.
-
-**Request (`VaultConfirmRequestDto`):**
-
-```json
-{
-  "providerAlias": "stripe",
-  "setupSessionId": "...",
-  "paymentMethodToken": "pm_...",
-  "providerCustomerId": "cus_...",
-  "setAsDefault": true
-}
-```
-
-**Response (`200`):** `{ "success": true, "paymentMethod": { /* StorefrontSavedMethodDto */ } }`  
-Returns `400` with `{ "success": false, "error": "..." }` on failure.
-
-### POST `/{id}/set-default`
-
-Mark saved payment method `id` (Guid) as default.  
-**Responses:** `200` `{ "success": true, "message": "Default payment method updated." }`, `404` if missing or owned by another customer, `400` on error.
-
-### DELETE `/{id}`
-
-Delete saved payment method `id` (Guid).  
-**Responses:** `200` `{ "success": true, "message": "Payment method deleted." }`, `404` if missing or owned by another customer, `400` on error.
-
-### GET `/providers`
-
-List enabled payment providers that support vaulted payments and have vaulting turned on:
-
-```json
-[
-  {
-    "alias": "stripe",
-    "displayName": "Stripe",
-    "iconHtml": "<svg>...</svg>",
-    "requiresProviderCustomerId": true
-  }
-]
 ```
 
 ---
 
 ## Next Steps
 
-- [Checkout API Reference](checkout-api.md): complete checkout, shipping, discount, and payment endpoints
-- [Storefront Context](../storefront/storefront-context.md): server-side location, currency, and tax-inclusive display helpers
-- [Basket API (JavaScript)](../shopping/basket-api.md): frontend integration patterns and examples
-- [OpenAPI / Swagger Documentation](openapi-swagger.md): generating typed TypeScript clients
+- [Checkout API Reference](checkout-api.md) — complete checkout, gift card, discount, and payment endpoints
+- [Basket Service (C#)](../shopping/basket-service.md) — server-side `ICheckoutService` usage and login merging
+- [Storefront Context](../storefront/storefront-context.md) — server-side location, currency, and tax-inclusive helpers
+- [OpenAPI / Swagger Documentation](openapi-swagger.md) — generating typed TypeScript clients

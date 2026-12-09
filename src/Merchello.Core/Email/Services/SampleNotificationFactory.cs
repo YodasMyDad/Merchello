@@ -1,14 +1,20 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -62,17 +68,47 @@ public class SampleNotificationFactory : ISampleNotificationFactory
 
             // Payment notifications
             [typeof(PaymentCreatedNotification)] = () => new PaymentCreatedNotification(CreateSamplePayment()),
-            [typeof(PaymentRefundedNotification)] = () => new PaymentRefundedNotification(CreateSamplePayment(), CreateSampleRefundPayment()),
+            [typeof(PaymentFailedNotification)] = () =>
+            {
+                var invoice = CreateSampleInvoice();
+                return new PaymentFailedNotification(
+                    invoice.Id,
+                    "stripe",
+                    "txn_failed_sample123",
+                    isCancelled: false,
+                    reason: "Card declined by issuing bank",
+                    amount: invoice.Total,
+                    currencyCode: invoice.CurrencyCode,
+                    invoice: invoice);
+            },
+            [typeof(PaymentRefundedNotification)] = () =>
+            {
+                var originalPayment = CreateSamplePayment();
+                var refundPayment = CreateSampleRefundPayment(originalPayment.Invoice!);
+                return new PaymentRefundedNotification(originalPayment, refundPayment);
+            },
 
             // Order notifications
             [typeof(OrderCreatedNotification)] = () => new OrderCreatedNotification(CreateSampleOrder()),
             [typeof(OrderSavedNotification)] = () => new OrderSavedNotification(CreateSampleOrder()),
             [typeof(OrderStatusChangedNotification)] = () => new OrderStatusChangedNotification(CreateSampleOrder(), OrderStatus.Pending, OrderStatus.Processing),
+            [typeof(OrderCustomStatusChangedNotification)] = () => new OrderCustomStatusChangedNotification(
+                CreateSampleOrder(),
+                null,
+                new CustomOrderStatus
+                {
+                    Id = Guid.NewGuid(),
+                    Alias = "awaiting-engraving",
+                    Name = "Awaiting Engraving",
+                    ColorHex = "#8b5cf6",
+                    MappedOrderStatus = OrderStatus.Processing
+                },
+                "Assigned to engraving workshop"),
 
             // Shipment notifications
-            [typeof(ShipmentCreatedNotification)] = () => new ShipmentCreatedNotification(CreateSampleShipment()),
-            [typeof(ShipmentSavedNotification)] = () => new ShipmentSavedNotification(CreateSampleShipment()),
-            [typeof(ShipmentStatusChangedNotification)] = () => new ShipmentStatusChangedNotification(CreateSampleShipment(), ShipmentStatus.Preparing, ShipmentStatus.Shipped),
+            [typeof(ShipmentCreatedNotification)] = () => new ShipmentCreatedNotification(CreateSampleShipment(ShipmentStatus.Preparing)),
+            [typeof(ShipmentSavedNotification)] = () => new ShipmentSavedNotification(CreateSampleShipment(ShipmentStatus.Shipped)),
+            [typeof(ShipmentStatusChangedNotification)] = () => new ShipmentStatusChangedNotification(CreateSampleShipment(ShipmentStatus.Shipped), ShipmentStatus.Preparing, ShipmentStatus.Shipped),
 
             // Customer notifications
             [typeof(CustomerCreatedNotification)] = () => new CustomerCreatedNotification(CreateSampleCustomer()),
@@ -81,7 +117,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 CreateSampleCustomer(),
                 "sample-reset-token-abc123",
                 "https://example.com/reset-password?token=sample-reset-token-abc123",
-                DateTime.UtcNow.AddHours(24)),
+                DateTime.UtcNow.AddHours(1)),
 
             // Inventory notifications
             [typeof(LowStockNotification)] = () => new LowStockNotification(
@@ -99,7 +135,11 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "John Doe",
                 99.99m,
                 "USD",
-                "https://example.com/recover?token=abc123"),
+                "https://example.com/checkout/recover/sample-recovery-token",
+                formattedTotal: "$99.99",
+                lineItems: CreateSampleAbandonedLineItems(),
+                unsubscribeLink: "https://example.com/checkout/recovery/unsubscribe?token=sample-unsubscribe-token",
+                itemCount: 3),
             [typeof(CheckoutAbandonedFirstNotification)] = CreateAbandonedCheckoutNotification<CheckoutAbandonedFirstNotification>,
             [typeof(CheckoutAbandonedReminderNotification)] = CreateAbandonedCheckoutNotification<CheckoutAbandonedReminderNotification>,
             [typeof(CheckoutAbandonedFinalNotification)] = CreateAbandonedCheckoutNotification<CheckoutAbandonedFinalNotification>,
@@ -127,13 +167,54 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 CreateSampleFulfilmentRequest(),
                 "Sample Supplier Inc",
                 "supplier@example.com",
-                "New Order: ORD-00001")
+                "New Order: ORD-00001"),
+
+            // Gift card notifications
+            [typeof(GiftCardActivatedNotification)] = () => new GiftCardActivatedNotification(new GiftCard
+            {
+                Id = Guid.NewGuid(),
+                Code = "GC-ABCD-1234-EFGH",
+                InitialBalance = 50.00m,
+                CurrentBalance = 50.00m,
+                CurrencyCode = "USD",
+                Status = GiftCardStatus.Active,
+                CardType = GiftCardType.Digital,
+                RecipientEmail = "recipient@example.com",
+                RecipientName = "Jane Doe",
+                PersonalMessage = "Happy Birthday!"
+            }),
+            [typeof(GiftCardExpiringNotification)] = () => new GiftCardExpiringNotification(new GiftCard
+            {
+                Id = Guid.NewGuid(),
+                Code = "GC-ABCD-1234-EFGH",
+                InitialBalance = 50.00m,
+                CurrentBalance = 25.00m,
+                CurrencyCode = "USD",
+                Status = GiftCardStatus.Active,
+                CardType = GiftCardType.Digital,
+                RecipientEmail = "recipient@example.com",
+                RecipientName = "Jane Doe",
+                ExpirationDate = DateTime.UtcNow.AddDays(14)
+            }, 14),
+
+            // Draft order notifications
+            [typeof(DraftOrderLinkSentNotification)] = () => new DraftOrderLinkSentNotification(new DraftOrder
+            {
+                Id = Guid.NewGuid(),
+                DraftNumber = "DRF-0001",
+                Status = DraftOrderStatus.LinkSent,
+                CurrencyCode = "USD",
+                SubTotal = 120.00m,
+                Tax = 12.00m,
+                ShippingAmount = 10.00m,
+                Total = 142.00m,
+                CustomerEmail = "customer@example.com"
+            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7))
         };
     }
 
     private MerchelloNotification? TryCreateViaReflection(Type notificationType)
     {
-        // Check for parameterless constructor
         var parameterlessCtor = notificationType.GetConstructor(Type.EmptyTypes);
         if (parameterlessCtor == null)
             return null;
@@ -144,7 +225,6 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             if (instance == null)
                 return null;
 
-            // Populate settable properties with sample values
             PopulateSampleProperties(instance);
             return instance;
         }
@@ -188,7 +268,8 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "customername" or "name" => "John Doe",
                 "currencycode" => "USD",
                 "currencysymbol" => "$",
-                "recoverylink" => "https://example.com/recover?token=abc123",
+                "recoverylink" => "https://example.com/checkout/recover/sample-recovery-token",
+                "unsubscribelink" => "https://example.com/checkout/recovery/unsubscribe?token=sample-unsubscribe-token",
                 "formattedtotal" => "$99.99",
                 _ => "Sample Value"
             };
@@ -213,10 +294,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             };
         }
 
-        if (propertyType == typeof(Guid))
-            return Guid.NewGuid();
-
-        if (propertyType == typeof(Guid?))
+        if (propertyType == typeof(Guid) || propertyType == typeof(Guid?))
             return Guid.NewGuid();
 
         return null;
@@ -233,6 +311,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             {
                 Id = Guid.NewGuid(),
                 OrderId = orderId,
+                InvoiceId = invoiceId,
                 Sku = "SKU-001",
                 Name = "Sample Product",
                 Quantity = 1,
@@ -243,6 +322,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             {
                 Id = Guid.NewGuid(),
                 OrderId = orderId,
+                InvoiceId = invoiceId,
                 Sku = "SKU-002",
                 Name = "Another Product",
                 Quantity = 2,
@@ -261,7 +341,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             LineItems = lineItems
         };
 
-        return new Invoice
+        var invoice = new Invoice
         {
             Id = invoiceId,
             CustomerId = Guid.NewGuid(),
@@ -277,94 +357,46 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             CurrencySymbol = "$",
             DueDate = DateTime.UtcNow.AddDays(30)
         };
+
+        order.Invoice = invoice;
+        return invoice;
     }
 
     private Accounting.Models.Order CreateSampleOrder()
     {
-        var orderId = Guid.NewGuid();
-        var invoiceId = Guid.NewGuid();
-
-        var lineItems = new List<LineItem>
-        {
-            new()
-            {
-                Id = Guid.NewGuid(),
-                OrderId = orderId,
-                InvoiceId = invoiceId,
-                Sku = "SKU-001",
-                Name = "Sample Product",
-                Quantity = 1,
-                Amount = 49.99m,
-                LineItemType = LineItemType.Product
-            }
-        };
-
-        var order = new Accounting.Models.Order
-        {
-            Id = orderId,
-            InvoiceId = invoiceId,
-            WarehouseId = Guid.NewGuid(),
-            Status = OrderStatus.Processing,
-            ShippingCost = 9.99m,
-            LineItems = lineItems,
-            Invoice = new Invoice
-            {
-                Id = invoiceId,
-                CustomerId = Guid.NewGuid(),
-                InvoiceNumber = "INV-00001",
-                PurchaseOrder = SamplePurchaseOrder,
-                BillingAddress = CreateSampleAddress(),
-                ShippingAddress = CreateSampleAddress(),
-                SubTotal = 49.99m,
-                Tax = 5.00m,
-                Total = 64.98m,
-                CurrencyCode = "USD",
-                CurrencySymbol = "$"
-            }
-        };
-
+        var invoice = CreateSampleInvoice();
+        var order = invoice.Orders!.First();
+        order.Status = OrderStatus.Processing;
         return order;
     }
 
     private Payment CreateSamplePayment()
     {
-        var invoiceId = Guid.NewGuid();
+        var invoice = CreateSampleInvoice();
 
         return new Payment
         {
             Id = Guid.NewGuid(),
-            InvoiceId = invoiceId,
-            Amount = 99.99m,
-            CurrencyCode = "USD",
+            InvoiceId = invoice.Id,
+            Amount = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
             PaymentMethod = "Credit Card",
             PaymentProviderAlias = "stripe",
             PaymentSuccess = true,
             TransactionId = "txn_sample123",
-            Invoice = new Invoice
-            {
-                Id = invoiceId,
-                CustomerId = Guid.NewGuid(),
-                InvoiceNumber = "INV-00001",
-                PurchaseOrder = SamplePurchaseOrder,
-                BillingAddress = CreateSampleAddress(),
-                ShippingAddress = CreateSampleAddress(),
-                SubTotal = 89.99m,
-                Tax = 10.00m,
-                Total = 99.99m,
-                CurrencyCode = "USD",
-                CurrencySymbol = "$"
-            }
+            Invoice = invoice
         };
     }
 
-    private Payment CreateSampleRefundPayment()
+    private Payment CreateSampleRefundPayment(Invoice invoice)
     {
         return new Payment
         {
             Id = Guid.NewGuid(),
-            InvoiceId = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Invoice = invoice,
             Amount = -25.00m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             PaymentMethod = "Credit Card",
             PaymentProviderAlias = "stripe",
             PaymentType = Payments.Models.PaymentType.Refund,
@@ -374,32 +406,35 @@ public class SampleNotificationFactory : ISampleNotificationFactory
         };
     }
 
-    private Shipment CreateSampleShipment()
+    private Shipment CreateSampleShipment(ShipmentStatus status)
     {
-        var shipmentId = Guid.NewGuid();
-        var orderId = Guid.NewGuid();
+        var order = CreateSampleOrder();
 
         return new Shipment
         {
-            Id = shipmentId,
-            OrderId = orderId,
-            WarehouseId = Guid.NewGuid(),
+            Id = Guid.NewGuid(),
+            OrderId = order.Id,
+            Order = order,
+            WarehouseId = order.WarehouseId,
             Address = CreateSampleAddress(),
             TrackingNumber = "1Z999AA10123456784",
             TrackingUrl = "https://www.ups.com/track?tracknum=1Z999AA10123456784",
             Carrier = "UPS",
-            Status = ShipmentStatus.Shipped,
-            ShippedDate = DateTime.UtcNow,
+            Status = status,
+            ShippedDate = status is ShipmentStatus.Shipped or ShipmentStatus.Delivered ? DateTime.UtcNow : null,
+            ActualDeliveryDate = status == ShipmentStatus.Delivered ? DateTime.UtcNow : null,
             LineItems =
             [
                 new LineItem
                 {
                     Id = Guid.NewGuid(),
-                    OrderId = orderId,
+                    OrderId = order.Id,
+                    InvoiceId = order.InvoiceId,
                     Sku = "SKU-001",
                     Name = "Sample Product",
                     Quantity = 1,
-                    Amount = 49.99m
+                    Amount = 49.99m,
+                    LineItemType = LineItemType.Product
                 }
             ]
         };
@@ -455,7 +490,7 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 MaxDownloads = 5,
                 DownloadCount = 0,
                 DateCreated = DateTime.UtcNow,
-                DownloadUrl = "https://example.com/download?token=sample-download-token-abc123"
+                DownloadUrl = "https://example.com/api/merchello/downloads/sample-download-token-abc123"
             }
         ];
     }
@@ -501,6 +536,38 @@ public class SampleNotificationFactory : ISampleNotificationFactory
         };
     }
 
+    private static List<AbandonedCheckoutLineItemSnapshot> CreateSampleAbandonedLineItems() =>
+    [
+        new AbandonedCheckoutLineItemSnapshot
+        {
+            Sku = "SKU-001",
+            Name = "Sample Product - Black / Medium",
+            ProductRootName = "Sample Product",
+            SelectedOptions =
+            [
+                new SelectedOptionDto { OptionName = "Color", ValueName = "Black" },
+                new SelectedOptionDto { OptionName = "Size", ValueName = "Medium" }
+            ],
+            Quantity = 1,
+            UnitPrice = 59.99m,
+            FormattedUnitPrice = "$59.99",
+            LineTotal = 59.99m,
+            FormattedLineTotal = "$59.99"
+        },
+        new AbandonedCheckoutLineItemSnapshot
+        {
+            Sku = "SKU-002",
+            Name = "Another Product",
+            ProductRootName = "Another Product",
+            SelectedOptions = [],
+            Quantity = 2,
+            UnitPrice = 20.00m,
+            FormattedUnitPrice = "$20.00",
+            LineTotal = 40.00m,
+            FormattedLineTotal = "$40.00"
+        }
+    ];
+
     private static T CreateAbandonedCheckoutNotification<T>() where T : CheckoutAbandonedNotificationBase, new()
     {
         var notification = new T
@@ -512,9 +579,12 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             BasketTotal = 99.99m,
             CurrencyCode = "USD",
             CurrencySymbol = "$",
-            RecoveryLink = "https://example.com/recover?token=abc123",
+            RecoveryLink = "https://example.com/checkout/recover/sample-recovery-token",
+            UnsubscribeLink = "https://example.com/checkout/recovery/unsubscribe?token=sample-unsubscribe-token",
+            AcceptsMarketing = true,
             FormattedTotal = "$99.99",
-            ItemCount = 3
+            ItemCount = 3,
+            LineItems = CreateSampleAbandonedLineItems()
         };
         // EmailSequenceNumber is set by the constructor of T
         return notification;

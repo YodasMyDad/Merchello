@@ -17,27 +17,30 @@ export function registerStores(Alpine) {
             if (!api) return;
 
             const result = await api.basket.getCount();
-            if (result.success) {
-                this.count = result.data.itemCount;
-                this.total = result.data.total;
-                this.formattedTotal = result.data.formattedTotal;
+            if (result.success && result.data) {
+                this.count = result.data.itemCount ?? 0;
+                this.total = result.data.displayTotal ?? result.data.total ?? 0;
+                this.formattedTotal = result.data.formattedDisplayTotal || result.data.formattedTotal || "";
             }
         },
 
         update(count, total, formattedTotal) {
-            this.count = count;
-            this.total = total;
-            this.formattedTotal = formattedTotal;
+            this.count = count ?? 0;
+            this.total = total ?? 0;
+            this.formattedTotal = formattedTotal || "";
         }
     });
 
     Alpine.store("country", {
         code: "",
         name: "",
+        regionCode: "",
         countries: [],
         isLoading: false,
+        isInitialized: false,
 
         async init() {
+            if (this.isInitialized) return;
             await this.fetch();
         },
 
@@ -46,32 +49,43 @@ export function registerStores(Alpine) {
             if (!api) return;
 
             const result = await api.shipping.getCountries();
-            if (result.success) {
-                this.countries = result.data.countries;
-                this.code = result.data.current.code;
-                this.name = result.data.current.name;
+            if (result.success && result.data) {
+                this.countries = result.data.countries || [];
+                this.code = result.data.current?.code || "";
+                this.name = result.data.current?.name || "";
+                this.regionCode = result.data.currentRegionCode || "";
+                this.isInitialized = true;
             }
         },
 
         async setCountry(code) {
             const api = getApi();
-            if (!api) return;
+            if (!api || !code || code === this.code) return;
 
             this.isLoading = true;
-            const result = await api.shipping.setCountry(code);
-            if (result.success) {
-                this.code = result.data.countryCode;
-                this.name = result.data.countryName;
-                window.location.reload();
+            try {
+                const result = await api.shipping.setCountry(code);
+                if (result.success && result.data) {
+                    this.code = result.data.countryCode;
+                    this.name = result.data.countryName;
+                    this.regionCode = "";
+                    window.location.reload();
+                } else {
+                    Alpine.store("toast").show(
+                        result.error || "Unable to update shipping country. Please try again.",
+                        "danger"
+                    );
+                }
+            } finally {
+                this.isLoading = false;
             }
-            this.isLoading = false;
         }
     });
 
     Alpine.store("toast", {
-        show(message, type = "success", duration = 3000) {
+        show(message, type = "success", duration = 4000, action = null) {
             window.dispatchEvent(new CustomEvent("show-toast", {
-                detail: { message, type, duration }
+                detail: { message, type, duration, action }
             }));
         }
     });
@@ -88,12 +102,15 @@ export function registerStores(Alpine) {
         },
 
         formatDisplayPrice(displayPrice) {
-            return new Intl.NumberFormat(undefined, {
-                style: "currency",
-                currency: this.code || "USD",
+            const numeric = Number(displayPrice);
+            const safeValue = Number.isFinite(numeric) ? numeric : 0;
+            const isNegative = safeValue < 0;
+            const formattedNumber = new Intl.NumberFormat(undefined, {
                 minimumFractionDigits: this.decimals,
                 maximumFractionDigits: this.decimals
-            }).format(displayPrice);
+            }).format(Math.abs(safeValue));
+
+            return `${isNegative ? "-" : ""}${this.symbol}${formattedNumber}`;
         }
     });
 }

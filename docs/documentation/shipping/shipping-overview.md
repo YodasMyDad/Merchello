@@ -1,10 +1,10 @@
 ---
-description: Choose between flat-rate and live carrier shipping, understand Simple vs Advanced mode setup, and follow Merchello's shipping architecture and selection key contract.
+description: Choose between flat-rate and live carrier shipping, understand Simple vs Advanced mode, order grouping strategies, package configuration, HS codes, and Merchello's selection key contract.
 ---
 
 # Shipping System Overview
 
-Merchello supports both **flat-rate** destination-based shipping and **dynamic real-time carrier rates** across six built-in providers, organized around warehouses and order groups.
+Merchello supports **flat-rate** destination-based shipping and **dynamic real-time carrier rates** across six built-in providers, organized around warehouses, order groups, and product packages.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -32,19 +32,17 @@ Merchello supports both **flat-rate** destination-based shipping and **dynamic r
 </figure>
 </div>
 
-## Which Shipping Setup Should I Choose?
+## Choosing a Setup & Built-in Providers
 
-| Approach | Best For | Pros & Trade-Offs |
-|----------|----------|-------------------|
-| **[Flat Rate](flat-rate-shipping.md)** (`flat-rate`) | Simple pricing, free shipping, weight tiers, postcode surcharges, Click & Collect | Zero external API latency or credentials; predictable checkout pricing and delivery-date picker support. |
-| **Direct Carrier** ([FedEx](dynamic-shipping-providers.md#fedex), [UPS](dynamic-shipping-providers.md#ups), [DHL Express](dynamic-shipping-providers.md#dhl-express)) | Stores with their own carrier contract & negotiated rates | Live quotes from your shipper account based on exact box weights, dimensions, and addresses. Requires carrier developer credentials and accurate product packaging. |
-| **Multi-Carrier Aggregator** ([EasyPost](dynamic-shipping-providers.md#easypost), [Shipmondo](dynamic-shipping-providers.md#shipmondo)) | Quoting multiple carriers through a single API key | EasyPost covers US/global carriers (USPS, UPS, FedEx, DHL); Shipmondo covers Nordic/European carriers (GLS, PostNord, DAO, Bring, DHL). |
-| **Hybrid (Flat Rate + Dynamic)** | Most growing stores | Offer a flat-rate Standard/Free option alongside live Express/Overnight carrier rates, and keep flat-rate options selectable if a carrier API ever times out. |
-
-## Built-in Providers
+| Approach | Best For | Key Characteristics |
+| --- | --- | --- |
+| **[Flat Rate](flat-rate-shipping.md)** (`flat-rate`) | Simple pricing, free shipping, weight tiers, postcode surcharges, Click & Collect | Static DB lookup (`ShippingOption`, `ShippingCost`, weight tiers, postcode rules); zero external latency; delivery-date picker support. |
+| **Direct Carrier** ([FedEx](dynamic-shipping-providers.md#fedex), [UPS](dynamic-shipping-providers.md#ups), [DHL Express](dynamic-shipping-providers.md#dhl-express)) | Stores with own carrier contracts & negotiated rates | Live REST quotes (`ConfigCapabilities.UsesLiveRates = true`) from exact box weights/dimensions/addresses; per-warehouse filtering & markups via `WarehouseProviderConfig`. |
+| **Multi-Carrier Aggregator** ([EasyPost](dynamic-shipping-providers.md#easypost), [Shipmondo](dynamic-shipping-providers.md#shipmondo)) | Quoting multiple carriers with one API key | EasyPost (US/global: USPS, UPS, FedEx, DHL); Shipmondo (Nordic/European: GLS, PostNord, DAO, Bring, DHL). |
+| **Hybrid (Flat Rate + Dynamic)** | Most growing stores | Flat-rate Standard/Free alongside live Express/Overnight, with flat-rate fallback if a carrier API times out. |
 
 | Provider | Key | Type | Live Rates | Delivery Dates | Tracking | International |
-| -------- | --- | ---- | ---------- | -------------- | -------- | ------------- |
+| --- | --- | --- | --- | --- | --- | --- |
 | [Flat Rate](flat-rate-shipping.md) | `flat-rate` | Static (DB lookup) | No | Yes | No | Yes |
 | [FedEx](dynamic-shipping-providers.md#fedex) | `fedex` | Dynamic (REST API) | Yes | No | Yes | Yes |
 | [UPS](dynamic-shipping-providers.md#ups) | `ups` | Dynamic (REST API) | Yes | No | Yes | Yes |
@@ -52,109 +50,138 @@ Merchello supports both **flat-rate** destination-based shipping and **dynamic r
 | [EasyPost](dynamic-shipping-providers.md#easypost) | `easypost` | Dynamic (Aggregator) | Yes | No | Yes | Yes |
 | [Shipmondo](dynamic-shipping-providers.md#shipmondo) | `shipmondo` | Dynamic (Aggregator) | Yes | No | Yes | Yes |
 
-- **Flat-rate providers** resolve pre-configured costs from `ShippingOption`, `ShippingCost`, weight tiers, and postcode rules with no external API calls.
-- **Dynamic providers** (`ConfigCapabilities.UsesLiveRates = true`) fetch live rates from carrier APIs using package weights, dimensions, and origin/destination addresses. Services are discovered dynamically per route and filtered or marked up per warehouse via `WarehouseProviderConfig`.
-
 !!! important "Never mix live-rate providers with fixed costs"
-    Dynamic providers (`UsesLiveRates = true`) must not rely on fixed-cost entries in the database. If you want a carrier-named option at a fixed price (for example, `"FedEx Ground $8.99"`), create it with `ProviderKey = "flat-rate"`.
+    Dynamic providers (`UsesLiveRates = true`) must not rely on fixed-cost DB entries. For a carrier-named option at a fixed price (e.g., `"FedEx Ground $8.99"`), create it with `ProviderKey = "flat-rate"`.
 
-## Simple Mode vs Advanced Mode
+### Simple Mode vs Advanced Mode
 
-Where you manage shipping options in the backoffice depends on your store mode (configured under **Merchello > Settings**; see [Store Settings & Modes](../store-configuration/store-settings.md)):
+Configured under **Merchello > Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
 
-- **Simple Mode** (single-warehouse stores, default on fresh installs): manage service regions, flat-rate options, and warehouse carrier settings in one place under **Merchello > Shipping**. Checkout displays a single simplified `"Shipping"` group label.
-- **Advanced Mode** (multi-warehouse, supplier, or 3PL stores): manage service regions, flat-rate options, and per-warehouse dynamic provider configs individually under **Merchello > Warehouses > [Warehouse]**.
-- **Global carrier credentials** (FedEx, UPS, DHL Express, EasyPost, Shipmondo) are always configured under **Merchello > Providers > Shipping** in both modes.
+- **Simple Mode** (single-warehouse default): manage service regions, flat-rate options, and warehouse carrier settings under **Merchello > Shipping**. Checkout displays a single `"Shipping"` group label.
+- **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, and per-warehouse `WarehouseProviderConfig` under **Merchello > Warehouses > [Warehouse]**.
+- **Global carrier credentials** always live under **Merchello > Providers > Shipping** in both modes.
 
-## Before Shipping Works at Checkout
+### Checkout Prerequisites
 
-If checkout shows *"No shipping options available"*, verify these four prerequisites in order:
+If checkout shows *"No shipping options available"*, verify:
 
-1. **Warehouse with origin address:** You have at least one warehouse with an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
-2. **Service regions enabled:** The warehouse lists the customer's shipping country/state as a serviceable region. Otherwise `Warehouse.CanServeRegion()` excludes it.
-3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (with available stock or untracked stock) and has package weights/dimensions configured when using weight tiers or live carriers.
-4. **Rates configured:** The warehouse has at least one Flat Rate shipping option **or** a Dynamic Shipping Provider enabled both globally (**Merchello > Providers > Shipping**) and on the warehouse (`WarehouseProviderConfig`).
+1. **Warehouse origin address:** At least one warehouse has an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
+2. **Service regions enabled:** The warehouse covers the customer's shipping country/state (`Warehouse.CanServeRegion()`).
+3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (in stock or untracked) with package weights/dimensions for weight tiers or live carriers.
+4. **Rates configured:** At least one Flat Rate option **or** a Dynamic Provider enabled both globally (**Merchello > Providers > Shipping**) and on the warehouse (`WarehouseProviderConfig`).
 
-## Architecture
-
-Shipping is split across three core services:
+## Architecture & Single Sources of Truth
 
 | Service | Responsibility | Source |
-| ------- | -------------- | ------ |
-| `IShippingService` | Basket/product shipping orchestration; calls the active `IOrderGroupingStrategy` | [IShippingService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) |
+| --- | --- | --- |
+| `IShippingService` | Basket/product shipping orchestration; resolves and invokes active `IOrderGroupingStrategy` | [IShippingService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) |
 | `IShippingQuoteService` | Quote retrieval and 10-minute caching (`shipping-quote:` prefix, `shipping-quotes` tag) | [IShippingQuoteService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingQuoteService.cs) |
-| `IShippingCostResolver` | Single source of truth for flat-rate base cost and weight-tier resolution | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
+| `IShippingCostResolver` | Flat-rate base cost and weight-tier resolution | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
 
 !!! important "Single sources of truth"
-    Always call `IShippingService.GetShippingOptionsForBasket()` for basket options, `IShippingQuoteService.GetQuotes*()` for quotes, and `IShippingCostResolver.ResolveBaseCost()` for flat-rate fallback resolution. Do not reimplement cost-matching logic elsewhere.
+    Always enter through `IShippingService.GetShippingOptionsForBasket()` (never call grouping strategies directly), `IShippingQuoteService.GetQuotes*()`, and `IShippingCostResolver.ResolveBaseCost()`. Never reimplement cost-matching logic elsewhere.
 
 ### Flat-Rate Cost Resolution Priority
 
-[`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) evaluates destination costs in strict order:
-
-1. **State/Region:** exact country + region code (e.g., `US` + `CA`)
-2. **Country:** country code with no region (e.g., `US`)
-3. **Universal:** wildcard `*` with no region
-4. **Fixed Cost:** option's `FixedCost` fallback (normalized to `0` for `flat-rate` when `null`)
+[`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) evaluates destination costs in strict order: **1. State/Region** (`US` + `CA`) → **2. Country** (`US`, no region) → **3. Universal** (`*`, no region) → **4. `FixedCost` fallback** (normalized to `0` for `flat-rate` when `null`):
 
 ```csharp
 decimal? cost = shippingCostResolver.ResolveBaseCost(
-    costs: shippingOption.ShippingCosts,
-    countryCode: "US",
-    regionCode: "CA",
-    fixedCostFallback: shippingOption.FixedCost);
+    costs: shippingOption.ShippingCosts, countryCode: "US", regionCode: "CA", fixedCostFallback: shippingOption.FixedCost);
 ```
 
-### Warehouse-Based Allocation
-
-Each warehouse defines serviceable countries/regions, assigned shipping options, optional dynamic provider configs (`WarehouseProviderConfig`), and stock priority. At checkout, items are allocated to warehouses in order:
-
-1. `ProductRootWarehouse.PriorityOrder`
-2. Service region eligibility (`Warehouse.CanServeRegion()`)
-3. Stock availability (`Stock - Reserved >= quantity`)
-
-## Shipping vs Fulfilment
-
-Merchello keeps customer-facing rate quoting strictly separate from back-of-house logistics:
+### Shipping vs Fulfilment
 
 | Concern | Shipping (`IShippingProvider`) | Fulfilment (`IFulfilmentProvider`) |
-| ------- | ------------------------------ | ---------------------------------- |
-| Purpose | Checkout rates and delivery options | 3PL submission, status tracking, inventory sync |
-| Lifecycle | Checkout (before payment) | Post-payment order processing |
+| --- | --- | --- |
+| Purpose & Lifecycle | Checkout rates and delivery options (before payment) | 3PL submission, status tracking, inventory sync (post-payment) |
 | Built-in providers | Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo | ShipBob, Supplier Direct |
 
-Never mix carrier quoting logic with warehouse submission logic. The only bridge is the inferred `ShippingServiceCategory` (`Standard`, `Express`, `Overnight`, `Economy`), which fulfilment providers map to their own shipping method names. See [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
+Never mix carrier quoting with warehouse submission. The only bridge is inferred `ShippingServiceCategory` (`Standard`, `Express`, `Overnight`, `Economy`), which fulfilment providers map to their own method names ([Fulfilment Overview](../fulfilment/fulfilment-overview.md)).
 
-## Checkout Flow & Selection Key Contract
+## Selection Key Contract & Product Restrictions
 
-1. Customer enters a shipping address (country/region).
-2. `IShippingService.GetShippingOptionsForBasket()` delegates to the active `IOrderGroupingStrategy` to group shippable items by warehouse.
-3. Each group resolves flat-rate options (including grouped package weight tiers) and live carrier quotes (unless blocked).
-4. Customer selects one option per group; totals recalculate and selections + dynamic `QuotedCosts` are saved to the checkout session.
-
-Shipping selections use a stable wire-protocol key contract parsed by [`SelectionKeyExtensions.TryParse()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs):
+Shipping selections use a stable wire-protocol contract parsed by [`SelectionKeyExtensions.TryParse()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs):
 
 | Type | Format | Example | Parsed Output |
-| ---- | ------ | ------- | ------------- |
+| --- | --- | --- | --- |
 | Flat-rate | `so:{guid}` | `so:a1b2c3d4-...` | `shippingOptionId` (legacy plain GUID also accepted) |
 | Dynamic | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` | `providerKey`, `serviceCode` |
 
 During order creation, parsed keys populate `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`. Preserve `QuotedCosts` in the checkout session so dynamic rates shown at selection time match what the customer pays.
 
-### Product Shipping Restrictions
+**Product-level shipping controls:**
 
-- **`ProductRoot.AllowExternalCarrierShipping = false`:** suppresses dynamic carrier options for the entire shipping group containing that product (flat-rate only).
-- **`ProductRoot.IsDigitalProduct = true`:** excluded from shipping groups entirely.
-- **Allow/Exclude Lists:** `Product.ShippingRestrictionMode` (`None`, `AllowList`, `ExcludeList`) filters `AllowedShippingOptions` / `ExcludedShippingOptions`.
-- **Package Configuration:** weights and dimensions drive weight tiers and live carrier quotes.
+- `ProductRoot.AllowExternalCarrierShipping = false`: suppresses dynamic carrier options for the entire shipping group containing that product (flat-rate only).
+- `ProductRoot.IsDigitalProduct = true`: excluded from shipping groups entirely.
+- `Product.ShippingRestrictionMode` (`None`, `AllowList`, `ExcludeList`): filters `AllowedShippingOptions` / `ExcludedShippingOptions`.
 
-## IShippingService Reference
+## Order Grouping Strategies
 
-Defined in [`IShippingService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs):
+Order grouping splits a basket into one or more **OrderGroups** at checkout; each group gets its own shipping selector and becomes a separate `Order` under the single `Invoice`:
+
+- **Single warehouse:** one group (`"Shipping"` in Simple Mode).
+- **Multi-warehouse:** separate groups per origin (e.g., `"Shipment from London"` and `"Shipment from New York"`), each showing only that warehouse's options and summing into one checkout total.
+
+### Default Strategy (`default-warehouse`)
+
+[`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs) (`"default-warehouse"`):
+
+1. Fails fast if `ShippingAddress.CountryCode` is empty.
+2. Skips `ProductRoot.IsDigitalProduct = true` items.
+3. Selects warehouses via `IWarehouseService.SelectWarehouseForProduct()` in strict priority: `ProductRootWarehouse.PriorityOrder` → `Warehouse.CanServeRegion()` → stock (`Stock - Reserved >= quantity`).
+4. Splits multi-warehouse stock cleanly across separate groups when no single warehouse can fulfil the quantity.
+5. Groups items sharing the same warehouse and compatible shipping options (or per-line-item `LineItemShippingSelections` during order edits).
+6. Sums each group's combined package weights and applies flat-rate weight tiers and postcode rules.
+7. Queries `IShippingQuoteService.GetQuotesForWarehouseAsync()` sequentially per group (skipped if any item has `AllowExternalCarrierShipping = false`).
+
+### Customizing Grouping
+
+| Need | Recommended Approach |
+| --- | --- |
+| Standard single/multi-warehouse priority & split-stock routing | Keep `"default-warehouse"`. |
+| Rename groups, filter options for specific buyers, add handling fees, or block delivery | Handle cancelable `OrderGroupingModifyingNotification` (without reimplementing allocation/quoting). |
+| Group by a custom axis (marketplace `VendorId`, cold-chain, pre-order dates) | Implement [`IOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/Interfaces/IOrderGroupingStrategy.cs) ([Custom Order Grouping Strategies](../extending/custom-order-grouping.md)). |
+
+Activate a custom strategy in `appsettings.json` (`OrderGroupingStrategyResolver` matches metadata key first, then `FullName`/`AssemblyQualifiedName`, falling back to `"default-warehouse"`; `ExtensionManager` discovers implementations automatically, or pass external assemblies to `AddMerchello(pluginAssemblies)`):
+
+```json
+{ "Merchello": { "OrderGroupingStrategy": "vendor-grouping" } }
+```
+
+!!! tip "Invariants for custom strategies"
+    Fail fast with `OrderGroupingResult.Fail("Country required")` when `CountryCode` is empty; generate **deterministic `GroupId`** values (default: MD5 of `warehouseId` + sorted option IDs) so selections survive recalculations; call `.UnwrapJsonElement()` on `ExtendedData` values; honor `AllowExternalCarrierShipping = false` and skip `IsDigitalProduct = true`. `ShippingService` / `CheckoutService` publish `OrderGroupingModifyingNotification` (cancelable) and `OrderGroupingNotification` (read-only) centrally — strategies must **not** publish them directly.
+
+| Type | Properties |
+| --- | --- |
+| `OrderGroup` | `GroupId` (`Guid`), `GroupName` (`string`), `WarehouseId` (`Guid?`, nullable for non-warehouse strategies), `LineItems` (`List<ShippingLineItem>`), `AvailableShippingOptions` (`List<ShippingOptionInfo>`), `SelectedShippingOptionId` (`string?`, `SelectionKey`), `Metadata` (`Dictionary<string, object>`) |
+| `OrderGroupingContext` | `Basket`, `BillingAddress`/`ShippingAddress`, `CustomerId`/`CustomerEmail`, preloaded `Products` (`IReadOnlyDictionary<Guid, Product>`) & `Warehouses` (`IReadOnlyDictionary<Guid, Warehouse>`), `SelectedShippingOptions` (`GroupId → SelectionKey`), `LineItemShippingSelections` (`(WarehouseId, SelectionKey)` order-edit overrides), `ExtendedData` |
+
+## Package Configuration and Customs HS Codes
+
+Configure physical box weights and dimensions under **Merchello > Products > [Product]** (stored in metric units on [`ProductPackage`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductPackage.cs)):
+
+| Property | Type | Unit | Notes |
+| --- | --- | --- | --- |
+| `Weight` | `decimal` | `kg` | Required for flat-rate weight tiers and live carrier quotes |
+| `LengthCm`, `WidthCm`, `HeightCm` | `decimal?` | `cm` | Optional for flat-rate; strongly recommended for carrier dimensional weight |
+
+- **Root vs variant inheritance:** `Product.PackageConfigurations` (when non-empty) **completely replaces** `ProductRoot.DefaultPackageConfigurations`; when empty, variants inherit root defaults:
+  ```csharp
+  var packages = product.PackageConfigurations.Count > 0
+      ? product.PackageConfigurations
+      : product.ProductRoot?.DefaultPackageConfigurations ?? [];
+  ```
+- **Multi-box products:** Multiple `ProductPackage` entries emit one `ShipmentPackage` per box per unit (e.g., qty `3` × `2` boxes = `6` packages).
+- **Add-on weight merging:** Dependent add-ons (matched via `ExtendedData["ParentLineItemId"]`, falling back to `DependantLineItemSku`) add `ExtendedData["WeightKg"]` into the **first package** of each parent unit rather than creating synthetic extra boxes; if the parent has no packages, a single `ShipmentPackage(addonWeightPerUnit)` is created.
+- **Carrier fallbacks & unit conversions:** All 5 dynamic providers fall back to a single `0.5 kg` package if no positive package weight is configured. FedEx (US origins) and UPS (US/PR origins) automatically convert metric packages to `lb` and rounded-up whole `in`, while non-US origins send `kg` and whole `cm` (UPS adds a `10 × 10 × 10 cm` fallback for GB/PL domestic shipments without dimensions); DHL Express sends `kg` (min `0.1 kg`) and `cm` (defaulting missing dimensions to `10 × 10 × 10 cm`); EasyPost converts `kg → oz` (min `0.1 oz`) and `cm → in`; Shipmondo converts `kg → rounded-up integer g` and rounds dimensions up (`Math.Ceiling`) to whole `cm`.
+- **Customs HS codes:** Store Harmonized System tariff codes at the variant level on `Product.HsCode` (consumed by carrier integrations and fulfilment product sync).
+
+## `IShippingService` Reference & Shipping Tax
 
 | Method | Purpose |
-| ------ | ------- |
-| `GetShippingOptionsForBasket(parameters, ct)` | Grouped shipping options for a basket via the active `IOrderGroupingStrategy` |
+| --- | --- |
+| `GetShippingOptionsForBasket(parameters, ct)` | Grouped shipping options via active `IOrderGroupingStrategy` |
 | `GetShippingSummaryForReview(basket, address, selections, ct)` | Shipping summary for order review |
 | `GetRequiredWarehouses(basket, address, ct)` | Warehouses required to fulfil the basket |
 | `GetAllShippingOptions(ct)` | All configured shipping options |
@@ -164,25 +191,14 @@ Defined in [`IShippingService.cs`](https://github.com/YodasMyDad/Merchello/blob/
 | `GetFulfillmentOptionsForProductAsync(productId, country, state, ct)` | Best fulfilling warehouse and stock status for a destination |
 | `GetDefaultFulfillingWarehouseAsync(productId, ct)` | Default highest-priority warehouse with stock when no address is known |
 
-## Shipping Tax
-
-Shipping tax configuration is queried from [`ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProviderManager.cs) as a [`ShippingTaxConfigurationResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Models/ShippingTaxConfigurationResult.cs):
-
-| Mode | Behavior |
-| ---- | -------- |
-| `NotTaxed` | Shipping is exempt from tax |
-| `FixedRate` | Applies the returned fixed tax rate to shipping |
-| `Proportional` | Weighted average of basket item tax rates (EU/UK VAT) via [`ITaxCalculationService.CalculateProportionalShippingTax()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxCalculationService.cs) |
-| `ProviderCalculated` | Active external tax provider calculates shipping tax from full order context (Avalara, Stripe Tax, TaxJar) |
-
-Never hardcode shipping tax rates or reimplement the proportional formula outside `ITaxCalculationService`. See [Shipping Tax](../tax/shipping-tax.md).
+**Shipping tax** is resolved via [`ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProviderManager.cs) returning [`ShippingTaxConfigurationResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Models/ShippingTaxConfigurationResult.cs) (`NotTaxed`, `FixedRate`, `Proportional` via `ITaxCalculationService.CalculateProportionalShippingTax()`, or `ProviderCalculated`). Never hardcode rates or duplicate proportional math — see [Shipping Tax](../tax/shipping-tax.md).
 
 ## Next Steps
 
 - [Flat Rate Shipping](flat-rate-shipping.md): destination pricing, weight tiers, postcode rules, and setup recipes
 - [Dynamic Shipping Providers](dynamic-shipping-providers.md): FedEx, UPS, DHL Express, EasyPost, and Shipmondo setup
-- [Package Configuration](package-configuration.md): product weights, box dimensions, and HS codes
-- [Order Grouping Strategies](order-grouping.md): how baskets split into shipment groups
+- [Custom Order Grouping Strategies](../extending/custom-order-grouping.md): step-by-step custom `IOrderGroupingStrategy` walkthrough
 - [Shipments](shipments.md): creating shipments and tracking numbers after checkout
-- [Checkout Shipping Selection](../checkout/checkout-shipping.md): wiring shipping selectors on the storefront
+- [Checkout Steps](../checkout/checkout-steps.md): wiring shipping selectors on the storefront
 - [Creating Shipping Providers](../extending/creating-shipping-providers.md): authoring a custom carrier integration
+- [Notification System](../notifications/notification-system.md): handling `OrderGroupingModifyingNotification`

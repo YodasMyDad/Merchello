@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Notifications.Invoice;
@@ -115,7 +116,7 @@ public class InvoiceSavedPdfAttachment(
                     {
                         if (order.LineItems == null) continue;
 
-                        foreach (var item in order.LineItems)
+                        foreach (var item in order.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
                         {
                             rows.Add(
                             [
@@ -138,6 +139,14 @@ public class InvoiceSavedPdfAttachment(
                 pdfService.DrawText(graphics, "Subtotal:", totalsX, yPosition);
                 pdfService.DrawText(graphics, FormatCurrency(invoice.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
                 yPosition += 18;
+
+                var totalShippingCost = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+                if (totalShippingCost > 0)
+                {
+                    pdfService.DrawText(graphics, "Shipping:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(totalShippingCost, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                    yPosition += 18;
+                }
 
                 if (invoice.Discount > 0)
                 {

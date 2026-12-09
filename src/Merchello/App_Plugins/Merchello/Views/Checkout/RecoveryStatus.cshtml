@@ -1,0 +1,36 @@
+@model Merchello.Models.CheckoutRecoveryStatusViewModel
+@{
+    Layout = Model.LayoutViewName;
+}
+
+<div class="max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 shadow-sm text-center">
+    <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+        @if (Model.StatusCode == "already-completed")
+        {
+            <svg class="h-6 w-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+        }
+        else
+        {
+            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+            </svg>
+        }
+    </div>
+
+    <h1 class="font-heading text-xl font-semibold text-gray-900">@Model.Heading</h1>
+    <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
+
+    <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <a href="@Model.StoreHomeUrl" class="checkout-button-primary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
+            Continue shopping
+        </a>
+        @if (!string.IsNullOrWhiteSpace(Model.Store.Email))
+        {
+            <a href="mailto:@Model.Store.Email" class="checkout-button-secondary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
+                Contact support
+            </a>
+        }
+    </div>
+</div>

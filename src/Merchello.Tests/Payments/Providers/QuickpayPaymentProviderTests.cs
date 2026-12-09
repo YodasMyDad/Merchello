@@ -174,6 +174,9 @@ public class QuickpayPaymentProviderTests : IDisposable
         var captureResult = await provider.CapturePaymentAsync("99685196", 50m, "DKK");
         captureResult.Success.ShouldBeFalse();
 
+        var voidResult = await provider.VoidPaymentAsync("99685196");
+        voidResult.Success.ShouldBeFalse();
+
         var refundResult = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
@@ -413,6 +416,46 @@ public class QuickpayPaymentProviderTests : IDisposable
         linkDoc.RootElement.GetProperty("amount").GetInt64().ShouldBe(expectedMinorUnits);
     }
 
+    [Fact]
+    public async Task CreatePaymentSessionAsync_WithoutPrivateKey_FailsForCheckoutButAllowsTestSimulation()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+            req.Method == HttpMethod.Post
+                ? JsonResponse(HttpStatusCode.Created, """{ "id": 778, "currency": "DKK" }""")
+                : JsonResponse(HttpStatusCode.OK, """{ "url": "https://payment.quickpay.net/payments/778" }"""));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["apiKey"] = TestApiKey
+        }, isTestMode: true));
+
+        var liveCheckoutResult = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = 50m,
+            Currency = "DKK",
+            ReturnUrl = "https://shop.example.com/return",
+            CancelUrl = "https://shop.example.com/cancel",
+            IsTestMode = false
+        });
+
+        liveCheckoutResult.Success.ShouldBeFalse();
+        handler.Requests.ShouldBeEmpty();
+
+        var simulationResult = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = 50m,
+            Currency = "DKK",
+            ReturnUrl = "https://shop.example.com/return",
+            CancelUrl = "https://shop.example.com/cancel",
+            IsTestMode = true
+        });
+
+        simulationResult.Success.ShouldBeTrue();
+    }
+
     // =====================================================
     // 6. ProcessPaymentAsync (State & Operations Mapping)
     // =====================================================
@@ -512,12 +555,90 @@ public class QuickpayPaymentProviderTests : IDisposable
         initial.Status.ShouldBe(PaymentResultStatus.Pending);
     }
 
+    [Fact]
+    public async Task ProcessPaymentAsync_MultiplePartialCaptures_SumsAllApprovedCaptures()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+            {
+                "id": 99685200,
+                "accepted": true,
+                "test_mode": false,
+                "state": "processed",
+                "currency": "DKK",
+                "balance": 10000,
+                "variables": { "invoice_id": "{{invoiceId}}" },
+                "operations": [
+                    { "id": 1, "type": "authorize", "amount": 10000, "pending": false, "qp_status_code": "20000" },
+                    { "id": 2, "type": "capture", "amount": 4000, "pending": false, "qp_status_code": "20000" },
+                    { "id": 3, "type": "capture", "amount": 6000, "pending": false, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler, isTestMode: false);
+
+        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "quickpay",
+            SessionId = "99685200",
+            CurrencyCode = "DKK"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        result.Amount.ShouldBe(100.00m);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_TestModePaymentOnLiveStore_RejectsAsFraud()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+            {
+                "id": 99685201,
+                "accepted": true,
+                "test_mode": true,
+                "state": "processed",
+                "currency": "DKK",
+                "balance": 15000,
+                "variables": { "invoice_id": "{{invoiceId}}" },
+                "operations": [
+                    { "id": 1, "type": "authorize", "amount": 15000, "pending": false, "qp_status_code": "20000" },
+                    { "id": 2, "type": "capture", "amount": 15000, "pending": false, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+
+        var liveProvider = await CreateConfiguredProviderAsync(handler, isTestMode: false);
+        var liveResult = await liveProvider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "quickpay",
+            SessionId = "99685201"
+        });
+
+        liveResult.Success.ShouldBeFalse();
+        liveResult.ErrorCode.ShouldBe("test_mode_mismatch");
+
+        var testProvider = await CreateConfiguredProviderAsync(handler, isTestMode: true);
+        var testResult = await testProvider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "quickpay",
+            SessionId = "99685201"
+        });
+
+        testResult.Success.ShouldBeTrue();
+    }
+
     // =====================================================
-    // 7. CapturePaymentAsync (Partial & Full with Synchronize)
+    // 7. CapturePaymentAsync & VoidPaymentAsync (?synchronized)
     // =====================================================
 
     [Fact]
-    public async Task CapturePaymentAsync_PartialCapture_SendsSynchronizeHeaderAndMinorUnits()
+    public async Task CapturePaymentAsync_PartialCapture_SendsSynchronizedQueryParamAndMinorUnits()
     {
         var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
@@ -541,8 +662,8 @@ public class QuickpayPaymentProviderTests : IDisposable
 
         var sent = handler.Requests.ShouldHaveSingleItem();
         sent.Method.ShouldBe(HttpMethod.Post);
-        sent.RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/capture");
-        sent.Headers["Synchronize"].ShouldBe("true");
+        sent.RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/capture?synchronized");
+        sent.Headers.ShouldNotContainKey("Synchronize");
         sent.Headers["Accept-Version"].ShouldBe("v10");
 
         using var doc = JsonDocument.Parse(sent.Body!);
@@ -590,10 +711,111 @@ public class QuickpayPaymentProviderTests : IDisposable
         handler.Requests.Count.ShouldBe(2);
         handler.Requests[0].Method.ShouldBe(HttpMethod.Get);
         handler.Requests[1].Method.ShouldBe(HttpMethod.Post);
-        handler.Requests[1].Headers["Synchronize"].ShouldBe("true");
+        handler.Requests[1].RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/capture?synchronized");
+        handler.Requests[1].Headers.ShouldNotContainKey("Synchronize");
 
         using var doc = JsonDocument.Parse(handler.Requests[1].Body!);
         doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(7000L);
+    }
+
+    [Fact]
+    public async Task CapturePaymentAsync_FullCaptureWithNoApprovedAuthorization_ReturnsFailureWithoutUsingCapturedBalance()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, """
+            {
+                "id": 99685198,
+                "currency": "DKK",
+                "balance": 5000,
+                "operations": []
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.CapturePaymentAsync("99685198", amount: null);
+
+        result.Success.ShouldBeFalse();
+        handler.Requests.ShouldHaveSingleItem().Method.ShouldBe(HttpMethod.Get);
+    }
+
+    [Fact]
+    public async Task VoidPaymentAsync_SendsSynchronizedCancelAndVerifiesOperationStatus()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "state": "cancelled",
+                "currency": "DKK",
+                "operations": [
+                    { "id": 1, "type": "authorize", "amount": 10000, "pending": false, "qp_status_code": "20000" },
+                    { "id": 2, "type": "cancel", "amount": 10000, "pending": false, "qp_status_code": "20000", "qp_status_msg": "Approved" }
+                ]
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.VoidPaymentAsync("99685196");
+
+        result.Success.ShouldBeTrue();
+        result.TransactionId.ShouldBe("99685196");
+
+        var sent = handler.Requests.ShouldHaveSingleItem();
+        sent.Method.ShouldBe(HttpMethod.Post);
+        sent.RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/cancel?synchronized");
+        sent.Headers.ShouldNotContainKey("Synchronize");
+    }
+
+    [Fact]
+    public async Task CaptureRefundAndVoid_WhenOperationRemainsPending_ReturnsFailure()
+    {
+        var captureHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "currency": "DKK",
+                "operations": [
+                    { "id": 2, "type": "capture", "amount": 4000, "pending": true, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+        var captureProvider = await CreateConfiguredProviderAsync(captureHandler);
+        var captureResult = await captureProvider.CapturePaymentAsync("99685196", 40m, "DKK");
+        captureResult.Success.ShouldBeFalse();
+        captureResult.ErrorCode.ShouldBe("operation_pending");
+
+        var refundHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "currency": "DKK",
+                "operations": [
+                    { "id": 3, "type": "refund", "amount": 4000, "pending": true, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+        var refundProvider = await CreateConfiguredProviderAsync(refundHandler);
+        var refundResult = await refundProvider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "99685196",
+            Amount = 40m,
+            CurrencyCode = "DKK"
+        });
+        refundResult.Success.ShouldBeFalse();
+        refundResult.ErrorCode.ShouldBe("operation_pending");
+
+        var voidHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "currency": "DKK",
+                "operations": [
+                    { "id": 2, "type": "cancel", "amount": 4000, "pending": true, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+        var voidProvider = await CreateConfiguredProviderAsync(voidHandler);
+        var voidResult = await voidProvider.VoidPaymentAsync("99685196");
+        voidResult.Success.ShouldBeFalse();
+        voidResult.ErrorCode.ShouldBe("operation_pending");
     }
 
     // =====================================================
@@ -601,7 +823,7 @@ public class QuickpayPaymentProviderTests : IDisposable
     // =====================================================
 
     [Fact]
-    public async Task RefundPaymentAsync_PartialRefund_SendsSynchronizeAndMinorUnits()
+    public async Task RefundPaymentAsync_PartialRefund_SendsSynchronizedQueryParamAndMinorUnits()
     {
         var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
@@ -630,8 +852,8 @@ public class QuickpayPaymentProviderTests : IDisposable
 
         var sent = handler.Requests.ShouldHaveSingleItem();
         sent.Method.ShouldBe(HttpMethod.Post);
-        sent.RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/refund");
-        sent.Headers["Synchronize"].ShouldBe("true");
+        sent.RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/99685196/refund?synchronized");
+        sent.Headers.ShouldNotContainKey("Synchronize");
 
         using var doc = JsonDocument.Parse(sent.Body!);
         doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(2500L);
@@ -734,16 +956,23 @@ public class QuickpayPaymentProviderTests : IDisposable
     }
 
     [Theory]
-    [InlineData("capture", true, "20000", WebhookEventType.PaymentCompleted)]
-    [InlineData("authorize", true, "20000", WebhookEventType.PaymentCompleted)]
-    [InlineData("refund", true, "20000", WebhookEventType.RefundCompleted)]
-    [InlineData("cancel", false, "20000", WebhookEventType.PaymentCancelled)]
-    [InlineData("authorize", false, "40000", WebhookEventType.PaymentFailed)]
+    [InlineData("capture", true, "20000", WebhookEventType.PaymentCompleted, "99685196", null)]
+    [InlineData("authorize", true, "20000", WebhookEventType.PaymentCompleted, "99685196", null)]
+    [InlineData("refund", true, "20000", WebhookEventType.RefundCompleted, "99685196:10", "99685196")]
+    [InlineData("cancel", false, "20000", WebhookEventType.PaymentCancelled, "99685196", null)]
+    [InlineData("chargeback", true, "20000", WebhookEventType.DisputeOpened, "99685196:10", "99685196")]
+    [InlineData("authorize", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
+    [InlineData("capture", true, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
+    [InlineData("session", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
+    [InlineData("refund", true, "40000", WebhookEventType.Unknown, "99685196", null)]
+    [InlineData("cancel", true, "40000", WebhookEventType.Unknown, "99685196", null)]
     public async Task ProcessWebhookAsync_InspectsLatestCompletedOperation(
         string opType,
         bool accepted,
         string qpStatusCode,
-        WebhookEventType expectedEventType)
+        WebhookEventType expectedEventType,
+        string expectedTransactionId,
+        string? expectedOriginalTransactionId)
     {
         var invoiceId = Guid.NewGuid();
         var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, "{}"));
@@ -767,11 +996,38 @@ public class QuickpayPaymentProviderTests : IDisposable
 
         result.Success.ShouldBeTrue();
         result.EventType.ShouldBe(expectedEventType);
-        result.TransactionId.ShouldBe("99685196");
+        result.TransactionId.ShouldBe(expectedTransactionId);
+        result.OriginalTransactionId.ShouldBe(expectedOriginalTransactionId);
         result.EventId.ShouldBe("99685196:10");
         result.InvoiceId.ShouldBe(invoiceId);
         result.Amount.ShouldBe(249.50m);
         result.CurrencyCode.ShouldBe("DKK");
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_TestModeCallbackOnLiveStore_RejectsAsFraud()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, "{}"));
+        var liveProvider = await CreateConfiguredProviderAsync(handler, isTestMode: false);
+
+        var payload = $$"""
+            {
+                "id": 99685199,
+                "accepted": true,
+                "test_mode": true,
+                "state": "processed",
+                "currency": "DKK",
+                "variables": { "invoice_id": "{{invoiceId}}" },
+                "operations": [
+                    { "id": 1, "type": "capture", "amount": 10000, "pending": false, "qp_status_code": "20000", "qp_status_msg": "Approved" }
+                ]
+            }
+            """;
+
+        var result = await liveProvider.ProcessWebhookAsync(payload, new Dictionary<string, string>());
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNullOrEmpty();
     }
 
     // =====================================================
@@ -786,7 +1042,7 @@ public class QuickpayPaymentProviderTests : IDisposable
         var provider = await CreateConfiguredProviderAsync(handler, isTestMode: true);
 
         var templates = await provider.GetWebhookEventTemplatesAsync();
-        templates.Count.ShouldBe(5);
+        templates.Count.ShouldBe(6);
 
         var invoiceId = Guid.NewGuid();
         foreach (var template in templates)
@@ -811,7 +1067,16 @@ public class QuickpayPaymentProviderTests : IDisposable
             var processed = await provider.ProcessWebhookAsync(payload, headers);
             processed.Success.ShouldBeTrue();
             processed.EventType.ShouldBe(template.MerchelloEventType);
-            processed.TransactionId.ShouldBe("55443322");
+            if (template.EventType is "refund" or "chargeback")
+            {
+                processed.TransactionId.ShouldBe("55443322:3");
+                processed.OriginalTransactionId.ShouldBe("55443322");
+            }
+            else
+            {
+                processed.TransactionId.ShouldBe("55443322");
+            }
+
             processed.InvoiceId.ShouldBe(invoiceId);
             processed.Amount.ShouldBe(88.25m);
             processed.CurrencyCode.ShouldBe("DKK");
@@ -848,7 +1113,9 @@ public class QuickpayPaymentProviderTests : IDisposable
             InvoiceId = Guid.NewGuid(),
             Amount = 320m,
             Currency = "DKK",
-            CustomerEmail = "customer@example.com"
+            CustomerEmail = "customer@example.com",
+            WebhookUrl = "https://shop.example.com/umbraco/merchello/webhooks/payments/quickpay",
+            ReturnUrl = "https://shop.example.com/checkout/return"
         });
 
         createResult.Success.ShouldBeTrue();
@@ -861,6 +1128,14 @@ public class QuickpayPaymentProviderTests : IDisposable
         handler.Requests.Count.ShouldBe(3);
         handler.Requests[0].Method.ShouldBe(HttpMethod.Post);
         handler.Requests[1].Method.ShouldBe(HttpMethod.Put);
+        using (var linkDoc = JsonDocument.Parse(handler.Requests[1].Body!))
+        {
+            linkDoc.RootElement.GetProperty("callback_url").GetString()
+                .ShouldBe("https://shop.example.com/umbraco/merchello/webhooks/payments/quickpay");
+            linkDoc.RootElement.GetProperty("continue_url").GetString()
+                .ShouldBe("https://shop.example.com/checkout/return");
+        }
+
         handler.Requests[2].Method.ShouldBe(HttpMethod.Delete);
         handler.Requests[2].RequestUri!.ToString().ShouldBe("https://api.quickpay.net/payments/88776655/link");
     }

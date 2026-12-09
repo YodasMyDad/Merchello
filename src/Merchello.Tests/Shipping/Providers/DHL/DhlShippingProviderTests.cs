@@ -288,6 +288,14 @@ public class DhlShippingProviderTests
         var root = payloadDoc.RootElement;
         root.GetProperty("unitOfMeasurement").GetString().ShouldBe("metric");
         root.GetProperty("isCustomsDeclarable").GetBoolean().ShouldBeTrue();
+        root.GetProperty("nextBusinessDay").GetBoolean().ShouldBeTrue();
+        root.GetProperty("payerCountryCode").GetString().ShouldBe("GB");
+        root.GetProperty("estimatedDeliveryDate").GetProperty("isRequested").GetBoolean().ShouldBeTrue();
+        root.GetProperty("estimatedDeliveryDate").GetProperty("typeCode").GetString().ShouldBe("QDDC");
+        root.GetProperty("monetaryAmount")[0].GetProperty("typeCode").GetString().ShouldBe("declaredValue");
+        capturedRequest.Headers.Contains("Message-Reference").ShouldBeTrue();
+        capturedRequest.Headers.Contains("Message-Reference-Date").ShouldBeTrue();
+        capturedRequest.Headers.GetValues("Plugin-Name").Single().ShouldBe("Merchello");
         Regex.IsMatch(
             root.GetProperty("plannedShippingDateAndTime").GetString()!,
             @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} GMT\+00:00$").ShouldBeTrue();
@@ -395,6 +403,87 @@ public class DhlShippingProviderTests
         var pkg = payloadDoc.RootElement.GetProperty("packages")[0];
         pkg.GetProperty("weight").GetDecimal().ShouldBe(0.5m); // Fallback minimum 0.5kg
         pkg.GetProperty("dimensions").GetProperty("length").GetDecimal().ShouldBe(10m);
+    }
+
+    [Fact]
+    public async Task GetRatesAsync_DomesticRouteForcesCustomsDeclarableFalse_AndDeductsSttxaTaxFromTotal()
+    {
+        string? capturedBody = null;
+        const string responseWithTaxBreakdown = """
+            {
+              "products": [
+                {
+                  "productName": "EXPRESS DOMESTIC",
+                  "productCode": "N",
+                  "totalPrice": [
+                    { "currencyType": "BILLC", "priceCurrency": "GBP", "price": 24.00 }
+                  ],
+                  "totalPriceBreakdown": [
+                    {
+                      "currencyType": "BILLC",
+                      "priceCurrency": "GBP",
+                      "priceBreakdown": [
+                        { "typeCode": "SPRQT", "price": 20.00 },
+                        { "typeCode": "STTXA", "price": 4.00 }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseWithTaxBreakdown, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var provider = CreateProvider(handler);
+        await ConfigureValidAsync(provider, isCustomsDeclarable: true);
+
+        var domesticRequest = new ShippingQuoteRequest
+        {
+            CountryCode = "GB",
+            PostalCode = "EC1A 1BB",
+            City = "London",
+            CurrencyCode = "GBP",
+            ItemsSubtotal = 120m,
+            OriginAddress = new Address
+            {
+                AddressOne = "10 Warehouse Way",
+                AddressTwo = "Unit 4",
+                TownCity = "Manchester",
+                PostalCode = "M1 1AE",
+                CountryCode = "GB"
+            },
+            DestinationAddress = new Address
+            {
+                AddressOne = "1 Fleet Street",
+                AddressTwo = "Floor 2",
+                TownCity = "London",
+                PostalCode = "EC1A 1BB",
+                CountryCode = "GB"
+            },
+            Packages = [new ShipmentPackage(1.0m, 20m, 15m, 10m)]
+        };
+
+        var quote = await provider.GetRatesAsync(domesticRequest);
+
+        using var payloadDoc = JsonDocument.Parse(capturedBody!);
+        var root = payloadDoc.RootElement;
+        root.GetProperty("isCustomsDeclarable").GetBoolean().ShouldBeFalse();
+        root.TryGetProperty("monetaryAmount", out _).ShouldBeFalse();
+        root.GetProperty("customerDetails").GetProperty("shipperDetails").GetProperty("addressLine2").GetString().ShouldBe("Unit 4");
+        root.GetProperty("customerDetails").GetProperty("receiverDetails").GetProperty("addressLine2").GetString().ShouldBe("Floor 2");
+
+        quote.ShouldNotBeNull();
+        quote.ServiceLevels.Single().ServiceCode.ShouldBe("N");
+        // STTXA (4.00 VAT) deducted from 24.00 gross total -> 20.00 net tax-exclusive
+        quote.ServiceLevels.Single().TotalCost.ShouldBe(20.00m);
     }
 
     #endregion

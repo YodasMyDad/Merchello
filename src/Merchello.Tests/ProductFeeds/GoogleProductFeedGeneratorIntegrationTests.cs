@@ -1007,7 +1007,7 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
         GetGoogleElementValue(item, "title").ShouldBe("Artisan Handmade Bowl - Oak Studio");
         GetGoogleElementValue(item, "mpn").ShouldBeNull();
         GetGoogleElementValue(item, "identifier_exists").ShouldBe("no");
-        var link = GetGoogleElementValue(item, "link");
+        var link = GetGoogleElementValue(item, "link").ShouldNotBeNull();
         link.ShouldContain("ref=home");
         link.ShouldContain("utm_source=google");
         link.ShouldContain("utm_medium=shopping");

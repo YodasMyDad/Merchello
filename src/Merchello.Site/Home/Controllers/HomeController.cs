@@ -1,5 +1,11 @@
-﻿using Merchello.Core.Reporting.Services.Interfaces;
+﻿using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Site.Home.Models;
 using Merchello.Site.Shared.Controllers;
+using Merchello.Site.Shared.Services;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.Logging;
@@ -7,6 +13,7 @@ using Umbraco.Cms.Core.Routing;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Cms.Infrastructure.Persistence;
+using Umbraco.Extensions;
 
 namespace Merchello.Site.Home.Controllers;
 
@@ -17,14 +24,90 @@ public class HomeController(
     AppCaches appCaches,
     IProfilingLogger profilingLogger,
     IPublishedUrlProvider publishedUrlProvider,
-    IReportingService reportingService)
+    IReportingService reportingService,
+    IProductService productService,
+    IProductCollectionService productCollectionService,
+    IStorefrontContextService storefrontContext)
     : BaseController(umbracoContextAccessor, databaseFactory, services, appCaches, profilingLogger,
         publishedUrlProvider)
 {
-    public async Task<IActionResult> Home(Umbraco.Cms.Web.Common.PublishedModels.Home model)
+    private const int FeaturedProductCount = 8;
+
+    public async Task<IActionResult> Home(
+        Umbraco.Cms.Web.Common.PublishedModels.Home model,
+        CancellationToken cancellationToken = default)
     {
-        // Query best sellers - all time, top 8 products
-        model.BestSellers = await reportingService.GetBestSellersAsync(take: 8);
+        // Query extra rows so we can deduplicate multiple top-selling variants of the same product root
+        var rawBestSellers = await reportingService.GetBestSellersAsync(
+            take: FeaturedProductCount * 3,
+            cancellationToken: cancellationToken);
+
+        var featuredProducts = rawBestSellers
+            .Where(p => p.AvailableForPurchase && p.CanPurchase)
+            .DistinctBy(p => p.ProductRootId)
+            .Take(FeaturedProductCount)
+            .ToList();
+
+        model.HasBestSellerData = featuredProducts.Count > 0;
+
+        // Backfill with available catalog products so new stores with no orders yet still showcase products
+        if (featuredProducts.Count < FeaturedProductCount)
+        {
+            var existingRootIds = featuredProducts.Select(p => p.ProductRootId).ToHashSet();
+            var catalogPage = await productService.QueryProducts(new ProductQueryParameters
+            {
+                CurrentPage = 1,
+                AmountPerPage = FeaturedProductCount * 2,
+                OrderBy = ProductOrderBy.DateCreated,
+                AvailabilityFilter = ProductAvailabilityFilter.Available,
+                NoTracking = true
+            }, cancellationToken);
+
+            foreach (var product in catalogPage.Items)
+            {
+                if (featuredProducts.Count >= FeaturedProductCount)
+                {
+                    break;
+                }
+
+                if (existingRootIds.Add(product.ProductRootId))
+                {
+                    featuredProducts.Add(product);
+                }
+            }
+        }
+
+        model.BestSellers = featuredProducts;
+        model.DisplayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
+        model.ProductImages = featuredProducts.Count > 0
+            ? await productService.GetProductImagesAsync(featuredProducts.Select(p => p.Id), cancellationToken)
+            : [];
+
+        // Build category cards from Umbraco content nodes paired with live collection product counts
+        var collectionsWithCounts = await productCollectionService.GetProductCollectionsWithCounts(cancellationToken);
+        var countsById = collectionsWithCounts.ToDictionary(c => c.Id, c => c.ProductCount);
+
+        var root = model.Parent() ?? model.Root();
+        var categoryNodes = root?.Children()
+            .Where(x => x.ContentType.Alias == "category")
+            .ToList() ?? [];
+
+        model.FeaturedCategories = categoryNodes
+            .Select(node =>
+            {
+                var collection = node.Value<IEnumerable<ProductCollection>>("collection")?.FirstOrDefault();
+                var count = collection != null && countsById.TryGetValue(collection.Id, out var c) ? c : 0;
+                return new HomeCategoryCard
+                {
+                    Name = node.Name,
+                    Url = node.Url(),
+                    Description = node.Value<string>("metaDescription"),
+                    ProductCount = count,
+                    ImageUrl = StarterProductImageCatalog.GetCategoryImagePath(node.UrlSegment, node.Name),
+                    AccentKey = node.UrlSegment
+                };
+            })
+            .ToList();
 
         return CurrentTemplate(model);
     }

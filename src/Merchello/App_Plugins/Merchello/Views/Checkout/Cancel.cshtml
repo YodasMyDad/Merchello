@@ -2,7 +2,7 @@
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @{
-    Layout = "Checkout/_Layout";
+    Layout = Model.LayoutViewName;
 }
 
 <div class="max-w-lg mx-auto text-center py-12">
@@ -22,11 +22,11 @@
 
     <!-- Action Buttons -->
     <div class="space-y-3 sm:space-y-0 sm:space-x-4 sm:flex sm:justify-center">
-        <a href="/checkout"
+        <a href="@Model.CheckoutBaseUrl"
            class="block sm:inline-block px-8 py-3 bg-accent text-white font-medium rounded-lg hover:opacity-90 transition-colors">
             Try Again
         </a>
-        <a href="/"
+        <a href="@Model.StoreHomeUrl"
            class="block sm:inline-block px-8 py-3 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">
             Continue Shopping
         </a>

@@ -1,26 +1,245 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Home>
+@using Merchello.Site.Shared.Services
+@inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
 @{
     Layout = "Website.cshtml";
+
+    var runtimeSettings = await StoreSettingsService.GetRuntimeSettingsAsync(Context.RequestAborted);
+    var configuredStoreName = runtimeSettings.Merchello.Store.Name;
+    var storeName = string.IsNullOrWhiteSpace(configuredStoreName) ? "Merchello Store" : configuredStoreName;
+
+    var clothingCategory = Model.FeaturedCategories.FirstOrDefault(c =>
+        c.Name.Contains("Clothing", StringComparison.OrdinalIgnoreCase))
+        ?? Model.FeaturedCategories.FirstOrDefault(c => c.ProductCount > 0)
+        ?? Model.FeaturedCategories.FirstOrDefault();
+
+    var headwearCategory = Model.FeaturedCategories.FirstOrDefault(c =>
+        c.Name.Contains("Headwear", StringComparison.OrdinalIgnoreCase));
+
+    var primaryCtaUrl = clothingCategory?.Url ?? "#featured-products";
+    var primaryCtaLabel = clothingCategory != null ? $"Shop {clothingCategory.Name}" : "Shop Collection";
 }
 
-<section class="mb-5">
-    <h2 class="mb-4">Best Sellers</h2>
+<!-- Full-Bleed Editorial Storefront Hero -->
+<section class="home-hero-banner" aria-labelledby="home-hero-heading">
+    <div class="home-hero-media">
+        <img src="@StarterProductImageCatalog.HeroImagePath"
+             alt="@storeName seasonal collection of minimalist hoodies, organic tees, olive outerwear, and canvas tote bag"
+             class="home-hero-img"
+             fetchpriority="high" />
+    </div>
+    <div class="home-hero-overlay">
+        <div class="home-hero-copy">
+            <p class="home-hero-eyebrow">New Season Collection</p>
+            <h1 id="home-hero-heading" class="home-hero-title">
+                Modern essentials, made to last.
+            </h1>
+            <p class="home-hero-subtitle">
+                Heavyweight organic cotton tees, structured fleece, and everyday carry designed for effortless daily wear.
+            </p>
+            <div class="home-hero-actions">
+                <a href="@primaryCtaUrl" class="btn btn-primary btn-lg">
+                    @primaryCtaLabel
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" class="ms-2" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6" />
+                    </svg>
+                </a>
+                @if (Model.FeaturedCategories.Count > 1)
+                {
+                    <a href="#categories" class="btn btn-outline-dark btn-lg">
+                        Shop All Categories
+                    </a>
+                }
+            </div>
+        </div>
+    </div>
+</section>
 
-    @if (Model.BestSellers?.Any() == true)
+<!-- Shop by Category (Visual Photo Cards) -->
+@if (Model.FeaturedCategories.Count > 0)
+{
+    <section id="categories" class="home-section" aria-labelledby="home-categories-heading">
+        <div class="section-header">
+            <div>
+                <h2 id="home-categories-heading" class="section-title">Shop by Category</h2>
+                <p class="section-subtitle">Explore our curated collections across apparel, carry, and lifestyle essentials.</p>
+            </div>
+        </div>
+
+        <div class="row row-cols-2 row-cols-md-3 g-3 g-md-4">
+            @foreach (var category in Model.FeaturedCategories)
+            {
+                <div class="col">
+                    <a href="@category.Url" class="category-photo-card">
+                        <div class="category-photo-media">
+                            @if (!string.IsNullOrWhiteSpace(category.ImageUrl))
+                            {
+                                <img src="@category.ImageUrl"
+                                     alt="@category.Name collection"
+                                     class="category-photo-img"
+                                     loading="lazy"
+                                     decoding="async" />
+                            }
+                        </div>
+                        <div class="category-photo-body">
+                            <div class="category-photo-meta">
+                                <h3 class="category-photo-title">@category.Name</h3>
+                                @if (category.ProductCount > 0)
+                                {
+                                    <span class="category-photo-count">@category.ProductCount @(category.ProductCount == 1 ? "item" : "items")</span>
+                                }
+                            </div>
+                            <span class="category-photo-arrow" aria-hidden="true">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6" />
+                                </svg>
+                            </span>
+                        </div>
+                    </a>
+                </div>
+            }
+        </div>
+    </section>
+}
+
+<!-- Best Sellers / Featured Products -->
+<section id="featured-products" class="home-section" aria-labelledby="home-products-heading">
+    <div class="section-header">
+        <div>
+            <h2 id="home-products-heading" class="section-title">
+                @(Model.HasBestSellerData ? "Best Sellers" : "Featured Products")
+            </h2>
+            <p class="section-subtitle">
+                @(Model.HasBestSellerData
+                    ? "Our most-loved pieces, restocked and ready to ship."
+                    : "Everyday staples chosen from across the store.")
+            </p>
+        </div>
+        @if (clothingCategory != null)
+        {
+            <a href="@clothingCategory.Url" class="section-link">
+                Shop all @clothingCategory.Name
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6" />
+                </svg>
+            </a>
+        }
+    </div>
+
+    @if (Model.BestSellers.Any())
     {
-        <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
+        <div class="row row-cols-2 row-cols-md-3 row-cols-xl-4 g-3 g-md-4">
             @foreach (var product in Model.BestSellers)
             {
                 <div class="col">
-                    @await Component.InvokeAsync("ProductBox", new { product = product })
+                    @await Component.InvokeAsync("ProductBox", new
+                    {
+                        product = product,
+                        displayContext = Model.DisplayContext,
+                        preloadedImageGuid = Model.ProductImages.GetValueOrDefault(product.Id),
+                        hasPreloadedImage = true,
+                        headingTag = "h3"
+                    })
                 </div>
             }
         </div>
     }
     else
     {
-        <div class="alert alert-info">
-            <p class="mb-0">No best sellers available yet. Check back soon!</p>
+        <div class="empty-state-card">
+            <h3 class="h5 mb-2">Ready to stock your shelves</h3>
+            <p class="text-muted mb-3">
+                Install the sample store catalog under <strong>Merchello &gt; Settings</strong> in the Umbraco backoffice to populate products, variants, and collections automatically.
+            </p>
+            <a href="/umbraco" class="btn btn-primary">Open Umbraco Backoffice</a>
         </div>
     }
+</section>
+
+<!-- Editorial Lookbook Feature Banner -->
+<section class="home-section" aria-labelledby="home-editorial-heading">
+    <div class="home-editorial-banner">
+        <div class="home-editorial-media">
+            <img src="@StarterProductImageCatalog.PromoImagePath"
+                 alt="Folded heavyweight fleece hoodies, dark indigo denim jacket, and washed baseball cap"
+                 loading="lazy"
+                 decoding="async" />
+        </div>
+        <div class="home-editorial-body">
+            <p class="home-hero-eyebrow mb-2">The Everyday Uniform</p>
+            <h2 id="home-editorial-heading" class="home-editorial-title">
+                Layer up with heavyweight fleece &amp; outerwear.
+            </h2>
+            <p class="home-editorial-text">
+                From breathable organic cotton basics to heavyweight brushed fleece hoodies and selvedge denim jackets, every piece is designed to mix effortlessly across seasons.
+            </p>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                @if (clothingCategory != null)
+                {
+                    <a href="@clothingCategory.Url" class="btn btn-primary">Shop Clothing</a>
+                }
+                @if (headwearCategory != null)
+                {
+                    <a href="@headwearCategory.Url" class="btn btn-outline-dark">Shop Headwear</a>
+                }
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Shopper Value Bar -->
+<section class="home-section" aria-label="Customer benefits">
+    <div class="value-strip">
+        <div class="value-strip-item">
+            <div class="value-strip-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 7h11v10H3V7Zm11 3h4l3 3v4h-7v-7Z" />
+                    <circle cx="7.5" cy="18.5" r="1.5" />
+                    <circle cx="17.5" cy="18.5" r="1.5" />
+                </svg>
+            </div>
+            <div>
+                <h2 class="value-strip-title">Worldwide Shipping</h2>
+                <p class="value-strip-text">Tracked delivery options calculated for your region.</p>
+            </div>
+        </div>
+
+        <div class="value-strip-item">
+            <div class="value-strip-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9.5" />
+                    <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
+                </svg>
+            </div>
+            <div>
+                <h2 class="value-strip-title">Local Currencies</h2>
+                <p class="value-strip-text">Transparent pricing in your preferred currency.</p>
+            </div>
+        </div>
+
+        <div class="value-strip-item">
+            <div class="value-strip-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 3 4 6v6c0 5 3.4 8.5 8 9.8 4.6-1.3 8-4.8 8-9.8V6l-8-3Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m9 12 2 2 4-4" />
+                </svg>
+            </div>
+            <div>
+                <h2 class="value-strip-title">Secure Checkout</h2>
+                <p class="value-strip-text">Fast single-page checkout with clear order summaries.</p>
+            </div>
+        </div>
+
+        <div class="value-strip-item">
+            <div class="value-strip-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                </svg>
+            </div>
+            <div>
+                <h2 class="value-strip-title">Instant Digital</h2>
+                <p class="value-strip-text">Gift cards and digital downloads delivered right away.</p>
+            </div>
+        </div>
+    </div>
 </section>

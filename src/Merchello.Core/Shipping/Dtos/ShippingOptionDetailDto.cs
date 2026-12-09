@@ -13,6 +13,8 @@ public class ShippingOptionDetailDto : ShippingOptionListItemDto
     public bool IsDeliveryDateGuaranteed { get; set; }
     public List<ShippingCostDto> Costs { get; set; } = [];
     public List<ShippingWeightTierDto> WeightTiers { get; set; } = [];
+    public List<ShippingPriceTierDto> PriceTiers { get; set; } = [];
+    public List<ShippingQuantityTierDto> QuantityTiers { get; set; } = [];
     public List<ShippingDestinationExclusionDto> ExcludedRegions { get; set; } = [];
     public List<ShippingPostcodeRuleDto> PostcodeRules { get; set; } = [];
 }

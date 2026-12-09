@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Net.Mail;
 using System.Reflection;
 using System.Text.Json;
@@ -7,8 +9,11 @@ using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -17,6 +22,7 @@ using Merchello.Core.Webhooks.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Configuration.Models;
 using Umbraco.Cms.Core.Mail;
 using Umbraco.Cms.Core.Models.Email;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -38,8 +44,30 @@ public class EmailService(
     IOptions<EmailSettings> emailSettings,
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<EmailService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IEmailService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IOptionsMonitor<GlobalSettings>? globalSettings = null,
+    ICatalogLocalizationService? catalogLocalizationService = null,
+    IStoreContext? storeContext = null) : IEmailService
 {
+    public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
+
+    private const int InlineDeliveryTimeoutSeconds = 5;
+    private const int SendingRecoveryGraceSeconds = 60;
+    private const int MaxErrorMessageLength = 2000;
+    private const int MaxRecipientsLength = 2000;
+    private const int MaxSubjectLength = 500;
+    private const int MaxFromLength = 500;
+
+    private static readonly HashSet<string> SensitiveBodyTopics = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Constants.EmailTopics.CustomerPasswordReset,
+        Constants.EmailTopics.DigitalProductDelivered,
+        Constants.EmailTopics.CheckoutAbandoned,
+        Constants.EmailTopics.CheckoutAbandonedFirst,
+        Constants.EmailTopics.CheckoutAbandonedReminder,
+        Constants.EmailTopics.CheckoutAbandonedFinal
+    };
+
     private readonly EmailSettings _settings = emailSettings.Value;
     private readonly StoreSettings _store = merchelloSettings.Value.Store;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -60,17 +88,23 @@ public class EmailService(
         var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
         var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
 
-        // Render the template
+        // Validate recipient email(s) upfront so broken expressions fail immediately instead of wasting retries
+        var validationError = ValidateRecipientAddresses(resolved.To);
+
+        // Render the template only when recipients are valid
         string? body = null;
-        string? templateError = null;
-        try
+        string? failureError = validationError;
+        if (failureError == null)
         {
-            body = await RenderTemplateRuntimeAsync(config, context, ct);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to render email template {TemplatePath}", config.TemplatePath);
-            templateError = $"Template render failed: {ex.Message}";
+            try
+            {
+                body = await RenderTemplateRuntimeAsync(config, context, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to render email template {TemplatePath}", config.TemplatePath);
+                failureError = $"Template render failed: {ex.Message}";
+            }
         }
 
         // Generate delivery ID upfront so we can use it for attachment storage
@@ -78,7 +112,7 @@ public class EmailService(
 
         // Generate attachments if configured - save to temp files
         List<StoredAttachmentReference>? storedAttachments = null;
-        if (config.AttachmentAliases.Count > 0 && templateError == null)
+        if (config.AttachmentAliases.Count > 0 && failureError == null)
         {
             try
             {
@@ -96,39 +130,47 @@ public class EmailService(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to generate attachments for email configuration {ConfigurationId}", config.Id);
-                // Clean up any partially saved attachments
                 attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
                 // Continue without attachments - don't fail the email
             }
         }
 
-        // Create the delivery record - mark as failed if template couldn't render
         var extendedData = new Dictionary<string, object>
         {
             ["cc"] = resolved.Cc ?? string.Empty,
             ["bcc"] = resolved.Bcc ?? string.Empty
         };
 
-        if (storedAttachments != null && storedAttachments.Count > 0)
+        if (!string.IsNullOrWhiteSpace(resolved.ReplyTo))
         {
-            extendedData["attachments"] = JsonSerializer.Serialize(storedAttachments);
+            extendedData["replyTo"] = resolved.ReplyTo;
         }
 
+        if (storedAttachments is { Count: > 0 })
+        {
+            extendedData["attachments"] = JsonSerializer.Serialize(storedAttachments);
+            extendedData["attachmentNames"] = storedAttachments.Select(a => a.FileName).ToList();
+        }
+
+        var now = DateTime.UtcNow;
+        var isFailed = failureError != null;
         var delivery = new OutboundDelivery
         {
             Id = deliveryId,
+            StoreId = config.StoreId ?? storeContext?.GetStampStoreId(),
             DeliveryType = OutboundDeliveryType.Email,
             ConfigurationId = config.Id,
             Topic = config.Topic,
             EntityId = entityId,
             EntityType = entityType,
-            Status = templateError != null ? OutboundDeliveryStatus.Failed : OutboundDeliveryStatus.Pending,
-            ErrorMessage = templateError,
-            EmailRecipients = resolved.To,
-            EmailSubject = resolved.Subject,
-            EmailFrom = resolved.From,
-            EmailBody = body,
-            DateCreated = DateTime.UtcNow,
+            Status = isFailed ? OutboundDeliveryStatus.Failed : OutboundDeliveryStatus.Pending,
+            ErrorMessage = Truncate(failureError, MaxErrorMessageLength),
+            EmailRecipients = Truncate(resolved.To, MaxRecipientsLength),
+            EmailSubject = Truncate(resolved.Subject, MaxSubjectLength),
+            EmailFrom = Truncate(resolved.From, MaxFromLength),
+            EmailBody = isFailed && SensitiveBodyTopics.Contains(config.Topic) ? RedactedBodyPlaceholder : body,
+            DateCreated = now,
+            DateCompleted = isFailed ? now : null,
             AttemptNumber = 0,
             ExtendedData = extendedData
         };
@@ -146,7 +188,6 @@ public class EmailService(
         }
         catch
         {
-            // Clean up any stored temp attachment files if DB persistence fails
             if (storedAttachments is { Count: > 0 })
             {
                 attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
@@ -154,11 +195,12 @@ public class EmailService(
             throw;
         }
 
-        if (templateError != null)
+        if (isFailed)
         {
+            await configurationService.IncrementFailedCountAsync(config.Id, ct);
             logger.LogWarning(
                 "Created failed email delivery {DeliveryId} for configuration {ConfigurationId}: {Error}",
-                delivery.Id, config.Id, templateError);
+                delivery.Id, config.Id, failureError);
         }
         else
         {
@@ -168,6 +210,30 @@ public class EmailService(
         }
 
         return delivery;
+    }
+
+    public async Task<bool> TryDeliverInlineAsync(Guid deliveryId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(InlineDeliveryTimeoutSeconds));
+            return await DeliverAsync(deliveryId, timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            logger.LogDebug(
+                "Inline email delivery {DeliveryId} exceeded {TimeoutSeconds}s budget; background worker will handle retry.",
+                deliveryId, InlineDeliveryTimeoutSeconds);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex,
+                "Inline email delivery {DeliveryId} encountered an error; background worker will handle retry.",
+                deliveryId);
+            return false;
+        }
     }
 
     public async Task<bool> SendImmediateAsync<TNotification>(
@@ -181,11 +247,16 @@ public class EmailService(
         try
         {
             var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
+            var recipientError = ValidateRecipientAddresses(resolved.To);
+            if (recipientError != null)
+            {
+                logger.LogWarning("Immediate email for configuration {ConfigurationId} failed validation: {Error}", config.Id, recipientError);
+                await configurationService.IncrementFailedCountAsync(config.Id, ct);
+                return false;
+            }
 
-            // Render the template
             var body = await RenderTemplateRuntimeAsync(config, context, ct);
 
-            // Generate attachments if configured
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
             if (config.AttachmentAliases.Count > 0)
             {
@@ -193,11 +264,6 @@ public class EmailService(
                 {
                     var attachmentResults = await GenerateAttachmentResultsRuntimeAsync(config, context, ct);
                     emailAttachments = ToEmailMessageAttachments(attachmentResults, attachmentStreams);
-
-                    if (attachmentResults.Count > 0)
-                    {
-                        logger.LogDebug("Generated {Count} attachments for immediate email", attachmentResults.Count);
-                    }
                 }
                 catch (Exception ex)
                 {
@@ -208,22 +274,19 @@ public class EmailService(
                 }
             }
 
-            // Send the email
             var message = new EmailMessage(
                 resolved.From,
                 SplitAddresses(resolved.To),
                 SplitAddressesOrNull(resolved.Cc),
                 SplitAddressesOrNull(resolved.Bcc),
-                null, // replyTo
+                SplitAddressesOrNull(resolved.ReplyTo),
                 resolved.Subject,
                 body,
-                true, // isBodyHtml
-                emailAttachments
-            );
+                true,
+                emailAttachments);
 
             await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
 
-            // Update configuration stats
             await configurationService.IncrementSentCountAsync(config.Id, ct);
 
             logger.LogInformation(
@@ -294,40 +357,36 @@ public class EmailService(
 
         try
         {
-            if (string.IsNullOrWhiteSpace(delivery.EmailRecipients))
+            var recipientError = ValidateRecipientAddresses(delivery.EmailRecipients);
+            if (recipientError != null)
             {
-                throw new InvalidOperationException("Email recipients not set");
+                throw new InvalidOperationException(recipientError);
             }
 
-            if (string.IsNullOrWhiteSpace(delivery.EmailBody))
+            if (string.IsNullOrWhiteSpace(delivery.EmailBody) ||
+                string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Email body not rendered");
+                throw new InvalidOperationException("Email body not rendered or has been redacted");
             }
 
-            var ccAddress = delivery.ExtendedData.TryGetValue("cc", out var cc)
-                ? cc.UnwrapJsonElement()?.ToString()
-                : null;
-            var bccAddress = delivery.ExtendedData.TryGetValue("bcc", out var bcc)
-                ? bcc.UnwrapJsonElement()?.ToString()
-                : null;
+            var ccAddress = GetExtendedDataString(delivery.ExtendedData, "cc");
+            var bccAddress = GetExtendedDataString(delivery.ExtendedData, "bcc");
+            var replyToAddress = GetExtendedDataString(delivery.ExtendedData, "replyTo");
 
             // Load attachments from temp file storage
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
-            var attachmentsStr = delivery.ExtendedData.TryGetValue("attachments", out var attachmentsJson)
-                ? attachmentsJson.UnwrapJsonElement()?.ToString()
-                : null;
+            var attachmentsStr = GetExtendedDataString(delivery.ExtendedData, "attachments");
             if (!string.IsNullOrWhiteSpace(attachmentsStr))
             {
                 try
                 {
                     var attachmentRefs = JsonSerializer.Deserialize<List<StoredAttachmentReference>>(attachmentsStr);
-                    if (attachmentRefs != null && attachmentRefs.Count > 0)
+                    if (attachmentRefs is { Count: > 0 })
                     {
                         var loadedAttachments = new List<EmailMessageAttachment>();
                         foreach (var attachment in attachmentRefs)
                         {
-                            var content = await attachmentStorageService.LoadAttachmentAsync(
-                                attachment.StoragePath, ct);
+                            var content = await attachmentStorageService.LoadAttachmentAsync(attachment.StoragePath, ct);
                             if (content != null)
                             {
                                 var stream = new MemoryStream(content);
@@ -345,30 +404,25 @@ public class EmailService(
                         if (loadedAttachments.Count > 0)
                         {
                             emailAttachments = loadedAttachments;
-                            logger.LogDebug(
-                                "Loaded {Count} attachments from temp storage for delivery {DeliveryId}",
-                                loadedAttachments.Count, deliveryId);
                         }
                     }
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Failed to load attachments for delivery {DeliveryId}", deliveryId);
-                    // Continue without attachments
                 }
             }
 
             var message = new EmailMessage(
                 delivery.EmailFrom,
-                SplitAddresses(delivery.EmailRecipients),
+                SplitAddresses(delivery.EmailRecipients!),
                 SplitAddressesOrNull(ccAddress),
                 SplitAddressesOrNull(bccAddress),
-                null, // replyTo
+                SplitAddressesOrNull(replyToAddress),
                 delivery.EmailSubject,
                 delivery.EmailBody,
-                true, // isBodyHtml
-                emailAttachments
-            );
+                true,
+                emailAttachments);
 
             var startTime = DateTime.UtcNow;
             await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
@@ -377,7 +431,7 @@ public class EmailService(
         }
         catch (Exception ex)
         {
-            errorMessage = ex.Message;
+            errorMessage = Truncate(ex.Message, MaxErrorMessageLength);
             logger.LogWarning(ex, "Email delivery {DeliveryId} attempt {Attempt} encountered an error", deliveryId, delivery.AttemptNumber);
         }
         finally
@@ -385,27 +439,46 @@ public class EmailService(
             DisposeStreams(attachmentStreams);
         }
 
-        // Step 3: Persist final delivery state in a short DB scope, then update stats outside the scope
+        // Step 3: Persist final delivery state using shutdown-safe CancellationToken so rows are never stranded in Sending
+        var writeCt = ct.IsCancellationRequested ? CancellationToken.None : ct;
+        var shouldRedactBody = SensitiveBodyTopics.Contains(delivery.Topic);
+
         if (succeeded)
         {
             var completedAt = DateTime.UtcNow;
             using (var updateScope = efCoreScopeProvider.CreateScope())
             {
                 await updateScope.ExecuteWithContextAsync(async db =>
-                    await db.OutboundDeliveries
+                {
+                    if (shouldRedactBody)
+                    {
+                        return await db.OutboundDeliveries
+                            .Where(x => x.Id == deliveryId)
+                            .ExecuteUpdateAsync(s => s
+                                .SetProperty(x => x.Status, OutboundDeliveryStatus.Succeeded)
+                                .SetProperty(x => x.DateCompleted, completedAt)
+                                .SetProperty(x => x.DurationMs, durationMs ?? 0)
+                                .SetProperty(x => x.ResponseStatusCode, 200)
+                                .SetProperty(x => x.ErrorMessage, (string?)null)
+                                .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
+                                .SetProperty(x => x.EmailBody, RedactedBodyPlaceholder), writeCt);
+                    }
+
+                    return await db.OutboundDeliveries
                         .Where(x => x.Id == deliveryId)
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(x => x.Status, OutboundDeliveryStatus.Succeeded)
                             .SetProperty(x => x.DateCompleted, completedAt)
-                            .SetProperty(x => x.DurationMs, durationMs)
+                            .SetProperty(x => x.DurationMs, durationMs ?? 0)
                             .SetProperty(x => x.ResponseStatusCode, 200)
                             .SetProperty(x => x.ErrorMessage, (string?)null)
-                            .SetProperty(x => x.NextRetryUtc, (DateTime?)null), ct));
+                            .SetProperty(x => x.NextRetryUtc, (DateTime?)null), writeCt);
+                });
                 updateScope.Complete();
             }
 
             attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            await configurationService.IncrementSentCountAsync(delivery.ConfigurationId, ct);
+            await configurationService.IncrementSentCountAsync(delivery.ConfigurationId, writeCt);
 
             logger.LogInformation(
                 "Delivered email {DeliveryId} to {Recipients}",
@@ -414,7 +487,7 @@ public class EmailService(
             return true;
         }
 
-        var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
+        var effectiveSettings = await GetEffectiveEmailSettingsAsync(writeCt);
         var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
         var shouldRetry = delivery.AttemptNumber < maxRetries;
 
@@ -434,7 +507,7 @@ public class EmailService(
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
                             .SetProperty(x => x.NextRetryUtc, nextRetryUtc)
-                            .SetProperty(x => x.ErrorMessage, errorMessage), ct));
+                            .SetProperty(x => x.ErrorMessage, errorMessage), writeCt));
                 updateScope.Complete();
             }
 
@@ -448,18 +521,32 @@ public class EmailService(
             using (var updateScope = efCoreScopeProvider.CreateScope())
             {
                 await updateScope.ExecuteWithContextAsync(async db =>
-                    await db.OutboundDeliveries
+                {
+                    if (shouldRedactBody)
+                    {
+                        return await db.OutboundDeliveries
+                            .Where(x => x.Id == deliveryId)
+                            .ExecuteUpdateAsync(s => s
+                                .SetProperty(x => x.Status, OutboundDeliveryStatus.Failed)
+                                .SetProperty(x => x.DateCompleted, completedAt)
+                                .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
+                                .SetProperty(x => x.ErrorMessage, errorMessage)
+                                .SetProperty(x => x.EmailBody, RedactedBodyPlaceholder), writeCt);
+                    }
+
+                    return await db.OutboundDeliveries
                         .Where(x => x.Id == deliveryId)
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(x => x.Status, OutboundDeliveryStatus.Failed)
                             .SetProperty(x => x.DateCompleted, completedAt)
                             .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
-                            .SetProperty(x => x.ErrorMessage, errorMessage), ct));
+                            .SetProperty(x => x.ErrorMessage, errorMessage), writeCt);
+                });
                 updateScope.Complete();
             }
 
             attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            await configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, ct);
+            await configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, writeCt);
 
             logger.LogError(
                 "Email delivery {DeliveryId} failed permanently after {Attempts} attempts: {Error}",
@@ -504,10 +591,15 @@ public class EmailService(
                 subjectPrefix: "[TEST] ",
                 ct: ct);
 
-            // Render the template
+            var recipientError = ValidateRecipientAddresses(resolved.To);
+            if (recipientError != null)
+            {
+                result.ErrorMessage = recipientError;
+                return result;
+            }
+
             var body = await RenderTemplateRuntimeAsync(config, context, ct);
 
-            // Generate attachments if configured
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
             if (config.AttachmentAliases.Count > 0)
             {
@@ -515,31 +607,23 @@ public class EmailService(
                 {
                     var attachmentResults = await GenerateAttachmentResultsRuntimeAsync(config, context, ct);
                     emailAttachments = ToEmailMessageAttachments(attachmentResults, attachmentStreams);
-
-                    if (attachmentResults.Count > 0)
-                    {
-                        logger.LogDebug("Generated {Count} attachments for test email", attachmentResults.Count);
-                    }
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Failed to generate attachments for test email, continuing without attachments");
-                    // Continue without attachments - don't fail the test email
                 }
             }
 
-            // Send to test recipient
             var message = new EmailMessage(
                 resolved.From,
                 SplitAddresses(resolved.To),
                 null,
                 null,
-                null,
+                SplitAddressesOrNull(resolved.ReplyTo),
                 resolved.Subject,
                 body,
                 true,
-                emailAttachments
-            );
+                emailAttachments);
 
             await emailSender.SendAsync(message, "MerchelloEmailTest", enableNotification: true, expires: null);
 
@@ -562,48 +646,198 @@ public class EmailService(
 
     public async Task<EmailPreviewDto> PreviewAsync(Guid configurationId, CancellationToken ct = default)
     {
-        var result = new EmailPreviewDto();
-
         var loaded = await LoadSampleContextAsync(configurationId, ct);
         if (loaded.Error != null || loaded.Config == null || loaded.Context == null)
         {
-            result.ErrorMessage = loaded.Error ?? "Failed to load email configuration";
+            return new EmailPreviewDto
+            {
+                ErrorMessage = loaded.Error ?? "Failed to load email configuration"
+            };
+        }
+
+        return await RenderPreviewCoreAsync(loaded.Config, loaded.Context, ct);
+    }
+
+    public async Task<EmailPreviewDto> PreviewDraftAsync(
+        PreviewEmailDraftParameters parameters,
+        CancellationToken ct = default)
+    {
+        var sampleNotification = sampleNotificationFactory.CreateSampleNotification(parameters.Topic);
+        if (sampleNotification == null)
+        {
+            return new EmailPreviewDto
+            {
+                ErrorMessage = $"Cannot create sample notification for topic: {parameters.Topic}"
+            };
+        }
+
+        var draftConfig = new EmailConfiguration
+        {
+            Id = Guid.Empty,
+            Name = "Draft Preview",
+            Topic = parameters.Topic,
+            TemplatePath = parameters.TemplatePath,
+            ToExpression = parameters.ToExpression,
+            SubjectExpression = parameters.SubjectExpression,
+            CcExpression = parameters.CcExpression,
+            BccExpression = parameters.BccExpression,
+            FromExpression = parameters.FromExpression,
+            ReplyToExpression = parameters.ReplyToExpression,
+            AttachmentAliases = parameters.AttachmentAliases ?? []
+        };
+
+        var context = await CreateRuntimeEmailContextAsync(draftConfig, sampleNotification, ct);
+        return await RenderPreviewCoreAsync(draftConfig, context, ct);
+    }
+
+    public async Task<EmailDeliveryPageDto> GetDeliveriesAsync(
+        EmailDeliveryQueryParameters parameters,
+        CancellationToken ct = default)
+    {
+        var clampedPage = Math.Max(1, parameters.Page);
+        var clampedPageSize = Math.Clamp(parameters.PageSize, 1, 200);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var result = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var query = db.OutboundDeliveries
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
+                .Where(d => d.DeliveryType == OutboundDeliveryType.Email);
+
+            if (parameters.ConfigurationId.HasValue)
+            {
+                query = query.Where(d => d.ConfigurationId == parameters.ConfigurationId.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(parameters.Topic))
+            {
+                query = query.Where(d => d.Topic == parameters.Topic);
+            }
+
+            if (parameters.Status.HasValue)
+            {
+                query = query.Where(d => d.Status == parameters.Status.Value);
+            }
+            else if (parameters.Statuses is { Count: > 0 })
+            {
+                query = query.Where(d => parameters.Statuses.Contains(d.Status));
+            }
+
+            var totalCount = await query.CountAsync(ct);
+
+            var deliveries = await query
+                .OrderByDescending(d => d.DateCreated)
+                .Skip((clampedPage - 1) * clampedPageSize)
+                .Take(clampedPageSize)
+                .ToListAsync(ct);
+
+            var configIds = deliveries.Select(d => d.ConfigurationId).Distinct().ToList();
+            var configNames = configIds.Count > 0
+                ? await db.EmailConfigurations
+                    .AsNoTracking()
+                    .Where(c => configIds.Contains(c.Id))
+                    .ToDictionaryAsync(c => c.Id, c => c.Name, ct)
+                : [];
+
+            var items = deliveries
+                .Select(d => MapToDeliveryDto(d, configNames.GetValueOrDefault(d.ConfigurationId)))
+                .ToList();
+
+            return new EmailDeliveryPageDto(items, totalCount, clampedPage, clampedPageSize);
+        });
+        scope.Complete();
+
+        return result;
+    }
+
+    public async Task<EmailDeliveryDetailDto?> GetDeliveryDetailAsync(Guid deliveryId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var detail = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var delivery = await db.OutboundDeliveries
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, d => d.StoreId)
+                .FirstOrDefaultAsync(
+                    d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email,
+                    ct);
+
+            if (delivery == null)
+            {
+                return null;
+            }
+
+            var configName = await db.EmailConfigurations
+                .AsNoTracking()
+                .Where(c => c.Id == delivery.ConfigurationId)
+                .Select(c => c.Name)
+                .FirstOrDefaultAsync(ct);
+
+            return MapToDeliveryDetailDto(delivery, configName);
+        });
+        scope.Complete();
+
+        return detail;
+    }
+
+    public async Task<CrudResult<EmailDeliveryDto>> RetryDeliveryAsync(Guid deliveryId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<EmailDeliveryDto>();
+
+        OutboundDelivery? delivery;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            delivery = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var existing = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .FirstOrDefaultAsync(
+                        d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email,
+                        ct);
+
+                if (existing == null)
+                {
+                    result.AddErrorMessage("Email delivery not found.");
+                    return null;
+                }
+
+                if (existing.Status == OutboundDeliveryStatus.Sending)
+                {
+                    result.AddErrorMessage("Delivery is currently being sent.");
+                    return null;
+                }
+
+                if (string.IsNullOrWhiteSpace(existing.EmailBody) ||
+                    string.Equals(existing.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+                {
+                    result.AddErrorMessage("Cannot retry this delivery because its email body was not rendered or has been redacted for security.");
+                    return null;
+                }
+
+                existing.Status = OutboundDeliveryStatus.Pending;
+                existing.NextRetryUtc = null;
+                existing.DateCompleted = null;
+                existing.ErrorMessage = null;
+                existing.AttemptNumber = 0;
+
+                await db.SaveChangesAsync(ct);
+                return existing;
+            });
+            scope.Complete();
+        }
+
+        if (delivery == null || !result.Success)
+        {
             return result;
         }
-        var config = loaded.Config;
-        var context = loaded.Context;
 
-        try
+        await TryDeliverInlineAsync(deliveryId, ct);
+
+        var updated = await GetDeliveryDetailAsync(deliveryId, ct);
+        if (updated != null)
         {
-            var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
-            result.To = resolved.To;
-            result.Cc = resolved.Cc;
-            result.Bcc = resolved.Bcc;
-            result.From = resolved.From ?? string.Empty;
-            result.Subject = resolved.Subject;
-
-            // Render the template
-            try
-            {
-                result.Body = await RenderTemplateRuntimeAsync(config, context, ct);
-            }
-            catch (FileNotFoundException)
-            {
-                result.Warnings.Add($"Template not found: {config.TemplatePath}");
-                result.Body = $"<p style='color: red;'>Template not found: {config.TemplatePath}</p>";
-            }
-            catch (Exception ex)
-            {
-                result.Warnings.Add($"Template render error: {ex.Message}");
-                result.Body = $"<p style='color: red;'>Template render error: {ex.Message}</p>";
-            }
-
-            result.Success = true;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to preview email for configuration {ConfigurationId}", configurationId);
-            result.ErrorMessage = ex.Message;
+            result.ResultObject = updated;
         }
 
         return result;
@@ -612,20 +846,41 @@ public class EmailService(
     public async Task ProcessPendingRetriesAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
+        var staleSendingCutoff = now.AddSeconds(-SendingRecoveryGraceSeconds);
         List<Guid> pendingDeliveryIds;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             pendingDeliveryIds = await scope.ExecuteWithContextAsync(async db =>
-                await db.OutboundDeliveries
-                    .AsNoTracking()
+            {
+                // Recover stale Sending deliveries abandoned after a process crash/restart
+                var recoveredCount = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
-                               (x.Status == OutboundDeliveryStatus.Pending ||
-                                (x.Status == OutboundDeliveryStatus.Retrying && x.NextRetryUtc <= now)))
+                                x.Status == OutboundDeliveryStatus.Sending &&
+                                x.DateSent.HasValue &&
+                                x.DateSent.Value < staleSendingCutoff)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
+                        .SetProperty(x => x.NextRetryUtc, now)
+                        .SetProperty(x => x.ErrorMessage, "Recovered stale sending delivery after worker interruption"), ct);
+
+                if (recoveredCount > 0)
+                {
+                    logger.LogWarning("Recovered {Count} stale email delivery row(s) stuck in Sending state.", recoveredCount);
+                }
+
+                return await db.OutboundDeliveries
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
+                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
+                                (x.Status == OutboundDeliveryStatus.Pending ||
+                                 (x.Status == OutboundDeliveryStatus.Retrying && (!x.NextRetryUtc.HasValue || x.NextRetryUtc <= now))))
                     .OrderBy(x => x.DateCreated)
                     .Select(x => x.Id)
-                    .Take(50) // Process in batches
-                    .ToListAsync(ct));
+                    .Take(50)
+                    .ToListAsync(ct);
+            });
             scope.Complete();
         }
 
@@ -644,6 +899,98 @@ public class EmailService(
     {
         var merchello = GetEffectiveMerchelloSettingsSync();
         return BuildStoreContext(merchello);
+    }
+
+    public EmailSmtpStatusDto GetSmtpStatus()
+    {
+        var global = globalSettings?.CurrentValue;
+        if (global == null)
+        {
+            return new EmailSmtpStatusDto
+            {
+                IsConfigured = false,
+                Message = "SMTP status unavailable."
+            };
+        }
+
+        var smtp = global.Smtp;
+        var isSmtpConfigured = global.IsSmtpServerConfigured || global.IsPickupDirectoryLocationConfigured;
+        var deliveryMethod = smtp?.DeliveryMethod.ToString();
+
+        return new EmailSmtpStatusDto
+        {
+            IsConfigured = isSmtpConfigured,
+            Host = smtp?.Host,
+            Port = smtp?.Port,
+            FromAddress = smtp?.From,
+            DeliveryMethod = deliveryMethod,
+            Message = isSmtpConfigured
+                ? global.IsPickupDirectoryLocationConfigured && !global.IsSmtpServerConfigured
+                    ? "Emails are configured to write to a local pickup directory."
+                    : $"SMTP configured ({smtp?.Host}:{smtp?.Port})."
+                : "Umbraco SMTP is not configured (Umbraco:CMS:Global:Smtp). Queued emails will fail until SMTP or a pickup directory is configured in appsettings.json."
+        };
+    }
+
+    private async Task<EmailPreviewDto> RenderPreviewCoreAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        CancellationToken ct)
+    {
+        var result = new EmailPreviewDto();
+
+        try
+        {
+            var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
+            result.To = resolved.To;
+            result.Cc = resolved.Cc;
+            result.Bcc = resolved.Bcc;
+            result.From = resolved.From ?? string.Empty;
+            result.ReplyTo = resolved.ReplyTo;
+            result.Subject = resolved.Subject;
+
+            var recipientError = ValidateRecipientAddresses(resolved.To);
+            if (recipientError != null)
+            {
+                result.Warnings.Add(recipientError);
+            }
+
+            if (tokenResolver.HasUnresolvedTokens(resolved.Subject))
+            {
+                result.Warnings.Add("Subject line contains unresolved tokens.");
+            }
+
+            try
+            {
+                var (html, renderWarnings) = await RenderTemplateWithWarningsRuntimeAsync(config, context, ct);
+                result.Body = html;
+                foreach (var warning in renderWarnings)
+                {
+                    result.Warnings.Add($"MJML: {warning}");
+                }
+            }
+            catch (FileNotFoundException)
+            {
+                var encodedPath = WebUtility.HtmlEncode(config.TemplatePath);
+                result.Warnings.Add($"Template not found: {config.TemplatePath}");
+                result.Body = $"<p style='color: red;'>Template not found: {encodedPath}</p>";
+            }
+            catch (Exception ex)
+            {
+                var encodedError = WebUtility.HtmlEncode(ex.Message);
+                result.Warnings.Add($"Template render error: {ex.Message}");
+                result.Body = $"<p style='color: red;'>Template render error: {encodedError}</p>";
+            }
+
+            result.Success = true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to preview email for topic {Topic}", config.Topic);
+            result.ErrorMessage = ex.Message;
+        }
+
+        return result;
     }
 
     private async Task<EmailStoreContext> GetStoreContextAsync(CancellationToken ct)
@@ -737,7 +1084,22 @@ public class EmailService(
             : null;
         var effectiveEmail = await GetEffectiveEmailSettingsAsync(ct);
         var from = ResolveFromAddress(config, context, effectiveEmail);
-        var subject = ResolveTokensRuntime(config.SubjectExpression, context.EmailModel, context.NotificationType);
+        var replyTo = ResolveReplyToAddress(config, context, effectiveEmail);
+        var effectiveSubjectExpression = config.SubjectExpression;
+        if (catalogLocalizationService != null && config.Id != Guid.Empty)
+        {
+            var targetCulture = ExtractNotificationCulture(context.EmailModel);
+            if (!string.IsNullOrWhiteSpace(targetCulture))
+            {
+                var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.SubjectExpression))
+                {
+                    effectiveSubjectExpression = emailTranslation.SubjectExpression;
+                }
+            }
+        }
+
+        var subject = ResolveTokensRuntime(effectiveSubjectExpression, context.EmailModel, context.NotificationType);
         if (!string.IsNullOrWhiteSpace(subjectPrefix))
         {
             subject = $"{subjectPrefix}{subject}";
@@ -749,6 +1111,7 @@ public class EmailService(
             Cc = cc,
             Bcc = bcc,
             From = from,
+            ReplyTo = replyTo,
             Subject = subject
         };
     }
@@ -761,7 +1124,7 @@ public class EmailService(
         if (!string.IsNullOrWhiteSpace(config.FromExpression))
         {
             var resolved = ResolveTokensRuntime(config.FromExpression, context.EmailModel, context.NotificationType);
-            if (!string.IsNullOrWhiteSpace(resolved))
+            if (!string.IsNullOrWhiteSpace(resolved) && !tokenResolver.HasUnresolvedTokens(resolved))
             {
                 return resolved.Trim();
             }
@@ -775,7 +1138,6 @@ public class EmailService(
 
         if (string.IsNullOrWhiteSpace(defaultAddress))
         {
-            // Return null so Umbraco's IEmailSender falls back to Umbraco:CMS:Global:Smtp:From.
             return null;
         }
 
@@ -800,6 +1162,54 @@ public class EmailService(
         }
     }
 
+    private string? ResolveReplyToAddress(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        EmailSettings effectiveEmail)
+    {
+        if (!string.IsNullOrWhiteSpace(config.ReplyToExpression))
+        {
+            var resolved = ResolveTokensRuntime(config.ReplyToExpression, context.EmailModel, context.NotificationType);
+            if (!string.IsNullOrWhiteSpace(resolved) && !tokenResolver.HasUnresolvedTokens(resolved))
+            {
+                return resolved.Trim();
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(effectiveEmail.DefaultReplyToAddress)
+            ? effectiveEmail.DefaultReplyToAddress.Trim()
+            : null;
+    }
+
+    private string? ValidateRecipientAddresses(string? recipients)
+    {
+        if (string.IsNullOrWhiteSpace(recipients))
+        {
+            return "No recipient email address resolved.";
+        }
+
+        if (tokenResolver.HasUnresolvedTokens(recipients))
+        {
+            return $"Recipient email expression contains unresolved tokens: {recipients}";
+        }
+
+        var addresses = SplitAddresses(recipients);
+        if (addresses.Length == 0)
+        {
+            return "No valid recipient email address resolved.";
+        }
+
+        foreach (var address in addresses)
+        {
+            if (address.Contains('\r') || address.Contains('\n') || !MailAddress.TryCreate(address, out _))
+            {
+                return $"Invalid recipient email address: {address}";
+            }
+        }
+
+        return null;
+    }
+
     private string ResolveTokensRuntime(string template, object emailModel, Type notificationType)
     {
         if (string.IsNullOrEmpty(template))
@@ -815,7 +1225,107 @@ public class EmailService(
         RuntimeEmailContext context,
         CancellationToken ct)
     {
-        return await templateRenderer.RenderAsync(config.TemplatePath, context.EmailModel, ct);
+        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        if (inlineBody != null)
+        {
+            return inlineBody;
+        }
+
+        return await templateRenderer.RenderAsync(effectiveTemplatePath, context.EmailModel, ct);
+    }
+
+    private async Task<(string Html, IReadOnlyList<string> Warnings)> RenderTemplateWithWarningsRuntimeAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        CancellationToken ct)
+    {
+        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        if (inlineBody != null)
+        {
+            return (inlineBody, []);
+        }
+
+        return await templateRenderer.RenderWithWarningsAsync(effectiveTemplatePath, context.EmailModel, ct);
+    }
+
+    private async Task<(string? InlineBody, string EffectiveTemplatePath)> ResolveLocalizedTemplateAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        CancellationToken ct)
+    {
+        var effectiveTemplatePath = config.TemplatePath;
+        if (catalogLocalizationService != null && config.Id != Guid.Empty)
+        {
+            var targetCulture = ExtractNotificationCulture(context.EmailModel);
+            if (!string.IsNullOrWhiteSpace(targetCulture))
+            {
+                var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.BodyTemplate))
+                {
+                    var renderedInline = ResolveTokensRuntime(
+                        emailTranslation.BodyTemplate,
+                        context.EmailModel,
+                        context.NotificationType);
+                    return (renderedInline, effectiveTemplatePath);
+                }
+
+                if (!string.IsNullOrWhiteSpace(emailTranslation?.TemplatePath))
+                {
+                    effectiveTemplatePath = emailTranslation.TemplatePath;
+                }
+            }
+        }
+
+        return (null, effectiveTemplatePath);
+    }
+
+    private static string? ExtractNotificationCulture(object? emailModel)
+    {
+        var notification = emailModel as MerchelloNotification
+            ?? emailModel?.GetType().GetProperty(nameof(EmailModel.Notification))?.GetValue(emailModel) as MerchelloNotification;
+        if (notification == null)
+        {
+            return null;
+        }
+
+        var type = notification.GetType();
+        foreach (var propName in new[] { "Culture", "PreferredCulture" })
+        {
+            if (type.GetProperty(propName)?.GetValue(notification) is string direct && !string.IsNullOrWhiteSpace(direct))
+            {
+                return direct.Trim();
+            }
+        }
+
+        foreach (var nestedName in new[] { "Invoice", "Order", "AbandonedCheckout", "Basket", "Customer" })
+        {
+            var nested = type.GetProperty(nestedName)?.GetValue(notification);
+            if (nested == null)
+            {
+                continue;
+            }
+
+            var nestedType = nested.GetType();
+            if (nestedType.GetProperty("Culture")?.GetValue(nested) is string c && !string.IsNullOrWhiteSpace(c))
+            {
+                return c.Trim();
+            }
+
+            if (nestedType.GetProperty("PreferredCulture")?.GetValue(nested) is string pc && !string.IsNullOrWhiteSpace(pc))
+            {
+                return pc.Trim();
+            }
+
+            if (nestedType.GetProperty("Invoice")?.GetValue(nested) is { } orderInvoice &&
+                orderInvoice.GetType().GetProperty("Culture")?.GetValue(orderInvoice) is string ic &&
+                !string.IsNullOrWhiteSpace(ic))
+            {
+                return ic.Trim();
+            }
+        }
+
+        var uiCulture = CultureInfo.CurrentUICulture.Name;
+        return string.IsNullOrWhiteSpace(uiCulture) ? null : uiCulture;
     }
 
     private async Task<IReadOnlyList<EmailAttachmentResult>> GenerateAttachmentResultsRuntimeAsync(
@@ -905,6 +1415,137 @@ public class EmailService(
         }
 
         return SplitAddresses(addresses);
+    }
+
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        return value[..maxLength];
+    }
+
+    private static string? GetExtendedDataString(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var val) || val == null)
+        {
+            return null;
+        }
+
+        var str = val.UnwrapJsonElement()?.ToString();
+        return string.IsNullOrWhiteSpace(str) ? null : str;
+    }
+
+    private static List<string> ExtractAttachmentNames(Dictionary<string, object> extendedData)
+    {
+        if (extendedData.TryGetValue("attachmentNames", out var namesObj) && namesObj != null)
+        {
+            if (namesObj is JsonElement { ValueKind: JsonValueKind.Array } arr)
+            {
+                return arr.EnumerateArray()
+                    .Select(e => e.GetString())
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Cast<string>()
+                    .ToList();
+            }
+
+            if (namesObj is IEnumerable<string> strings)
+            {
+                return strings.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+            }
+        }
+
+        var attachmentsJson = GetExtendedDataString(extendedData, "attachments");
+        if (!string.IsNullOrWhiteSpace(attachmentsJson))
+        {
+            try
+            {
+                var refs = JsonSerializer.Deserialize<List<StoredAttachmentReference>>(attachmentsJson);
+                if (refs is { Count: > 0 })
+                {
+                    return refs.Select(r => r.FileName).ToList();
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed metadata
+            }
+        }
+
+        return [];
+    }
+
+    private static EmailDeliveryDto MapToDeliveryDto(OutboundDelivery delivery, string? configurationName)
+    {
+        var attachmentNames = ExtractAttachmentNames(delivery.ExtendedData);
+        return new EmailDeliveryDto
+        {
+            Id = delivery.Id,
+            ConfigurationId = delivery.ConfigurationId,
+            ConfigurationName = configurationName,
+            Topic = delivery.Topic,
+            EntityId = delivery.EntityId,
+            EntityType = delivery.EntityType,
+            Status = delivery.Status,
+            StatusDisplay = delivery.Status.ToString(),
+            StatusCssClass = delivery.Status switch
+            {
+                OutboundDeliveryStatus.Succeeded => "badge-positive",
+                OutboundDeliveryStatus.Pending or OutboundDeliveryStatus.Sending => "badge-info",
+                OutboundDeliveryStatus.Retrying => "badge-warning",
+                OutboundDeliveryStatus.Failed or OutboundDeliveryStatus.Abandoned => "badge-danger",
+                _ => "badge-default"
+            },
+            EmailRecipients = delivery.EmailRecipients,
+            EmailSubject = delivery.EmailSubject,
+            EmailFrom = delivery.EmailFrom,
+            ErrorMessage = delivery.ErrorMessage,
+            DateCreated = delivery.DateCreated,
+            DateSent = delivery.DateSent,
+            DateCompleted = delivery.DateCompleted,
+            NextRetryUtc = delivery.NextRetryUtc,
+            DurationMs = delivery.DurationMs,
+            AttemptNumber = delivery.AttemptNumber,
+            AttachmentCount = attachmentNames.Count
+        };
+    }
+
+    private static EmailDeliveryDetailDto MapToDeliveryDetailDto(OutboundDelivery delivery, string? configurationName)
+    {
+        var baseDto = MapToDeliveryDto(delivery, configurationName);
+        var attachmentNames = ExtractAttachmentNames(delivery.ExtendedData);
+
+        return new EmailDeliveryDetailDto
+        {
+            Id = baseDto.Id,
+            ConfigurationId = baseDto.ConfigurationId,
+            ConfigurationName = baseDto.ConfigurationName,
+            Topic = baseDto.Topic,
+            EntityId = baseDto.EntityId,
+            EntityType = baseDto.EntityType,
+            Status = baseDto.Status,
+            StatusDisplay = baseDto.StatusDisplay,
+            StatusCssClass = baseDto.StatusCssClass,
+            EmailRecipients = baseDto.EmailRecipients,
+            EmailSubject = baseDto.EmailSubject,
+            EmailFrom = baseDto.EmailFrom,
+            ErrorMessage = baseDto.ErrorMessage,
+            DateCreated = baseDto.DateCreated,
+            DateSent = baseDto.DateSent,
+            DateCompleted = baseDto.DateCompleted,
+            NextRetryUtc = baseDto.NextRetryUtc,
+            DurationMs = baseDto.DurationMs,
+            AttemptNumber = baseDto.AttemptNumber,
+            AttachmentCount = attachmentNames.Count,
+            EmailBody = delivery.EmailBody,
+            Cc = GetExtendedDataString(delivery.ExtendedData, "cc"),
+            Bcc = GetExtendedDataString(delivery.ExtendedData, "bcc"),
+            ReplyTo = GetExtendedDataString(delivery.ExtendedData, "replyTo"),
+            AttachmentNames = attachmentNames,
+            IsBodyRedacted = string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal)
+        };
     }
 
     private async Task<(EmailConfiguration? Config, RuntimeEmailContext? Context, string? Error)> LoadSampleContextAsync(

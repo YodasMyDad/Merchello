@@ -597,13 +597,27 @@ public class McpOnboardingWorkflowTests : IClassFixture<ServiceTestFixture>
         """));
         secondWhRejected.IsError.ShouldBeTrue();
 
-        // 3. Email configuration
-        var emailStage = await new StageEmailConfigurationMcpTool(proposalService).ExecuteAsync(ctx, ParseJson("""
+        // 3. Email configuration (create with replyToExpression + update preserving omitted fields + reject traversal path)
+        var emailTool = new StageEmailConfigurationMcpTool(proposalService);
+        var traversalRejected = await emailTool.ExecuteAsync(ctx, ParseJson("""
+        {
+            "name": "Bad Traversal",
+            "topic": "order.created",
+            "templatePath": "../../appsettings.json",
+            "toExpression": "{{invoice.billingAddress.email}}",
+            "subjectExpression": "Bad"
+        }
+        """));
+        traversalRejected.IsError.ShouldBeTrue();
+
+        var emailStage = await emailTool.ExecuteAsync(ctx, ParseJson("""
         {
             "name": "Order Receipt",
             "topic": "order.created",
             "templatePath": "OrderConfirmation.cshtml",
             "toExpression": "{{invoice.billingAddress.email}}",
+            "replyToExpression": "orders@nordic.example",
+            "ccExpression": "archive@nordic.example",
             "subjectExpression": "Order {{invoice.invoiceNumber}} confirmed",
             "enabled": true
         }
@@ -612,7 +626,31 @@ public class McpOnboardingWorkflowTests : IClassFixture<ServiceTestFixture>
         var emailPropId = JsonDocument.Parse(JsonSerializer.Serialize(emailStage.Data)).RootElement.GetProperty("proposalId").GetGuid();
         var emailExec = await proposalService.ExecuteAsync(emailPropId, null, admin, "https://shop.example.com");
         emailExec.Succeeded.ShouldBeTrue(emailExec.ErrorMessage);
-        (await emailConfigService.GetByTopicAsync("order.created")).ShouldContain(e => e.Name == "Order Receipt");
+        var createdEmail = (await emailConfigService.GetByTopicAsync("order.created")).Single(e => e.Name == "Order Receipt");
+        createdEmail.ReplyToExpression.ShouldBe("orders@nordic.example");
+        createdEmail.CcExpression.ShouldBe("archive@nordic.example");
+
+        // Update only subjectExpression -> must preserve replyToExpression and ccExpression
+        var updatePayload = $$$"""
+        {
+            "id": "{{{createdEmail.Id}}}",
+            "name": "Order Receipt",
+            "topic": "order.created",
+            "templatePath": "OrderConfirmation.cshtml",
+            "toExpression": "{{invoice.billingAddress.email}}",
+            "subjectExpression": "Updated {{invoice.invoiceNumber}}",
+            "enabled": true
+        }
+        """;
+        var emailUpdateStage = await emailTool.ExecuteAsync(ctx, ParseJson(updatePayload));
+        emailUpdateStage.IsError.ShouldBeFalse();
+        var emailUpdatePropId = JsonDocument.Parse(JsonSerializer.Serialize(emailUpdateStage.Data)).RootElement.GetProperty("proposalId").GetGuid();
+        var emailUpdateExec = await proposalService.ExecuteAsync(emailUpdatePropId, null, admin, "https://shop.example.com");
+        emailUpdateExec.Succeeded.ShouldBeTrue(emailUpdateExec.ErrorMessage);
+        var updatedEmail = (await emailConfigService.GetByIdAsync(createdEmail.Id))!;
+        updatedEmail.SubjectExpression.ShouldBe("Updated {{invoice.invoiceNumber}}");
+        updatedEmail.ReplyToExpression.ShouldBe("orders@nordic.example");
+        updatedEmail.CcExpression.ShouldBe("archive@nordic.example");
 
         // 4. Discount
         var discountStage = await new StageDiscountMcpTool(proposalService).ExecuteAsync(ctx, ParseJson("""

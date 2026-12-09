@@ -19,7 +19,9 @@ public class McpRequestAuthenticator(
     IMerchelloPermissionEvaluator permissionEvaluator,
     IUserService userService,
     IRateLimiter rateLimiter,
-    IOptionsMonitor<McpOptions> mcpOptions) : IMcpRequestAuthenticator
+    IOptionsMonitor<McpOptions> mcpOptions,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpRequestAuthenticator
 {
     public async Task<McpAuthenticationOutcome> AuthenticateAsync(
         string? authorizationHeader,
@@ -51,6 +53,7 @@ public class McpRequestAuthenticator(
         string userName;
         List<string> grantedScopes;
         int credentialRateLimit;
+        Guid? credentialStoreId;
 
         if (token.StartsWith(McpCryptoHelper.AccessTokenPrefix, StringComparison.Ordinal))
         {
@@ -67,6 +70,7 @@ public class McpRequestAuthenticator(
             userName = grant.UserName;
             grantedScopes = McpApiKeyService.DeserializeScopes(grant.ScopesJson);
             credentialRateLimit = grant.RateLimitPerMinute;
+            credentialStoreId = grant.StoreId;
         }
         else if (token.StartsWith(McpCryptoHelper.ApiKeyPrefix, StringComparison.Ordinal))
         {
@@ -83,6 +87,7 @@ public class McpRequestAuthenticator(
             userName = apiKey.UserName;
             grantedScopes = McpApiKeyService.DeserializeScopes(apiKey.ScopesJson);
             credentialRateLimit = apiKey.RateLimitPerMinute;
+            credentialStoreId = apiKey.StoreId;
         }
         else
         {
@@ -100,6 +105,28 @@ public class McpRequestAuthenticator(
         if (!hasSectionAccess)
         {
             return McpAuthenticationOutcome.UserUnavailable("The authorizing Backoffice user no longer has Merchello section access.");
+        }
+
+        // Enforce multi-store credential pinning and live Umbraco user-group store access RBAC
+        if (multiStoreService != null)
+        {
+            var activeStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
+            var activeStore = activeStoreId != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(activeStoreId, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
+
+            if (credentialStoreId.HasValue && activeStore != null && credentialStoreId.Value != activeStore.Id)
+            {
+                return McpAuthenticationOutcome.Unauthorized(
+                    "invalid_token",
+                    "This MCP credential is scoped to a different store.");
+            }
+
+            if (activeStore != null && !permissionEvaluator.HasStoreAccess(user, activeStore))
+            {
+                return McpAuthenticationOutcome.UserUnavailable(
+                    $"The authorizing Backoffice user does not have access to store '{activeStore.DisplayName}'.");
+            }
         }
 
         var livePermissions = permissionEvaluator.GetEffectivePermissions(user);

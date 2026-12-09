@@ -70,15 +70,17 @@ public class OrdersDtoMapper(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
-        var itemCount = GetItemCount(orders, li => li.LineItemType != LineItemType.Discount);
+        var itemCount = GetItemCount(orders, li => li.LineItemType != LineItemType.Discount && li.LineItemType != LineItemType.PaymentFee);
 
         var fulfillmentStatus = GetFulfillmentStatus(orders);
         var deliveryStatus = GetDeliveryStatus(orders);
+        var primaryCustomStatus = orders.FirstOrDefault(o => o.CustomOrderStatus != null)?.CustomOrderStatus;
 
         return new OrderListItemDto
         {
             Id = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
+            StoreId = invoice.StoreId,
             DateCreated = invoice.DateCreated,
             CustomerName = invoice.BillingAddress?.Name ?? "Unknown",
             Channel = invoice.Channel,
@@ -110,7 +112,11 @@ public class OrdersDtoMapper(
             SourceName = invoice.Source?.SourceName ?? invoice.Source?.DisplayName,
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
-            RiskLevel = paymentDetails.RiskLevel
+            RiskLevel = paymentDetails.RiskLevel,
+            CustomOrderStatusId = primaryCustomStatus?.Id,
+            CustomOrderStatusAlias = primaryCustomStatus?.Alias,
+            CustomOrderStatusName = primaryCustomStatus?.Name,
+            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex
         };
     }
 
@@ -178,6 +184,38 @@ public class OrdersDtoMapper(
                 paymentDetails.Status))
             .ToList();
 
+        var mergedExtendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        if (invoice.ExtendedData != null)
+        {
+            foreach (var kvp in invoice.ExtendedData)
+            {
+                if (kvp.Value != null)
+                {
+                    mergedExtendedData[kvp.Key] = kvp.Value.UnwrapJsonElement() ?? kvp.Value;
+                }
+            }
+        }
+
+        var mergedProtectedData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var order in orders)
+        {
+            if (order.ExtendedData != null)
+            {
+                foreach (var kvp in order.ExtendedData)
+                {
+                    if (kvp.Value != null && !mergedExtendedData.ContainsKey(kvp.Key))
+                    {
+                        mergedExtendedData[kvp.Key] = kvp.Value.UnwrapJsonElement() ?? kvp.Value;
+                    }
+                }
+            }
+
+            foreach (var kvp in order.GetProtectedExtendedData())
+            {
+                mergedProtectedData[kvp.Key] = kvp.Value;
+            }
+        }
+
         return new OrderDetailDto
         {
             Id = invoice.Id,
@@ -197,11 +235,13 @@ public class OrdersDtoMapper(
             DiscountTotal = discountTotal,
             Discounts = discounts,
             ShippingCost = shippingCost,
+            PaymentFee = invoice.PaymentFee,
             Tax = invoice.Tax,
             Total = invoice.Total,
             SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
             DiscountTotalInStoreCurrency = invoice.DiscountInStoreCurrency,
             ShippingCostInStoreCurrency = shippingCostInStoreCurrency,
+            PaymentFeeInStoreCurrency = invoice.PaymentFeeInStoreCurrency,
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
@@ -269,7 +309,9 @@ public class OrdersDtoMapper(
                 SourceName = invoice.Source.SourceName,
                 ProtocolVersion = invoice.Source.ProtocolVersion,
                 SessionId = invoice.Source.SessionId
-            } : null
+            } : null,
+            ExtendedData = mergedExtendedData,
+            ProtectedExtendedData = mergedProtectedData
         };
     }
 
@@ -546,7 +588,11 @@ public class OrdersDtoMapper(
             CanReleaseSupplierDirect = canReleaseSupplierDirect,
             CanRetryFulfilment = canRetryFulfilment,
             FulfilmentProviderStatus = providerStatus,
-            FulfilmentStatusUpdatedAt = statusUpdatedAt
+            FulfilmentStatusUpdatedAt = statusUpdatedAt,
+            CustomOrderStatusId = order.CustomOrderStatusId,
+            CustomOrderStatusAlias = order.CustomOrderStatus?.Alias,
+            CustomOrderStatusName = order.CustomOrderStatus?.Name,
+            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex
         };
     }
 

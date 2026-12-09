@@ -130,6 +130,7 @@ describe("merchello api client", () => {
         },
       },
       abandonedCheckout: {
+        enabled: true,
         abandonmentThresholdHours: 1,
         recoveryExpiryDays: 30,
         checkIntervalMinutes: 15,
@@ -137,10 +138,12 @@ describe("merchello api client", () => {
         reminderEmailDelayHours: 24,
         finalEmailDelayHours: 48,
         maxRecoveryEmails: 3,
+        requireMarketingConsent: false,
       },
       email: {
         defaultFromAddress: null,
         defaultFromName: null,
+        defaultReplyToAddress: null,
         theme: {
           primaryColor: "#007bff",
           textColor: "#333333",
@@ -223,6 +226,7 @@ describe("merchello api client", () => {
         },
       },
       abandonedCheckout: {
+        enabled: true,
         abandonmentThresholdHours: 1,
         recoveryExpiryDays: 30,
         checkIntervalMinutes: 15,
@@ -230,10 +234,12 @@ describe("merchello api client", () => {
         reminderEmailDelayHours: 24,
         finalEmailDelayHours: 48,
         maxRecoveryEmails: 3,
+        requireMarketingConsent: false,
       },
       email: {
         defaultFromAddress: null,
         defaultFromName: null,
+        defaultReplyToAddress: null,
         theme: {
           primaryColor: "#007bff",
           textColor: "#333333",

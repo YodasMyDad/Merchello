@@ -16,4 +16,7 @@ public class StorefrontContextDto
     public bool DisplayPricesIncTax { get; set; }
     public bool IsLoggedIn { get; set; }
     public string? MemberEmail { get; set; }
+    public string? Culture { get; set; }
+    public Guid? MarketId { get; set; }
+    public StorefrontStoreDto? Store { get; set; }
 }

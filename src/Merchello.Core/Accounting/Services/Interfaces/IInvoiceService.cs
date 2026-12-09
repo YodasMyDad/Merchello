@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 
 namespace Merchello.Core.Accounting.Services.Interfaces;
 
@@ -100,6 +101,27 @@ public interface IInvoiceService
     Task<CrudResult<string?>> UpdatePurchaseOrderAsync(Guid invoiceId, string? purchaseOrder, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Updates a single non-protected extended data property on an invoice.
+    /// Rejects mutations targeting any key stored in <c>ProtectedExtendedData</c>.
+    /// </summary>
+    Task<CrudResult<Dictionary<string, object>>> UpdateExtendedDataPropertyAsync(
+        Guid invoiceId,
+        string alias,
+        string? value,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<Dictionary<string, object>>
+        {
+            Messages =
+            [
+                new ResultMessage
+                {
+                    Message = "Updating invoice extended data is not implemented by this IInvoiceService.",
+                    ResultMessageType = ResultMessageType.Error
+                }
+            ]
+        });
+
+    /// <summary>
     /// Sets or clears the due date on an invoice.
     /// Used for testing/seeding overdue scenarios.
     /// </summary>
@@ -191,5 +213,23 @@ public interface IInvoiceService
         Guid basketId,
         CancellationToken cancellationToken = default)
         => Task.FromResult(new Dictionary<(Guid ProductId, Guid WarehouseId), int>());
+
+    /// <summary>
+    /// Verifies that a custom line-item upload token is referenced by a non-deleted order line item
+    /// accessible within the active store scope, preventing cross-store upload downloads.
+    /// </summary>
+    Task<bool> IsCustomUploadTokenInActiveStoreAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(true);
+
+    /// <summary>
+    /// Resolves the parent invoice ID for a shipment, or <c>null</c> if the shipment does not exist.
+    /// Used by backoffice controllers to enforce per-store access on shipment endpoints.
+    /// </summary>
+    Task<Guid?> GetInvoiceIdForShipmentAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<Guid?>(null);
 }
 

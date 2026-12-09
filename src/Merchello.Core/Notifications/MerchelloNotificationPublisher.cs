@@ -29,14 +29,13 @@ public class MerchelloNotificationPublisher(
         using var scope = serviceScopeFactory.CreateScope();
         var handlers = GetOrderedHandlers<TNotification>(scope.ServiceProvider);
 
+        // Post-commit notifications must run all handlers to completion even if the caller's
+        // request token was cancelled after state was durably committed.
         foreach (var handler in handlers)
         {
-            if (cancellationToken.IsCancellationRequested)
-                break;
-
             try
             {
-                await handler.HandleAsync(notification, cancellationToken);
+                await handler.HandleAsync(notification, CancellationToken.None);
             }
             catch (Exception ex)
             {

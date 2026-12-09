@@ -99,4 +99,18 @@ public class RecordPaymentParameters
     /// Set to Authorized when recording an auth-only hold awaiting manual capture.
     /// </summary>
     public PaymentCaptureStatus CaptureStatus { get; init; } = PaymentCaptureStatus.Captured;
+
+    /// <summary>
+    /// Optional non-persisted provider <see cref="PaymentResult"/> carried onto the created <see cref="Payment"/>
+    /// before notifications fire (e.g., so subscription provisioning can read first-time vaulted payment tokens).
+    /// </summary>
+    public PaymentResult? PaymentResult { get; init; }
+
+    /// <summary>
+    /// When true (intended for verified payment settlement webhooks), allows recording a settled payment
+    /// against an invoice cancelled by the automatic unpaid-invoice expiration job, reinstating the invoice
+    /// and flagging it for merchant stock/fulfilment review. Never permits recording on deleted or manually
+    /// cancelled invoices.
+    /// </summary>
+    public bool AllowRecordOnExpiredInvoice { get; init; }
 }

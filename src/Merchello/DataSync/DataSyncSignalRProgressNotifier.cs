@@ -13,8 +13,10 @@ public class DataSyncSignalRProgressNotifier(
     {
         try
         {
-            // Broadcast to all connected Merchello backoffice DataSync studio tabs so both active run & history stay live
-            await hubContext.Clients.All.SendAsync("DataSyncProgress", update, cancellationToken);
+            // Broadcast strictly to subscribers authorized for this specific DataSync run group
+            await hubContext.Clients
+                .Group(MerchelloDataSyncHub.BuildRunGroupName(update.RunId))
+                .SendAsync("DataSyncProgress", update, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

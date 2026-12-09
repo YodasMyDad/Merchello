@@ -14,8 +14,8 @@ namespace Merchello.Core.Email.Services;
 /// </summary>
 public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEmailTokenResolver
 {
-    // Matches {{tokenPath}} patterns
-    [GeneratedRegex(@"\{\{([a-zA-Z0-9_.]+)\}\}")]
+    // Matches {{tokenPath}} or {{tokenPath | default fallback}} patterns
+    [GeneratedRegex(@"\{\{([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]+))?\}\}")]
     private static partial Regex TokenPattern();
 
     // Thread-safe cache of available tokens by notification type
@@ -30,10 +30,24 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
         return TokenPattern().Replace(template, match =>
         {
             var path = match.Groups[1].Value;
+            var fallbackGroup = match.Groups[2];
             var value = ResolveToken(path, model);
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+
+            if (fallbackGroup.Success)
+            {
+                return fallbackGroup.Value.Trim();
+            }
+
             return value ?? match.Value; // Keep original if not resolved
         });
     }
+
+    public bool HasUnresolvedTokens(string? input) =>
+        !string.IsNullOrEmpty(input) && TokenPattern().IsMatch(input);
 
     public string? ResolveToken<TNotification>(string path, EmailModel<TNotification> model)
         where TNotification : MerchelloNotification
@@ -96,48 +110,57 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
             var tokens = new List<TokenInfo>();
 
             // Add store context tokens
-            tokens.AddRange(GetTokensFromType(typeof(EmailStoreContext), "store"));
+            tokens.AddRange(GetTokensFromType(typeof(EmailStoreContext), "store", 0, []));
 
             // Add notification tokens
-            tokens.AddRange(GetTokensFromType(type, ""));
+            tokens.AddRange(GetTokensFromType(type, "", 0, []));
 
             return tokens.AsReadOnly();
         });
     }
 
-    private static List<TokenInfo> GetTokensFromType(Type type, string prefix, int depth = 0)
+    private static List<TokenInfo> GetTokensFromType(Type type, string prefix, int depth, HashSet<Type> visitedTypes)
     {
-        if (depth > 3) // Prevent infinite recursion
+        // Allow depth up to 4 so deep domain paths like shipment.order.invoice.billingAddress.email are discovered,
+        // while tracking visited ancestor types on the current branch to prevent circular navigation loops.
+        if (depth > 4 || !visitedTypes.Add(type))
             return [];
 
         var tokens = new List<TokenInfo>();
 
-        foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        try
         {
-            if (!prop.CanRead || prop.GetIndexParameters().Length > 0)
-                continue;
-
-            var path = string.IsNullOrEmpty(prefix) ? prop.Name : $"{prefix}.{prop.Name}";
-            var displayName = SplitCamelCase(prop.Name);
-
-            // Simple types
-            if (IsSimpleType(prop.PropertyType))
+            foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                tokens.Add(new TokenInfo
+                if (!prop.CanRead || prop.GetIndexParameters().Length > 0)
+                    continue;
+
+                var path = string.IsNullOrEmpty(prefix) ? prop.Name : $"{prefix}.{prop.Name}";
+                var displayName = SplitCamelCase(prop.Name);
+
+                // Simple types
+                if (IsSimpleType(prop.PropertyType))
                 {
-                    Path = ToCamelCase(path),
-                    DisplayName = displayName,
-                    DataType = GetDataTypeName(prop.PropertyType)
-                });
+                    tokens.Add(new TokenInfo
+                    {
+                        Path = ToCamelCase(path),
+                        DisplayName = displayName,
+                        DataType = GetDataTypeName(prop.PropertyType)
+                    });
+                }
+                // Complex types - recurse
+                else if (!prop.PropertyType.IsGenericType &&
+                         !prop.PropertyType.IsArray &&
+                         prop.PropertyType.IsClass &&
+                         prop.PropertyType != typeof(string))
+                {
+                    tokens.AddRange(GetTokensFromType(prop.PropertyType, path, depth + 1, visitedTypes));
+                }
             }
-            // Complex types - recurse
-            else if (!prop.PropertyType.IsGenericType &&
-                     !prop.PropertyType.IsArray &&
-                     prop.PropertyType.IsClass &&
-                     prop.PropertyType != typeof(string))
-            {
-                tokens.AddRange(GetTokensFromType(prop.PropertyType, path, depth + 1));
-            }
+        }
+        finally
+        {
+            visitedTypes.Remove(type);
         }
 
         return tokens;

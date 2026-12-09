@@ -85,4 +85,9 @@ public class DiscountContextLineItem
     /// Used to link add-ons to their parent products for discount targeting.
     /// </summary>
     public Guid? ParentLineItemId { get; set; }
+
+    /// <summary>
+    /// Optional line-item extended data for line-item property rules and FUNNEL filtering.
+    /// </summary>
+    public Dictionary<string, object>? ExtendedData { get; set; }
 }

@@ -30,7 +30,9 @@ public static class DisplayPriceExtensions
 
         // Get applicable tax rate for customer's location
         decimal taxRate = 0m;
-        if (displayContext.DisplayPricesIncTax && product.ProductRoot?.TaxGroupId is Guid taxGroupId)
+        var needsTaxRate = (displayContext.DisplayPricesIncTax || displayContext.CatalogPricesIncludeTax) &&
+            product.ProductRoot?.TaxGroupId is Guid;
+        if (needsTaxRate && product.ProductRoot?.TaxGroupId is Guid taxGroupId)
         {
             taxRate = await taxService.GetApplicableRateAsync(
                 taxGroupId,
@@ -39,23 +41,59 @@ public static class DisplayPriceExtensions
                 ct);
         }
 
-        // Calculate tax-inclusive prices (if applicable)
-        var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
-        var priceWithTax = netPrice * taxMultiplier;
-        var compareAtPriceWithTax = netCompareAtPrice * taxMultiplier;
+        // When catalog prices already include tax (P4.1 gross base pricing), NEVER multiply by (1 + taxRate) again!
+        decimal priceWithTax;
+        decimal? compareAtPriceWithTax;
+        decimal displayPrice;
+        decimal? displayCompareAtPrice;
+        decimal taxAmount;
 
-        // Convert to display currency
-        var displayPrice = currencyService.Round(
-            priceWithTax * displayContext.ExchangeRate,
-            displayContext.CurrencyCode);
-        var displayCompareAtPrice = compareAtPriceWithTax.HasValue
-            ? currencyService.Round(compareAtPriceWithTax.Value * displayContext.ExchangeRate, displayContext.CurrencyCode)
-            : (decimal?)null;
+        if (displayContext.CatalogPricesIncludeTax)
+        {
+            priceWithTax = displayContext.DisplayPricesIncTax || taxRate <= 0m
+                ? netPrice
+                : netPrice / (1m + (taxRate / 100m));
+            compareAtPriceWithTax = netCompareAtPrice.HasValue
+                ? (displayContext.DisplayPricesIncTax || taxRate <= 0m
+                    ? netCompareAtPrice.Value
+                    : netCompareAtPrice.Value / (1m + (taxRate / 100m)))
+                : null;
 
-        // Calculate tax amount in display currency (on current selling price)
-        var taxAmount = displayContext.DisplayPricesIncTax
-            ? currencyService.Round((netPrice * (taxRate / 100m)) * displayContext.ExchangeRate, displayContext.CurrencyCode)
-            : 0m;
+            displayPrice = currencyService.Round(priceWithTax * displayContext.ExchangeRate, displayContext.CurrencyCode);
+            displayCompareAtPrice = compareAtPriceWithTax.HasValue
+                ? currencyService.Round(compareAtPriceWithTax.Value * displayContext.ExchangeRate, displayContext.CurrencyCode)
+                : null;
+
+            if (displayContext.DisplayPricesIncTax && taxRate > 0m)
+            {
+                var displayNet = currencyService.Round(displayPrice / (1m + (taxRate / 100m)), displayContext.CurrencyCode);
+                taxAmount = Math.Max(0m, displayPrice - displayNet);
+            }
+            else
+            {
+                taxAmount = 0m;
+            }
+        }
+        else
+        {
+            // Calculate tax-inclusive prices from NET base catalog price
+            var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
+            priceWithTax = netPrice * taxMultiplier;
+            compareAtPriceWithTax = netCompareAtPrice * taxMultiplier;
+
+            // Convert to display currency
+            displayPrice = currencyService.Round(
+                priceWithTax * displayContext.ExchangeRate,
+                displayContext.CurrencyCode);
+            displayCompareAtPrice = compareAtPriceWithTax.HasValue
+                ? currencyService.Round(compareAtPriceWithTax.Value * displayContext.ExchangeRate, displayContext.CurrencyCode)
+                : (decimal?)null;
+
+            // Calculate tax amount in display currency (on current selling price)
+            taxAmount = displayContext.DisplayPricesIncTax
+                ? currencyService.Round((netPrice * (taxRate / 100m)) * displayContext.ExchangeRate, displayContext.CurrencyCode)
+                : 0m;
+        }
 
         return new ProductDisplayPrice(
             displayPrice,
@@ -85,8 +123,19 @@ public static class DisplayPriceExtensions
     {
         if (priceAdjustment == 0) return 0;
 
-        var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
-        var adjustedAmount = priceAdjustment * taxMultiplier * displayContext.ExchangeRate;
+        decimal adjustedAmount;
+        if (displayContext.CatalogPricesIncludeTax)
+        {
+            var baseAmount = displayContext.DisplayPricesIncTax || taxRate <= 0m
+                ? priceAdjustment
+                : priceAdjustment / (1m + (taxRate / 100m));
+            adjustedAmount = baseAmount * displayContext.ExchangeRate;
+        }
+        else
+        {
+            var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
+            adjustedAmount = priceAdjustment * taxMultiplier * displayContext.ExchangeRate;
+        }
 
         return currencyService.Round(adjustedAmount, displayContext.CurrencyCode);
     }

@@ -12,12 +12,18 @@ public class PaymentFailedNotification(
     bool isCancelled,
     string? reason = null,
     decimal? amount = null,
-    string? currencyCode = null) : MerchelloNotification
+    string? currencyCode = null,
+    Accounting.Models.Invoice? invoice = null) : MerchelloNotification
 {
     /// <summary>
     /// Gets the invoice ID if resolved.
     /// </summary>
     public Guid? InvoiceId { get; } = invoiceId;
+
+    /// <summary>
+    /// Gets the hydrated invoice, when available (for email templates and tokens).
+    /// </summary>
+    public Accounting.Models.Invoice? Invoice { get; } = invoice;
 
     /// <summary>
     /// Gets the payment provider alias.

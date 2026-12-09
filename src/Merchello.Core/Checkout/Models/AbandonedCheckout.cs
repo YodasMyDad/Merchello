@@ -13,6 +13,11 @@ public class AbandonedCheckout
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this abandoned checkout belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The ID of the basket that was abandoned.
     /// </summary>
     public Guid? BasketId { get; set; }
@@ -26,6 +31,11 @@ public class AbandonedCheckout
     /// The customer's email address (captured during checkout).
     /// </summary>
     public string? Email { get; set; }
+
+    /// <summary>
+    /// Optional culture code captured during checkout for localized recovery emails (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
 
     /// <summary>
     /// Current status of the abandoned checkout.
@@ -90,6 +100,23 @@ public class AbandonedCheckout
     /// When the last recovery email was sent.
     /// </summary>
     public DateTime? LastRecoveryEmailSentUtc { get; set; }
+
+    // Consent & opt-out
+
+    /// <summary>
+    /// Whether the customer opted into marketing/promotional communications at checkout.
+    /// </summary>
+    public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Whether the customer has unsubscribed from abandoned-cart recovery emails.
+    /// </summary>
+    public bool IsUnsubscribed { get; set; }
+
+    /// <summary>
+    /// When the customer unsubscribed from recovery emails (UTC).
+    /// </summary>
+    public DateTime? DateUnsubscribedUtc { get; set; }
 
     // Basket snapshot (preserved after basket deletion)
 

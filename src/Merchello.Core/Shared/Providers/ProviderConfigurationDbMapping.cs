@@ -16,6 +16,7 @@ public class ProviderConfigurationDbMapping : IEntityTypeConfiguration<ProviderC
         builder.ToTable("merchelloProviderConfigurations");
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.StoreId).IsRequired(false);
         builder.Property(x => x.ProviderKey).IsRequired().HasMaxLength(100);
         builder.Property(x => x.DisplayName);
         builder.Property(x => x.IsEnabled);
@@ -32,8 +33,17 @@ public class ProviderConfigurationDbMapping : IEntityTypeConfiguration<ProviderC
             .HasValue<ExchangeRateProviderSetting>(ProviderConfigurationTypes.ExchangeRate)
             .HasValue<AddressLookupProviderSetting>(ProviderConfigurationTypes.AddressLookup);
 
+        // Paired filtered unique indexes: global/default configs (StoreId IS NULL) and per-store overrides (StoreId IS NOT NULL)
         builder.HasIndex("ProviderType", nameof(ProviderConfiguration.ProviderKey))
             .IsUnique()
-            .HasDatabaseName("IX_merchelloProviderConfigurations_ProviderType_ProviderKey");
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloProviderConfigurations_ProviderType_ProviderKey_Global");
+
+        builder.HasIndex(nameof(ProviderConfiguration.StoreId), "ProviderType", nameof(ProviderConfiguration.ProviderKey))
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloProviderConfigurations_StoreId_ProviderType_ProviderKey");
+
+        builder.HasIndex(x => x.StoreId);
     }
 }

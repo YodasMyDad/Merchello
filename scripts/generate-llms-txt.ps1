@@ -118,9 +118,17 @@ function Get-DocMetadata {
         }
     }
 
+    # Optimize body for LLM consumption (strip presentation HTML, screenshots, and trailing Related/Next links)
+    $llmBody = $body.Trim()
+    $llmBody = [regex]::Replace($llmBody, '(?s)<figure\b[^>]*>.*?</figure>', '')
+    $llmBody = [regex]::Replace($llmBody, '(?m)^\s*<div\b[^>]*>\s*$|^\s*</div>\s*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(?m)^\s*!\[[^\]]*\]\([^\)]+\)\s*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(?s)\r?\n##\s+(?:Related Guides|Next Steps|Related Documentation|See Also)\b.*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(\r?\n){3,}', "`n`n").Trim()
+
     return [PSCustomObject]@{
         Description = $description
-        Body        = $body.Trim()
+        Body        = $llmBody
     }
 }
 
@@ -206,36 +214,55 @@ foreach ($doc in $resolvedDocs) {
 }
 $llmsLines.Add("")
 
-# 2. Build docs/documentation/llms-full.txt (curated key guides concatenated)
+# 2. Build docs/documentation/llms-full.txt (curated key guides concatenated, presentation HTML stripped)
 $curatedPaths = @(
-    "index.md",
     "getting-started/installation.md",
     "getting-started/project-structure.md",
     "getting-started/build-your-store.md",
     "getting-started/configuration-reference.md",
     "getting-started/headless-spa-guide.md",
+    "getting-started/migrating-from-umbraco-commerce.md",
     "getting-started/go-live-checklist.md",
     "store-configuration/store-settings.md",
     "store-configuration/permissions-and-rbac.md",
-    "products/products-overview.md",
-    "products/variants-and-options.md",
-    "products/product-views.md",
-    "products/product-import-export.md",
+    "storefront/drop-in-widgets.md",
     "storefront/storefront-context.md",
     "storefront/price-display.md",
+    "products/products-overview.md",
+    "products/variants-and-options.md",
+    "products/bundles.md",
+    "products/subscriptions.md",
+    "products/gift-cards.md",
+    "products/product-search.md",
+    "products/product-views.md",
+    "products/product-import-export.md",
+    "global-commerce/multi-store.md",
+    "global-commerce/multi-store-storefront.md",
+    "global-commerce/markets-and-price-lists.md",
+    "global-commerce/multi-language.md",
     "shopping/basket-service.md",
-    "shopping/basket-api.md",
     "checkout/checkout-flow.md",
-    "checkout/checkout-api.md",
+    "checkout/checkout-steps.md",
+    "orders/draft-orders-and-quotes.md",
+    "orders/custom-statuses-and-documents.md",
+    "discounts/discounts-overview.md",
     "payments/payment-system-overview.md",
+    "payments/payment-providers.md",
     "shipping/shipping-overview.md",
     "tax/tax-overview.md",
     "ai/mcp-server.md",
     "ai/developer-setup-with-ai.md",
     "ai/umbraco-ai.md",
+    "automation/index.md",
     "extending/extension-manager.md",
+    "extending/discount-rules-and-adapters.md",
+    "notifications/notification-system.md",
+    "extending/config-sync-and-devops.md",
+    "extending/automated-testing.md",
+    "extending/ui-extension-manifests.md",
     "extending/creating-payment-providers.md",
     "api/storefront-api.md",
+    "api/checkout-api.md",
     "api/admin-api.md"
 )
 

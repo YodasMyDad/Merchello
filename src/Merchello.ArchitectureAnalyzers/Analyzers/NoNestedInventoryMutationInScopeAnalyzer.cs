@@ -14,8 +14,10 @@ public sealed class NoNestedInventoryMutationInScopeAnalyzer : DiagnosticAnalyze
     private static readonly ImmutableHashSet<string> MutationMethods = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "ReserveStockAsync",
+        "ReserveStockWithReferenceAsync",
         "ReleaseReservationAsync",
         "ReverseAllocationAsync",
+        "RestoreAllocationToReservationAsync",
         "AllocateStockAsync");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

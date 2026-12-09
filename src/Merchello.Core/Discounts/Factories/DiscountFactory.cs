@@ -25,7 +25,7 @@ public class DiscountFactory
                 ? DiscountStatus.Scheduled
                 : DiscountStatus.Active;
 
-        return new Discount
+        var discount = new Discount
         {
             Id = GuidExtensions.NewSequentialGuid,
             Name = parameters.Name.Trim(),
@@ -36,7 +36,7 @@ public class DiscountFactory
             Category = parameters.Category,
             Method = parameters.Method,
             Code = parameters.Method == DiscountMethod.Code
-                ? parameters.Code?.Trim().ToUpperInvariant()
+                ? (string.IsNullOrWhiteSpace(parameters.Code) ? null : parameters.Code.Trim().ToUpperInvariant())
                 : null,
             ValueType = parameters.ValueType,
             Value = parameters.Value,
@@ -53,10 +53,17 @@ public class DiscountFactory
             CanCombineWithShippingDiscounts = parameters.CanCombineWithShippingDiscounts,
             ApplyAfterTax = parameters.ApplyAfterTax,
             Priority = parameters.Priority,
+            IsBulkCodePool = parameters.IsBulkCodePool,
+            RewardType = parameters.RewardType,
             CreatedBy = parameters.CreatedBy,
             DateCreated = now,
             DateUpdated = now
         };
+
+        discount.SetRuleTree(parameters.RuleTree);
+        discount.SetCurrencyValues(parameters.CurrencyValues);
+        discount.SetTiers(parameters.Tiers);
+        return discount;
     }
 
     /// <summary>
@@ -154,6 +161,30 @@ public class DiscountFactory
             AllowedShippingOptionIds = parameters.AllowedShippingOptionIds is { Count: > 0 }
                 ? JsonSerializer.Serialize(parameters.AllowedShippingOptionIds)
                 : null
+        };
+    }
+
+    /// <summary>
+    /// Creates a unique bulk coupon code entity belonging to a discount pool.
+    /// </summary>
+    public DiscountCouponCode CreateBulkCouponCode(
+        Guid discountId,
+        string code,
+        string? batchName = null,
+        int maxRedemptions = 1,
+        DateTime? expiresAtUtc = null)
+    {
+        return new DiscountCouponCode
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            DiscountId = discountId,
+            Code = code.Trim().ToUpperInvariant(),
+            BatchName = string.IsNullOrWhiteSpace(batchName) ? null : batchName.Trim(),
+            MaxRedemptions = Math.Max(1, maxRedemptions),
+            RedemptionCount = 0,
+            ExpiresAtUtc = expiresAtUtc,
+            IsRevoked = false,
+            DateCreated = DateTime.UtcNow
         };
     }
 }

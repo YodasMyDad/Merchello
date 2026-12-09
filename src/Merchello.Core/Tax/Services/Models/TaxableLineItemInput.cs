@@ -47,4 +47,9 @@ public class TaxableLineItemInput
     /// Discount value (percentage or fixed amount per unit).
     /// </summary>
     public decimal? DiscountValue { get; init; }
+
+    /// <summary>
+    /// Optional home-country embedded tax rate percentage for gross-pricing VAT stripping.
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
 }

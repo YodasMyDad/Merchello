@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -122,17 +123,28 @@ public class InvoiceReminderJob(
         InvoiceReminderSettings settings,
         CancellationToken stoppingToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var reminderService = scope.ServiceProvider.GetRequiredService<IInvoiceReminderService>();
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(InvoiceReminderJob),
+            async (sp, _, ct) =>
+            {
+                var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
+                var effective = storeSettingsService != null
+                    ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).InvoiceReminders
+                    : settings;
 
-        var result = await reminderService.ProcessRemindersAsync(settings, stoppingToken);
+                var reminderService = sp.GetRequiredService<IInvoiceReminderService>();
+                var result = await reminderService.ProcessRemindersAsync(effective, ct);
 
-        if (result.DueSoonRemindersSent > 0 || result.OverdueRemindersSent > 0)
-        {
-            logger.LogInformation(
-                "Invoice reminder job complete: {RemindersSent} due-soon reminders, {OverdueRemindersSent} overdue reminders sent",
-                result.DueSoonRemindersSent, result.OverdueRemindersSent);
-        }
+                if (result.DueSoonRemindersSent > 0 || result.OverdueRemindersSent > 0)
+                {
+                    logger.LogInformation(
+                        "Invoice reminder job complete: {RemindersSent} due-soon reminders, {OverdueRemindersSent} overdue reminders sent",
+                        result.DueSoonRemindersSent, result.OverdueRemindersSent);
+                }
+            },
+            stoppingToken);
     }
 
     private async Task<InvoiceReminderSettings> GetEffectiveSettingsAsync(CancellationToken ct)

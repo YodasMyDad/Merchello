@@ -229,7 +229,7 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
             RefundTransactionId = "re_ext_40",
             OriginalTransactionId = "pi_orig_100",
             Amount = 40m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             WebhookEventId = "evt_ref_1",
             Reason = "requested_by_customer"
         });
@@ -247,7 +247,7 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
             RefundTransactionId = "re_ext_40",
             OriginalTransactionId = "pi_orig_100",
             Amount = 40m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             WebhookEventId = "evt_ref_1_retry"
         });
 
@@ -255,15 +255,28 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
         var allPayments = (await _paymentService.GetPaymentsForInvoiceAsync(invoice.Id)).ToList();
         allPayments.Count(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund).ShouldBe(1);
 
-        // Act 3 - Cumulative refund provider (e.g., Mollie reporting cumulative total 100 after 40 already refunded -> delta 60)
-        var cumulative = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        // Act 3 - Cross-provider webhook for a different provider must NOT refund a Stripe payment
+        var crossProvider = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
         {
             ProviderAlias = "mollie",
-            RefundTransactionId = "pi_orig_100",
+            RefundTransactionId = "re_cross_provider",
             OriginalTransactionId = "pi_orig_100",
             Amount = 100m,
-            CurrencyCode = "USD",
-            WebhookEventId = "mollie_cum_100",
+            CurrencyCode = invoice.CurrencyCode,
+            WebhookEventId = "mollie_cross_100",
+            IsCumulativeAmount = true
+        });
+        crossProvider.ResultObject.ShouldBeNull();
+
+        // Act 4 - Cumulative refund webhook from the matching provider (e.g. Stripe charge.refunded reporting cumulative 100 after 40 already refunded -> delta 60)
+        var cumulative = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "stripe",
+            RefundTransactionId = "ch-ref-evt_cum_100",
+            OriginalTransactionId = "pi_orig_100",
+            Amount = 100m,
+            CurrencyCode = invoice.CurrencyCode,
+            WebhookEventId = "stripe_cum_100",
             IsCumulativeAmount = true
         });
 

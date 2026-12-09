@@ -22,6 +22,7 @@ public class CheckoutBasketDto
     public decimal AdjustedSubTotal { get; set; }
     public decimal Tax { get; set; }
     public decimal Shipping { get; set; }
+    public decimal PaymentFee { get; set; }
     public decimal Total { get; set; }
     public bool IsTaxEstimated { get; set; }
     public string? TaxEstimationReason { get; set; }
@@ -30,6 +31,7 @@ public class CheckoutBasketDto
     public string FormattedAdjustedSubTotal { get; set; } = "";
     public string FormattedTax { get; set; } = "";
     public string FormattedShipping { get; set; } = "";
+    public string FormattedPaymentFee { get; set; } = "";
     public string FormattedTotal { get; set; } = "";
     public string Currency { get; set; } = "";
     public string CurrencySymbol { get; set; } = "";
@@ -39,11 +41,13 @@ public class CheckoutBasketDto
     public decimal DisplayDiscount { get; set; }
     public decimal DisplayTax { get; set; }
     public decimal DisplayShipping { get; set; }
+    public decimal DisplayPaymentFee { get; set; }
     public decimal DisplayTotal { get; set; }
     public string FormattedDisplaySubTotal { get; set; } = "";
     public string FormattedDisplayDiscount { get; set; } = "";
     public string FormattedDisplayTax { get; set; } = "";
     public string FormattedDisplayShipping { get; set; } = "";
+    public string FormattedDisplayPaymentFee { get; set; } = "";
     public string FormattedDisplayTotal { get; set; } = "";
     public string DisplayCurrencyCode { get; set; } = "";
     public string DisplayCurrencySymbol { get; set; } = "";
@@ -61,6 +65,7 @@ public class CheckoutBasketDto
     public AddressDto? ShippingAddress { get; set; }
     public List<AppliedDiscountDto> AppliedDiscounts { get; set; } = [];
     public List<BasketErrorDto> Errors { get; set; } = [];
+    public List<string> Warnings { get; set; } = [];
     public bool IsEmpty { get; set; }
 }
 

@@ -95,6 +95,16 @@ public class OrderConfirmationDto
     public string FormattedTax { get; set; } = "";
 
     /// <summary>
+    /// Payment method fee / surcharge included in Total (0 when none applies).
+    /// </summary>
+    public decimal PaymentFee { get; set; }
+
+    /// <summary>
+    /// Formatted payment method fee.
+    /// </summary>
+    public string FormattedPaymentFee { get; set; } = "";
+
+    /// <summary>
     /// Order total.
     /// </summary>
     public decimal Total { get; set; }
@@ -167,6 +177,21 @@ public class OrderConfirmationDto
     public string FormattedDisplayTax { get; set; } = "";
 
     /// <summary>
+    /// Payment fee in display currency.
+    /// </summary>
+    public decimal DisplayPaymentFee { get; set; }
+
+    /// <summary>
+    /// Formatted payment fee in display currency.
+    /// </summary>
+    public string FormattedDisplayPaymentFee { get; set; } = "";
+
+    /// <summary>
+    /// Whether this invoice was tax-exempt (B2B tax exemption).
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
+
+    /// <summary>
     /// Total in display currency.
     /// </summary>
     public decimal DisplayTotal { get; set; }
@@ -182,6 +207,16 @@ public class OrderConfirmationDto
     /// Whether prices are displayed including tax.
     /// </summary>
     public bool DisplayPricesIncTax { get; set; }
+
+    /// <summary>
+    /// Whether catalog prices on this invoice already included tax (gross pricing).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Whether shipping prices on this invoice already included tax.
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; set; }
 
     /// <summary>
     /// Subtotal including tax in display currency (for tax-inclusive display).

@@ -53,9 +53,15 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._page = 1;
+    void this._initializeAndLoad();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
     this._initializeAndLoad();
   }
 
@@ -69,6 +75,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }

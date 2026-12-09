@@ -42,6 +42,8 @@ public class CustomerMergePreviewDto
 
     public int GiftCardsToTransfer { get; set; }
 
+    public int DraftOrdersToTransfer { get; set; }
+
     public int EligibilityRulesToUpdate { get; set; }
 
     public List<CustomerMergeConflictDto> Conflicts { get; set; } = [];

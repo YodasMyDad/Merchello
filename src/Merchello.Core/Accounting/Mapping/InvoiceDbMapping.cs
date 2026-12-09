@@ -13,11 +13,23 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
-        // Invoice number and channel
+        // Store & Invoice number
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
         builder.Property(x => x.InvoiceNumber).HasMaxLength(50);
-        builder.HasIndex(x => x.InvoiceNumber).IsUnique();
+        builder.HasIndex(x => x.InvoiceNumber)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloInvoices_InvoiceNumber_Global");
+        builder.HasIndex(x => new { x.StoreId, x.InvoiceNumber })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloInvoices_StoreId_InvoiceNumber");
         builder.Property(x => x.Channel).HasMaxLength(100);
         builder.Property(x => x.PurchaseOrder).HasMaxLength(100);
+        builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.MarketId).IsRequired(false);
+        builder.Property(x => x.Culture).HasMaxLength(20);
 
         builder.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
         builder.Property(x => x.CurrencySymbol).IsRequired().HasMaxLength(10);
@@ -83,6 +95,8 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.DiscountInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.TaxInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.TotalInStoreCurrency).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFee).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFeeInStoreCurrency).HasPrecision(18, 4);
 
         // Soft delete
         builder.Property(x => x.IsDeleted).HasDefaultValue(false);

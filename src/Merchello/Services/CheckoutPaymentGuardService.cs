@@ -9,12 +9,14 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Merchello.Routing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -43,7 +45,10 @@ public class CheckoutPaymentGuardService(
     ILogger<CheckoutPaymentGuardService> logger,
     IDataProtectionProvider? dataProtectionProvider = null,
     ICurrencyService? currencyService = null,
-    IOptions<MerchelloSettings>? merchelloSettings = null) : ICheckoutPaymentGuardService
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -85,12 +90,23 @@ public class CheckoutPaymentGuardService(
             return (null, $"Payment method '{requestedMethodAlias ?? provider.Metadata.Alias}' is not available for provider '{provider.Metadata.Alias}'.");
         }
 
-        // Defense in depth: the built-in backoffice "manual" DirectForm method is strictly forbidden on storefront checkout.
+        // Defense in depth: internal-only providers ("manual", "zero", "giftcard") cannot be submitted directly
+        // via raw storefront payment endpoints even if a setting flag is manually flipped.
         if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(methodDef.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
             methodDef.IntegrationType == PaymentIntegrationType.DirectForm)
         {
             return (null, "Manual offline payments cannot be submitted from storefront checkout.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Zero, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, "Zero-value orders must be completed via the zero-total checkout flow.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, "Gift cards must be applied via the gift card checkout endpoint.");
         }
 
         if (!IsMethodEnabledForStorefront(provider, methodDef, requireExpress, requireDirectForm))
@@ -160,14 +176,28 @@ public class CheckoutPaymentGuardService(
             return "This invoice has already been paid.";
         }
 
-        if (statusDetails.Status == InvoicePaymentStatus.Authorized &&
+        if (statusDetails.TotalAuthorized > 0m &&
             invoice.Total > 0m &&
-            statusDetails.TotalAuthorized >= invoice.Total)
+            statusDetails.TotalAuthorized >= statusDetails.BalanceDue)
         {
             return "This invoice already has an authorized payment awaiting capture.";
         }
 
         return null;
+    }
+
+    /// <inheritdoc />
+    public bool IsInvoiceInActiveStore(Invoice invoice)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope)
+        {
+            return true;
+        }
+
+        var activeStoreId = storeContext.GetStampStoreId();
+        return activeStoreId == null
+            ? !invoice.StoreId.HasValue
+            : invoice.StoreId == activeStoreId;
     }
 
     /// <inheritdoc />
@@ -180,6 +210,17 @@ public class CheckoutPaymentGuardService(
         CancellationToken cancellationToken = default,
         Guid? requiredCustomerId = null)
     {
+        if (!IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "{Operation}: cross-store invoice access blocked for invoice {InvoiceId} (InvoiceStoreId={InvoiceStoreId}, ActiveStoreId={ActiveStoreId}).",
+                operationName,
+                invoiceId,
+                invoice.StoreId,
+                storeContext?.CurrentStoreId);
+            return (false, "You do not have permission to pay this invoice.");
+        }
+
         if (currentBasket == null)
         {
             logger.LogWarning(
@@ -229,6 +270,16 @@ public class CheckoutPaymentGuardService(
         Invoice invoice,
         CancellationToken cancellationToken = default)
     {
+        if (!IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "HandleReturn: cross-store invoice access blocked for invoice {InvoiceId} (InvoiceStoreId={InvoiceStoreId}, ActiveStoreId={ActiveStoreId}).",
+                invoice.Id,
+                invoice.StoreId,
+                storeContext?.CurrentStoreId);
+            return false;
+        }
+
         var currentBasket = await checkoutService.GetBasket(
             new GetBasketParameters(), cancellationToken);
 
@@ -329,6 +380,63 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public bool IsSubscriptionLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
+    }
+
+    /// <inheritdoc />
+    public bool BasketHasSubscriptionProducts(Basket? basket) =>
+        basket?.LineItems.Any(IsSubscriptionLineItem) == true;
+
+    /// <inheritdoc />
+    public bool InvoiceHasSubscriptionProducts(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
+
+    /// <inheritdoc />
+    public async Task<string?> ValidateSubscriptionAndConsentRequirementsAsync(
+        Basket? basket,
+        Invoice? invoice,
+        bool? acceptedTerms,
+        bool? acceptedRecurringBilling,
+        bool requireConsent = true,
+        CancellationToken cancellationToken = default)
+    {
+        var hasSubscriptions = BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice);
+        if (hasSubscriptions)
+        {
+            if (!await IsAuthenticatedCustomerAsync(cancellationToken))
+            {
+                return "An account is required to purchase subscription products. Please sign in or create an account.";
+            }
+
+            if (requireConsent && acceptedRecurringBilling != true)
+            {
+                return "You must authorize recurring subscription billing to place this order.";
+            }
+        }
+
+        if (requireConsent && storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            var orderTerms = runtime.Checkout.OrderTerms;
+            if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+            {
+                return "You must agree to the terms and conditions to place your order.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc />
     public bool ExpressInvoiceMatchesSession(
         Invoice invoice,
         CheckoutSession session,
@@ -420,6 +528,15 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public string? ResolveMediaUrl(Guid mediaKey)
     {
+        if (mediaUrlResolver != null)
+        {
+            var resolved = mediaUrlResolver.ResolveMediaUrl(mediaKey);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
         var media = mediaService.GetById(mediaKey);
         if (media == null)
         {
@@ -487,7 +604,7 @@ public class CheckoutPaymentGuardService(
     {
         if (string.IsNullOrWhiteSpace(providerAlias))
         {
-            return $"/checkout/confirmation/{invoiceId}";
+            return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoiceId}");
         }
 
         try
@@ -503,7 +620,7 @@ public class CheckoutPaymentGuardService(
 
             if (initResult.Success && initResult.Data)
             {
-                return $"/checkout/post-purchase/{invoiceId}";
+                return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"post-purchase/{invoiceId}");
             }
         }
         catch (Exception ex)
@@ -513,7 +630,7 @@ public class CheckoutPaymentGuardService(
                 invoiceId);
         }
 
-        return $"/checkout/confirmation/{invoiceId}";
+        return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoiceId}");
     }
 
     /// <inheritdoc />
@@ -529,7 +646,7 @@ public class CheckoutPaymentGuardService(
 
         var token = ConfirmationTokenHelper.CreateToken(dataProtectionProvider, invoiceId);
         CurrentHttpContext.Response.Cookies.Append(
-            Constants.Cookies.ConfirmationToken,
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.ConfirmationToken, storeContext),
             token,
             StorefrontCookieHelper.BuildAppendOptions(
                 merchelloSettings?.Value.Cookies,
@@ -543,7 +660,7 @@ public class CheckoutPaymentGuardService(
     public void ClearBasketCookieAndSession()
     {
         CurrentHttpContext.Response.Cookies.Delete(
-            Constants.Cookies.BasketId,
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
             StorefrontCookieHelper.BuildDeleteOptions(
                 merchelloSettings?.Value.Cookies,
                 CurrentHttpContext,

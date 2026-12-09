@@ -36,4 +36,7 @@ public class EasyPostAddress
 
     [JsonPropertyName("email")]
     public string? Email { get; set; }
+
+    [JsonPropertyName("residential")]
+    public bool? Residential { get; set; }
 }

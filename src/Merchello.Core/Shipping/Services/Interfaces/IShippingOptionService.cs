@@ -33,4 +33,24 @@ public interface IShippingOptionService
     Task<CrudResult<ShippingPostcodeRuleDto>> AddPostcodeRuleAsync(Guid optionId, CreateShippingPostcodeRuleDto dto, CancellationToken ct = default);
     Task<CrudResult<ShippingPostcodeRuleDto>> UpdatePostcodeRuleAsync(Guid ruleId, CreateShippingPostcodeRuleDto dto, CancellationToken ct = default);
     Task<CrudResult<bool>> DeletePostcodeRuleAsync(Guid ruleId, CancellationToken ct = default);
+
+    // Price Tiers (Order-Value Tiers) — DIMs preserve backward compatibility for existing mocks
+    Task<CrudResult<ShippingPriceTierDto>> AddPriceTierAsync(Guid optionId, CreateShippingPriceTierDto dto, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<ShippingPriceTierDto>());
+
+    Task<CrudResult<ShippingPriceTierDto>> UpdatePriceTierAsync(Guid tierId, CreateShippingPriceTierDto dto, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<ShippingPriceTierDto>());
+
+    Task<CrudResult<bool>> DeletePriceTierAsync(Guid tierId, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<bool>());
+
+    // Quantity Tiers (Item-Quantity Tiers) — DIMs preserve backward compatibility for existing mocks
+    Task<CrudResult<ShippingQuantityTierDto>> AddQuantityTierAsync(Guid optionId, CreateShippingQuantityTierDto dto, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<ShippingQuantityTierDto>());
+
+    Task<CrudResult<ShippingQuantityTierDto>> UpdateQuantityTierAsync(Guid tierId, CreateShippingQuantityTierDto dto, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<ShippingQuantityTierDto>());
+
+    Task<CrudResult<bool>> DeleteQuantityTierAsync(Guid tierId, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<bool>());
 }

@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
@@ -14,13 +15,79 @@ namespace Merchello.Core.Checkout.Services;
 /// </summary>
 public partial class CheckoutValidator(
     IOptions<CheckoutSettings> checkoutSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutValidator
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ILocalityCatalog? localityCatalog = null) : ICheckoutValidator
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    /// <summary>
+    /// ISO 3166-1 alpha-2 countries where postal codes are optional or not used (aligned with client validation.ts) (H28).
+    /// </summary>
+    public static readonly HashSet<string> PostalCodeOptionalCountries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BQ", "BS", "BW", "BZ",
+        "CD", "CF", "CG", "CI", "CM", "CW", "DJ", "DM", "ER", "FJ", "GA", "GD",
+        "GH", "GM", "GQ", "GY", "HK", "IE", "JM", "KI", "KM", "KN", "KP", "KW",
+        "LC", "LY", "ML", "MO", "MR", "MS", "MU", "MW", "NR", "NU", "PA", "QA",
+        "RW", "SB", "SC", "SL", "SO", "SR", "ST", "SX", "SY", "TD", "TG", "TK",
+        "TL", "TO", "TT", "TV", "UG", "VU", "YE", "ZW"
+    };
+
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request)
+    {
+        var billingPhoneRequired = _storeSettingsService?.GetRuntimeSettings().Checkout.BillingPhoneRequired
+            ?? _checkoutSettings.BillingPhoneRequired;
+        return ValidateAddressRequestCore(request, billingPhoneRequired);
+    }
+
+    /// <inheritdoc />
+    public async Task<Dictionary<string, string>> ValidateAddressRequestAsync(
+        SaveAddressesRequestDto request,
+        CancellationToken ct = default)
+    {
+        var billingPhoneRequired = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout.BillingPhoneRequired
+            : _checkoutSettings.BillingPhoneRequired;
+
+        var errors = ValidateAddressRequestCore(request, billingPhoneRequired);
+
+        // Validate state/region when the destination country has defined regions (H28)
+        if (localityCatalog != null)
+        {
+            if (request.BillingAddress != null &&
+                !string.IsNullOrWhiteSpace(request.BillingAddress.CountryCode) &&
+                string.IsNullOrWhiteSpace(request.BillingAddress.RegionCode) &&
+                string.IsNullOrWhiteSpace(request.BillingAddress.CountyState))
+            {
+                var billingRegions = await localityCatalog.GetRegionsAsync(request.BillingAddress.CountryCode, ct);
+                if (billingRegions.Count > 0)
+                {
+                    errors["billing.regionCode"] = "State or region is required.";
+                }
+            }
+
+            if (!request.ShippingSameAsBilling &&
+                request.ShippingAddress != null &&
+                !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode) &&
+                string.IsNullOrWhiteSpace(request.ShippingAddress.RegionCode) &&
+                string.IsNullOrWhiteSpace(request.ShippingAddress.CountyState))
+            {
+                var shippingRegions = await localityCatalog.GetRegionsAsync(request.ShippingAddress.CountryCode, ct);
+                if (shippingRegions.Count > 0)
+                {
+                    errors["shipping.regionCode"] = "State or region is required.";
+                }
+            }
+        }
+
+        return errors;
+    }
+
+    private Dictionary<string, string> ValidateAddressRequestCore(
+        SaveAddressesRequestDto request,
+        bool billingPhoneRequired)
     {
         var errors = new Dictionary<string, string>();
 
@@ -41,7 +108,7 @@ public partial class CheckoutValidator(
         }
         else
         {
-            var billingErrors = ValidateAddress(request.BillingAddress, "billing");
+            var billingErrors = ValidateAddressCore(request.BillingAddress, "billing", billingPhoneRequired);
             foreach (var error in billingErrors)
             {
                 errors[error.Key] = error.Value;
@@ -57,7 +124,7 @@ public partial class CheckoutValidator(
             }
             else
             {
-                var shippingErrors = ValidateAddress(request.ShippingAddress, "shipping");
+                var shippingErrors = ValidateAddressCore(request.ShippingAddress, "shipping", billingPhoneRequired);
                 foreach (var error in shippingErrors)
                 {
                     errors[error.Key] = error.Value;
@@ -70,6 +137,16 @@ public partial class CheckoutValidator(
 
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddress(AddressDto address, string prefix)
+    {
+        var billingPhoneRequired = _storeSettingsService?.GetRuntimeSettings().Checkout.BillingPhoneRequired
+            ?? _checkoutSettings.BillingPhoneRequired;
+        return ValidateAddressCore(address, prefix, billingPhoneRequired);
+    }
+
+    private static Dictionary<string, string> ValidateAddressCore(
+        AddressDto address,
+        string prefix,
+        bool billingPhoneRequired)
     {
         var errors = new Dictionary<string, string>();
 
@@ -93,13 +170,16 @@ public partial class CheckoutValidator(
             errors[$"{prefix}.countryCode"] = "Country is required.";
         }
 
-        if (string.IsNullOrWhiteSpace(address.PostalCode))
+        var postalCodeOptional = !string.IsNullOrWhiteSpace(address.CountryCode) &&
+                                 PostalCodeOptionalCountries.Contains(address.CountryCode.Trim());
+        if (!postalCodeOptional && string.IsNullOrWhiteSpace(address.PostalCode))
         {
             errors[$"{prefix}.postalCode"] = "Postal code is required.";
         }
 
         // Billing phone can be required by checkout settings.
-        if (IsBillingPhoneRequired(prefix) && string.IsNullOrWhiteSpace(address.Phone))
+        var requirePhone = billingPhoneRequired && prefix.Equals("billing", StringComparison.OrdinalIgnoreCase);
+        if (requirePhone && string.IsNullOrWhiteSpace(address.Phone))
         {
             errors[$"{prefix}.phone"] = "Phone number is required.";
         }
@@ -110,10 +190,6 @@ public partial class CheckoutValidator(
 
         return errors;
     }
-
-    private bool IsBillingPhoneRequired(string prefix) =>
-        (_storeSettingsService?.GetRuntimeSettings().Checkout.BillingPhoneRequired ?? _checkoutSettings.BillingPhoneRequired) &&
-        prefix.Equals("billing", StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc />
     public bool IsValidEmail(string? email) =>

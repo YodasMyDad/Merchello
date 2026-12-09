@@ -5,6 +5,7 @@ using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -17,7 +18,8 @@ public class McpOverviewService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IMerchelloStoreSettingsService storeSettingsService,
     IMerchelloPermissionEvaluator permissionEvaluator,
-    IOptionsMonitor<McpOptions> mcpOptions) : IMcpOverviewService
+    IOptionsMonitor<McpOptions> mcpOptions,
+    IStoreContext? storeContext = null) : IMcpOverviewService
 {
     private static readonly JsonSerializerOptions PrettyJsonOptions = new() { WriteIndented = true };
 
@@ -49,12 +51,15 @@ public class McpOverviewService(
             {
                 var grants = await db.McpOAuthGrants
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, g => g.StoreId)
                     .CountAsync(g => g.RevokedAtUtc == null && g.RefreshTokenExpiresAtUtc > now, ct);
                 var keys = await db.McpApiKeys
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, k => k.StoreId)
                     .CountAsync(k => k.RevokedAtUtc == null && (k.ExpiresAtUtc == null || k.ExpiresAtUtc > now), ct);
                 var proposals = await db.McpActionProposals
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, p => p.StoreId)
                     .CountAsync(p => p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > now, ct);
                 return (grants, keys, proposals);
             });

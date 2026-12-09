@@ -252,6 +252,24 @@ public interface ICheckoutService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Re-resolves Market and PriceList pricing for line items in the basket when the shipping
+    /// country or presentment currency changes (no-op for draft-locked baskets).
+    /// </summary>
+    Task RefreshBasketMarketPricingAsync(
+        Basket basket,
+        string? countryCode,
+        string? currencyCode,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Clones a customer-owned recovered basket into a new anonymous guest basket with country/region-only
+    /// addresses and no CustomerId or tax-exemption metadata, leaving the original customer basket untouched.
+    /// </summary>
+    Task<Basket> CloneRecoveredBasketForGuestAsync(
+        Basket sourceBasket,
+        CancellationToken cancellationToken = default) => Task.FromResult(sourceBasket);
+
+    /// <summary>
     /// Gets estimated shipping for a basket by auto-selecting the cheapest shipping option
     /// for each warehouse group. Updates the basket totals with the estimated shipping.
     /// </summary>
@@ -261,4 +279,10 @@ public interface ICheckoutService
     Task<GetEstimatedShippingResult> GetEstimatedShippingAsync(
         GetEstimatedShippingParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Refreshes a recovered basket's catalog unit prices, totals, and promotional discounts,
+    /// returning any customer-facing notices (such as updated prices or removed expired discounts).
+    /// </summary>
+    Task<List<string>> RefreshRecoveredBasketAsync(Basket basket, CancellationToken cancellationToken = default);
 }

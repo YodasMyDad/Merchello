@@ -16,5 +16,10 @@ public interface IExchangeRateProviderManager
         string alias,
         Dictionary<string, string> settings,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Clears cached provider instances so subsequent reads reload settings from the database.
+    /// </summary>
+    void RefreshCache() { }
 }
 

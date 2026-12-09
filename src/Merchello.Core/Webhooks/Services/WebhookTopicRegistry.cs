@@ -35,6 +35,14 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Category = "Orders",
             SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1},"previousStatus":"Pending","newStatus":"ReadyToFulfill","reason":"Payment confirmed"}"""
         },
+        [Constants.WebhookTopics.OrderCustomStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.OrderCustomStatusChanged,
+            DisplayName = "Order Custom Status Changed",
+            Description = "Triggered when a custom sub-status is assigned to or changed on an order",
+            Category = "Orders",
+            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":2},"previousCustomStatus":null,"newCustomStatus":{"id":"0194f2b0-0000-7000-8000-000000000099","alias":"awaiting-engraving","name":"Awaiting Engraving","colorHex":"#8b5cf6"},"reason":"Sent to engraving bench"}"""
+        },
         [Constants.WebhookTopics.OrderCancelled] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.OrderCancelled,
@@ -342,6 +350,140 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Description = "Triggered when products are synced to a fulfilment provider",
             Category = "Fulfilment",
             SamplePayload = """{"providerKey":"shipbob","itemsProcessed":50,"itemsSucceeded":48,"itemsFailed":2,"completedAt":"2026-01-15T10:40:00Z"}"""
+        },
+
+        // Gift Cards
+        [Constants.WebhookTopics.GiftCardCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardCreated,
+            DisplayName = "Gift Card Created",
+            Description = "Triggered when a new gift card is issued",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","initialBalance":50.00,"currentBalance":50.00,"currencyCode":"USD","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.GiftCardActivated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardActivated,
+            DisplayName = "Gift Card Activated",
+            Description = "Triggered when a gift card is activated and ready for redemption",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","currentBalance":50.00,"currencyCode":"USD","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.GiftCardRedeemed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardRedeemed,
+            DisplayName = "Gift Card Redeemed",
+            Description = "Triggered when funds are redeemed from a gift card",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":-20.00,"balanceAfter":30.00,"currencyCode":"USD","invoiceId":"0194f2b0-0000-7000-8000-000000000002"}"""
+        },
+        [Constants.WebhookTopics.GiftCardReloaded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardReloaded,
+            DisplayName = "Gift Card Reloaded",
+            Description = "Triggered when funds are added to an existing gift card",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":25.00,"balanceAfter":55.00,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.GiftCardExpired] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.GiftCardExpired,
+            DisplayName = "Gift Card Expired",
+            Description = "Triggered when a gift card reaches its expiry date",
+            Category = "Gift Cards",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","expiredBalance":15.00,"currencyCode":"USD"}"""
+        },
+
+        // Draft Orders
+        [Constants.WebhookTopics.DraftOrderCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderCreated,
+            DisplayName = "Draft Order Created",
+            Description = "Triggered when a merchant creates a draft order or B2B quote",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Draft","total":142.00,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderLinkSent] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderLinkSent,
+            DisplayName = "Draft Order Payment Link Sent",
+            Description = "Triggered when a hosted payment link is generated for a draft order",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","paymentLinkUrl":"https://store.example.com/checkout/draft/abc123","expiresAtUtc":"2026-01-22T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderConverted] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderConverted,
+            DisplayName = "Draft Order Converted",
+            Description = "Triggered when a draft order is converted into a live invoice and order",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001"}"""
+        },
+        [Constants.WebhookTopics.DraftOrderExpired] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.DraftOrderExpired,
+            DisplayName = "Draft Order Expired",
+            Description = "Triggered when a draft order payment link expires and reserved stock is released",
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Expired"}"""
+        },
+
+        // Subscriptions (P5.1)
+        [Constants.WebhookTopics.SubscriptionCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionCreated,
+            DisplayName = "Subscription Created",
+            Description = "Triggered when a recurring subscription is created",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active","amount":29.99,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionRenewed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionRenewed,
+            DisplayName = "Subscription Renewed",
+            Description = "Triggered when a recurring subscription billing cycle renews and generates an invoice",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":29.99,"currencyCode":"USD"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionPaymentFailed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionPaymentFailed,
+            DisplayName = "Subscription Payment Failed",
+            Description = "Triggered when a subscription renewal charge fails",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"PastDue","reason":"Card declined"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionCancelled] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionCancelled,
+            DisplayName = "Subscription Cancelled",
+            Description = "Triggered when a subscription is cancelled",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Cancelled","reason":"Customer requested"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionPaused] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionPaused,
+            DisplayName = "Subscription Paused",
+            Description = "Triggered when a subscription is paused",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Paused"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionResumed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionResumed,
+            DisplayName = "Subscription Resumed",
+            Description = "Triggered when a paused subscription resumes active billing",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active"}"""
+        },
+        [Constants.WebhookTopics.SubscriptionEnded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionEnded,
+            DisplayName = "Subscription Ended",
+            Description = "Triggered when a subscription reaches the end of its lifecycle",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Ended"}"""
         }
     };
 

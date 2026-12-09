@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -85,29 +86,31 @@ public class UnpaidInvoiceExpirationJob(
                     var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
                     checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
 
-                    if (effectiveSettings.UnpaidInvoiceExpirationHours > 0)
+                    var maxAge = effectiveSettings.UnpaidInvoiceExpirationHours > 0
+                        ? TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours)
+                        : TimeSpan.FromHours(Math.Max(1, _settings.UnpaidInvoiceExpirationHours));
+
+                    // Evaluate UnpaidInvoiceExpirationHours per active store inside RunExpirationCycleAsync
+                    // so secondary stores still expire ghost invoices when the default store sets hours = 0.
+                    try
                     {
-                        var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
-                        try
-                        {
-                            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                                () => RunExpirationCycleAsync(maxAge, stoppingToken),
-                                logger,
-                                "unpaid checkout invoice expiration cycle",
-                                stoppingToken);
-                        }
-                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                        {
-                            break;
-                        }
-                        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
-                        {
-                            logger.LogDebug("Database not ready yet, skipping unpaid checkout invoice expiration cycle.");
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
-                        }
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => RunExpirationCycleAsync(maxAge, stoppingToken),
+                            logger,
+                            "unpaid checkout invoice expiration cycle",
+                            stoppingToken);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogDebug("Database not ready yet, skipping unpaid checkout invoice expiration cycle.");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Error in unpaid checkout invoice expiration cycle.");
                     }
                 }
 
@@ -122,9 +125,29 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task RunExpirationCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var expirationService = scope.ServiceProvider.GetRequiredService<IUnpaidInvoiceExpirationService>();
-        await expirationService.ExpireUnpaidCheckoutInvoicesAsync(maxAge, ct);
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(UnpaidInvoiceExpirationJob),
+            async (sp, _, token) =>
+            {
+                var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
+                var effectiveMaxAge = maxAge;
+                if (storeSettingsService != null)
+                {
+                    var hours = (await storeSettingsService.GetRuntimeSettingsAsync(token)).Checkout.UnpaidInvoiceExpirationHours;
+                    if (hours <= 0)
+                    {
+                        return;
+                    }
+
+                    effectiveMaxAge = TimeSpan.FromHours(hours);
+                }
+
+                var expirationService = sp.GetRequiredService<IUnpaidInvoiceExpirationService>();
+                await expirationService.ExpireUnpaidCheckoutInvoicesAsync(effectiveMaxAge, token);
+            },
+            ct);
     }
 
     private static bool IsDatabaseNotReadyException(Exception ex)

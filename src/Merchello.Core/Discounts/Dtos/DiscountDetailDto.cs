@@ -44,4 +44,9 @@ public class DiscountDetailDto
     public List<DiscountEligibilityRuleDto> EligibilityRules { get; set; } = [];
     public DiscountBuyXGetYConfigDto? BuyXGetYConfig { get; set; }
     public DiscountFreeShippingConfigDto? FreeShippingConfig { get; set; }
+    public DiscountRuleNode? RuleTree { get; set; }
+    public Dictionary<string, decimal>? CurrencyValues { get; set; }
+    public List<DiscountTier>? Tiers { get; set; }
+    public bool IsBulkCodePool { get; set; }
+    public DiscountRewardType RewardType { get; set; } = DiscountRewardType.Standard;
 }

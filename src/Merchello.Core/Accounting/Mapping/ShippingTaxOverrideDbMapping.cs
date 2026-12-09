@@ -25,16 +25,28 @@ public class ShippingTaxOverrideDbMapping : IEntityTypeConfiguration<ShippingTax
             .HasForeignKey(x => x.ShippingTaxGroupId)
             .OnDelete(DeleteBehavior.SetNull);
 
-        // Filtered unique constraints so both SQLite and SQL Server enforce uniqueness for both
-        // state/region-level rows (RegionCode IS NOT NULL) and country-level rows (RegionCode IS NULL).
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
+        // Paired store-aware filtered unique constraints for SQLite + SQL Server
         builder.HasIndex(x => new { x.CountryCode, x.RegionCode })
             .IsUnique()
-            .HasFilter("[StateOrProvinceCode] IS NOT NULL")
-            .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_StateOrProvinceCode");
+            .HasFilter("[StoreId] IS NULL AND [StateOrProvinceCode] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_Global_Country_State");
 
         builder.HasIndex(x => x.CountryCode)
             .IsUnique()
-            .HasFilter("[StateOrProvinceCode] IS NULL")
-            .HasDatabaseName("IX_merchelloShippingTaxOverrides_CountryCode_CountryOnly");
+            .HasFilter("[StoreId] IS NULL AND [StateOrProvinceCode] IS NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_Global_CountryOnly");
+
+        builder.HasIndex(x => new { x.StoreId, x.CountryCode, x.RegionCode })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL AND [StateOrProvinceCode] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_Store_Country_State");
+
+        builder.HasIndex(x => new { x.StoreId, x.CountryCode })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL AND [StateOrProvinceCode] IS NULL")
+            .HasDatabaseName("IX_merchelloShippingTaxOverrides_Store_CountryOnly");
     }
 }

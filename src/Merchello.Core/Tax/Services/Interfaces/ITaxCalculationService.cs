@@ -68,4 +68,30 @@ public interface ITaxCalculationService
         decimal lineItemTax,
         decimal taxableSubtotal,
         string currencyCode);
+
+    /// <summary>
+    /// Calculates proportional shipping tax with optional gross (tax-inclusive) shipping support (P4.1).
+    /// When <paramref name="shippingPricesIncludeTax"/> is true, backs out VAT using <c>shippingAmount * (weightedRate / (1 + weightedRate))</c>.
+    /// Default interface method preserves backward compatibility for existing implementations/mocks.
+    /// </summary>
+    decimal CalculateProportionalShippingTax(
+        decimal shippingAmount,
+        decimal lineItemTax,
+        decimal taxableSubtotal,
+        string currencyCode,
+        bool shippingPricesIncludeTax) =>
+        CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode);
+
+    /// <summary>
+    /// Calculates a tax preview supporting both NET (exclusive) and Gross (tax-inclusive) prices, including B2B tax-exempt VAT stripping (P4.1).
+    /// Default interface method preserves backward compatibility for existing implementations/mocks.
+    /// </summary>
+    TaxPreviewResult PreviewTax(
+        decimal price,
+        int quantity,
+        decimal taxRate,
+        string currencyCode,
+        bool pricesIncludeTax,
+        bool isTaxExempt = false) =>
+        PreviewTax(price, quantity, taxRate, currencyCode);
 }

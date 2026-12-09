@@ -86,6 +86,9 @@ export interface ProductPickerConfig {
 
   /** Optional informational note shown above the product list (e.g. store vs invoice currency note) */
   pricingNote?: string;
+
+  /** When true, bypasses active store catalog restrictions so all shared catalog products can be picked. */
+  ignoreStoreCatalogFilter?: boolean;
 }
 
 /**

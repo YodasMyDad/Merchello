@@ -15,15 +15,23 @@ import type {
   CreateEmailConfigurationDto,
   UpdateEmailConfigurationDto,
   EmailAttachmentDto,
+  EmailDeliveryDto,
+  PreviewEmailDraftDto,
 } from "@email/types/email.types.js";
 import type { MerchelloEmailsWorkspaceContext } from "@email/contexts/email-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { navigateToEmailDetail, getEmailsListHref } from "@shared/utils/navigation.js";
+import { formatRelativeDate } from "@shared/utils/formatting.js";
+import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MERCHELLO_EMAIL_PREVIEW_MODAL } from "@email/modals/email-preview-modal.token.js";
+import { MERCHELLO_EMAIL_DELIVERY_DETAIL_MODAL } from "@email/modals/email-delivery-detail-modal.token.js";
 import "@email/components/token-autocomplete.element.js";
+import "@shared/components/merchello-status-badge.element.js";
+import "@shared/components/pagination.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 
 function stubComponent(): HTMLElement {
   return document.createElement("div");
@@ -37,7 +45,16 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   @state() private _templates: EmailTemplateDto[] = [];
   @state() private _availableTokens: TokenInfoDto[] = [];
   @state() private _availableAttachments: EmailAttachmentDto[] = [];
+  @state() private _deliveries: EmailDeliveryDto[] = [];
+  @state() private _isLoadingDeliveries = false;
+  @state() private _deliveriesError: string | null = null;
+  @state() private _deliveriesPage = 1;
+  @state() private _deliveriesTotalPages = 0;
+  @state() private _deliveriesTotalItems = 0;
+  @state() private _deliveriesStatusFilter = "";
+  @state() private _retryingDeliveryId: string | null = null;
   @state() private _isSaving = false;
+  @state() private _isDirty = false;
   @state() private _isLoadingMetadata = true;
   @state() private _activePath = "tab/details";
   @state() private _routerPath = "";
@@ -49,17 +66,22 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   @state() private _workspaceError: string | null = null;
   @state() private _metadataError: string | null = null;
   @state() private _topicDataError: string | null = null;
+  @state() private _isSimpleMode = isSimpleMode();
+  @state() private _showTokenHelper = false;
 
   #workspaceContext?: MerchelloEmailsWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #unsubscribeStoreSettings?: () => void;
   #isConnected = false;
   #topicDataRequestId = 0;
+  #deliveriesRequestId = 0;
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
     { path: "tab/advanced", component: stubComponent },
+    { path: "tab/deliveries", component: stubComponent },
     { path: "", redirectTo: "tab/details" },
     { path: "**", redirectTo: "tab/details" },
   ];
@@ -83,14 +105,17 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       this.observe(this.#workspaceContext.email, (email) => {
         this._email = email;
         this._isNew = this.#workspaceContext?.isNew ?? true;
+        this._isDirty = false;
         if (email) {
           this._formData = { ...email };
-          // Load tokens for the selected topic
           if (email.topic) {
             void this._loadTokensForTopic(email.topic);
           }
+          if (!this._isNew && email.id && this._activePath.includes("tab/deliveries")) {
+            void this._loadDeliveries();
+          }
         }
-      }, '_email');
+      }, "_email");
       this.observe(this.#workspaceContext.isLoading, (isLoading) => {
         this._workspaceIsLoading = isLoading ?? false;
       }, "_workspaceIsLoading");
@@ -109,12 +134,17 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this._isSimpleMode = settings.isSimpleMode;
+    });
     void this._loadMetadata();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
     this.#workspaceContext?.unregisterEditorBridge();
   }
 
@@ -125,6 +155,10 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _markDirty(): void {
+    this._isDirty = true;
+  }
+
   private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
     const normalized = path.trim();
     switch (normalized) {
@@ -132,15 +166,19 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       case "subjectExpression":
       case "toExpression":
         this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : "" };
+        this._markDirty();
         return { success: true };
       case "description":
       case "fromExpression":
+      case "replyToExpression":
       case "ccExpression":
       case "bccExpression":
         this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : null };
+        this._markDirty();
         return { success: true };
       case "enabled":
         this._formData = { ...this._formData, enabled: Boolean(value) };
+        this._markDirty();
         return { success: true };
       default:
         return { success: false, error: `Unsupported email field "${normalized}".` };
@@ -165,16 +203,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     ]);
     if (!this.#isConnected) return;
 
-    if (categoriesResult.data) {
-      this._topicCategories = categoriesResult.data;
-    } else {
-      this._topicCategories = [];
-    }
-    if (templatesResult.data) {
-      this._templates = templatesResult.data;
-    } else {
-      this._templates = [];
-    }
+    this._topicCategories = categoriesResult.data ?? [];
+    this._templates = templatesResult.data ?? [];
 
     const metadataErrors = [categoriesResult.error?.message, templatesResult.error?.message]
       .filter((message): message is string => Boolean(message));
@@ -194,16 +224,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     ]);
     if (!this.#isConnected || requestId !== this.#topicDataRequestId) return;
 
-    if (tokensResult.data) {
-      this._availableTokens = tokensResult.data;
-    } else {
-      this._availableTokens = [];
-    }
-    if (attachmentsResult.data) {
-      this._availableAttachments = attachmentsResult.data;
-    } else {
-      this._availableAttachments = [];
-    }
+    this._availableTokens = tokensResult.data ?? [];
+    this._availableAttachments = attachmentsResult.data ?? [];
 
     const topicDataErrors = [tokensResult.error?.message, attachmentsResult.error?.message]
       .filter((message): message is string => Boolean(message));
@@ -212,24 +234,53 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _loadDeliveries(): Promise<void> {
+    if (this._isNew || !this._email?.id) return;
+
+    const requestId = ++this.#deliveriesRequestId;
+    this._isLoadingDeliveries = true;
+    this._deliveriesError = null;
+
+    const statusNum = this._deliveriesStatusFilter !== "" ? Number(this._deliveriesStatusFilter) : undefined;
+    const { data, error } = await MerchelloApi.getEmailDeliveries(this._email.id, {
+      status: Number.isFinite(statusNum) ? statusNum : undefined,
+      page: this._deliveriesPage,
+      pageSize: 20,
+    });
+
+    if (!this.#isConnected || requestId !== this.#deliveriesRequestId) return;
+    this._isLoadingDeliveries = false;
+
+    if (error) {
+      this._deliveriesError = error.message;
+      this._deliveries = [];
+      return;
+    }
+
+    this._deliveries = data?.items ?? [];
+    this._deliveriesTotalItems = data?.totalItems ?? 0;
+    this._deliveriesTotalPages = data?.totalPages ?? 0;
+  }
+
   private _handleNameChange(e: Event): void {
     const input = e.target as HTMLInputElement;
     this._formData = { ...this._formData, name: input.value };
+    this._markDirty();
     this._clearFieldError("name");
   }
 
   private _handleDescriptionChange(e: Event): void {
     const textarea = e.target as HTMLTextAreaElement;
     this._formData = { ...this._formData, description: textarea.value || null };
+    this._markDirty();
   }
 
   private _handleTopicChange(e: Event): void {
     const select = e.target as HTMLSelectElement;
     const topic = select.value;
-    // Clear attachment aliases when topic changes since they may not be compatible
     this._formData = { ...this._formData, topic, attachmentAliases: [] };
+    this._markDirty();
     this._clearFieldError("topic");
-    // Load tokens and attachments for the new topic
     if (topic) {
       void this._loadTokensForTopic(topic);
     } else {
@@ -253,39 +304,52 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         attachmentAliases: currentAliases.filter((a) => a !== alias),
       };
     }
+    this._markDirty();
   }
 
   private _handleTemplateChange(e: Event): void {
     const select = e.target as HTMLSelectElement;
     this._formData = { ...this._formData, templatePath: select.value };
+    this._markDirty();
     this._clearFieldError("templatePath");
   }
 
   private _handleToExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, toExpression: e.detail.value };
+    this._markDirty();
     this._clearFieldError("toExpression");
   }
 
   private _handleSubjectExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, subjectExpression: e.detail.value };
+    this._markDirty();
     this._clearFieldError("subjectExpression");
   }
 
   private _handleFromExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, fromExpression: e.detail.value || null };
+    this._markDirty();
+  }
+
+  private _handleReplyToExpressionChange(e: CustomEvent<{ value: string }>): void {
+    this._formData = { ...this._formData, replyToExpression: e.detail.value || null };
+    this._markDirty();
   }
 
   private _handleCcExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, ccExpression: e.detail.value || null };
+    this._markDirty();
   }
 
   private _handleBccExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, bccExpression: e.detail.value || null };
+    this._markDirty();
   }
 
   private _handleEnabledChange(e: Event): void {
     const toggle = e.target as HTMLInputElement;
     this._formData = { ...this._formData, enabled: toggle.checked };
+    this._markDirty();
   }
 
   private _onRouterInit(event: UmbRouterSlotInitEvent): void {
@@ -294,6 +358,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
   private _onRouterChange(event: UmbRouterSlotChangeEvent): void {
     this._activePath = event.target.localActiveViewPath || "";
+    if (this._activePath.includes("tab/deliveries") && !this._isNew && this._email?.id) {
+      void this._loadDeliveries();
+    }
   }
 
   private _clearFieldError(field: string): void {
@@ -350,6 +417,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           ccExpression: this._formData.ccExpression,
           bccExpression: this._formData.bccExpression,
           fromExpression: this._formData.fromExpression,
+          replyToExpression: this._formData.replyToExpression,
           description: this._formData.description,
           attachmentAliases: this._formData.attachmentAliases || [],
         };
@@ -365,7 +433,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         }
 
         if (data) {
-          // Reload the full detail
+          this._isDirty = false;
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
           if (!this.#isConnected) return;
           if (detail) {
@@ -387,6 +455,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           ccExpression: this._formData.ccExpression,
           bccExpression: this._formData.bccExpression,
           fromExpression: this._formData.fromExpression,
+          replyToExpression: this._formData.replyToExpression,
           description: this._formData.description,
           attachmentAliases: this._formData.attachmentAliases || [],
         };
@@ -402,7 +471,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         }
 
         if (data) {
-          // Reload the full detail
+          this._isDirty = false;
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
           if (!this.#isConnected) return;
           if (detail) {
@@ -420,11 +489,38 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private async _handlePreview(): Promise<void> {
-    if (!this._email?.id) return;
+  private _canPreview(): boolean {
+    return Boolean(this._formData.topic && this._formData.templatePath);
+  }
+
+  private _handlePreview(): void {
+    if (!this._canPreview()) {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Cannot preview", message: "Select a topic and template first." },
+      });
+      return;
+    }
+
+    const useDraft = this._isNew || this._isDirty || !this._email?.id;
+    const draft: PreviewEmailDraftDto | undefined = useDraft
+      ? {
+          topic: this._formData.topic!,
+          templatePath: this._formData.templatePath!,
+          toExpression: this._formData.toExpression || null,
+          subjectExpression: this._formData.subjectExpression || null,
+          ccExpression: this._formData.ccExpression || null,
+          bccExpression: this._formData.bccExpression || null,
+          fromExpression: this._formData.fromExpression || null,
+          replyToExpression: this._formData.replyToExpression || null,
+          attachmentAliases: this._formData.attachmentAliases || [],
+        }
+      : undefined;
 
     this.#modalManager?.open(this, MERCHELLO_EMAIL_PREVIEW_MODAL, {
-      data: { configurationId: this._email.id },
+      data: {
+        configurationId: this._isNew ? undefined : this._email?.id,
+        draft,
+      },
     });
   }
 
@@ -453,11 +549,72 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         data: { headline: "Test sent", message: `Test email sent to ${data.recipient}` },
       });
       this._testEmailRecipient = "";
+      if (this._activePath.includes("tab/deliveries")) {
+        void this._loadDeliveries();
+      }
     } else {
       this.#notificationContext?.peek("danger", {
         data: { headline: "Test failed", message: data?.errorMessage || "Unknown error" },
       });
     }
+  }
+
+  private async _handleCopyToken(path: string): Promise<void> {
+    const tokenText = `{{${path}}}`;
+    try {
+      await navigator.clipboard?.writeText(tokenText);
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Token copied", message: `Copied ${tokenText} to clipboard.` },
+      });
+    } catch {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Copy unavailable", message: `Token: ${tokenText}` },
+      });
+    }
+  }
+
+  private async _handleOpenDelivery(delivery: EmailDeliveryDto): Promise<void> {
+    const modal = this.#modalManager?.open(this, MERCHELLO_EMAIL_DELIVERY_DETAIL_MODAL, {
+      data: { deliveryId: delivery.id },
+    });
+
+    const result = await modal?.onSubmit().catch(() => modal?.getValue());
+    if (this.#isConnected && result?.retried) {
+      void this._loadDeliveries();
+    }
+  }
+
+  private async _handleRetryDelivery(e: Event, delivery: EmailDeliveryDto): Promise<void> {
+    e.stopPropagation();
+    if (this._retryingDeliveryId === delivery.id || !delivery.canRetry) return;
+
+    this._retryingDeliveryId = delivery.id;
+    const { error } = await MerchelloApi.retryEmailDelivery(delivery.id);
+    if (!this.#isConnected) return;
+    this._retryingDeliveryId = null;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Retry failed", message: error.message },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: { headline: "Delivery queued", message: "Email delivery re-queued for sending." },
+    });
+    void this._loadDeliveries();
+  }
+
+  private _handleDeliveriesStatusChange(e: Event): void {
+    this._deliveriesStatusFilter = (e.target as HTMLSelectElement).value;
+    this._deliveriesPage = 1;
+    void this._loadDeliveries();
+  }
+
+  private _handleDeliveriesPageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._deliveriesPage = e.detail.page;
+    void this._loadDeliveries();
   }
 
   private _getEmailsListHref(): string {
@@ -474,26 +631,47 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     );
   }
 
-  private _handleRetryMetadata(): void {
-    void this._loadMetadata();
+  private _getSelectedTemplateInfo(): EmailTemplateDto | undefined {
+    if (!this._formData.templatePath) return undefined;
+    return this._templates.find(
+      (t) => t.path.toLowerCase() === this._formData.templatePath!.toLowerCase(),
+    );
   }
 
-  private _handleRetryTopicData(): void {
-    if (this._formData.topic) {
-      void this._loadTokensForTopic(this._formData.topic);
+  private _getTemplateMismatchWarning(): string | null {
+    const topic = this._formData.topic;
+    const template = this._getSelectedTemplateInfo();
+    if (!topic || !template || template.compatibleTopics.length === 0) {
+      return null;
     }
+
+    const isCompatible = template.compatibleTopics.some(
+      (t) => t.toLowerCase() === topic.toLowerCase(),
+    );
+    if (isCompatible) return null;
+
+    return `Template "${template.path}" expects ${template.modelTypeName ?? "a different notification model"}, which does not match topic "${topic}". Preview before enabling.`;
+  }
+
+  private _formatTemplateLabel(template: EmailTemplateDto, isCompatible: boolean): string {
+    const sourceBadge =
+      template.source === "SiteOverride"
+        ? "Site Override"
+        : template.source === "BuiltIn"
+          ? "Built-in"
+          : "Custom";
+    const compatPrefix = isCompatible ? "★ " : "";
+    return `${compatPrefix}${template.displayName} (${sourceBadge})`;
   }
 
   private _renderMetadataWarning(): unknown {
-    if (!this._metadataError) {
-      return nothing;
-    }
+    if (!this._metadataError) return nothing;
 
     return html`
       <div class="inline-warning" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._metadataError}</span>
-        <uui-button look="secondary" label="Retry metadata load" @click=${this._handleRetryMetadata}>
+        <uui-button look="secondary" label="Retry metadata load" @click=${() => void this._loadMetadata()}>
           Retry
         </uui-button>
       </div>
@@ -501,15 +679,18 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderTopicDataWarning(): unknown {
-    if (!this._topicDataError || !this._formData.topic) {
-      return nothing;
-    }
+    if (!this._topicDataError || !this._formData.topic) return nothing;
 
     return html`
       <div class="inline-warning" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._topicDataError}</span>
-        <uui-button look="secondary" label="Retry topic data load" @click=${this._handleRetryTopicData}>
+        <uui-button
+          look="secondary"
+          label="Retry topic data load"
+          @click=${() => {
+            if (this._formData.topic) void this._loadTokensForTopic(this._formData.topic);
+          }}>
           Retry
         </uui-button>
       </div>
@@ -534,6 +715,19 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           ?active=${this._activePath.includes("tab/advanced")}>
           Advanced
         </uui-tab>
+        ${!this._isNew
+          ? html`
+              <uui-tab
+                label="Deliveries"
+                href="${this._routerPath}/tab/deliveries"
+                ?active=${this._activePath.includes("tab/deliveries")}>
+                Deliveries
+                ${this._email && this._email.totalFailed > 0
+                  ? html`<uui-badge slot="extra" color="danger">${this._email.totalFailed}</uui-badge>`
+                  : nothing}
+              </uui-tab>
+            `
+          : nothing}
       </uui-tab-group>
     `;
   }
@@ -542,15 +736,24 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     if (this._activePath.includes("tab/advanced")) {
       return this._renderAdvancedTab();
     }
+    if (this._activePath.includes("tab/deliveries") && !this._isNew) {
+      return this._renderDeliveriesTab();
+    }
     return this._renderDetailsTab();
   }
 
-  private _renderTopicOptions(): unknown {
+  private _renderTopicOptions(disabled: boolean): unknown {
     const options: Array<{ name: string; value: string; selected: boolean }> = [
       { name: "Select a topic...", value: "", selected: !this._formData.topic },
     ];
 
     for (const category of this._topicCategories) {
+      if (this._isSimpleMode) {
+        const normalized = category.category.toLowerCase();
+        if (normalized === "fulfilment" || normalized === "fulfillment") {
+          continue;
+        }
+      }
       for (const topic of category.topics) {
         options.push({
           name: `${category.category} - ${topic.displayName}`,
@@ -561,38 +764,87 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     }
 
     return html`
-      <uui-select label="Topic" .options=${options} @change=${this._handleTopicChange}></uui-select>
+      <uui-select label="Topic" ?disabled=${disabled} .options=${options} @change=${this._handleTopicChange}></uui-select>
     `;
   }
 
-  private _renderTemplateOptions(): unknown {
-    const options: Array<{ name: string; value: string; selected: boolean }> = [
+  private _renderTemplateOptions(disabled: boolean): unknown {
+    const selectedTopic = this._formData.topic?.toLowerCase() ?? "";
+    const compatible: EmailTemplateDto[] = [];
+    const others: EmailTemplateDto[] = [];
+
+    for (const template of this._templates) {
+      const isMatch =
+        selectedTopic.length > 0 &&
+        template.compatibleTopics.some((t) => t.toLowerCase() === selectedTopic);
+      if (isMatch) {
+        compatible.push(template);
+      } else {
+        others.push(template);
+      }
+    }
+
+    const options: Array<{ name: string; value: string; selected: boolean; group?: string }> = [
       { name: "Select a template...", value: "", selected: !this._formData.templatePath },
     ];
 
-    for (const template of this._templates) {
+    for (const template of compatible) {
       options.push({
-        name: template.displayName,
+        name: this._formatTemplateLabel(template, true),
         value: template.path,
         selected: this._formData.templatePath === template.path,
+        group: "Compatible Templates",
+      });
+    }
+
+    for (const template of others) {
+      options.push({
+        name: this._formatTemplateLabel(template, false),
+        value: template.path,
+        selected: this._formData.templatePath === template.path,
+        group: compatible.length > 0 ? "Other Templates" : undefined,
+      });
+    }
+
+    // Preserve a manually configured/custom template path not currently in discovery list
+    if (
+      this._formData.templatePath &&
+      !this._templates.some((t) => t.path === this._formData.templatePath)
+    ) {
+      options.push({
+        name: `${this._formData.templatePath} (Not found)`,
+        value: this._formData.templatePath,
+        selected: true,
       });
     }
 
     return html`
-      <uui-select label="Template" .options=${options} @change=${this._handleTemplateChange}></uui-select>
+      <uui-select label="Template" ?disabled=${disabled} .options=${options} @change=${this._handleTemplateChange}></uui-select>
     `;
   }
 
   private _renderDetailsTab(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const mismatchWarning = this._getTemplateMismatchWarning();
+
     return html`
       ${this._renderMetadataWarning()}
       ${this._renderTopicDataWarning()}
+      ${mismatchWarning
+        ? html`
+            <div class="inline-warning" role="alert">
+              <uui-icon name="icon-alert"></uui-icon>
+              <span>${mismatchWarning}</span>
+            </div>
+          `
+        : nothing}
 
       <uui-box headline="Email Configuration">
         <umb-property-layout label="Description" description="Optional description for this email">
           <uui-textarea
             slot="editor"
             label="Description"
+            ?disabled=${!canWriteSettings}
             .value=${this._formData.description || ""}
             @input=${this._handleDescriptionChange}
             placeholder="Describe when this email is sent...">
@@ -601,16 +853,19 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
         <umb-property-layout label="Topic" description="The notification event that triggers this email" mandatory>
           <div slot="editor">
-            ${this._renderTopicOptions()}
+            ${this._renderTopicOptions(!canWriteSettings)}
             ${this._fieldErrors.topic
               ? html`<div class="field-error">${this._fieldErrors.topic}</div>`
               : nothing}
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Template" description="The email template file to use" mandatory>
+        <umb-property-layout
+          label="Template"
+          description="Built-in MJML templates are marked ★ when compatible with the selected topic. Override any template under /Views/Emails/."
+          mandatory>
           <div slot="editor">
-            ${this._renderTemplateOptions()}
+            ${this._renderTemplateOptions(!canWriteSettings)}
             ${this._fieldErrors.templatePath
               ? html`<div class="field-error">${this._fieldErrors.templatePath}</div>`
               : nothing}
@@ -619,14 +874,15 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
         <umb-property-layout
           label="To"
-          description="Recipient email address expression. Use {{tokens}} for dynamic values."
+          description="Recipient email address expression. Type {{ for tokens or use {{token | fallback}}."
           mandatory>
           <div slot="editor">
             <merchello-token-autocomplete
               .value=${this._formData.toExpression || ""}
               .tokens=${this._availableTokens}
+              ?disabled=${!canWriteSettings}
               label="To expression"
-              placeholder="e.g., {{customer.email}}"
+              placeholder="e.g., {{invoice.billingAddress.email}}"
               @value-changed=${this._handleToExpressionChange}>
             </merchello-token-autocomplete>
             ${this._fieldErrors.toExpression
@@ -637,14 +893,15 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
         <umb-property-layout
           label="Subject"
-          description="Email subject line expression. Use {{tokens}} for dynamic values."
+          description="Email subject line expression. Type {{ for tokens or use {{token | fallback}}."
           mandatory>
           <div slot="editor">
             <merchello-token-autocomplete
               .value=${this._formData.subjectExpression || ""}
               .tokens=${this._availableTokens}
+              ?disabled=${!canWriteSettings}
               label="Subject expression"
-              placeholder="e.g., Order #{{order.orderNumber}} Confirmed"
+              placeholder="e.g., Order #{{invoice.invoiceNumber}} Confirmed"
               @value-changed=${this._handleSubjectExpressionChange}>
             </merchello-token-autocomplete>
             ${this._fieldErrors.subjectExpression
@@ -657,6 +914,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           <uui-toggle
             slot="editor"
             label="Enabled"
+            ?disabled=${!canWriteSettings}
             .checked=${this._formData.enabled ?? true}
             @change=${this._handleEnabledChange}>
             <uui-visually-hidden>Enabled</uui-visually-hidden>
@@ -664,56 +922,114 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         </umb-property-layout>
       </uui-box>
 
-      ${!this._isNew
+      ${this._availableTokens.length > 0
         ? html`
-            <uui-box headline="Test Email">
-              <div class="test-email-row">
-                ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
-                  ? html`
-                      <uui-input
-                        type="email"
-                        .value=${this._testEmailRecipient}
-                        @input=${(e: Event) => {
-                          this._testEmailRecipient = (e.target as HTMLInputElement).value;
-                        }}
-                        placeholder="Enter recipient email..."
-                        label="Test recipient">
-                      </uui-input>
-                      <uui-button
-                        look="secondary"
-                        label="Send Test"
-                        ?disabled=${!this._testEmailRecipient.trim() || this._isSendingTest}
-                        @click=${this._handleSendTest}>
-                        ${this._isSendingTest ? "Sending..." : "Send Test"}
-                      </uui-button>
-                    `
-                  : nothing}
-                <uui-button look="secondary" label="Preview" @click=${this._handlePreview}>
-                  <uui-icon name="icon-eye"></uui-icon>
-                  Preview
+            <uui-box>
+              <div class="token-helper-header" slot="header">
+                <span>Available Tokens (${this._availableTokens.length})</span>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${this._showTokenHelper ? "Hide tokens" : "Show tokens"}
+                  @click=${() => { this._showTokenHelper = !this._showTokenHelper; }}>
+                  ${this._showTokenHelper ? "Hide" : "Browse & Copy Tokens"}
                 </uui-button>
               </div>
+              ${this._showTokenHelper
+                ? html`
+                    <p class="tokens-description">
+                      Click any token to copy it to your clipboard, or type <code>{{</code> directly in any field.
+                    </p>
+                    <div class="token-chips">
+                      ${this._availableTokens.map(
+                        (token) => html`
+                          <button
+                            type="button"
+                            class="token-chip"
+                            title=${token.description || token.displayName}
+                            @click=${() => void this._handleCopyToken(token.path)}>
+                            <code>{{${token.path}}}</code>
+                          </button>
+                        `,
+                      )}
+                    </div>
+                  `
+                : html`
+                    <p class="tokens-hint">
+                      Type <code>{{</code> in any expression field for autocomplete, or click "Browse & Copy Tokens" to view all ${this._availableTokens.length} tokens for this topic.
+                    </p>
+                  `}
             </uui-box>
           `
         : nothing}
+
+      <uui-box headline="Preview & Test">
+        <div class="test-email-row">
+          ${!this._isNew && canWriteSettings
+            ? html`
+                <uui-input
+                  type="email"
+                  .value=${this._testEmailRecipient}
+                  @input=${(e: Event) => {
+                    this._testEmailRecipient = (e.target as HTMLInputElement).value;
+                  }}
+                  placeholder="Enter recipient email..."
+                  label="Test recipient">
+                </uui-input>
+                <uui-button
+                  look="secondary"
+                  label="Send Test"
+                  ?disabled=${!this._testEmailRecipient.trim() || this._isSendingTest}
+                  @click=${this._handleSendTest}>
+                  ${this._isSendingTest ? "Sending..." : "Send Test"}
+                </uui-button>
+              `
+            : nothing}
+          <uui-button
+            look="secondary"
+            label="Preview Email"
+            ?disabled=${!this._canPreview()}
+            @click=${this._handlePreview}>
+            <uui-icon name="icon-eye"></uui-icon>
+            ${this._isNew || this._isDirty ? "Preview Draft" : "Preview"}
+          </uui-button>
+        </div>
+      </uui-box>
     `;
   }
 
   private _renderAdvancedTab(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     return html`
       ${this._renderTopicDataWarning()}
 
       <uui-box headline="Sender & Recipients">
         <umb-property-layout
           label="From"
-          description="Override the default sender address. Leave empty to use system default.">
+          description="Override the default sender address. Leave empty to use Store Settings default.">
           <merchello-token-autocomplete
             slot="editor"
             .value=${this._formData.fromExpression || ""}
             .tokens=${this._availableTokens}
+            ?disabled=${!canWriteSettings}
             label="From expression"
             placeholder="e.g., noreply@store.com or {{store.email}}"
             @value-changed=${this._handleFromExpressionChange}>
+          </merchello-token-autocomplete>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Reply-To"
+          description="Optional Reply-To address expression. Overrides the store default Reply-To address.">
+          <merchello-token-autocomplete
+            slot="editor"
+            .value=${this._formData.replyToExpression || ""}
+            .tokens=${this._availableTokens}
+            ?disabled=${!canWriteSettings}
+            label="Reply-To expression"
+            placeholder="e.g., support@store.com or {{store.email}}"
+            @value-changed=${this._handleReplyToExpressionChange}>
           </merchello-token-autocomplete>
         </umb-property-layout>
 
@@ -724,6 +1040,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
             slot="editor"
             .value=${this._formData.ccExpression || ""}
             .tokens=${this._availableTokens}
+            ?disabled=${!canWriteSettings}
             label="CC expression"
             placeholder="e.g., manager@store.com"
             @value-changed=${this._handleCcExpressionChange}>
@@ -737,6 +1054,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
             slot="editor"
             .value=${this._formData.bccExpression || ""}
             .tokens=${this._availableTokens}
+            ?disabled=${!canWriteSettings}
             label="BCC expression"
             placeholder="e.g., archive@store.com"
             @value-changed=${this._handleBccExpressionChange}>
@@ -757,15 +1075,14 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
                     <div class="attachment-item">
                       <uui-checkbox
                         label=${`Attach ${attachment.displayName}`}
+                        ?disabled=${!canWriteSettings}
                         .checked=${(this._formData.attachmentAliases || []).includes(attachment.alias)}
                         @change=${(e: Event) => {
                           const checkbox = e.target as HTMLInputElement;
                           this._handleAttachmentToggle(attachment.alias, checkbox.checked);
                         }}>
                         <div class="attachment-info">
-                          ${attachment.iconSvg
-                            ? html`<span class="attachment-icon"><uui-icon name="icon-paperclip"></uui-icon></span>`
-                            : nothing}
+                          <span class="attachment-icon"><uui-icon name="icon-paperclip"></uui-icon></span>
                           <span class="attachment-name">${attachment.displayName}</span>
                           ${attachment.description
                             ? html`<span class="attachment-description">${attachment.description}</span>`
@@ -773,7 +1090,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
                         </div>
                       </uui-checkbox>
                     </div>
-                  `
+                  `,
                 )}
               </div>
             </uui-box>
@@ -790,25 +1107,153 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         ? html`
             <uui-box headline="Available Tokens">
               <p class="tokens-description">
-                These tokens are available for use in this email's expressions.
-                Type <code>{{</code> in any expression field to see autocomplete suggestions.
+                Click any token to copy it, or type <code>{{</code> in any expression field for autocomplete.
               </p>
               <div class="tokens-list">
                 ${this._availableTokens.map(
                   (token) => html`
                     <div class="token-item">
-                      <code class="token-path">{{${token.path}}}</code>
+                      <button
+                        type="button"
+                        class="token-copy-btn"
+                        @click=${() => void this._handleCopyToken(token.path)}>
+                        <code class="token-path">{{${token.path}}}</code>
+                      </button>
                       <span class="token-name">${token.displayName}</span>
                       ${token.description
                         ? html`<span class="token-description">${token.description}</span>`
                         : nothing}
                     </div>
-                  `
+                  `,
                 )}
               </div>
             </uui-box>
           `
         : nothing}
+    `;
+  }
+
+  private _renderDeliveriesTab(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const statusOptions = [
+      { name: "All statuses", value: "", selected: this._deliveriesStatusFilter === "" },
+      { name: "Succeeded", value: "2", selected: this._deliveriesStatusFilter === "2" },
+      { name: "Failed", value: "3", selected: this._deliveriesStatusFilter === "3" },
+      { name: "Retrying", value: "4", selected: this._deliveriesStatusFilter === "4" },
+      { name: "Pending", value: "0", selected: this._deliveriesStatusFilter === "0" },
+      { name: "Abandoned", value: "5", selected: this._deliveriesStatusFilter === "5" },
+    ];
+    const pagination: PaginationState = {
+      page: this._deliveriesPage,
+      pageSize: 20,
+      totalItems: this._deliveriesTotalItems,
+      totalPages: this._deliveriesTotalPages,
+    };
+
+    return html`
+      <uui-box headline="Delivery History">
+        <div class="deliveries-toolbar">
+          <uui-select
+            label="Filter delivery status"
+            .options=${statusOptions}
+            @change=${this._handleDeliveriesStatusChange}>
+          </uui-select>
+          <uui-button
+            look="secondary"
+            label="Refresh deliveries"
+            ?disabled=${this._isLoadingDeliveries}
+            @click=${() => void this._loadDeliveries()}>
+            <uui-icon name="icon-refresh"></uui-icon>
+            Refresh
+          </uui-button>
+        </div>
+
+        ${this._isLoadingDeliveries
+          ? html`<div class="deliveries-loading"><uui-loader></uui-loader></div>`
+          : this._deliveriesError
+            ? html`
+                <div class="inline-warning" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._deliveriesError}</span>
+                </div>
+              `
+            : this._deliveries.length === 0
+              ? html`<p class="no-attachments">No deliveries recorded yet for this email configuration.</p>`
+              : html`
+                  <div class="deliveries-table-wrapper">
+                    <uui-table>
+                      <uui-table-head>
+                        <uui-table-head-cell>Recipient</uui-table-head-cell>
+                        <uui-table-head-cell>Subject</uui-table-head-cell>
+                        <uui-table-head-cell>Status</uui-table-head-cell>
+                        <uui-table-head-cell>Attempts</uui-table-head-cell>
+                        <uui-table-head-cell>Date</uui-table-head-cell>
+                        <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                      </uui-table-head>
+                      ${this._deliveries.map(
+                        (delivery) => html`
+                          <uui-table-row
+                            class="clickable-row"
+                            tabindex="0"
+                            @click=${() => void this._handleOpenDelivery(delivery)}>
+                            <uui-table-cell>${delivery.emailRecipients || "—"}</uui-table-cell>
+                            <uui-table-cell>
+                              <div class="delivery-subject-cell">
+                                <span>${delivery.emailSubject || "—"}</span>
+                                ${delivery.errorMessage
+                                  ? html`<span class="delivery-error-inline">${delivery.errorMessage}</span>`
+                                  : nothing}
+                              </div>
+                            </uui-table-cell>
+                            <uui-table-cell>
+                              <merchello-status-badge
+                                .cssClass=${delivery.statusCssClass}
+                                .label=${delivery.statusDisplay}>
+                              </merchello-status-badge>
+                            </uui-table-cell>
+                            <uui-table-cell class="tabular">${delivery.attemptNumber}</uui-table-cell>
+                            <uui-table-cell>${formatRelativeDate(delivery.dateSent ?? delivery.dateCreated)}</uui-table-cell>
+                            <uui-table-cell class="actions-cell">
+                              <uui-button
+                                compact
+                                look="secondary"
+                                label="Inspect delivery"
+                                @click=${(e: Event) => {
+                                  e.stopPropagation();
+                                  void this._handleOpenDelivery(delivery);
+                                }}>
+                                <uui-icon name="icon-eye"></uui-icon>
+                              </uui-button>
+                              ${canWriteSettings && delivery.canRetry
+                                ? html`
+                                    <uui-button
+                                      compact
+                                      look="secondary"
+                                      label="Retry delivery"
+                                      ?disabled=${this._retryingDeliveryId === delivery.id}
+                                      @click=${(e: Event) => void this._handleRetryDelivery(e, delivery)}>
+                                      <uui-icon name="icon-refresh"></uui-icon>
+                                    </uui-button>
+                                  `
+                                : nothing}
+                            </uui-table-cell>
+                          </uui-table-row>
+                        `,
+                      )}
+                    </uui-table>
+                  </div>
+
+                  ${this._deliveriesTotalPages > 1
+                    ? html`
+                        <merchello-pagination
+                          .state=${pagination}
+                          .disabled=${this._isLoadingDeliveries}
+                          @page-change=${this._handleDeliveriesPageChange}>
+                        </merchello-pagination>
+                      `
+                    : nothing}
+                `}
+      </uui-box>
     `;
   }
 
@@ -843,9 +1288,10 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       `;
     }
 
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
-        <!-- Back button -->
         <uui-button
           slot="header"
           compact
@@ -855,40 +1301,48 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
-        <!-- Header: icon + name input -->
         <div id="header" slot="header">
           <umb-icon name="icon-mailbox"></umb-icon>
           <uui-input
             id="name-input"
             label="Email name"
+            ?disabled=${!canWriteSettings}
             .value=${this._formData.name || ""}
             @input=${this._handleNameChange}
             placeholder="Enter email name..."
             ?invalid=${!!this._fieldErrors.name}>
           </uui-input>
+          ${this._isDirty && canWriteSettings
+            ? html`<uui-tag color="warning" look="secondary">Unsaved changes</uui-tag>`
+            : nothing}
         </div>
 
-        <!-- Inner layout with tabs -->
         <umb-body-layout header-fit-height header-no-padding>
           ${this._renderTabs()}
 
-          <!-- Router slot for URL tracking (hidden) -->
           <umb-router-slot
             .routes=${this._routes}
             @init=${this._onRouterInit}
             @change=${this._onRouterChange}>
           </umb-router-slot>
 
-          <!-- Tab content -->
           <div class="tab-content">
             ${this._renderActiveTabContent()}
           </div>
         </umb-body-layout>
 
-        <!-- Footer -->
-        ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+        ${canWriteSettings
           ? html`
               <umb-footer-layout slot="footer">
+                <uui-button
+                  slot="actions"
+                  look="secondary"
+                  label="Preview Email"
+                  ?disabled=${!this._canPreview()}
+                  @click=${this._handlePreview}>
+                  <uui-icon name="icon-eye"></uui-icon>
+                  ${this._isNew || this._isDirty ? "Preview Draft" : "Preview"}
+                </uui-button>
                 <uui-button
                   slot="actions"
                   label=${this._isNew ? "Create email" : "Save changes"}
@@ -1005,13 +1459,53 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         flex-shrink: 0;
       }
 
+      .token-helper-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        gap: var(--uui-size-space-3);
+        font-weight: 700;
+      }
+
+      .tokens-hint {
+        margin: 0;
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .token-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+
+      .token-chip,
+      .token-copy-btn {
+        border: 1px solid var(--uui-color-border);
+        background: var(--uui-color-surface-alt);
+        border-radius: var(--uui-border-radius);
+        padding: 3px 8px;
+        cursor: pointer;
+        font-family: monospace;
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-interactive);
+      }
+
+      .token-chip:hover,
+      .token-copy-btn:hover {
+        background: var(--uui-color-surface-emphasis);
+        border-color: var(--uui-color-interactive);
+      }
+
       .test-email-row {
         display: flex;
         gap: var(--uui-size-space-3);
         align-items: center;
       }
 
-      .test-email-row uui-button uui-icon {
+      .test-email-row uui-button uui-icon,
+      umb-footer-layout uui-button uui-icon {
         margin-right: var(--uui-size-space-1);
       }
 
@@ -1021,10 +1515,12 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
       .tokens-description {
         color: var(--uui-color-text-alt);
-        margin-bottom: var(--uui-size-space-4);
+        margin: 0 0 var(--uui-size-space-3) 0;
+        font-size: var(--uui-type-small-size);
       }
 
-      .tokens-description code {
+      .tokens-description code,
+      .tokens-hint code {
         background: var(--uui-color-surface-alt);
         padding: 2px 6px;
         border-radius: var(--uui-border-radius);
@@ -1050,9 +1546,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       .token-path {
         font-family: monospace;
         font-size: var(--uui-type-small-size);
-        background: var(--uui-color-surface);
-        padding: 2px 6px;
-        border-radius: var(--uui-border-radius);
         color: var(--uui-color-interactive);
       }
 
@@ -1064,6 +1557,62 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         color: var(--uui-color-text-alt);
         font-size: var(--uui-type-small-size);
         flex-basis: 100%;
+      }
+
+      .deliveries-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        margin-bottom: var(--uui-size-space-4);
+        flex-wrap: wrap;
+      }
+
+      .deliveries-loading {
+        display: flex;
+        justify-content: center;
+        padding: var(--uui-size-space-5);
+      }
+
+      .deliveries-table-wrapper {
+        overflow-x: auto;
+      }
+
+      uui-table-row.clickable-row {
+        cursor: pointer;
+      }
+
+      uui-table-row.clickable-row:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
+      .delivery-subject-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .delivery-error-inline {
+        font-size: 0.75rem;
+        color: var(--uui-color-danger);
+        max-width: 340px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .actions-header {
+        text-align: right;
+      }
+
+      .actions-cell {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--uui-size-space-1);
       }
 
       .loading {
@@ -1111,11 +1660,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         padding: var(--uui-size-space-3);
         background: var(--uui-color-surface-alt);
         border-radius: var(--uui-border-radius);
-        cursor: pointer;
-      }
-
-      .attachment-item:hover {
-        background: var(--uui-color-surface-emphasis);
       }
 
       .attachment-info {
@@ -1134,11 +1678,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         color: var(--uui-color-interactive);
       }
 
-      .attachment-icon svg {
-        width: 20px;
-        height: 20px;
-      }
-
       .attachment-name {
         font-weight: 500;
       }
@@ -1153,6 +1692,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       .no-attachments {
         color: var(--uui-color-text-alt);
         font-style: italic;
+        margin: 0;
       }
 
       @media (max-width: 767px) {

@@ -1,5 +1,9 @@
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
@@ -21,17 +25,21 @@ using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Models;
+using Merchello.Routing;
 using Umbraco.Extensions;
 using Merchello.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Web;
+using System.Globalization;
 using System.Threading;
+using Merchello.Core.Localization.Services.Interfaces;
 using Umbraco.Cms.Web.Common.Controllers;
 
 namespace Merchello.Controllers;
@@ -61,12 +69,116 @@ public class MerchelloCheckoutController(
     IDataProtectionProvider? dataProtectionProvider = null,
     IRateLimiter? rateLimiter = null,
     ICheckoutStateService? checkoutStateService = null,
-    IUpsellEngine? upsellEngine = null)
+    IUpsellEngine? upsellEngine = null,
+    ICheckoutLocalizationService? checkoutLocalizationService = null,
+    IInvoiceService? invoiceService = null,
+    ICheckoutPaymentGuardService? guardService = null,
+    ICustomerService? customerService = null,
+    IStoreContext? storeContext = null)
     : RenderController(logger, compositeViewEngine, umbracoContextAccessor)
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string? ActiveStoreKey =>
+        storeContext != null && !storeContext.IsDefaultStore && !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+            ? storeContext.CurrentStoreKey
+            : null;
+    private string EffectiveStoreKeyForViews =>
+        !string.IsNullOrWhiteSpace(storeContext?.CurrentStoreKey)
+            ? storeContext.CurrentStoreKey
+            : Core.Constants.MultiStore.DefaultStoreKey;
+    private string StoreHomeUrl => ResolveStoreHomeUrl();
+    private string CheckoutBaseUrl => StoreRoutingHelper.BuildCheckoutUrl(HttpContext);
+
+    private string ResolveCheckoutViewName(string logicalViewName)
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            logicalViewName,
+            EffectiveStoreKeyForViews,
+            isMainPage: true);
+    }
+
+    private string ResolveCheckoutLayoutName()
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            "Checkout/_Layout",
+            EffectiveStoreKeyForViews,
+            isMainPage: false);
+    }
+
+    private string ResolveStoreHomeUrl()
+    {
+        var prefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return "/";
+        }
+
+        // Only point back to "/{prefix}/" when an Umbraco content root actually exists at that prefix.
+        // Host-agnostic path-prefix stores (e.g. "/eu" without a dedicated Umbraco root) fall back to "/"
+        // so empty-basket redirects and "Return to Store" links never 404.
+        if (HasUmbracoRootForPrefix(prefix))
+        {
+            return $"{prefix}/";
+        }
+
+        return "/";
+    }
+
+    private bool HasUmbracoRootForPrefix(string normalizedPrefix)
+    {
+        var umbracoContext = UmbracoContext;
+        if (umbracoContext == null)
+        {
+            return false;
+        }
+
+        if (HttpContext?.Items.TryGetValue(StoreRoutingHelper.StashedRootKeyItemKey, out var rootObj) == true &&
+            rootObj is Guid rootKey &&
+            rootKey != Guid.Empty &&
+            umbracoContext.Content?.GetById(rootKey) != null)
+        {
+            return true;
+        }
+
+        var domains = umbracoContext.Domains?.GetAll(includeWildcards: false);
+        if (domains != null)
+        {
+            foreach (var domain in domains)
+            {
+                var domainPath = domain.Name;
+                if (Uri.TryCreate(domainPath, UriKind.Absolute, out var uri))
+                {
+                    domainPath = uri.AbsolutePath;
+                }
+                else if (domainPath.Contains('/'))
+                {
+                    var slashIndex = domainPath.IndexOf('/');
+                    domainPath = domainPath[slashIndex..];
+                }
+
+                var domainPrefix = StoreRoutingHelper.NormalizePathPrefix(domainPath);
+                if (string.Equals(domainPrefix, normalizedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+    private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
+    private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
+    private string ShippingCountryCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ShippingCountry, storeContext);
+    private string CurrencyCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.Currency, storeContext);
 
     /// <summary>
     /// Renders the checkout view for the current step.
@@ -87,9 +199,9 @@ public class MerchelloCheckoutController(
             return NotFound();
         }
 
-        if (TryGetRecoveryTokenFromPath(out var recoveryToken))
+        if (TryGetRecoveryTokenFromPath(runtimeSettings.AbandonedCheckout, out var recoveryToken))
         {
-            return await HandleRecoveryLinkAsync(recoveryToken, ct);
+            return await HandleRecoveryLinkAsync(recoveryToken, runtimeSettings, ct);
         }
 
         // Handle confirmation step - load confirmation data once and reuse
@@ -100,8 +212,10 @@ public class MerchelloCheckoutController(
             Response.Headers["Pragma"] = "no-cache";
             Response.Headers["Expires"] = "0";
 
+            var (viewCulture, viewStrings) = await ResolveLocalizationAsync(null, ct);
+
             // Security: Verify the Data Protection-signed, time-bound confirmation token cookie
-            var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+            var confirmationToken = Request.Cookies[ConfirmationTokenCookieName];
             if (dataProtectionProvider == null ||
                 !ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, checkoutPage.InvoiceId.Value))
             {
@@ -120,9 +234,45 @@ public class MerchelloCheckoutController(
                     billingCountries: null,
                     shippingCountries: null,
                     shippingGroups: null,
-                    confirmation: null);
+                    confirmation: null)
+                {
+                    Culture = viewCulture,
+                    LocalizedStrings = viewStrings,
+                    StoreKey = ActiveStoreKey,
+                    StoreHomeUrl = StoreHomeUrl,
+                    CheckoutBaseUrl = CheckoutBaseUrl,
+                    LayoutViewName = ResolveCheckoutLayoutName()
+                };
 
-                return View("Checkout/Confirmation", unauthorizedViewModel);
+                return View(ResolveCheckoutViewName("Checkout/Confirmation"), unauthorizedViewModel);
+            }
+
+            // Multi-store isolation: verify invoice belongs to active store
+            if (invoiceService != null && guardService != null)
+            {
+                var confirmationInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
+                if (confirmationInvoice == null || !guardService.IsInvoiceInActiveStore(confirmationInvoice))
+                {
+                    logger.LogWarning(
+                        "Cross-store confirmation access blocked for invoice {InvoiceId}.",
+                        checkoutPage.InvoiceId.Value);
+
+                    var crossStoreViewModel = new CheckoutViewModel(
+                        checkoutPage.Step,
+                        checkoutSettings,
+                        merchelloSettings.Store,
+                        confirmation: null)
+                    {
+                        Culture = viewCulture,
+                        LocalizedStrings = viewStrings,
+                        StoreKey = ActiveStoreKey,
+                        StoreHomeUrl = StoreHomeUrl,
+                        CheckoutBaseUrl = CheckoutBaseUrl,
+                        LayoutViewName = ResolveCheckoutLayoutName()
+                    };
+
+                    return View(ResolveCheckoutViewName("Checkout/Confirmation"), crossStoreViewModel);
+                }
             }
 
             var confirmation = await checkoutService.GetOrderConfirmationAsync(checkoutPage.InvoiceId.Value, ct);
@@ -132,7 +282,7 @@ public class MerchelloCheckoutController(
             if (confirmation != null)
             {
                 Response.Cookies.Delete(
-                    Core.Constants.Cookies.BasketId,
+                    BasketCookieName,
                     StorefrontCookieHelper.BuildDeleteOptions(
                         merchelloSettings.Cookies,
                         HttpContext,
@@ -143,8 +293,13 @@ public class MerchelloCheckoutController(
             // Check if we should redirect to custom confirmation URL
             if (confirmation != null && !string.IsNullOrWhiteSpace(checkoutSettings.ConfirmationRedirectUrl))
             {
-                var encodedNumber = Uri.EscapeDataString((string)confirmation.InvoiceNumber);
-                var redirectUrl = checkoutSettings.ConfirmationRedirectUrl + "?invoiceId=" + confirmation.InvoiceId + "&invoiceNumber=" + encodedNumber;
+                var redirectUrl = QueryHelpers.AddQueryString(
+                    checkoutSettings.ConfirmationRedirectUrl,
+                    new Dictionary<string, string?>
+                    {
+                        ["invoiceId"] = confirmation.InvoiceId.ToString(),
+                        ["invoiceNumber"] = confirmation.InvoiceNumber
+                    });
                 return Redirect(redirectUrl);
             }
 
@@ -209,12 +364,18 @@ public class MerchelloCheckoutController(
                 shippingGroups: null,
                 confirmation: confirmation)
             {
+                Culture = viewCulture,
+                LocalizedStrings = viewStrings,
                 LineItemsJson = lineItemsJson,
                 CurrencyDecimalPlaces = confirmationDecimalPlaces,
-                ConfirmationUpsells = confirmationUpsells
+                ConfirmationUpsells = confirmationUpsells,
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
             };
 
-            return View("Checkout/Confirmation", confirmationViewModel);
+            return View(ResolveCheckoutViewName("Checkout/Confirmation"), confirmationViewModel);
         }
 
         // Handle post-purchase upsell step
@@ -225,18 +386,27 @@ public class MerchelloCheckoutController(
             Response.Headers["Pragma"] = "no-cache";
             Response.Headers["Expires"] = "0";
 
+            var (ppCulture, ppStrings) = await ResolveLocalizationAsync(null, ct);
             var postPurchaseViewModel = new CheckoutViewModel(
                 checkoutPage.Step,
                 checkoutSettings,
-                merchelloSettings.Store);
+                merchelloSettings.Store)
+            {
+                Culture = ppCulture,
+                LocalizedStrings = ppStrings,
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
+            };
 
             if (!checkoutPage.InvoiceId.HasValue)
             {
-                return View("Checkout/PostPurchase", postPurchaseViewModel);
+                return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
             }
 
             // Security: Verify the Data Protection-signed, time-bound confirmation token cookie
-            var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+            var confirmationToken = Request.Cookies[ConfirmationTokenCookieName];
             if (dataProtectionProvider == null ||
                 !ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, checkoutPage.InvoiceId.Value))
             {
@@ -245,24 +415,79 @@ public class MerchelloCheckoutController(
                     checkoutPage.InvoiceId.Value,
                     string.IsNullOrEmpty(confirmationToken) ? "missing" : "invalid");
 
-                return View("Checkout/PostPurchase", postPurchaseViewModel);
+                return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
+            }
+
+            if (invoiceService != null && guardService != null)
+            {
+                var ppInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
+                if (ppInvoice == null || !guardService.IsInvoiceInActiveStore(ppInvoice))
+                {
+                    logger.LogWarning(
+                        "Cross-store post-purchase access blocked for invoice {InvoiceId}.",
+                        checkoutPage.InvoiceId.Value);
+                    return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
+                }
             }
 
             ViewData["InvoiceId"] = checkoutPage.InvoiceId.Value;
-            ViewData["ConfirmationUrl"] = $"/checkout/confirmation/{checkoutPage.InvoiceId.Value}";
+            ViewData["ConfirmationUrl"] = StoreRoutingHelper.BuildCheckoutUrl(HttpContext, $"confirmation/{checkoutPage.InvoiceId.Value}");
 
-            return View("Checkout/PostPurchase", postPurchaseViewModel);
+            return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
         }
 
         // Handle payment return/cancel steps
         if (checkoutPage.Step == CheckoutStep.PaymentReturn)
         {
-            return View("Checkout/Return", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+            Response.Headers["Pragma"] = "no-cache";
+            Response.Headers["Expires"] = "0";
+            var (retCulture, retStrings) = await ResolveLocalizationAsync(null, ct);
+            return View(ResolveCheckoutViewName("Checkout/Return"), new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store)
+            {
+                Culture = retCulture,
+                LocalizedStrings = retStrings,
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
+            });
         }
 
         if (checkoutPage.Step == CheckoutStep.PaymentCancelled)
         {
-            return View("Checkout/Cancel", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+            Response.Headers["Pragma"] = "no-cache";
+            Response.Headers["Expires"] = "0";
+
+            // Immediately compensate any split-tender gift card debits placed on the cancelled redirect invoice
+            Guid? cancelledInvoiceId = Guid.TryParse(Request.Query["invoiceId"].FirstOrDefault(), out var parsedCancelId)
+                ? parsedCancelId
+                : null;
+            try
+            {
+                await checkoutPaymentsService.HandleCancelAsync(new PaymentReturnQueryDto
+                {
+                    InvoiceId = cancelledInvoiceId,
+                    TransactionId = Request.Query["transactionId"].FirstOrDefault(),
+                    Provider = Request.Query["provider"].FirstOrDefault()
+                }, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to process payment cancellation cleanup for invoice {InvoiceId}", cancelledInvoiceId);
+            }
+
+            var (cancelCulture, cancelStrings) = await ResolveLocalizationAsync(null, ct);
+            return View(ResolveCheckoutViewName("Checkout/Cancel"), new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store)
+            {
+                Culture = cancelCulture,
+                LocalizedStrings = cancelStrings,
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
+            });
         }
 
         // For all other steps (Information, Shipping, Payment), render single-page checkout
@@ -283,8 +508,8 @@ public class MerchelloCheckoutController(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
-            // Redirect to cart or home if no basket
-            return Redirect("/");
+            // Redirect to active store home if no basket
+            return Redirect(StoreHomeUrl);
         }
 
         // Load checkout session if basket exists
@@ -304,8 +529,8 @@ public class MerchelloCheckoutController(
         // Determine default country and matching state/region together to prevent cross-country state mismatches
         // and preserve saved/recovered basket shipping countries when no explicit storefront country cookie is set.
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
-        var hasExplicitStorefrontCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.ShippingCountry);
-        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.Currency);
+        var hasExplicitStorefrontCookie = Request.Cookies.ContainsKey(ShippingCountryCookieName);
+        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(CurrencyCookieName);
 
         string defaultCountryCode;
         string? defaultStateCode;
@@ -332,10 +557,31 @@ public class MerchelloCheckoutController(
             defaultStateCode = storefrontLocation.RegionCode;
         }
 
+        // Check if the current user is logged in as a member BEFORE initializing checkout
+        // so logged-in members are tracked for abandoned checkout immediately on /checkout entry.
+        var currentMember = await memberManager.GetCurrentMemberAsync();
+        var isLoggedIn = currentMember != null;
+
+        // Clean stale basket email for authenticated members before checkout initialization
+        if (isLoggedIn
+            && !string.IsNullOrWhiteSpace(currentMember!.Email)
+            && basket.BillingAddress != null
+            && !string.Equals(basket.BillingAddress.Email, currentMember.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            basket.BillingAddress.Email = currentMember.Email;
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        }
+
         // Initialize checkout with default country FIRST (may sync basket.Currency to country)
         InitializeCheckoutResult? initPayload = null;
         if (!string.IsNullOrEmpty(defaultCountryCode))
         {
+            var effectiveEmail = !string.IsNullOrWhiteSpace(currentMember?.Email)
+                ? currentMember.Email
+                : !string.IsNullOrWhiteSpace(session?.BillingAddress.Email)
+                    ? session.BillingAddress.Email
+                    : basket.BillingAddress?.Email;
+
             var initResult = await checkoutService.InitializeCheckoutAsync(
                 new InitializeCheckoutParameters
                 {
@@ -343,7 +589,7 @@ public class MerchelloCheckoutController(
                     CountryCode = defaultCountryCode,
                     StateCode = defaultStateCode,
                     AutoSelectShipping = true,
-                    Email = session?.BillingAddress.Email
+                    Email = effectiveEmail
                 }, ct);
 
             if (initResult.Success && initResult.ResultObject != null)
@@ -382,19 +628,8 @@ public class MerchelloCheckoutController(
         // Check if there are any active discount codes to show the discount input
         var showDiscountCode = await discountService.HasActiveCodeDiscountsAsync(ct);
 
-        // Check if the current user is logged in as a member
-        var currentMember = await memberManager.GetCurrentMemberAsync();
-        var isLoggedIn = currentMember != null;
-
-        // Clean stale basket email for authenticated members
-        if (isLoggedIn
-            && !string.IsNullOrWhiteSpace(currentMember!.Email)
-            && basket.BillingAddress != null
-            && !string.Equals(basket.BillingAddress.Email, currentMember.Email, StringComparison.OrdinalIgnoreCase))
-        {
-            basket.BillingAddress.Email = currentMember.Email;
-            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
-        }
+        // Read and clear transient recovery notice cookie (set by HandleRecoveryLinkAsync)
+        var (recoveryNotice, recoveryWarnings) = ConsumeRecoveryNoticeCookie(merchelloSettings);
 
         // Check if basket contains digital products (requires account creation)
         var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
@@ -417,8 +652,19 @@ public class MerchelloCheckoutController(
                     CountryCode = defaultCountryCode,
                     RegionCode = defaultStateCode,
                     IncludePaymentOptions = true,
-                    IncludeUpsells = true
+                    IncludeUpsells = true,
+                    PrecomputedShippingGroups = shippingGroups,
+                    PrecomputedExpressConfig = expressConfig,
+                    PrecomputedHasDigitalProducts = hasDigitalProducts,
+                    PrecomputedHasActiveCodeDiscounts = showDiscountCode,
+                    PrecomputedAddressLookupConfig = addressLookupConfig
                 }, ct);
+
+                if (initialState != null && (!string.IsNullOrWhiteSpace(recoveryNotice) || recoveryWarnings.Count > 0))
+                {
+                    initialState.RecoveryNotice = recoveryNotice;
+                    initialState.RecoveryWarnings = recoveryWarnings;
+                }
             }
             catch (Exception ex)
             {
@@ -434,6 +680,8 @@ public class MerchelloCheckoutController(
         // Calculate display amounts using centralized method (includes tax-inclusive calculations and GROSS reconciliation)
         var displayAmounts = basket.GetDisplayAmounts(effectiveDisplayContext, currencyService);
 
+        var (checkoutCulture, localizedStrings) = await ResolveLocalizationAsync(basket.Culture, ct);
+
         var viewModel = new CheckoutViewModel(
             CheckoutStep.Information,
             checkoutSettings,
@@ -444,6 +692,8 @@ public class MerchelloCheckoutController(
             shippingCountries,
             shippingGroups)
         {
+            Culture = checkoutCulture,
+            LocalizedStrings = localizedStrings,
             DefaultCountryCode = defaultCountryCode,
             DefaultStateCode = defaultStateCode,
             IsSinglePageCheckout = true,
@@ -470,10 +720,31 @@ public class MerchelloCheckoutController(
             TaxInclusiveDisplayDiscount = displayAmounts.TaxInclusiveDiscount,
             TaxIncludedMessage = displayAmounts.TaxIncludedMessage,
             AddressLookup = addressLookupConfig,
-            ExpressCheckoutConfig = expressConfig
+            ExpressCheckoutConfig = expressConfig,
+            RecoveryNotice = recoveryNotice,
+            RecoveryWarnings = recoveryWarnings,
+            StoreKey = ActiveStoreKey,
+            StoreHomeUrl = StoreHomeUrl,
+            CheckoutBaseUrl = CheckoutBaseUrl,
+            LayoutViewName = ResolveCheckoutLayoutName()
         };
 
-        return View("Checkout/SinglePage", viewModel);
+        return View(ResolveCheckoutViewName("Checkout/SinglePage"), viewModel);
+    }
+
+    private async Task<(string Culture, Dictionary<string, string> Strings)> ResolveLocalizationAsync(
+        string? basketCulture,
+        CancellationToken ct)
+    {
+        var culture = !string.IsNullOrWhiteSpace(basketCulture)
+            ? basketCulture
+            : (!string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+                ? CultureInfo.CurrentUICulture.Name
+                : "en");
+        var strings = checkoutLocalizationService != null
+            ? await checkoutLocalizationService.GetLocalizedStringsAsync(culture, ct)
+            : new Dictionary<string, string>();
+        return (culture, strings);
     }
 
     private async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct)
@@ -490,32 +761,83 @@ public class MerchelloCheckoutController(
         return await _storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
-    private bool TryGetRecoveryTokenFromPath(out string token)
+    private const string RecoveryNoticeCookieName = "merchello_recovery_notice";
+
+    private bool TryGetRecoveryTokenFromPath(AbandonedCheckoutSettings abandonedSettings, out string token)
     {
         token = string.Empty;
 
-        var segments = Request.Path.Value?
+        var rawPath = StoreRoutingHelper.StripPathPrefix(
+            (Request.Path.Value ?? string.Empty).Trim('/'),
+            StoreRoutingHelper.GetStashedPathPrefix(HttpContext));
+        var segments = rawPath
             .Trim('/')
             .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        if (segments is not { Length: 3 })
+        if (segments is not { Length: >= 2 })
         {
             return false;
         }
 
-        if (!segments[0].Equals("checkout", StringComparison.OrdinalIgnoreCase) ||
-            !segments[1].Equals("recover", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(segments[2]))
+        // Check configured RecoveryUrlBase first (supports custom relative paths like /cart/recover)
+        if (TryMatchRecoveryPrefix(segments, abandonedSettings.RecoveryUrlBase, out token))
+        {
+            return true;
+        }
+
+        // Fallback to standard /checkout/recover/{token} so previously emailed links keep working
+        return TryMatchRecoveryPrefix(segments, "/checkout/recover", out token);
+    }
+
+    private static bool TryMatchRecoveryPrefix(string[] pathSegments, string? configuredBase, out string token)
+    {
+        token = string.Empty;
+        if (string.IsNullOrWhiteSpace(configuredBase))
         {
             return false;
         }
 
-        token = segments[2];
+        var prefix = configuredBase.Trim();
+        if (Uri.TryCreate(prefix, UriKind.Absolute, out var absoluteUri))
+        {
+            prefix = absoluteUri.AbsolutePath;
+        }
+
+        var prefixSegments = prefix
+            .Trim('/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (prefixSegments.Length == 0 || pathSegments.Length != prefixSegments.Length + 1)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < prefixSegments.Length; i++)
+        {
+            if (!pathSegments[i].Equals(prefixSegments[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        var candidate = pathSegments[^1];
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        token = candidate;
         return true;
     }
 
-    private async Task<IActionResult> HandleRecoveryLinkAsync(string token, CancellationToken ct)
+    private async Task<IActionResult> HandleRecoveryLinkAsync(
+        string token,
+        MerchelloStoreRuntimeSettings runtimeSettings,
+        CancellationToken ct)
     {
+        var checkoutSettings = runtimeSettings.Checkout;
+        var merchelloSettings = runtimeSettings.Merchello;
+
         if (rateLimiter != null)
         {
             var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -523,14 +845,37 @@ public class MerchelloCheckoutController(
             if (!rateLimitResult.IsAllowed)
             {
                 logger.LogWarning("Rate limit exceeded for checkout recovery link from IP {ClientIp}", clientIp);
-                return StatusCode(StatusCodes.Status429TooManyRequests);
+                Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                return View(ResolveCheckoutViewName("Checkout/RecoveryStatus"), new CheckoutRecoveryStatusViewModel(
+                    checkoutSettings,
+                    merchelloSettings.Store,
+                    "rate-limited",
+                    "Too many attempts",
+                    "Please wait a moment and try opening your recovery link again.")
+                {
+                    StoreKey = ActiveStoreKey,
+                    StoreHomeUrl = StoreHomeUrl,
+                    CheckoutBaseUrl = CheckoutBaseUrl,
+                    LayoutViewName = ResolveCheckoutLayoutName()
+                });
             }
         }
 
         if (abandonedCheckoutService == null)
         {
             logger.LogWarning("Abandoned checkout service unavailable for recovery token route.");
-            return Redirect("/checkout/information");
+            return View(ResolveCheckoutViewName("Checkout/RecoveryStatus"), new CheckoutRecoveryStatusViewModel(
+                checkoutSettings,
+                merchelloSettings.Store,
+                "invalid",
+                "Cart recovery unavailable",
+                "We couldn't restore your cart right now. Please return to the store to continue shopping.")
+            {
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
+            });
         }
 
         var recoveryResult = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
@@ -538,37 +883,187 @@ public class MerchelloCheckoutController(
         {
             var message = recoveryResult.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
             logger.LogInformation("Checkout recovery link failed: {Message}", message);
-            return Redirect("/checkout/information");
+
+            var (code, heading, customerMessage) = ClassifyRecoveryFailure(message);
+            return View(ResolveCheckoutViewName("Checkout/RecoveryStatus"), new CheckoutRecoveryStatusViewModel(
+                checkoutSettings,
+                merchelloSettings.Store,
+                code,
+                heading,
+                customerMessage)
+            {
+                StoreKey = ActiveStoreKey,
+                StoreHomeUrl = StoreHomeUrl,
+                CheckoutBaseUrl = CheckoutBaseUrl,
+                LayoutViewName = ResolveCheckoutLayoutName()
+            });
         }
 
         var basket = recoveryResult.ResultObject;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
-        EnsureBasketCookie(basket);
-        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        var currentMember = await memberManager.GetCurrentMemberAsync();
+        var isOwnerAuthenticated = false;
+        if (basket.CustomerId.HasValue && currentMember != null)
         {
-            storefrontContext.SetShippingCountry(
-                basket.ShippingAddress.CountryCode,
-                basket.ShippingAddress.CountyState?.RegionCode);
+            if (customerService != null)
+            {
+                var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+                isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == basket.CustomerId.Value;
+            }
+            else
+            {
+                isOwnerAuthenticated = true;
+            }
         }
 
-        // Restore the recovered basket's explicit display currency (takes precedence over country default)
+        var isUnownedCustomerBasket = basket.CustomerId.HasValue && !isOwnerAuthenticated;
+
+        // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
+        // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
+        // so the original customer basket and PII remain untouched and CustomerId/TaxExempt are never inherited.
+        if (isUnownedCustomerBasket)
+        {
+            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(basket, ct);
+        }
+
+        var sessionBilling = basket.BillingAddress ?? new Address();
+        var sessionShipping = basket.ShippingAddress ?? new Address();
+
+        // Refresh catalog prices, totals, and promotional discounts
+        var recoveryWarnings = await checkoutService.RefreshRecoveredBasketAsync(basket, ct);
+
+        // Sync restored addresses to checkout session so single-page checkout hydrates immediately
+        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = basket.Id,
+            Billing = sessionBilling,
+            Shipping = sessionShipping,
+            SameAsBilling = string.IsNullOrWhiteSpace(sessionShipping.AddressOne) ||
+                            string.Equals(sessionBilling.AddressOne, sessionShipping.AddressOne, StringComparison.OrdinalIgnoreCase),
+            AcceptsMarketing = false
+        }, ct);
+
+        EnsureBasketCookie(basket, merchelloSettings);
+        if (!string.IsNullOrWhiteSpace(sessionShipping.CountryCode))
+        {
+            storefrontContext.SetShippingCountry(
+                sessionShipping.CountryCode,
+                sessionShipping.CountyState?.RegionCode);
+        }
+
         if (!string.IsNullOrWhiteSpace(basket.Currency))
         {
             storefrontContext.SetCurrency(basket.Currency);
         }
 
-        return Redirect("/checkout/information");
+        // Check item stock & shipping availability after recovery
+        var availability = await storefrontContext.GetBasketAvailabilityAsync(
+            basket.LineItems,
+            sessionShipping.CountryCode,
+            sessionShipping.CountyState?.RegionCode,
+            ct);
+        var unavailableCount = availability.Items.Count(i => !i.HasStock || !i.CanShipToLocation);
+        if (unavailableCount > 0)
+        {
+            recoveryWarnings.Add(unavailableCount == 1
+                ? "1 item in your cart is currently out of stock or unavailable for your region."
+                : $"{unavailableCount} items in your cart are currently out of stock or unavailable for your region.");
+        }
+
+        var notice = isUnownedCustomerBasket
+            ? "Your saved cart has been restored. Sign in to use your saved shipping and billing details."
+            : "Welcome back! Your saved cart has been restored.";
+
+        SetRecoveryNoticeCookie(notice, recoveryWarnings, merchelloSettings);
+
+        return Redirect(StoreRoutingHelper.BuildCheckoutUrl(HttpContext, "information"));
     }
 
-    private void EnsureBasketCookie(Basket basket)
+    private static (string Code, string Heading, string Message) ClassifyRecoveryFailure(string message)
+    {
+        if (message.Contains("expired", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("expired",
+                "This recovery link has expired",
+                "For your security, cart recovery links expire automatically. You can return to the store to start a new order.");
+        }
+
+        if (message.Contains("completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("already-completed",
+                "This order has already been completed",
+                "Good news — the checkout associated with this link has already been completed.");
+        }
+
+        if (message.Contains("no longer exists", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("basket-missing",
+                "Your saved cart is no longer available",
+                "The items from this saved cart are no longer available. Return to the store to browse our products.");
+        }
+
+        return ("invalid",
+            "Recovery link not found",
+            "We couldn't find a saved cart matching this link. Please check the link in your email or return to the store.");
+    }
+
+    private void SetRecoveryNoticeCookie(string notice, List<string> warnings, MerchelloSettings merchelloSettings)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { notice, warnings });
+        Response.Cookies.Append(
+            RecoveryNoticeCookieName,
+            payload,
+            StorefrontCookieHelper.BuildAppendOptions(
+                merchelloSettings.Cookies,
+                HttpContext,
+                expires: DateTimeOffset.UtcNow.AddMinutes(5),
+                httpOnly: true));
+    }
+
+    private (string? Notice, List<string> Warnings) ConsumeRecoveryNoticeCookie(MerchelloSettings merchelloSettings)
+    {
+        if (!Request.Cookies.TryGetValue(RecoveryNoticeCookieName, out var raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, []);
+        }
+
+        Response.Cookies.Delete(
+            RecoveryNoticeCookieName,
+            StorefrontCookieHelper.BuildDeleteOptions(merchelloSettings.Cookies, HttpContext, httpOnly: true));
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(raw);
+            var notice = doc.RootElement.TryGetProperty("notice", out var nEl) ? nEl.GetString() : null;
+            var warnings = new List<string>();
+            if (doc.RootElement.TryGetProperty("warnings", out var wEl) && wEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in wEl.EnumerateArray())
+                {
+                    var text = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        warnings.Add(text);
+                    }
+                }
+            }
+
+            return (notice, warnings);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (null, []);
+        }
+    }
+
+    private void EnsureBasketCookie(Basket basket, MerchelloSettings? merchelloSettings = null)
     {
         // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
         // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
-            Core.Constants.Cookies.BasketId,
+            BasketCookieName,
             basket.Id.ToString(),
             StorefrontCookieHelper.BuildAppendOptions(
-                _merchelloSettings.Cookies,
+                (merchelloSettings ?? _merchelloSettings).Cookies,
                 HttpContext,
                 expires: DateTimeOffset.UtcNow.AddDays(30),
                 httpOnly: true));

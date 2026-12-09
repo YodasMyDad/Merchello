@@ -277,6 +277,13 @@ export interface PaymentMethodCheckoutStyleDto {
   selectedTextColor?: string | null;
 }
 
+/** Payment method fee type enum */
+export enum PaymentFeeType {
+  None = 0,
+  FixedAmount = 1,
+  Percentage = 2,
+}
+
 /** Settings for a payment method within a provider */
 export interface PaymentMethodSettingDto {
   /** Method alias (e.g., "cards", "applepay") */
@@ -309,6 +316,14 @@ export interface PaymentMethodSettingDto {
   methodType?: PaymentMethodType;
   /** Regions where this method is available (null = global) */
   supportedRegions?: PaymentMethodRegionDto[];
+  /** Payment processing fee type */
+  feeType?: PaymentFeeType;
+  /** Fee amount (fixed store-currency amount or percentage) */
+  feeAmount?: number | null;
+  /** Optional tax group applied to the payment fee */
+  feeTaxGroupId?: string | null;
+  /** Optional accounting/ERP SKU for the payment fee line item */
+  feeSku?: string | null;
 }
 
 /** Request to update a payment method setting */
@@ -325,6 +340,14 @@ export interface UpdatePaymentMethodSettingDto {
   checkoutStyleOverride?: PaymentMethodCheckoutStyleDto | null;
   /** Whether to clear the checkout style (reset to provider defaults) */
   clearCheckoutStyle?: boolean;
+  /** Payment processing fee type */
+  feeType?: PaymentFeeType;
+  /** Fee amount (fixed store-currency amount or percentage) */
+  feeAmount?: number | null;
+  /** Optional tax group applied to the payment fee */
+  feeTaxGroupId?: string | null;
+  /** Optional accounting/ERP SKU for the payment fee line item */
+  feeSku?: string | null;
 }
 
 // ============================================

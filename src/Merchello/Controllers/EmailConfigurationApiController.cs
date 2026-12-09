@@ -5,6 +5,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,7 +20,8 @@ namespace Merchello.Controllers;
 public class EmailConfigurationApiController(
     IEmailConfigurationService configurationService,
     IEmailService emailService,
-    IEmailTopicRegistry topicRegistry) : MerchelloApiControllerBase
+    IEmailTopicRegistry topicRegistry,
+    IEmailStarterPresetsService? starterPresetsService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all email configurations with optional filtering.
@@ -94,6 +96,7 @@ public class EmailConfigurationApiController(
             CcExpression = dto.CcExpression,
             BccExpression = dto.BccExpression,
             FromExpression = dto.FromExpression,
+            ReplyToExpression = dto.ReplyToExpression,
             Description = dto.Description,
             AttachmentAliases = dto.AttachmentAliases
         }, ct);
@@ -132,6 +135,7 @@ public class EmailConfigurationApiController(
             CcExpression = dto.CcExpression,
             BccExpression = dto.BccExpression,
             FromExpression = dto.FromExpression,
+            ReplyToExpression = dto.ReplyToExpression,
             Description = dto.Description,
             AttachmentAliases = dto.AttachmentAliases
         }, ct);
@@ -203,6 +207,150 @@ public class EmailConfigurationApiController(
     }
 
     /// <summary>
+    /// Preview an unsaved draft email configuration using sample notification data.
+    /// </summary>
+    [HttpPost("emails/preview-draft")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<EmailPreviewDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PreviewDraft([FromBody] PreviewEmailDraftDto dto, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Topic) || string.IsNullOrWhiteSpace(dto.TemplatePath))
+        {
+            return BadRequest("Topic and template path are required to preview.");
+        }
+
+        var preview = await emailService.PreviewDraftAsync(new PreviewEmailDraftParameters
+        {
+            Topic = dto.Topic,
+            TemplatePath = dto.TemplatePath,
+            ToExpression = dto.ToExpression,
+            SubjectExpression = dto.SubjectExpression,
+            CcExpression = dto.CcExpression,
+            BccExpression = dto.BccExpression,
+            FromExpression = dto.FromExpression,
+            ReplyToExpression = dto.ReplyToExpression,
+            AttachmentAliases = dto.AttachmentAliases
+        }, ct);
+
+        return Ok(preview);
+    }
+
+    /// <summary>
+    /// Gets paginated outbound delivery logs for a specific email configuration.
+    /// </summary>
+    [HttpGet("emails/{id:guid}/deliveries")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<EmailDeliveryPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDeliveries(
+        Guid id,
+        [FromQuery] OutboundDeliveryStatus? status = null,
+        [FromQuery] List<OutboundDeliveryStatus>? statuses = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var config = await configurationService.GetByIdAsync(id, ct);
+        if (config == null)
+        {
+            return NotFound();
+        }
+
+        var deliveries = await emailService.GetDeliveriesAsync(new EmailDeliveryQueryParameters
+        {
+            ConfigurationId = id,
+            Status = status,
+            Statuses = statuses,
+            Page = page,
+            PageSize = pageSize
+        }, ct);
+
+        return Ok(deliveries);
+    }
+
+    /// <summary>
+    /// Gets detailed information for a single email delivery.
+    /// </summary>
+    [HttpGet("emails/deliveries/{deliveryId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<EmailDeliveryDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDeliveryDetail(Guid deliveryId, CancellationToken ct)
+    {
+        var detail = await emailService.GetDeliveryDetailAsync(deliveryId, ct);
+        if (detail == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(detail);
+    }
+
+    /// <summary>
+    /// Manually retries a failed or abandoned email delivery.
+    /// </summary>
+    [HttpPost("emails/deliveries/{deliveryId:guid}/retry")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<EmailDeliveryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RetryDelivery(Guid deliveryId, CancellationToken ct)
+    {
+        var result = await emailService.RetryDeliveryAsync(deliveryId, ct);
+        if (!result.Success)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Unable to retry email delivery.";
+            if (message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound(message);
+            }
+
+            if (message.Contains("currently being sent", StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(message);
+            }
+
+            return BadRequest(message);
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Gets diagnostic status of Umbraco SMTP configuration.
+    /// </summary>
+    [HttpGet("emails/smtp-status")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<EmailSmtpStatusDto>(StatusCodes.Status200OK)]
+    public EmailSmtpStatusDto GetSmtpStatus() => emailService.GetSmtpStatus();
+
+    /// <summary>
+    /// Idempotently creates built-in starter email configurations for core store workflows.
+    /// Skips any topic that already has a configuration.
+    /// </summary>
+    [HttpPost("emails/starter-configs")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<CreateStarterEmailsResultDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreateStarterConfigurations(
+        [FromBody] CreateStarterEmailsRequestDto? dto,
+        CancellationToken ct)
+    {
+        if (starterPresetsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Starter email presets service is unavailable.");
+        }
+
+        var result = await starterPresetsService.CreateStarterConfigurationsAsync(
+            enableByDefault: dto?.EnableByDefault ?? false,
+            topics: dto?.Topics,
+            ct: ct);
+
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Send a test email.
     /// </summary>
     [HttpPost("emails/{id:guid}/test")]
@@ -271,6 +419,7 @@ public class EmailConfigurationApiController(
             CcExpression = config.CcExpression,
             BccExpression = config.BccExpression,
             FromExpression = config.FromExpression,
+            ReplyToExpression = config.ReplyToExpression,
             Description = config.Description,
             DateCreated = config.DateCreated,
             DateModified = config.DateModified,

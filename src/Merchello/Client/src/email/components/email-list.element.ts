@@ -8,6 +8,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import type {
   EmailConfigurationDto,
   EmailConfigurationListParams,
+  EmailSmtpStatusDto,
   EmailTopicCategoryDto,
 } from "@email/types/email.types.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
@@ -21,20 +22,28 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
+type EnabledFilterValue = "all" | "enabled" | "disabled";
+type EmailSortValue = "name:asc" | "topic:asc" | "lastsentutc:desc" | "datemodified:desc";
+
 @customElement("merchello-email-list")
 export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   @state() private _emails: EmailConfigurationDto[] = [];
   @state() private _categories: EmailTopicCategoryDto[] = [];
+  @state() private _smtpStatus: EmailSmtpStatusDto | null = null;
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
   @state() private _page = 1;
   @state() private _pageSize = 50;
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
+  @state() private _searchInputValue = "";
   @state() private _searchTerm = "";
   @state() private _selectedCategory: string | null = null;
+  @state() private _enabledFilter: EnabledFilterValue = "all";
+  @state() private _sortValue: EmailSortValue = "name:asc";
   @state() private _isDeletingEmailId: string | null = null;
   @state() private _isTogglingEmailIds = new Set<string>();
+  @state() private _isCreatingStarters = false;
   @state() private _isSimpleMode = isSimpleMode();
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,6 +52,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadRequestToken = 0;
 
   constructor() {
     super();
@@ -54,40 +64,58 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._page = 1;
+    void this._initializeAndLoad();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
     this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
       this._isSimpleMode = settings.isSimpleMode;
     });
-    this._initializeAndLoad();
+    void this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
     this.#unsubscribeStoreSettings?.();
     this.#unsubscribeStoreSettings = undefined;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
   }
 
   private async _initializeAndLoad(): Promise<void> {
-    const settings = await getStoreSettings();
-    if (!this.#isConnected) return;
-    this._pageSize = settings.defaultPaginationPageSize;
-
-    // Load categories for filter tabs
-    const { data: categories, error: categoriesError } = await MerchelloApi.getEmailTopicsGrouped();
-    if (!this.#isConnected) return;
-    if (categories) {
-      this._categories = categories;
+    try {
+      const settings = await getStoreSettings();
+      if (!this.#isConnected) return;
+      this._pageSize = settings.defaultPaginationPageSize;
+    } catch {
+      // Keep default page size
     }
-    if (categoriesError) {
+
+    const [categoriesResult, smtpResult] = await Promise.all([
+      MerchelloApi.getEmailTopicsGrouped(),
+      MerchelloApi.getEmailSmtpStatus(),
+    ]);
+    if (!this.#isConnected) return;
+
+    if (categoriesResult.data) {
+      this._categories = categoriesResult.data;
+    }
+    if (categoriesResult.error) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Categories unavailable", message: categoriesError.message },
+        data: { headline: "Categories unavailable", message: categoriesResult.error.message },
       });
+    }
+    if (smtpResult.data) {
+      this._smtpStatus = smtpResult.data;
     }
 
     await this._loadEmails();
@@ -96,10 +124,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   private async _loadEmails(): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    const requestToken = ++this.#loadRequestToken;
 
+    const [sortBy, sortDirection] = this._sortValue.split(":");
     const params: EmailConfigurationListParams = {
       page: this._page,
       pageSize: this._pageSize,
+      sortBy,
+      sortDirection,
     };
 
     if (this._searchTerm.trim()) {
@@ -110,9 +142,15 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       params.category = this._selectedCategory;
     }
 
+    if (this._enabledFilter === "enabled") {
+      params.enabled = true;
+    } else if (this._enabledFilter === "disabled") {
+      params.enabled = false;
+    }
+
     const { data, error } = await MerchelloApi.getEmailConfigurations(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestToken !== this.#loadRequestToken) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -129,43 +167,77 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     this._isLoading = false;
   }
 
+  private _hasActiveFilters(): boolean {
+    return (
+      this._searchTerm.trim().length > 0 ||
+      this._selectedCategory !== null ||
+      this._enabledFilter !== "all"
+    );
+  }
+
   private _handleSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
-    const value = input.value;
+    this._searchInputValue = input.value;
 
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
 
     this._searchDebounceTimer = setTimeout(() => {
-      this._searchTerm = value;
+      if (!this.#isConnected) return;
+      this._searchTerm = this._searchInputValue;
       this._page = 1;
-      this._loadEmails();
+      void this._loadEmails();
     }, 300);
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._searchInputValue = "";
     this._searchTerm = "";
     this._page = 1;
-    this._loadEmails();
+    void this._loadEmails();
   }
 
   private _handleClearFilters(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._searchInputValue = "";
     this._searchTerm = "";
     this._selectedCategory = null;
+    this._enabledFilter = "all";
     this._page = 1;
-    this._loadEmails();
+    void this._loadEmails();
   }
 
   private _handleCategoryChange(category: string | null): void {
     this._selectedCategory = category;
     this._page = 1;
-    this._loadEmails();
+    void this._loadEmails();
+  }
+
+  private _handleEnabledFilterChange(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value as EnabledFilterValue;
+    this._enabledFilter = value;
+    this._page = 1;
+    void this._loadEmails();
+  }
+
+  private _handleSortChange(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value as EmailSortValue;
+    this._sortValue = value;
+    this._page = 1;
+    void this._loadEmails();
   }
 
   private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
     this._page = e.detail.page;
-    this._loadEmails();
+    void this._loadEmails();
   }
 
   private _getPaginationState(): PaginationState {
@@ -181,12 +253,73 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     navigateToEmailCreate();
   }
 
+  private async _handleCreateStarterEmails(): Promise<void> {
+    if (this._isCreatingStarters) return;
+
+    const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Create Starter Emails",
+        content:
+          "This creates ready-to-use email configurations for all core store workflows (Order Confirmation, Payments, Shipping, Password Reset, Digital Downloads, Supplier Orders, and Abandoned Cart recovery) using Merchello's built-in MJML templates. Existing topics are never overwritten, and new starter emails start disabled so you can preview and enable them when ready.",
+        confirmLabel: "Create Starter Emails",
+        color: "positive",
+      },
+    });
+
+    try {
+      await confirmModal?.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.#isConnected) return;
+
+    this._isCreatingStarters = true;
+    const { data, error } = await MerchelloApi.createStarterEmails({ enableByDefault: false });
+    if (!this.#isConnected) return;
+    this._isCreatingStarters = false;
+
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to create starter emails", message: error?.message || "An error occurred." },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek(data.createdCount > 0 ? "positive" : "default", {
+      data: {
+        headline: data.createdCount > 0 ? "Starter emails created" : "Starter emails up to date",
+        message: data.message,
+      },
+    });
+
+    await this._loadEmails();
+  }
+
   private _handleEditEmail(email: EmailConfigurationDto): void {
     navigateToEmailDetail(email.id);
   }
 
+  private _isInteractiveElement(event: Event): boolean {
+    const interactiveTags = new Set([
+      "A",
+      "BUTTON",
+      "UUI-BUTTON",
+      "UUI-TOGGLE",
+      "INPUT",
+      "UUI-CHECKBOX",
+      "SELECT",
+      "UUI-SELECT",
+    ]);
+    return event
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
   private _handleRowKeydown(e: KeyboardEvent, email: EmailConfigurationDto, isBusy: boolean): void {
     if (isBusy || (e.key !== "Enter" && e.key !== " ")) {
+      return;
+    }
+    if (this._isInteractiveElement(e)) {
       return;
     }
     e.preventDefault();
@@ -211,7 +344,6 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    // Optimistically update UI
     const idx = this._emails.findIndex((item) => item.id === email.id);
     if (idx === -1) return;
 
@@ -229,7 +361,6 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       if (!this.#isConnected) return;
 
       if (error) {
-        // Revert on error
         this._emails = originalEmails;
         this.#notificationContext?.peek("danger", {
           data: { headline: "Failed", message: error.message },
@@ -250,7 +381,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: "Delete email",
-        content: `Delete "${email.name}". This action cannot be undone.`,
+        content: `Delete "${email.name}". Any queued deliveries for this configuration will be stopped. This action cannot be undone.`,
         confirmLabel: "Delete",
         color: "danger",
       },
@@ -281,12 +412,28 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       this.#notificationContext?.peek("positive", {
         data: { headline: "Deleted", message: `Email "${email.name}" has been deleted.` },
       });
-      this._loadEmails();
+      void this._loadEmails();
     } finally {
       if (this._isDeletingEmailId === email.id) {
         this._isDeletingEmailId = null;
       }
     }
+  }
+
+  private _renderSmtpBanner(): unknown {
+    if (!this._smtpStatus || this._smtpStatus.isConfigured) {
+      return nothing;
+    }
+
+    return html`
+      <div class="smtp-warning" role="status">
+        <uui-icon name="icon-alert"></uui-icon>
+        <div class="smtp-warning-text">
+          <strong>SMTP is not configured in Umbraco.</strong>
+          <span>${this._smtpStatus.message}</span>
+        </div>
+      </div>
+    `;
   }
 
   private _renderLoadingState(): unknown {
@@ -308,7 +455,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderEmptyState(): unknown {
-    if (this._searchTerm.trim() || this._selectedCategory) {
+    if (this._hasActiveFilters()) {
       return html`
         <merchello-empty-state
           icon="icon-search"
@@ -321,16 +468,51 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       `;
     }
 
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
     return html`
       <merchello-empty-state
         icon="icon-mailbox"
         headline="No emails configured"
-        message="Create your first automated email to get started.">
+        message="Generate starter emails backed by Merchello's built-in responsive MJML templates, or create a custom email from scratch.">
+        ${canWriteSettings
+          ? html`
+              <uui-button
+                slot="actions"
+                look="primary"
+                color="positive"
+                label="Create Starter Emails"
+                ?disabled=${this._isCreatingStarters}
+                @click=${this._handleCreateStarterEmails}>
+                ${this._isCreatingStarters ? "Creating..." : "Create Starter Emails"}
+              </uui-button>
+              <uui-button
+                slot="actions"
+                look="secondary"
+                label="Add Custom Email"
+                @click=${this._handleCreateEmail}>
+                Add Custom Email
+              </uui-button>
+            `
+          : nothing}
       </merchello-empty-state>
     `;
   }
 
   private _renderSearchAndFilters(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const enabledOptions = [
+      { name: "All statuses", value: "all", selected: this._enabledFilter === "all" },
+      { name: "Enabled only", value: "enabled", selected: this._enabledFilter === "enabled" },
+      { name: "Disabled only", value: "disabled", selected: this._enabledFilter === "disabled" },
+    ];
+    const sortOptions = [
+      { name: "Sort: Name (A–Z)", value: "name:asc", selected: this._sortValue === "name:asc" },
+      { name: "Sort: Topic", value: "topic:asc", selected: this._sortValue === "topic:asc" },
+      { name: "Sort: Last Sent", value: "lastsentutc:desc", selected: this._sortValue === "lastsentutc:desc" },
+      { name: "Sort: Recently Modified", value: "datemodified:desc", selected: this._sortValue === "datemodified:desc" },
+    ];
+
     return html`
       <div class="filters">
         <div class="filters-top">
@@ -338,11 +520,11 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
             <uui-input
               type="search"
               placeholder="Search emails..."
-              .value=${this._searchTerm}
+              .value=${this._searchInputValue}
               @input=${this._handleSearchInput}
               label="Search emails">
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
-              ${this._searchTerm
+              ${this._searchInputValue
                 ? html`
                     <uui-button
                       slot="append"
@@ -356,9 +538,30 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                 : nothing}
             </uui-input>
           </div>
-          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+
+          <div class="filter-controls">
+            <uui-select
+              label="Filter by enabled status"
+              .options=${enabledOptions}
+              @change=${this._handleEnabledFilterChange}>
+            </uui-select>
+            <uui-select
+              label="Sort email configurations"
+              .options=${sortOptions}
+              @change=${this._handleSortChange}>
+            </uui-select>
+          </div>
+
+          ${canWriteSettings
             ? html`
                 <div class="header-actions">
+                  <uui-button
+                    look="secondary"
+                    label="Create Starter Emails"
+                    ?disabled=${this._isCreatingStarters}
+                    @click=${this._handleCreateStarterEmails}>
+                    ${this._isCreatingStarters ? "Creating..." : "Create Starter Emails"}
+                  </uui-button>
                   <uui-button
                     look="primary"
                     color="positive"
@@ -387,15 +590,15 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                     return normalized !== "fulfilment" && normalized !== "fulfillment";
                   })
                   .map(
-                  (cat) => html`
-                    <uui-tab
-                      label=${cat.category}
-                      ?active=${this._selectedCategory === cat.category}
-                      @click=${() => this._handleCategoryChange(cat.category)}>
-                      ${cat.category}
-                    </uui-tab>
-                  `
-                )}
+                    (cat) => html`
+                      <uui-tab
+                        label=${cat.category}
+                        ?active=${this._selectedCategory === cat.category}
+                        @click=${() => this._handleCategoryChange(cat.category)}>
+                        ${cat.category}
+                      </uui-tab>
+                    `,
+                  )}
               </uui-tab-group>
             `
           : nothing}
@@ -523,6 +726,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="emails-container layout-container">
+          ${this._renderSmtpBanner()}
           ${this._renderSearchAndFilters()}
           ${this._renderContent()}
 
@@ -549,8 +753,46 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         background: var(--uui-color-background);
       }
 
+      .smtp-warning {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border-radius: var(--uui-border-radius);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        color: var(--uui-color-text);
+      }
+
+      .smtp-warning uui-icon {
+        color: var(--merchello-color-warning-status-background, #8a6500);
+        flex-shrink: 0;
+      }
+
+      .smtp-warning-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: var(--uui-type-small-size);
+      }
+
       .search-box {
-        max-width: 400px;
+        max-width: 340px;
+      }
+
+      .filter-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
       }
 
       .table-container {
@@ -578,10 +820,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover,
+      uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
       uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
-        outline: none;
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
       }
 
       uui-table-row.clickable.busy {
@@ -624,6 +870,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         flex-direction: column;
         gap: var(--uui-size-space-1);
         font-size: var(--uui-type-small-size);
+        font-variant-numeric: tabular-nums;
       }
 
       .stat-sent {
@@ -671,4 +918,3 @@ declare global {
     "merchello-email-list": MerchelloEmailListElement;
   }
 }
-

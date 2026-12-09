@@ -44,7 +44,7 @@ public class FulfilmentWebhookControllerTests
 
         var providerManagerMock = new Mock<IFulfilmentProviderManager>();
         providerManagerMock
-            .Setup(x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredFulfilmentProvider(providerMock.Object, config));
 
         var fulfilmentServiceMock = new Mock<IFulfilmentService>();
@@ -125,7 +125,7 @@ public class FulfilmentWebhookControllerTests
 
         var providerManagerMock = new Mock<IFulfilmentProviderManager>();
         providerManagerMock
-            .Setup(x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredFulfilmentProvider(providerMock.Object, config));
 
         var fulfilmentServiceMock = new Mock<IFulfilmentService>();
@@ -200,7 +200,7 @@ public class FulfilmentWebhookControllerTests
 
         var providerManagerMock = new Mock<IFulfilmentProviderManager>();
         providerManagerMock
-            .Setup(x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredFulfilmentProvider(providerMock.Object, config));
 
         var fulfilmentServiceMock = new Mock<IFulfilmentService>();
@@ -291,7 +291,7 @@ public class FulfilmentWebhookControllerTests
 
         var providerManagerMock = new Mock<IFulfilmentProviderManager>();
         providerManagerMock
-            .Setup(x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredFulfilmentProvider(providerMock.Object, config));
 
         var fulfilmentServiceMock = new Mock<IFulfilmentService>();
@@ -321,6 +321,45 @@ public class FulfilmentWebhookControllerTests
         fulfilmentServiceMock.Verify(
             x => x.RemoveWebhookLogAsync(config.Id, "msg-err", CancellationToken.None),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleWebhook_DisabledProvider_ReturnsNotFoundAndRejectsWebhook()
+    {
+        // Arrange - SEC-06: requireEnabled: true ensures disabled providers return null and reject webhooks
+        var providerManagerMock = new Mock<IFulfilmentProviderManager>();
+        providerManagerMock
+            .Setup(x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RegisteredFulfilmentProvider?)null);
+
+        var fulfilmentServiceMock = new Mock<IFulfilmentService>();
+
+        var controller = new FulfilmentWebhookController(
+            providerManagerMock.Object,
+            fulfilmentServiceMock.Object,
+            NullLogger<FulfilmentWebhookController>.Instance);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = BuildHttpContext("""{"topic":"order.shipped"}""", new Dictionary<string, string>
+            {
+                ["webhook-id"] = "msg-disabled"
+            })
+        };
+
+        // Act
+        var result = await controller.HandleWebhook("shipbob", CancellationToken.None);
+
+        // Assert
+        result.ShouldBeOfType<NotFoundObjectResult>();
+        providerManagerMock.Verify(
+            x => x.GetProviderAsync("shipbob", true, It.IsAny<CancellationToken>()),
+            Times.Once);
+        providerManagerMock.Verify(
+            x => x.GetProviderAsync("shipbob", false, It.IsAny<CancellationToken>()),
+            Times.Never);
+        fulfilmentServiceMock.Verify(
+            x => x.TryLogWebhookAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private static HttpContext BuildHttpContext(string payload, IDictionary<string, string> headers)

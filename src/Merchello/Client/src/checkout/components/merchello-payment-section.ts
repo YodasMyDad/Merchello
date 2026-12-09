@@ -55,20 +55,55 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         showCreditWarning ||
         (Boolean(s.paymentSession) && hasDirectFormFields));
     const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
+    const isZeroTotal = this.engine.isZeroTotalOrder;
     const totalLabel =
-      s.basket.formattedDisplayTotal ||
-      formatCurrency(s.basket.displayTotal, s.basket.displayCurrencySymbol || s.basket.currencySymbol, s.currencyDecimalPlaces);
+      s.appliedGiftCards.length > 0
+        ? s.formattedRemainingBalanceDue ||
+          formatCurrency(
+            s.remainingBalanceDue,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+            s.culture,
+          )
+        : s.basket.formattedDisplayTotal ||
+          formatCurrency(
+            s.basket.displayTotal,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+            s.culture,
+          );
 
     return html`
       <section class="checkout-section border-b-0 pb-0" aria-labelledby="checkout-payment-heading">
         <div class="mb-3">
           <h2 id="checkout-payment-heading" class="font-heading text-lg font-semibold text-gray-900">
-            Payment
+            ${this.engine.t("checkout.payment", "Payment")}
           </h2>
-          <p class="text-xs text-gray-500 mt-0.5">All transactions are secure and encrypted.</p>
+          <p class="text-xs text-gray-500 mt-0.5">
+            ${isZeroTotal
+              ? "No payment is required for this order."
+              : "All transactions are secure and encrypted."}
+          </p>
         </div>
 
-        ${s.isPaymentLoading
+        ${isZeroTotal
+          ? html`
+              <div
+                role="status"
+                class="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 flex items-center gap-3 text-sm text-green-900"
+              >
+                <svg class="w-5 h-5 text-green-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>
+                <span>
+                  ${s.isFullyCoveredByGiftCards
+                    ? "Your gift card covers the full order total. Click "
+                    : `No payment required — your order total is ${totalLabel}. Click `}
+                  <strong>Complete Order</strong> below to finish.
+                </span>
+              </div>
+            `
+          : s.isPaymentLoading
           ? html`
               <div class="space-y-2.5">
                 <div class="h-14 checkout-skeleton rounded-lg"></div>
@@ -172,7 +207,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                         `
                       : nothing}
                   `
-                : s.savedPaymentMethods.length === 0
+                : s.savedPaymentMethods.length === 0 && !s.paymentError
                   ? html`
                       <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600 mb-4">
                         No payment methods are currently available. Please contact support.
@@ -198,6 +233,50 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         <!-- Order Terms & Conditions -->
         ${s.orderTerms.showCheckbox ? this._renderOrderTerms() : nothing}
 
+        <!-- Recurring Subscription Billing Disclosure & Mandatory Consent (P5.1) -->
+        ${this.engine.hasSubscriptionItems
+          ? html`
+              <div
+                class="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm text-gray-800"
+                data-testid="subscription-recurring-consent"
+              >
+                <p class="font-semibold text-gray-900 mb-1">Recurring Subscription Summary</p>
+                <ul class="list-disc pl-5 text-xs text-gray-700 space-y-1 mb-3">
+                  ${this.engine.subscriptionLineItems.map(
+                    (li) => html`
+                      <li>
+                        <strong>${li.productRootName || li.name}</strong> —
+                        ${li.formattedDisplayLineTotal || li.formattedLineTotal}
+                        billed every ${li.subscriptionBillingIntervalCount ?? 1}
+                        ${(li.subscriptionBillingInterval || "Monthly").toLowerCase()}
+                      </li>
+                    `,
+                  )}
+                </ul>
+                <label class="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    .checked=${s.acceptedRecurringBilling}
+                    aria-invalid=${s.errors.acceptedRecurringBilling ? "true" : "false"}
+                    aria-describedby=${s.errors.acceptedRecurringBilling ? "recurring-billing-error" : nothing}
+                    @change=${(e: Event) =>
+                      this.engine.setAcceptedRecurringBilling((e.target as HTMLInputElement).checked)}
+                    class="mt-0.5 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
+                  />
+                  <span class="text-xs text-gray-700">
+                    ${this.engine.t(
+                      "checkout.recurringBillingConsent",
+                      "I authorize recurring charges according to the subscription schedule shown above until I cancel in my account portal.",
+                    )}
+                  </span>
+                </label>
+                ${s.errors.acceptedRecurringBilling
+                  ? html`<p id="recurring-billing-error" role="alert" class="mt-2 text-xs text-red-600">${s.errors.acceptedRecurringBilling}</p>`
+                  : nothing}
+              </div>
+            `
+          : nothing}
+
         <!-- Desktop Pay Now Button (hidden when Widget adapter owns the CTA like PayPal) -->
         ${!this.engine.isWidgetOwnedSubmit
           ? html`
@@ -215,10 +294,12 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
                             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                           </svg>
-                          <span>Processing payment...</span>
+                          <span>${this.engine.t("checkout.processingPayment", "Processing payment...")}</span>
                         </span>
                       `
-                    : html`<span>Pay ${totalLabel}</span>`}
+                    : isZeroTotal
+                      ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
+                      : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
                 </button>
               </div>
             `
@@ -285,6 +366,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     const isSelected = !s.selectedSavedMethodId && s.selectedPaymentMethodKey === key;
     const iconHtml = this.engine.paymentHost.getMethodIcon(method);
     const customStyle = this.engine.paymentHost.getMethodStyle(method, isSelected);
+    const hasCustomTextColor = Boolean(
+      isSelected ? method.checkoutStyle?.selectedTextColor || method.checkoutStyle?.textColor : method.checkoutStyle?.textColor,
+    );
 
     return html`
       <label
@@ -303,10 +387,15 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         />
         <div class="flex items-center gap-2.5 flex-1 min-w-0">
           ${iconHtml ? html`<span class="flex-shrink-0">${unsafeHTML(iconHtml)}</span>` : nothing}
-          <div class="min-w-0">
-            <span class="text-sm font-medium text-gray-900 block">${method.displayName}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-medium ${hasCustomTextColor ? "" : "text-gray-900"} block">${method.displayName}</span>
+              ${method.formattedFeeLabel
+                ? html`<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-700 flex-shrink-0">${method.formattedFeeLabel}</span>`
+                : nothing}
+            </div>
             ${method.description
-              ? html`<span class="text-xs text-gray-500 block mt-0.5">${method.description}</span>`
+              ? html`<span class="text-xs ${hasCustomTextColor ? "opacity-80" : "text-gray-500"} block mt-0.5">${method.description}</span>`
               : nothing}
           </div>
         </div>
@@ -314,13 +403,52 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     `;
   }
 
+  private _renderBillingSavedAddressPicker(): TemplateResult | typeof nothing {
+    const s = this.engine.state;
+    if (!s.isLoggedIn || s.savedAddresses.length === 0) {
+      return nothing;
+    }
+
+    return html`
+      <div class="mb-3">
+        <label for="checkout-saved-billing-address" class="block text-xs font-medium text-gray-600 mb-1">
+          Use a saved billing address
+        </label>
+        <select
+          id="checkout-saved-billing-address"
+          class="checkout-input-compact bg-white w-full"
+          @change=${(e: Event) => {
+            const selectEl = e.target as HTMLSelectElement;
+            const val = selectEl.value;
+            if (val) {
+              void this.engine.applySavedAddress("billing", val);
+              selectEl.value = "";
+            }
+          }}
+        >
+          <option value="">Select a saved address...</option>
+          ${s.savedAddresses.map(
+            (addr) => html`
+              <option value=${addr.id}>
+                ${addr.label || addr.name || addr.addressOne || "Saved address"} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+              </option>
+            `,
+          )}
+        </select>
+      </div>
+    `;
+  }
+
   private _renderBillingAddressSubSection(): TemplateResult {
     const s = this.engine.state;
 
-    if (s.isDigitalOnly) {
+    if (!s.requiresShipping) {
       return html`
         <div class="mt-6 pt-5 border-t border-gray-200">
-          <h3 class="text-sm font-semibold text-gray-900 mb-3">Billing address</h3>
+          <h3 class="text-sm font-semibold text-gray-900 mb-3">
+            ${this.engine.t("checkout.billingAddress", "Billing address")}
+          </h3>
+          ${this._renderBillingSavedAddressPicker()}
           <merchello-address-form
             .engine=${this.engine}
             addressType="billing"
@@ -332,7 +460,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
     return html`
       <div class="mt-6 pt-5 border-t border-gray-200">
-        <h3 class="text-sm font-semibold text-gray-900 mb-2.5">Billing address</h3>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2.5">
+          ${this.engine.t("checkout.billingAddress", "Billing address")}
+        </h3>
         <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
           <input
             type="checkbox"
@@ -346,6 +476,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         ${!s.billingSameAsShipping
           ? html`
               <div class="mt-4 rounded-xl border border-gray-200 bg-gray-50/70 p-4 checkout-animate-fade-in">
+                ${this._renderBillingSavedAddressPicker()}
                 <merchello-address-form
                   .engine=${this.engine}
                   addressType="billing"
@@ -499,6 +630,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
             .checked=${s.acceptedTerms}
             @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}
             aria-invalid=${termsError ? "true" : "false"}
+            aria-describedby=${termsError ? "checkout-terms-error" : nothing}
             class="w-4 h-4 mt-0.5 rounded border-gray-300 text-accent focus:ring-accent ${termsError ? "border-red-500" : ""}"
           />
           <span class="text-sm text-gray-700 leading-snug">
@@ -524,7 +656,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
               : nothing}
           </span>
         </label>
-        ${termsError ? html`<p role="alert" class="checkout-error text-xs mt-1">${termsError}</p>` : nothing}
+        ${termsError ? html`<p id="checkout-terms-error" role="alert" class="checkout-error text-xs mt-1">${termsError}</p>` : nothing}
       </div>
     `;
   }

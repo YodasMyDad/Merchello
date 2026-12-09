@@ -1,14 +1,20 @@
 using Merchello.Composers;
 using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.Caching.Handlers;
+using Merchello.Core.Caching.Refreshers;
 using Merchello.Core.Checkout.Handlers;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Handlers;
+using Merchello.Core.DraftOrders.Handlers;
 using Merchello.Core.Email.Handlers;
 using Merchello.Core.Fulfilment.Handlers;
+using Merchello.Core.GiftCards.Handlers;
 using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
@@ -39,6 +45,7 @@ internal static partial class MerchelloBuilderExtensions
         // Invoice Timeline Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, InvoiceTimelineHandler>();
@@ -55,6 +62,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, WebhookNotificationHandler>();
         // Invoices
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, WebhookNotificationHandler>();
@@ -65,6 +73,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AbandonedCheckoutConversionHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, PaymentDisputeOrderHoldHandler>();
         // Products
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, WebhookNotificationHandler>();
@@ -109,6 +118,42 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionFailedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentInventoryUpdatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentProductSyncedNotification, WebhookNotificationHandler>();
+        // Gift Cards & Draft Orders
+        builder.AddNotificationAsyncHandler<GiftCardCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardRedeemedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardReloadedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardExpiredNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderExpiredNotification, WebhookNotificationHandler>();
+        // Subscriptions (P5.1)
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionRenewedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPaymentFailedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, WebhookNotificationHandler>();
+
+        // =====================================================
+        // Search Index Synchronization Handlers (P5.4)
+        // =====================================================
+        builder.AddNotificationAsyncHandler<ProductCreatedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductSavedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+
+        // =====================================================
+        // Gift Card Purchase & Draft Order Checkout Completion Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, DraftOrderCheckoutCompletionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, DraftOrderCheckoutCompletionHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, DraftOrderCheckoutCompletionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
 
         // =====================================================
         // Payment Link Lifecycle Handlers
@@ -150,10 +195,12 @@ internal static partial class MerchelloBuilderExtensions
         // Orders
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, EmailNotificationHandler>();
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, EmailNotificationHandler>();
         // Customers
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();
@@ -181,6 +228,10 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.DigitalProducts.Notifications.DigitalProductDeliveredNotification, EmailNotificationHandler>();
         // Fulfilment
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.SupplierOrderNotification, EmailNotificationHandler>();
+        // Gift Cards & Draft Orders
+        builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardExpiringNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, EmailNotificationHandler>();
 
         // =====================================================
         // Upsell Handlers
@@ -188,6 +239,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentPostPurchaseHandler>();
         builder.AddNotificationAsyncHandler<BasketItemAddedNotification, AutoAddUpsellHandler>();
@@ -206,6 +258,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, LogStoreConfigurationDiagnosticsHandler>();
+        builder.AddNotificationHandler<MerchelloCacheRefresherNotification, MerchelloProviderCacheInvalidationHandler>();
 
         // =====================================================
         // Content Finders

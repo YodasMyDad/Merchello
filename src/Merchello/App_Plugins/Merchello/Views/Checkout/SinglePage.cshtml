@@ -4,7 +4,7 @@
 @using Merchello.Core.Checkout.Dtos
 @using Merchello.Models
 @{
-    Layout = "Checkout/_Layout";
+    Layout = Model.LayoutViewName;
 
     var jsonOptions = new JsonSerializerOptions
     {
@@ -51,7 +51,9 @@
         DefaultRegionCode = Model.DefaultStateCode,
         CurrencyDecimalPlaces = Model.CurrencyDecimalPlaces,
         ExpressConfig = Model.ExpressCheckoutConfig,
-        AddressLookup = Model.AddressLookup
+        AddressLookup = Model.AddressLookup,
+        RecoveryNotice = Model.RecoveryNotice,
+        RecoveryWarnings = Model.RecoveryWarnings
     };
 
     var initialPayload = new
@@ -67,7 +69,12 @@
         },
         storeName = Model.Store.Name ?? "Store",
         storeEmail = Model.Store.Email,
-        storePhone = Model.Store.Phone
+        storePhone = Model.Store.Phone,
+        storeKey = Model.StoreKey,
+        checkoutBaseUrl = Model.CheckoutBaseUrl,
+        storeHomeUrl = Model.StoreHomeUrl,
+        culture = Model.Culture,
+        strings = Model.LocalizedStrings
     };
 }
 

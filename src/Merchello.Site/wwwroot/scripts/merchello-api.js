@@ -227,6 +227,31 @@ const MerchelloApi = {
     baseUrl: '/api/merchello/storefront',
 
     /**
+     * Resolves the active store key/ID for multi-store storefront requests so every
+     * AJAX call sends X-Merchello-Store and hits the exact store rendered on the page.
+     * @returns {string | null}
+     */
+    resolveActiveStoreKey() {
+        if (typeof window !== 'undefined' && window.merchelloStore && window.merchelloStore.storeKey) {
+            return String(window.merchelloStore.storeKey).trim() || null;
+        }
+        if (typeof document !== 'undefined') {
+            const meta = document.querySelector('meta[name="merchello-store"]');
+            const content = meta ? meta.getAttribute('content') : null;
+            if (content && content.trim()) {
+                return content.trim();
+            }
+        }
+        if (typeof window !== 'undefined' && window.location && window.location.search) {
+            const fromQuery = new URLSearchParams(window.location.search).get('storeId');
+            if (fromQuery && fromQuery.trim()) {
+                return fromQuery.trim();
+            }
+        }
+        return null;
+    },
+
+    /**
      * Generic fetch wrapper with consistent error handling
      * @param {string} endpoint - API endpoint (relative to baseUrl)
      * @param {RequestInit} options - Fetch options
@@ -235,13 +260,16 @@ const MerchelloApi = {
     async request(endpoint, options = {}) {
         try {
             const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+            const storeKey = this.resolveActiveStoreKey();
+            const headers = {
+                'Content-Type': 'application/json',
+                ...(storeKey ? { 'X-Merchello-Store': storeKey } : {}),
+                ...options.headers
+            };
             const response = await fetch(url, {
                 credentials: 'include',
                 ...options,
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...options.headers
-                }
+                headers
             });
 
             if (!response.ok) {

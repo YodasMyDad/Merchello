@@ -1,4 +1,5 @@
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Umbraco.Cms.Core.Security;
 using MerchelloCoreConstants = Merchello.Core.Constants;
 
@@ -12,7 +13,9 @@ namespace Merchello.AI.Security;
 /// </summary>
 public sealed class MerchelloAIToolAuthorizer(
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
-    IMerchelloPermissionEvaluator? permissionEvaluator = null)
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null)
     : IMerchelloAIToolAuthorizer
 {
     public bool CanAccessMerchello()
@@ -46,7 +49,7 @@ public sealed class MerchelloAIToolAuthorizer(
             return permissionEvaluator.HasPermission(user, permission);
         }
 
-        return CanAccessMerchello();
+        return false;
     }
 
     public (Guid? UserKey, string? UserName) GetCurrentUser()
@@ -59,5 +62,34 @@ public sealed class MerchelloAIToolAuthorizer(
 
         var name = !string.IsNullOrWhiteSpace(user.Username) ? user.Username : user.Name;
         return (user.Key, name);
+    }
+
+    public async Task<bool> HasStoreAccessAsync(Guid storeId, CancellationToken cancellationToken = default)
+    {
+        var user = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        if (user is null)
+        {
+            return false;
+        }
+
+        if (multiStoreService is null || permissionEvaluator is null)
+        {
+            return false;
+        }
+
+        var effectiveStoreId = storeId != Guid.Empty
+            ? storeId
+            : (storeContext?.CurrentStoreId ?? Guid.Empty);
+
+        var store = effectiveStoreId != Guid.Empty
+            ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId, cancellationToken)
+            : await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+
+        if (store is null)
+        {
+            return false;
+        }
+
+        return permissionEvaluator.HasStoreAccess(user, store);
     }
 }

@@ -13,10 +13,32 @@
     var decimalPlaces = CurrencyService.GetDecimalPlaces(displayCurrencyCode);
     var numberFormat = $"N{decimalPlaces}";
 
+    string T(string key, string fallback) =>
+        model?.LocalizedStrings != null && model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val
+            : fallback;
+
+    string FormatCustomPropValue(string? rawValue)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue)) return string.Empty;
+        if (rawValue.StartsWith("merchello-upload:", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastColon = rawValue.LastIndexOf(':');
+            if (lastColon >= 0 && lastColon + 1 < rawValue.Length)
+            {
+                return rawValue[(lastColon + 1)..];
+            }
+            return T("checkout.uploadedFile", "Uploaded file");
+        }
+        return rawValue;
+    }
+
     var displayDiscount = confirmation?.DisplayDiscount ?? 0m;
     var displayShipping = confirmation?.DisplayShipping ?? 0m;
+    var displayPaymentFee = confirmation?.DisplayPaymentFee ?? 0m;
     var taxInclusiveDisplayDiscount = confirmation?.TaxInclusiveDisplayDiscount ?? 0m;
     var displayPricesIncTax = confirmation?.DisplayPricesIncTax ?? false;
+    var shouldAddTaxToLineAmounts = displayPricesIncTax && !(confirmation?.PricesIncludeTax ?? false) && !(confirmation?.IsTaxExempt ?? false);
     var formattedTaxInclusiveDisplaySubTotal = confirmation?.FormattedTaxInclusiveDisplaySubTotal ?? "";
     var taxIncludedMessage = confirmation?.TaxIncludedMessage;
     var isDigitalOnlyConfirmation =
@@ -34,15 +56,15 @@
                     <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path>
                     </svg>
-                    <p class="mt-2 text-sm text-gray-500">Your cart is empty</p>
-                    <a href="/" class="mt-4 inline-block text-accent hover:underline text-sm">Continue shopping</a>
+                    <p class="mt-2 text-sm text-gray-500">@T("checkout.emptyCart", "Your cart is empty")</p>
+                    <a href="/" class="mt-4 inline-block text-accent hover:underline text-sm">@T("checkout.continueShopping", "Continue shopping")</a>
                 </div>
             }
             else
             {
                 <!-- Line Items (Shopify style with quantity badges) -->
                 <div class="space-y-4 pb-6">
-                    @foreach (var item in confirmation.LineItems.Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom))
+                    @foreach (var item in confirmation.LineItems.Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard))
                     {
                         var itemAddons = confirmation.LineItems
                             .Where(li => li.LineItemType == LineItemType.Addon &&
@@ -80,12 +102,19 @@
                                         <p class="text-xs text-gray-500 mt-0.5">@opt.OptionName: @opt.ValueName</p>
                                     }
                                 }
+                                @if (item.CustomProperties is { Count: > 0 })
+                                {
+                                    @foreach (var prop in item.CustomProperties)
+                                    {
+                                        <p class="text-xs text-gray-500 mt-0.5">@prop.Key: @FormatCustomPropValue(prop.Value)</p>
+                                    }
+                                }
                                 @if (itemAddons.Count > 0)
                                 {
                                     @foreach (var addon in itemAddons)
                                     {
                                         var addonDisplayUnitAmount = addon.DisplayUnitPrice;
-                                        if (displayPricesIncTax && addon.IsTaxable && addon.TaxRate > 0)
+                                        if (shouldAddTaxToLineAmounts && addon.IsTaxable && addon.TaxRate > 0)
                                         {
                                             addonDisplayUnitAmount = CurrencyService.Round(
                                                 addon.DisplayUnitPrice * (1 + (addon.TaxRate / 100m)),
@@ -106,7 +135,7 @@
                                     var confirmLineAmount = hasAddonInclusiveValue
                                         ? item.DisplayLineTotalWithAddons
                                         : item.DisplayLineTotal;
-                                    if (displayPricesIncTax)
+                                    if (shouldAddTaxToLineAmounts)
                                     {
                                         confirmLineAmount = item.DisplayLineTotal;
                                         if (item.IsTaxable && item.TaxRate > 0)
@@ -139,16 +168,16 @@
                 <!-- Totals -->
                 <div class="border-t border-gray-200 pt-4 space-y-2">
                     <div class="flex justify-between text-sm">
-                        <span class="text-gray-600">Subtotal</span>
+                        <span class="text-gray-600">@T("checkout.subtotal", "Subtotal")</span>
                         <span class="text-gray-900 font-medium">
-                            @(displayPricesIncTax ? formattedTaxInclusiveDisplaySubTotal : confirmation.FormattedDisplaySubTotal)
+                            @(displayPricesIncTax && !string.IsNullOrEmpty(formattedTaxInclusiveDisplaySubTotal) ? formattedTaxInclusiveDisplaySubTotal : confirmation.FormattedDisplaySubTotal)
                         </span>
                     </div>
 
                     @if (displayDiscount > 0)
                     {
                         <div class="flex justify-between text-sm">
-                            <span class="text-gray-600">Discount</span>
+                            <span class="text-gray-600">@T("checkout.discount", "Discount")</span>
                             <span class="text-green-600 font-medium">
                                 -@(displayPricesIncTax && taxInclusiveDisplayDiscount > 0
                                     ? confirmation.FormattedTaxInclusiveDisplayDiscount
@@ -160,28 +189,36 @@
                     @if (!isDigitalOnlyConfirmation)
                     {
                         <div class="flex justify-between text-sm">
-                            <span class="text-gray-600">Shipping</span>
+                            <span class="text-gray-600">@T("checkout.shipping", "Shipping")</span>
                             @if (displayShipping > 0)
                             {
                                 <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayShipping</span>
                             }
                             else
                             {
-                                <span class="text-green-600 font-medium">FREE</span>
+                                <span class="text-green-600 font-medium">@T("checkout.free", "FREE")</span>
                             }
+                        </div>
+                    }
+
+                    @if (displayPaymentFee > 0)
+                    {
+                        <div class="flex justify-between text-sm">
+                            <span class="text-gray-600">@T("checkout.paymentFee", "Payment fee")</span>
+                            <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayPaymentFee</span>
                         </div>
                     }
 
                     @if (!displayPricesIncTax)
                     {
                         <div class="flex justify-between text-sm">
-                            <span class="text-gray-600">Tax</span>
+                            <span class="text-gray-600">@T("checkout.tax", "Tax")</span>
                             <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayTax</span>
                         </div>
                     }
 
                     <div class="flex justify-between items-baseline pt-4 mt-2 border-t border-gray-200">
-                        <span class="text-base text-gray-900">Total</span>
+                        <span class="text-base text-gray-900">@T("checkout.total", "Total")</span>
                         <div class="text-right">
                             @if (!string.IsNullOrWhiteSpace(displayCurrencyCode))
                             {
@@ -204,7 +241,7 @@
                             <svg class="w-4 h-4 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
                             </svg>
-                            <span class="font-medium text-gray-900">TOTAL SAVINGS</span>
+                            <span class="font-medium text-gray-900">@T("checkout.totalSavings", "TOTAL SAVINGS")</span>
                             <span class="ml-auto font-medium text-gray-900">
                                 @(displayPricesIncTax && taxInclusiveDisplayDiscount > 0
                                     ? confirmation.FormattedTaxInclusiveDisplayDiscount

@@ -272,4 +272,106 @@ public class ShippingOptionsApiController(
     }
 
     #endregion
+
+    #region Price Tiers
+
+    /// <summary>
+    /// Add an order-value price tier to a shipping option
+    /// </summary>
+    [HttpPost("shipping-options/{optionId:guid}/price-tiers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ShippingPriceTierDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> AddPriceTier(Guid optionId, [FromBody] CreateShippingPriceTierDto dto, CancellationToken ct)
+    {
+        var result = await service.AddPriceTierAsync(optionId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        var tier = result.ResultObject!;
+        return Created($"/api/v1/shipping-price-tiers/{tier.Id}", tier);
+    }
+
+    /// <summary>
+    /// Update an order-value price tier
+    /// </summary>
+    [HttpPut("shipping-price-tiers/{tierId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ShippingPriceTierDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdatePriceTier(Guid tierId, [FromBody] CreateShippingPriceTierDto dto, CancellationToken ct)
+    {
+        var result = await service.UpdatePriceTierAsync(tierId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject!);
+    }
+
+    /// <summary>
+    /// Delete an order-value price tier
+    /// </summary>
+    [HttpDelete("shipping-price-tiers/{tierId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeletePriceTier(Guid tierId, CancellationToken ct)
+    {
+        var result = await service.DeletePriceTierAsync(tierId, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return NoContent();
+    }
+
+    #endregion
+
+    #region Quantity Tiers
+
+    /// <summary>
+    /// Add an item-quantity tier to a shipping option
+    /// </summary>
+    [HttpPost("shipping-options/{optionId:guid}/quantity-tiers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ShippingQuantityTierDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> AddQuantityTier(Guid optionId, [FromBody] CreateShippingQuantityTierDto dto, CancellationToken ct)
+    {
+        var result = await service.AddQuantityTierAsync(optionId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        var tier = result.ResultObject!;
+        return Created($"/api/v1/shipping-quantity-tiers/{tier.Id}", tier);
+    }
+
+    /// <summary>
+    /// Update an item-quantity tier
+    /// </summary>
+    [HttpPut("shipping-quantity-tiers/{tierId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ShippingQuantityTierDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateQuantityTier(Guid tierId, [FromBody] CreateShippingQuantityTierDto dto, CancellationToken ct)
+    {
+        var result = await service.UpdateQuantityTierAsync(tierId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject!);
+    }
+
+    /// <summary>
+    /// Delete an item-quantity tier
+    /// </summary>
+    [HttpDelete("shipping-quantity-tiers/{tierId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteQuantityTier(Guid tierId, CancellationToken ct)
+    {
+        var result = await service.DeleteQuantityTierAsync(tierId, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return NoContent();
+    }
+
+    #endregion
 }

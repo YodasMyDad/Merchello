@@ -10,7 +10,7 @@ public class FedExAddress
     [JsonPropertyName("city")]
     public string? City { get; set; }
 
-    [JsonPropertyName("regionCode")]
+    [JsonPropertyName("stateOrProvinceCode")]
     public string? RegionCode { get; set; }
 
     [JsonPropertyName("postalCode")]

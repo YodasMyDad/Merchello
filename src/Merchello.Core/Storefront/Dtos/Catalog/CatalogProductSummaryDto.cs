@@ -1,0 +1,28 @@
+namespace Merchello.Core.Storefront.Dtos.Catalog;
+
+/// <summary>
+/// Summary product card DTO returned by the Headless Storefront Catalog API (P5.4).
+/// </summary>
+public class CatalogProductSummaryDto
+{
+    public Guid Id { get; set; }
+    public Guid? DefaultVariantId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? RootUrl { get; set; }
+    public string? Sku { get; set; }
+    public string? ImageUrl { get; set; }
+    public decimal MinPrice { get; set; }
+    public decimal MaxPrice { get; set; }
+    public string FormattedMinPrice { get; set; } = string.Empty;
+    public string FormattedMaxPrice { get; set; } = string.Empty;
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string CurrencySymbol { get; set; } = string.Empty;
+    public bool PricesIncludeTax { get; set; }
+    public bool InStock { get; set; }
+    public bool IsDigitalProduct { get; set; }
+    public bool IsSubscriptionProduct { get; set; }
+    public bool IsBundle { get; set; }
+    public string? ProductTypeName { get; set; }
+    public List<string> CollectionNames { get; set; } = [];
+    public int VariantCount { get; set; }
+}

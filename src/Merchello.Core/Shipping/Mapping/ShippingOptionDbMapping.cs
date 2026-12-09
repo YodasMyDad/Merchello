@@ -36,6 +36,10 @@ public class ShippingOptionDbMapping : IEntityTypeConfiguration<ShippingOption>
         // JSON payload storing postcode-based rules (block/surcharge).
         builder.Property(x => x.PostcodeRulesJson);
 
+        // JSON payloads storing order-value and item-quantity rate tiers.
+        builder.Property(x => x.ShippingPriceTiersJson);
+        builder.Property(x => x.ShippingQuantityTiersJson);
+
         builder.Property(x => x.IsEnabled)
             .HasDefaultValue(true);
 

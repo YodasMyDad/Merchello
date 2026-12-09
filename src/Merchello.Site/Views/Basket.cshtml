@@ -1,325 +1,419 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Basket>
 @using System.Text.Json
 @using Merchello.Core.Storefront.Dtos
+@using Merchello.Site.Shared.Helpers
 @{
     Layout = "Website.cshtml";
     var basketData = (StorefrontBasketDto)ViewBag.BasketData;
-    var configJson = JsonSerializer.Serialize(basketData, new JsonSerializerOptions
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    });
+    var itemMeta = ViewBag.BasketItemMeta as Dictionary<string, object> ?? new Dictionary<string, object>();
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    var configJson = JsonSerializer.Serialize(basketData, jsonOptions);
+    var itemMetaJson = JsonSerializer.Serialize(itemMeta, jsonOptions);
+
+    var root = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model);
+    var homeUrl = StorefrontSiteHelper.ResolveHomeUrl(Context, root);
+    var checkoutUrl = StorefrontSiteHelper.ResolveCheckoutUrl(Context, root);
+    var suggestedCategories = root?.Children()
+        .Where(x => x.ContentType.Alias == "category")
+        .Take(4)
+        .ToList() ?? [];
 }
 
-<div x-data='basketPage(@Html.Raw(configJson))' class="basket-page">
-    <!-- Empty Basket State - always rendered, visibility controlled by Alpine -->
-    <div class="text-center py-5" x-show="isEmpty" x-cloak>
-        <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" fill="currentColor" class="bi bi-cart-x text-muted mb-4" viewBox="0 0 16 16">
-            <path d="M7.354 5.646a.5.5 0 1 0-.708.708L7.793 7.5 6.646 8.646a.5.5 0 1 0 .708.708L8.5 8.207l1.146 1.147a.5.5 0 0 0 .708-.708L9.207 7.5l1.147-1.146a.5.5 0 0 0-.708-.708L8.5 6.793z"/>
-            <path d="M.5 1a.5.5 0 0 0 0 1h1.11l.401 1.607 1.498 7.985A.5.5 0 0 0 4 12h1a2 2 0 1 0 0 4 2 2 0 0 0 0-4h7a2 2 0 1 0 0 4 2 2 0 0 0 0-4h1a.5.5 0 0 0 .491-.408l1.5-8A.5.5 0 0 0 14.5 3H2.89l-.405-1.621A.5.5 0 0 0 2 1zm3.915 10L3.102 4h10.796l-1.313 7zM6 14a1 1 0 1 1-2 0 1 1 0 0 1 2 0m7 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/>
-        </svg>
-        <h2 class="h4 mb-3">Your basket is empty</h2>
-        <p class="text-muted mb-4">Looks like you haven't added any items to your basket yet.</p>
-        <a href="/" class="btn btn-primary btn-lg">
-            Continue Shopping
-        </a>
-    </div>
+<script type="application/json" id="basket-page-config">@Html.Raw(configJson.Replace("</", "<\\/"))</script>
+<script type="application/json" id="basket-item-meta">@Html.Raw(itemMetaJson.Replace("</", "<\\/"))</script>
 
-    <!-- Basket With Items - always rendered, visibility controlled by Alpine -->
-    <div x-show="!isEmpty" x-cloak>
-            <h1 class="h3 mb-4">Your Basket <span class="text-muted fs-6" x-text="'(' + itemCount + ' ' + (itemCount === 1 ? 'item' : 'items') + ')'"></span></h1>
+<div x-data="basketPage()" class="basket-page">
+    <div class="visually-hidden" role="status" aria-live="polite" x-text="liveMessage"></div>
 
-            <!-- Shipping Destination -->
-            <div class="card mb-4" x-show="$store.country.code" x-cloak>
-                <div class="card-body py-2">
-                    <div class="row align-items-center g-2">
-                        <div class="col-auto">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="text-muted" viewBox="0 0 16 16">
-                                <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m7.5-6.923c-.67.204-1.335.82-1.887 1.855A8 8 0 0 0 5.145 4H7.5zM4.09 4a9.3 9.3 0 0 1 .64-1.539 7 7 0 0 1 .597-.933A7 7 0 0 0 2.255 4zm-.582 3.5c.03-.877.138-1.718.312-2.5H1.674a7 7 0 0 0-.656 2.5zM4.847 5a12.5 12.5 0 0 0-.338 2.5H7.5V5zM8.5 5v2.5h2.99a12.5 12.5 0 0 0-.337-2.5zM4.51 8.5a12.5 12.5 0 0 0 .337 2.5H7.5V8.5zm3.99 0V11h2.653c.187-.765.306-1.608.338-2.5zM5.145 12q.208.58.468 1.068c.552 1.035 1.218 1.65 1.887 1.855V12zm.182 2.472a7 7 0 0 1-.597-.933A9.3 9.3 0 0 1 4.09 12H2.255a7 7 0 0 0 3.072 2.472M3.82 11a13.7 13.7 0 0 1-.312-2.5h-2.49c.062.89.291 1.733.656 2.5zm6.853 3.472A7 7 0 0 0 13.745 12H11.91a9.3 9.3 0 0 1-.64 1.539 7 7 0 0 1-.597.933M8.5 12v2.923c.67-.204 1.335-.82 1.887-1.855q.26-.487.468-1.068zm3.68-1h2.146c.365-.767.594-1.61.656-2.5h-2.49a13.7 13.7 0 0 1-.312 2.5m2.802-3.5a7 7 0 0 0-.656-2.5H12.18c.174.782.282 1.623.312 2.5zM11.27 2.461c.247.464.462.98.64 1.539h1.835a7 7 0 0 0-3.072-2.472c.218.284.418.598.597.933M10.855 4a8 8 0 0 0-.468-1.068C9.835 1.897 9.17 1.282 8.5 1.077V4z"/>
-                            </svg>
-                        </div>
-                        <div class="col-auto">
-                            <strong>Shipping to:</strong>
-                        </div>
-                        <div class="col-auto">
-                            <span x-text="$store.country.name"></span>
-                        </div>
-                        <div class="col-auto" x-show="regions.length > 0">
-                            <select class="form-select form-select-sm"
-                                    x-model="selectedRegion"
-                                    @@change="checkBasketAvailability()"
-                                    style="min-width: 180px;">
-                                <option value="">Select region...</option>
-                                <template x-for="region in regions" :key="region.regionCode">
-                                    <option :value="region.regionCode" x-text="region.name"></option>
-                                </template>
-                            </select>
-                        </div>
-                        <div class="col-auto" x-show="isLoadingAvailability">
-                            <span class="spinner-border spinner-border-sm text-primary"></span>
-                        </div>
-                    </div>
-                </div>
+    <nav aria-label="Breadcrumb" class="site-breadcrumb-nav">
+        <ol class="breadcrumb site-breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="@homeUrl">Home</a></li>
+            <li class="breadcrumb-item active" aria-current="page">Basket</li>
+        </ol>
+    </nav>
+
+    <!-- Empty Basket State -->
+    <template x-if="isEmpty">
+        <div class="empty-state-card basket-empty-state">
+            <div class="basket-empty-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
+                </svg>
+            </div>
+            <h1 class="h3 mb-2">Your basket is empty</h1>
+            <p class="text-muted mb-4">Looks like you haven&rsquo;t added any items yet. Explore our collections to get started.</p>
+            <div class="d-flex flex-wrap justify-content-center gap-2">
+                <a href="@homeUrl" class="btn btn-primary btn-lg">Continue Shopping</a>
+                @foreach (var category in suggestedCategories)
+                {
+                    <a href="@category.Url()" class="btn btn-outline-dark">@category.Name</a>
+                }
+            </div>
+        </div>
+    </template>
+
+    <!-- Populated Basket -->
+    <template x-if="!isEmpty">
+        <div>
+        <header class="basket-header">
+            <div class="d-flex align-items-baseline flex-wrap gap-2">
+                <h1 class="category-title mb-0">Your Basket</h1>
+                <span class="category-count-pill"
+                      x-text="itemCount + ' ' + (itemCount === 1 ? 'item' : 'items')"></span>
             </div>
 
-            <!-- Availability Warning Banner - using template+x-if to avoid Bootstrap d-flex !important conflict -->
-            <template x-if="!allItemsAvailable">
-                <div class="alert alert-warning d-flex align-items-center mb-4">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="flex-shrink-0 me-2" viewBox="0 0 16 16">
-                        <path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767z"/>
-                        <path d="M8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5m.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2"/>
-                    </svg>
-                    <div>
-                        <strong>Some items cannot be shipped to your location.</strong>
-                        Remove unavailable items or change your shipping destination to proceed.
+            <div class="basket-header-actions">
+                <template x-if="!confirmingClear">
+                    <button type="button"
+                            class="btn btn-link btn-sm text-decoration-none basket-clear-trigger"
+                            :disabled="isClearing"
+                            @@click="confirmingClear = true">
+                        Clear basket
+                    </button>
+                </template>
+                <template x-if="confirmingClear">
+                    <div class="basket-clear-confirm" role="group" aria-label="Confirm clearing basket">
+                        <span class="small text-muted">Empty entire basket?</span>
+                        <button type="button"
+                                class="btn btn-danger btn-sm"
+                                :disabled="isClearing"
+                                @@click="clearBasket()">
+                            Yes, clear
+                        </button>
+                        <button type="button"
+                                class="btn btn-outline-dark btn-sm"
+                                @@click="confirmingClear = false">
+                            Cancel
+                        </button>
                     </div>
-                </div>
-            </template>
+                </template>
+            </div>
+        </header>
 
-            <div class="row">
-                <!-- Basket Items -->
-                <div class="col-lg-8">
-                    <div class="card mb-4">
-                        <ul class="list-group list-group-flush">
+        <!-- Shipping Destination -->
+        <section class="basket-shipping-bar" x-show="$store.country.code" x-cloak aria-label="Shipping destination">
+            <div class="basket-shipping-bar-inner">
+                <div class="basket-shipping-destination">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" />
+                        <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
+                    </svg>
+                    <span class="fw-semibold">Shipping to:</span>
+                    <span x-text="$store.country.name"></span>
+                </div>
+
+                <div class="basket-shipping-region" x-show="regions.length > 0">
+                    <label for="basketRegionSelect" class="visually-hidden">Shipping region or state</label>
+                    <select id="basketRegionSelect"
+                            aria-label="Shipping region or state"
+                            class="form-select form-select-sm"
+                            x-model="selectedRegion"
+                            @@change="checkBasketAvailability()">
+                        <option value="">Select region / state&hellip;</option>
+                        <template x-for="region in regions" :key="region.regionCode">
+                            <option :value="region.regionCode" x-text="region.name"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <div class="basket-loading-indicator" x-show="isLoadingAvailability" x-cloak role="status">
+                    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    <span>Checking availability&hellip;</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Availability Warning Banner -->
+        <template x-if="!allItemsAvailable">
+            <div class="site-alert site-alert-warning mb-4" role="alert">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" class="flex-shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.8 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z" />
+                </svg>
+                <div>
+                    <strong>Some items cannot be shipped to your selected location.</strong>
+                    Remove unavailable items or switch your shipping country to proceed to checkout.
+                </div>
+            </div>
+        </template>
+
+        <div class="row g-4 align-items-start">
+            <!-- Basket Line Items -->
+            <div class="col-lg-8">
+                <section aria-labelledby="basket-items-heading">
+                    <h2 id="basket-items-heading" class="visually-hidden">Items in your basket</h2>
+                    <div class="basket-items-card">
+                        <ul class="basket-items-list">
                             <template x-for="item in productItems" :key="item.id">
-                                <li class="list-group-item py-3">
-                                    <div class="row align-items-center">
-                                        <!-- Product Info -->
-                                        <div class="col-12 col-md-6 mb-3 mb-md-0">
-                                            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
-                                                <h5 class="mb-0" x-text="item.productRootName || item.name"></h5>
-                                                <template x-if="item.isAutoAdded">
-                                                    <span class="badge bg-info text-dark">Optional add-on</span>
-                                                </template>
+                                <li class="basket-item">
+                                    <div class="basket-item-media">
+                                        <template x-if="getItemImage(item.sku)">
+                                            <img :src="getItemImage(item.sku)"
+                                                 :alt="item.productRootName || item.name"
+                                                 class="basket-item-img"
+                                                 loading="lazy" />
+                                        </template>
+                                        <template x-if="!getItemImage(item.sku)">
+                                            <div class="basket-item-placeholder" aria-hidden="true">
+                                                <span x-text="(item.productRootName || item.name || 'M').slice(0, 2).toUpperCase()"></span>
                                             </div>
-                                            <template x-if="item.selectedOptions && item.selectedOptions.length > 0">
-                                                <div class="mb-1">
-                                                    <template x-for="opt in item.selectedOptions" :key="opt.optionName">
-                                                        <div class="text-muted small" x-text="opt.optionName + ': ' + opt.valueName"></div>
+                                        </template>
+                                    </div>
+
+                                    <div class="basket-item-main">
+                                        <div class="basket-item-top">
+                                            <div>
+                                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                                    <h3 class="basket-item-title">
+                                                        <template x-if="getItemUrl(item.sku)">
+                                                            <a :href="getItemUrl(item.sku)"
+                                                               class="basket-item-link"
+                                                               x-text="item.productRootName || item.name"></a>
+                                                        </template>
+                                                        <template x-if="!getItemUrl(item.sku)">
+                                                            <span x-text="item.productRootName || item.name"></span>
+                                                        </template>
+                                                    </h3>
+                                                    <template x-if="item.isAutoAdded">
+                                                        <span class="basket-auto-badge">Optional add-on</span>
                                                     </template>
                                                 </div>
-                                            </template>
 
-                                            <!-- Availability Warning -->
-                                            <div class="text-danger mt-1" x-show="!isItemAvailable(item.id)" x-cloak>
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" class="me-1" viewBox="0 0 16 16">
-                                                    <path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767z"/>
-                                                    <path d="M8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5m.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2"/>
-                                                </svg>
-                                                <small x-text="getItemMessage(item.id)"></small>
+                                                <template x-if="item.selectedOptions && item.selectedOptions.length > 0">
+                                                    <div class="basket-item-options">
+                                                        <template x-for="opt in item.selectedOptions" :key="opt.optionName">
+                                                            <span class="basket-option-chip" x-text="opt.optionName + ': ' + opt.valueName"></span>
+                                                        </template>
+                                                    </div>
+                                                </template>
+
+                                                <template x-for="addon in getAddonsForProduct(item.id, item.sku)" :key="addon.id">
+                                                    <div class="basket-item-addon">
+                                                        <span x-text="addon.name"></span>
+                                                        <span class="ms-1" x-text="'(+' + (addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || addon.formattedUnitPrice || '') + ')'"></span>
+                                                    </div>
+                                                </template>
+
+                                                <div class="basket-item-unavailable" x-show="!isItemAvailable(item.id)" x-cloak role="alert">
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                                        <circle cx="12" cy="12" r="9.5" />
+                                                        <path stroke-linecap="round" d="M12 8v5m0 3.5h.01" />
+                                                    </svg>
+                                                    <span x-text="getItemMessage(item.id) || 'Unavailable for this destination'"></span>
+                                                </div>
                                             </div>
 
-                                            <!-- Add-ons for this product -->
-                                            <template x-for="addon in getAddonsForProduct(item.id, item.sku)" :key="addon.id">
-                                                <div class="text-muted small mt-1">
-                                                    <span x-text="addon.name"></span>
-                                                    <span class="ms-1" x-text="'(+' + (addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || addon.formattedUnitPrice || '') + ')'"></span>
-                                                </div>
-                                            </template>
+                                            <div class="basket-item-price-block">
+                                                <div class="basket-item-total" x-text="item.formattedDisplayLineTotalWithAddons || item.formattedDisplayLineTotal"></div>
+                                                <div class="basket-item-unit" x-show="item.quantity > 1" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></div>
+                                            </div>
                                         </div>
 
-                                        <!-- Quantity Controls -->
-                                        <div class="col-6 col-md-3">
-                                            <div class="input-group input-group-sm quantity-selector">
+                                        <div class="basket-item-controls">
+                                            <div class="quantity-stepper">
                                                 <button type="button"
-                                                        class="btn btn-outline-secondary"
+                                                        class="quantity-stepper-btn"
                                                         :disabled="updatingItemId === item.id"
+                                                        :aria-label="'Decrease quantity for ' + (item.productRootName || item.name)"
                                                         @@click="decrementQuantity(item)">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                                                        <path d="M4 8a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 0 1h-7A.5.5 0 0 1 4 8"/>
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                                        <path stroke-linecap="round" d="M5 12h14" />
                                                     </svg>
                                                 </button>
                                                 <input type="number"
-                                                       class="form-control text-center"
+                                                       inputmode="numeric"
+                                                       class="quantity-stepper-input"
                                                        :value="item.quantity"
                                                        min="1"
+                                                       :aria-label="'Quantity for ' + (item.productRootName || item.name)"
                                                        :disabled="updatingItemId === item.id"
-                                                       @@change="updateQuantity(item.id, parseInt($event.target.value) || 1)"
-                                                       style="max-width: 60px;" />
+                                                       @@change="updateQuantity(item.id, parseInt($event.target.value, 10) || 1)" />
                                                 <button type="button"
-                                                        class="btn btn-outline-secondary"
+                                                        class="quantity-stepper-btn"
                                                         :disabled="updatingItemId === item.id"
+                                                        :aria-label="'Increase quantity for ' + (item.productRootName || item.name)"
                                                         @@click="incrementQuantity(item)">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                                                        <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4"/>
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                                                        <path stroke-linecap="round" d="M12 5v14M5 12h14" />
                                                     </svg>
                                                 </button>
                                             </div>
-                                            <!-- Loading indicator -->
-                                            <div x-show="updatingItemId === item.id" class="text-center mt-1">
-                                                <span class="spinner-border spinner-border-sm text-primary"></span>
-                                            </div>
-                                        </div>
 
-                                        <!-- Price & Remove -->
-                                        <div class="col-6 col-md-3 text-end">
-                                            <div class="fw-bold" x-text="item.formattedDisplayLineTotalWithAddons || item.formattedDisplayLineTotal"></div>
-                                            <small class="text-muted" x-show="item.quantity > 1" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></small>
-                                            <div class="mt-2">
-                                                <button type="button"
-                                                        class="btn btn-link btn-sm text-danger p-0"
-                                                        :disabled="removingItemId === item.id"
-                                                        @@click="removeItem(item.id)">
-                                                    <span x-show="removingItemId !== item.id">Remove</span>
-                                                    <span x-show="removingItemId === item.id" x-cloak class="spinner-border spinner-border-sm"></span>
-                                                </button>
-                                            </div>
+                                            <span x-show="updatingItemId === item.id" class="spinner-border spinner-border-sm text-dark" role="status" aria-label="Updating quantity" x-cloak></span>
+
+                                            <button type="button"
+                                                    class="basket-remove-btn ms-auto"
+                                                    :disabled="removingItemId === item.id"
+                                                    :aria-label="'Remove ' + (item.productRootName || item.name) + ' from basket'"
+                                                    @@click="removeItem(item.id)">
+                                                <span x-show="removingItemId !== item.id">Remove</span>
+                                                <span x-show="removingItemId === item.id" x-cloak class="spinner-border spinner-border-sm" role="status" aria-label="Removing item"></span>
+                                            </button>
                                         </div>
                                     </div>
                                 </li>
                             </template>
                         </ul>
                     </div>
+                </section>
 
-                    <!-- Upsell Suggestions -->
-                    <template x-if="upsellSuggestions.length > 0">
-                        <div class="mb-4">
-                            <template x-for="suggestion in upsellSuggestions" :key="suggestion.upsellRuleId">
-                                <div class="card mb-3" :style="getUpsellStyle(suggestion, 'container')">
-                                    <div class="card-header bg-light">
-                                        <h5 class="mb-0" :style="getUpsellStyle(suggestion, 'heading')" x-text="suggestion.heading"></h5>
-                                        <template x-if="suggestion.message">
-                                            <small class="text-muted" :style="getUpsellStyle(suggestion, 'message')" x-text="suggestion.message"></small>
-                                        </template>
-                                    </div>
-                                    <template x-if="suggestion.products.length > 0">
-                                        <div class="card-body">
-                                            <div class="row g-3">
-                                                <template x-for="product in suggestion.products" :key="product.productId">
-                                                    <div class="col-6 col-md-3">
-                                                        <template x-if="isSafeProductUrl(product.url)">
-                                                            <a :href="product.url"
-                                                               class="text-decoration-none text-dark d-block text-center p-2 rounded h-100"
-                                                               :style="getUpsellStyle(suggestion, 'productCard')"
-                                                               @@click="trackUpsellClick(suggestion.upsellRuleId, product.productId)">
-                                                                <template x-if="product.imageUrl">
-                                                                    <img :src="product.imageUrl" :alt="product.name" class="img-fluid mb-2 rounded" style="max-height: 150px; object-fit: contain;">
-                                                                </template>
-                                                                <template x-if="!product.imageUrl">
-                                                                    <div class="bg-light d-flex align-items-center justify-content-center rounded mb-2" style="height: 150px;">
-                                                                        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="currentColor" class="text-muted" viewBox="0 0 16 16">
-                                                                            <path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0"/>
-                                                                            <path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1z"/>
-                                                                        </svg>
-                                                                    </div>
-                                                                </template>
-                                                                <div class="fw-bold small" :style="getUpsellStyle(suggestion, 'productName')" x-text="product.name"></div>
-                                                                <div class="text-primary" :style="getUpsellStyle(suggestion, 'productPrice')" x-text="product.formattedPrice"></div>
-                                                                <template x-if="product.onSale && product.formattedPreviousPrice">
-                                                                    <div class="text-muted text-decoration-line-through small" x-text="product.formattedPreviousPrice"></div>
-                                                                </template>
-                                                            </a>
-                                                        </template>
-                                                        <template x-if="!isSafeProductUrl(product.url)">
-                                                            <div class="text-dark d-block text-center p-2 rounded h-100"
-                                                                 :style="getUpsellStyle(suggestion, 'productCard')">
-                                                                <template x-if="product.imageUrl">
-                                                                    <img :src="product.imageUrl" :alt="product.name" class="img-fluid mb-2 rounded" style="max-height: 150px; object-fit: contain;">
-                                                                </template>
-                                                                <template x-if="!product.imageUrl">
-                                                                    <div class="bg-light d-flex align-items-center justify-content-center rounded mb-2" style="height: 150px;">
-                                                                        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="currentColor" class="text-muted" viewBox="0 0 16 16">
-                                                                            <path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0"/>
-                                                                            <path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1z"/>
-                                                                        </svg>
-                                                                    </div>
-                                                                </template>
-                                                                <div class="fw-bold small" :style="getUpsellStyle(suggestion, 'productName')" x-text="product.name"></div>
-                                                                <div class="text-primary" :style="getUpsellStyle(suggestion, 'productPrice')" x-text="product.formattedPrice"></div>
-                                                                <template x-if="product.onSale && product.formattedPreviousPrice">
-                                                                    <div class="text-muted text-decoration-line-through small" x-text="product.formattedPreviousPrice"></div>
-                                                                </template>
-                                                            </div>
-                                                        </template>
-                                                    </div>
-                                                </template>
-                                            </div>
-                                        </div>
+                <!-- Basket Upsell Suggestions -->
+                <template x-if="upsellSuggestions.length > 0">
+                    <div class="mt-4">
+                        <template x-for="suggestion in upsellSuggestions" :key="suggestion.upsellRuleId">
+                            <section class="upsell-panel mb-4" :style="getUpsellStyle(suggestion, 'container')">
+                                <div class="upsell-panel-header">
+                                    <h2 class="upsell-panel-title" :style="getUpsellStyle(suggestion, 'heading')" x-text="suggestion.heading"></h2>
+                                    <template x-if="suggestion.message">
+                                        <p class="upsell-panel-message mb-0" :style="getUpsellStyle(suggestion, 'message')" x-text="suggestion.message"></p>
                                     </template>
                                 </div>
-                            </template>
-                        </div>
-                    </template>
+                                <template x-if="suggestion.products.length > 0">
+                                    <div class="upsell-panel-body">
+                                        <div class="row row-cols-2 row-cols-md-3 row-cols-xl-4 g-3">
+                                            <template x-for="product in suggestion.products" :key="product.productId">
+                                                <div class="col">
+                                                    <template x-if="isSafeProductUrl(product.url)">
+                                                        <a :href="product.url"
+                                                           class="upsell-product-card h-100"
+                                                           :style="getUpsellStyle(suggestion, 'productCard')"
+                                                           @@click="trackUpsellClick(suggestion.upsellRuleId, product.productId)">
+                                                            <div class="upsell-product-media">
+                                                                <template x-if="product.imageUrl">
+                                                                    <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
+                                                                </template>
+                                                                <template x-if="!product.imageUrl">
+                                                                    <div class="product-card-placeholder" aria-hidden="true">
+                                                                        <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
+                                                                    </div>
+                                                                </template>
+                                                            </div>
+                                                            <div class="upsell-product-body">
+                                                                <h3 class="upsell-product-name" :style="getUpsellStyle(suggestion, 'productName')" x-text="product.name"></h3>
+                                                                <div class="upsell-product-pricing">
+                                                                    <span class="upsell-product-price" :style="getUpsellStyle(suggestion, 'productPrice')" x-text="product.formattedPrice"></span>
+                                                                    <template x-if="product.onSale && product.formattedPreviousPrice">
+                                                                        <span class="product-card-price-compare" x-text="product.formattedPreviousPrice"></span>
+                                                                    </template>
+                                                                </div>
+                                                            </div>
+                                                        </a>
+                                                    </template>
+                                                    <template x-if="!isSafeProductUrl(product.url)">
+                                                        <div class="upsell-product-card h-100" :style="getUpsellStyle(suggestion, 'productCard')">
+                                                            <div class="upsell-product-media">
+                                                                <template x-if="product.imageUrl">
+                                                                    <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
+                                                                </template>
+                                                                <template x-if="!product.imageUrl">
+                                                                    <div class="product-card-placeholder" aria-hidden="true">
+                                                                        <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
+                                                                    </div>
+                                                                </template>
+                                                            </div>
+                                                            <div class="upsell-product-body">
+                                                                <h3 class="upsell-product-name" :style="getUpsellStyle(suggestion, 'productName')" x-text="product.name"></h3>
+                                                                <div class="upsell-product-pricing">
+                                                                    <span class="upsell-product-price" :style="getUpsellStyle(suggestion, 'productPrice')" x-text="product.formattedPrice"></span>
+                                                                    <template x-if="product.onSale && product.formattedPreviousPrice">
+                                                                        <span class="product-card-price-compare" x-text="product.formattedPreviousPrice"></span>
+                                                                    </template>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </section>
+                        </template>
+                    </div>
+                </template>
 
-                    <!-- Continue Shopping Link -->
-                    <a href="/" class="btn btn-outline-secondary w-100 w-lg-auto mb-4 mb-lg-0">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-left me-2" viewBox="0 0 16 16">
-                            <path fill-rule="evenodd" d="M15 8a.5.5 0 0 0-.5-.5H2.707l3.147-3.146a.5.5 0 1 0-.708-.708l-4 4a.5.5 0 0 0 0 .708l4 4a.5.5 0 0 0 .708-.708L2.707 8.5H14.5A.5.5 0 0 0 15 8"/>
+                <div class="mt-4">
+                    <a href="@homeUrl" class="btn btn-outline-dark w-100 w-lg-auto">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" class="me-2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m6-6-6 6 6 6" />
                         </svg>
                         Continue Shopping
                     </a>
                 </div>
+            </div>
 
-                <!-- Order Summary -->
-                <div class="col-lg-4">
-                    <div class="card">
-                        <div class="card-header bg-dark text-white">
-                            <h5 class="mb-0">Order Summary</h5>
+            <!-- Order Summary -->
+            <aside class="col-lg-4" aria-labelledby="order-summary-heading">
+                <div class="order-summary-card">
+                    <h2 id="order-summary-heading" class="order-summary-title">Order Summary</h2>
+
+                    <dl class="order-summary-rows">
+                        <div class="order-summary-row">
+                            <dt>Subtotal</dt>
+                            <dd x-text="displayPricesIncTax ? formattedTaxInclusiveDisplaySubTotal : formattedDisplaySubTotal"></dd>
                         </div>
-                        <div class="card-body">
-                            <!-- Subtotal: show tax-inclusive when enabled -->
-                            <div class="d-flex justify-content-between mb-2">
-                                <span>Subtotal</span>
-                                <span x-text="displayPricesIncTax ? formattedTaxInclusiveDisplaySubTotal : formattedDisplaySubTotal"></span>
+
+                        <template x-if="discount > 0">
+                            <div class="order-summary-row order-summary-discount">
+                                <dt>Discount</dt>
+                                <dd x-text="'-' + (displayPricesIncTax ? formattedTaxInclusiveDisplayDiscount : formattedDisplayDiscount)"></dd>
                             </div>
-                            <template x-if="discount > 0">
-                                <div class="d-flex justify-content-between mb-2">
-                                    <span class="text-success">Discount</span>
-                                    <span class="text-success" x-text="'-' + (displayPricesIncTax ? formattedTaxInclusiveDisplayDiscount : formattedDisplayDiscount)"></span>
-                                </div>
-                            </template>
-                            <!-- Estimated Shipping -->
-                            <div class="d-flex justify-content-between mb-2">
-                                <span>
-                                    Est. Shipping
-                                    <template x-if="shippingGroupCount > 1">
-                                        <small class="text-muted" x-text="'(' + shippingGroupCount + ' shipments)'"></small>
-                                    </template>
-                                    <template x-if="isLoadingShipping">
-                                        <span class="spinner-border spinner-border-sm text-primary ms-1"></span>
-                                    </template>
-                                </span>
+                        </template>
+
+                        <div class="order-summary-row">
+                            <dt>
+                                <span>Est. Shipping</span>
+                                <template x-if="shippingGroupCount > 1">
+                                    <span class="small text-muted ms-1" x-text="'(' + shippingGroupCount + ' shipments)'"></span>
+                                </template>
+                                <template x-if="isLoadingShipping">
+                                    <span class="spinner-border spinner-border-sm ms-1" role="status" aria-label="Calculating shipping"></span>
+                                </template>
+                            </dt>
+                            <dd>
                                 <template x-if="hasShippingEstimate && !isLoadingShipping && displayEstimatedShipping > 0">
                                     <span x-text="displayPricesIncTax ? formattedTaxInclusiveDisplayShipping : formattedDisplayEstimatedShipping"></span>
                                 </template>
                                 <template x-if="hasShippingEstimate && !isLoadingShipping && displayEstimatedShipping === 0">
-                                    <span class="text-success fw-semibold">FREE</span>
+                                    <span class="order-summary-free">FREE</span>
                                 </template>
                                 <template x-if="!hasShippingEstimate && !isLoadingShipping">
-                                    <small class="text-muted">Calculated at checkout</small>
+                                    <span class="small text-muted">Calculated at checkout</span>
                                 </template>
-                            </div>
-                            <!-- Tax: hide when tax-inclusive (tax is already included in subtotal) -->
-                            <template x-if="!displayPricesIncTax">
-                                <div class="d-flex justify-content-between mb-2">
-                                    <span>Tax</span>
-                                    <span x-text="formattedDisplayTax"></span>
-                                </div>
-                            </template>
-                            <hr>
-                            <div class="d-flex justify-content-between align-items-baseline mb-3">
-                                <strong x-text="hasShippingEstimate ? 'Est. Total' : 'Total'"></strong>
-                                <span>
-                                    <span class="text-muted small me-1" x-show="displayCurrencyCode" x-text="displayCurrencyCode"></span>
-                                    <strong class="fs-5" x-text="formattedEstimatedTotal"></strong>
-                                </span>
-                            </div>
-                            <!-- Tax included message (Shopify style) -->
-                            <div class="text-muted small text-end mb-3"
-                                 x-show="displayPricesIncTax && taxIncludedMessage"
-                                 x-text="taxIncludedMessage">
-                            </div>
+                            </dd>
+                        </div>
 
-                            <!-- Checkout Button -->
-                            <a href="/checkout/information"
-                               class="btn btn-primary btn-lg w-100"
-                               :class="{ 'disabled': !allItemsAvailable }"
-                               :aria-disabled="!allItemsAvailable"
-                               @@click="!allItemsAvailable && $event.preventDefault()">
-                                Proceed to Checkout
-                            </a>
+                        <template x-if="!displayPricesIncTax">
+                            <div class="order-summary-row">
+                                <dt>Tax</dt>
+                                <dd x-text="formattedDisplayTax"></dd>
+                            </div>
+                        </template>
+                    </dl>
+
+                    <div class="order-summary-total">
+                        <span x-text="hasShippingEstimate ? 'Est. Total' : 'Total'"></span>
+                        <div class="order-summary-total-amount">
+                            <span class="order-summary-currency" x-show="displayCurrencyCode" x-text="displayCurrencyCode"></span>
+                            <strong x-text="formattedEstimatedTotal"></strong>
                         </div>
                     </div>
+
+                    <p class="order-summary-tax-note"
+                       x-show="displayPricesIncTax && taxIncludedMessage"
+                       x-text="taxIncludedMessage"></p>
+
+                    <a href="@checkoutUrl"
+                       class="btn btn-primary btn-lg w-100 mt-3"
+                       :class="{ 'disabled': !allItemsAvailable }"
+                       :aria-disabled="!allItemsAvailable ? 'true' : null"
+                       :tabindex="!allItemsAvailable ? -1 : null"
+                       @@click="!allItemsAvailable && $event.preventDefault()">
+                        Proceed to Checkout
+                    </a>
                 </div>
-            </div>
+            </aside>
         </div>
+        </div>
+    </template>
 </div>

@@ -4,12 +4,12 @@ description: Configure and render product recommendations, checkout order bumps,
 
 # Upsells and Post-Purchase Offers
 
-Merchello recommends additional products across the shopping journey using backoffice-configured rules (`UpsellRule`). [`IUpsellEngine`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IUpsellEngine.cs) evaluates triggers, eligibility, scheduling, and regional availability to return suggestions without mutating the basket.
+Merchello recommends additional products across the shopping journey via backoffice `UpsellRule` definitions. [`IUpsellEngine`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IUpsellEngine.cs) evaluates triggers, eligibility, scheduling, and regional availability without mutating the basket.
 
 Two opt-in mechanisms extend beyond read-only suggestions:
 
 - **Auto-add upsells:** rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
-- **Post-purchase upsells:** run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
+- **Post-purchase upsells:** run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and editing the paid invoice.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -39,106 +39,41 @@ Two opt-in mechanisms extend beyond read-only suggestions:
 
 ## Display Locations & Checkout Modes
 
-[`UpsellDisplayLocation`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellDisplayLocation.cs) is a `[Flags]` enum (serialized as an integer) so one rule can target multiple placements:
+[`UpsellDisplayLocation`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellDisplayLocation.cs) (`[Flags]` integer enum): `Checkout` (`1`, supports `Inline`/`Interstitial`/`OrderBump`), `Basket` (`2`), `ProductPage` (`4`), `Email` (`8`, enriched by `UpsellEmailEnrichmentHandler`, priority `2050`), and `Confirmation` (`16`, `CheckoutUpsellMode.PostPurchase` runs here).
 
-| Flag | Value | Placement |
-| --- | ---: | --- |
-| `Checkout` | `1` | Checkout flow (`Inline`, `Interstitial`, or `OrderBump`) |
-| `Basket` | `2` | Basket / cart page |
-| `ProductPage` | `4` | Product detail page |
-| `Email` | `8` | Transactional emails (enriched via `UpsellEmailEnrichmentHandler`, priority `2050`) |
-| `Confirmation` | `16` | Post-purchase / confirmation screen (`CheckoutUpsellMode.PostPurchase` rules run here) |
-
-When targeting checkout or post-purchase, `checkoutMode` ([`CheckoutUpsellMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/CheckoutUpsellMode.cs)) controls rendering:
-
-| Mode | Behavior |
-| --- | --- |
-| `Inline` | Collapsible section in checkout |
-| `Interstitial` | Full-panel offer before the checkout form until dismissed |
-| `OrderBump` | Checkout form checkbox; `defaultChecked: true` pre-selects (opt-out) |
-| `PostPurchase` | One-click offer after payment, before confirmation (requires a vaulted payment method) |
+`checkoutMode` ([`CheckoutUpsellMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/CheckoutUpsellMode.cs)): `Inline` (collapsible section), `Interstitial` (full-panel offer before checkout form until dismissed), `OrderBump` (checkout checkbox; `defaultChecked: true` pre-selects), or `PostPurchase` (one-click post-payment offer requiring a vaulted payment method).
 
 ## Fetching Storefront Suggestions
 
-Endpoints live on [`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs) (included in the `merchello-storefront` OpenAPI document):
+[`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs) (`merchello-storefront` OpenAPI spec):
 
 | Method | Route | Notes |
 | --- | --- | --- |
-| `GET` | `/api/merchello/storefront/upsells?location=Basket&countryCode=GB&regionCode=ENG` | Evaluates the current basket at `location` (`UpsellDisplayLocation`). `countryCode`/`regionCode` are optional (falls back to basket shipping address, then `IStorefrontContextService.GetDisplayContextAsync()`). |
+| `GET` | `/api/merchello/storefront/upsells?location=Basket&countryCode=GB&regionCode=ENG` | Evaluates current basket at `location`. Optional `countryCode`/`regionCode` fall back to basket shipping address, then `IStorefrontContextService.GetDisplayContextAsync()`. |
 | `GET` | `/api/merchello/storefront/upsells/product/{productId}?countryCode=GB&regionCode=ENG` | Evaluates rules for a specific product at `ProductPage` (`4`). Falls back to storefront shipping location, then display context. |
 
 Both return `UpsellSuggestionDto[]` with prices already resolved in display currency:
 
-```json
-[
-    {
-        "upsellRuleId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "heading": "Complete the look",
-        "message": "Customers who bought this also loved these items",
-        "checkoutMode": "Inline",
-        "defaultChecked": false,
-        "displayStyles": null,
-        "products": [
-            {
-                "productId": "...",
-                "productRootId": "...",
-                "name": "Leather Belt",
-                "description": "<p>Full-grain leather belt</p>",
-                "sku": "BELT-BRN-M",
-                "price": 36.00,
-                "formattedPrice": "£36.00",
-                "priceIncludesTax": true,
-                "taxRate": 20,
-                "taxAmount": 6.00,
-                "formattedTaxAmount": "£6.00",
-                "onSale": false,
-                "previousPrice": null,
-                "formattedPreviousPrice": null,
-                "url": "/leather-belt/belt-brn-m",
-                "imageUrl": "/media/products/belt.jpg",
-                "productTypeName": "Accessories",
-                "availableForPurchase": true,
-                "hasVariants": true,
-                "variants": [
-                    {
-                        "productId": "...",
-                        "name": "Medium",
-                        "sku": "BELT-BRN-M",
-                        "price": 36.00,
-                        "formattedPrice": "£36.00",
-                        "availableForPurchase": true
-                    }
-                ]
-            }
-        ]
-    }
-]
-```
-
-`taxRate` is a percentage (`20` = 20%). When `DisplayPricesIncTax` is `false`, `priceIncludesTax` is `false`, `taxRate` is `0`, and `taxAmount`/`formattedTaxAmount` are `null`.
+- **Group fields:** `upsellRuleId`, `heading`, `message`, `checkoutMode`, `defaultChecked`, `displayStyles`, `products[]`.
+- **Product fields:** `productId`, `productRootId`, `name`, `description`, `sku`, `price`, `formattedPrice`, `priceIncludesTax`, `taxRate` (percentage, e.g. `20`), `taxAmount`, `formattedTaxAmount`, `onSale`, `previousPrice`, `formattedPreviousPrice`, `url`, `imageUrl`, `productTypeName`, `availableForPurchase`, `hasVariants`, `variants[]` (`productId`, `name`, `sku`, `price`, `formattedPrice`, `availableForPurchase`). When `DisplayPricesIncTax = false`, `priceIncludesTax = false`, `taxRate = 0`, and `taxAmount`/`formattedTaxAmount` are `null`.
 
 ### Storefront View & JavaScript Integration
 
-The starter site renders product upsells in [`_ProductUpsells.cshtml`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Partials/_ProductUpsells.cshtml) and calls [`merchello-api.js`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/wwwroot/scripts/merchello-api.js):
+The starter site renders product upsells in [`_ProductUpsells.cshtml`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Partials/_ProductUpsells.cshtml) via [`merchello-api.js`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/wwwroot/scripts/merchello-api.js). Note that the `x-for` / `x-text` / `@click` template snippet below is **Starter-Site Alpine.js markup** (Merchello's built-in checkout uses Light-DOM Lit; adapt the bindings to your storefront framework):
 
 ```javascript
-// Product page
 const productRes = await MerchelloApi.upsells.getProductSuggestions(productId);
-if (productRes.success) this.upsellSuggestions = productRes.data || [];
-
-// Basket page (re-fetch when country/region changes)
 const basketRes = await MerchelloApi.upsells.getSuggestions("Basket", { countryCode, regionCode });
-if (basketRes.success) this.upsellSuggestions = basketRes.data || [];
 ```
 
 ```html
+<!-- Starter-Site Alpine.js example (built-in checkout uses Light-DOM Lit) -->
 <template x-for="suggestion in upsellSuggestions" :key="suggestion.upsellRuleId">
     <section class="product-upsells">
         <h2 x-text="suggestion.heading"></h2>
         <div class="row g-3">
             <template x-for="product in suggestion.products" :key="product.productId">
-                <a :href="product.url || '#'"
-                   @click="trackProductUpsellClick(suggestion.upsellRuleId, product.productId)">
+                <a :href="product.url || '#'" @click="trackProductUpsellClick(suggestion.upsellRuleId, product.productId)">
                     <img x-show="product.imageUrl" :src="product.imageUrl" :alt="product.name">
                     <h6 x-text="product.name"></h6>
                     <div x-text="product.formattedPrice"></div>
@@ -151,83 +86,36 @@ if (basketRes.success) this.upsellSuggestions = basketRes.data || [];
 
 ## Post-Purchase Upsells
 
-Post-purchase offers appear after payment succeeds and before order confirmation. They require:
+Requirements: `Merchello:Upsells:EnablePostPurchase = true` (default), an **authenticated customer** (guests excluded), a payment provider with `SupportsVaultedPayments = true` and `IsVaultingEnabled = true` plus a saved payment method for that customer, active rules targeting `UpsellDisplayLocation.Confirmation` (`16`) with `CheckoutUpsellMode.PostPurchase`, and a valid `Constants.Cookies.ConfirmationToken` (`Merchello.ConfirmationToken`) cookie matching `invoiceId`.
 
-- `Merchello:Upsells:EnablePostPurchase` enabled (default `true`)
-- An **authenticated customer** (guest checkouts are excluded)
-- A payment provider with `SupportsVaultedPayments = true` and `IsVaultingEnabled = true`, plus a saved payment method belonging to that customer
-- Active upsell rules targeting `UpsellDisplayLocation.Confirmation` (`16`) with `CheckoutMode = CheckoutUpsellMode.PostPurchase`
-- A valid confirmation-token cookie (`Constants.Cookies.ConfirmationToken`, verified against `invoiceId`)
+When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` min). Payment completion DTOs (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) expose `hasPostPurchaseOffers` for headless routing; non-post-purchase `Confirmation` upsells return in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
-When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` minutes). All payment completion responses (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, and `CaptureWidgetOrderResultDto`) include `hasPostPurchaseOffers` so headless SPAs can route shoppers to a post-purchase step before confirmation. Non-post-purchase `Confirmation` upsells are returned in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
+Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)):
 
-### Post-Purchase API
-
-Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs), included in the `merchello-storefront` OpenAPI document):
-
-| Method | Route | Description |
+| Method | Route | Payload / Behavior |
 | --- | --- | --- |
-| `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | Available suggestions, saved method summary, and remaining window seconds |
+| `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | Available suggestions, saved method summary, remaining window seconds |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`) |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | Charge saved payment method, record payment, edit invoice, release hold (requires both `Merchello.ConfirmationToken` and an authenticated member owning the invoice) |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | Release fulfilment hold and clear post-purchase window metadata |
-
-**Add request (`POST .../add`):**
-
-```json
-{
-    "productId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-    "quantity": 1,
-    "upsellRuleId": "...",
-    "savedPaymentMethodId": "...",
-    "idempotencyKey": "unique-key-per-attempt",
-    "addons": []
-}
-```
-
-`idempotencyKey` prevents duplicate charges on retries. Adding an item charges the vaulted method, records a new `Payment` on the same `Invoice`, applies the invoice edit (`IInvoiceEditService`), releases the fulfilment hold, and records a `Conversion` analytics event. If recording the payment or applying the invoice edit fails after capture, a critical log entry is written for manual review and the hold is released. Skipping or letting the window expire also releases the hold.
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | `{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons }`. Requires `Merchello.ConfirmationToken` + authenticated invoice owner. Charges vaulted method, records `Payment`, edits invoice (`IInvoiceEditService`), releases hold, logs `Conversion` (critical log + hold release if post-capture edit fails). |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | Releases fulfilment hold and clears post-purchase window metadata (window expiry also releases hold) |
 
 ## Analytics Event Tracking
 
-Record `Impression` and `Click` analytics events in batches via `POST /api/merchello/storefront/upsells/events` ([`UpsellEventType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellEventType.cs)):
+Send `Impression` and `Click` batches to `POST /api/merchello/storefront/upsells/events` ([`UpsellEventType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellEventType.cs); client-submitted `Conversion` events are ignored):
 
 ```javascript
 await fetch('/api/merchello/storefront/upsells/events', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-        events: [{
-            upsellRuleId,
-            eventType: "Click", // "Impression" or "Click" (Conversion is recorded server-side)
-            productId,
-            displayLocation: 4  // UpsellDisplayLocation integer flag
-        }]
-    })
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ events: [{ upsellRuleId, eventType: "Click", productId, displayLocation: 4 }] })
 });
 ```
 
-### Batch & Rate Limits
+- **Limits:** max **50 events/request** (`400 Bad Request` above 50) and **60 requests/min per IP** (`upsell-events:{ip}`, `429 Too Many Requests`).
+- **Attribution vs analytics:** `GET /api/merchello/storefront/upsells` records session impressions (`ICheckoutSessionService.AddUpsellImpressionsAsync`) so `UpsellConversionHandler` (priority `2200`) attributes order conversions. Still post `Impression`/`Click` events to `/events` to track analytics impressions (including `ProductPage`).
 
-`POST /api/merchello/storefront/upsells/events` enforces two protections:
+## Configuration (`Merchello:Upsells` → `UpsellSettings`)
 
-- **Maximum batch size:** Up to **50 events per request:** larger batches return **`400 Bad Request`**.
-- **Rate limit:** Up to **60 requests/minute per IP** (`upsell-events:{ip}`): excess requests return **`429 Too Many Requests`**.
-
-!!! note "Session impressions vs. analytics events"
-    `GET /api/merchello/storefront/upsells` stores session-level impression records on the checkout session (`ICheckoutSessionService.AddUpsellImpressionsAsync`) so `UpsellConversionHandler` (priority `2200`) can attribute conversions when an order is created. To count **analytics impressions** (and for `ProductPage` suggestions), still send `Impression` and `Click` events to `POST /api/merchello/storefront/upsells/events`. Any `Conversion` event posted to this endpoint is ignored.
-
-## Configuration
-
-Binds to [`UpsellSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellSettings.cs) under `Merchello:Upsells`:
-
-| Key | Default | Purpose |
-| --- | --- | --- |
-| `MaxSuggestionsPerLocation` | `3` | Maximum suggestion groups returned per location |
-| `CacheDurationSeconds` | `300` | Active-rule cache TTL (`merchello:upsells:active`) |
-| `EventRetentionDays` | `90` | Analytics event retention (purged by `UpsellStatusJob`) |
-| `EnablePostPurchase` | `true` | Global toggle for post-purchase offers |
-| `PostPurchaseFulfillmentHoldMinutes` | `5` | Post-purchase window and order hold duration |
+Source: [`UpsellSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellSettings.cs) (see [Configuration Reference](../getting-started/configuration-reference.md)): `MaxSuggestionsPerLocation` (`3`), `CacheDurationSeconds` (`300`, key `merchello:upsells:active`), `EventRetentionDays` (`90`, purged by `UpsellStatusJob`), `EnablePostPurchase` (`true`), `PostPurchaseFulfillmentHoldMinutes` (`5`).
 
 ## Related Topics
 

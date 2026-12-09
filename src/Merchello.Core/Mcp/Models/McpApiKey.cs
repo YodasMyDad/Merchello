@@ -9,6 +9,7 @@ namespace Merchello.Core.Mcp.Models;
 public class McpApiKey
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     public string Name { get; set; } = string.Empty;
 

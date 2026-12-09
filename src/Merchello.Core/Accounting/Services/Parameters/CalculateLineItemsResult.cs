@@ -51,4 +51,14 @@ public record CalculateLineItemsResult
     /// Null when shipping is not taxable or a specific rate was configured.
     /// </summary>
     public decimal? EffectiveShippingTaxRate { get; init; }
+
+    /// <summary>
+    /// Total payment method fee / surcharge included in Total (0 when none applies).
+    /// </summary>
+    public decimal PaymentFee { get; init; }
+
+    /// <summary>
+    /// Portion of Discount that applies to the payment fee (PaymentFeeReward discounts).
+    /// </summary>
+    public decimal PaymentFeeDiscount { get; init; }
 }

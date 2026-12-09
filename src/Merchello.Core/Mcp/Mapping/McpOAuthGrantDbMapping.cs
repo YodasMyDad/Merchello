@@ -11,6 +11,8 @@ public class McpOAuthGrantDbMapping : IEntityTypeConfiguration<McpOAuthGrant>
         builder.ToTable("merchelloMcpOAuthGrants");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.ClientId)
             .IsRequired()

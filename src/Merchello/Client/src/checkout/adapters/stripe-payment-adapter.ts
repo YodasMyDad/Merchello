@@ -8,12 +8,16 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
+  type StripePaymentIntentLike,
   type StripeSdkClient,
   type StripeSdkElement,
   type StripeSdkElements,
+  buildStripePendingReturnResult,
   fetchWithTimeout,
   getCustomerContext,
+  getStripeThemeVariables,
   getVaultSettings,
+  isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   renderAdapterError,
 } from "./_shared.js";
@@ -110,21 +114,24 @@ function buildBillingDetails(options: PaymentSubmitOptions): Record<string, unkn
   if (billing?.name) details.name = billing.name;
   if (email) details.email = email;
   if (billing?.phone) details.phone = billing.phone;
-  if (billing?.line1 || billing?.countryCode) {
-    details.address = {
-      line1: billing.line1 || "",
-      line2: billing.line2 || "",
-      city: billing.city || "",
-      state: billing.region || "",
-      postal_code: billing.postalCode || "",
-      country: billing.countryCode || "",
-    };
+  if (billing) {
+    const address: Record<string, string> = {};
+    if (billing.line1) address.line1 = billing.line1;
+    if (billing.line2) address.line2 = billing.line2;
+    if (billing.city) address.city = billing.city;
+    if (billing.region) address.state = billing.region;
+    if (billing.postalCode) address.postal_code = billing.postalCode;
+    if (billing.countryCode) address.country = billing.countryCode;
+    if (Object.keys(address).length > 0) {
+      details.address = address;
+    }
   }
   return Object.keys(details).length > 0 ? details : undefined;
 }
 
 const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
+    this.teardown?.();
     try {
       currentSession = session;
       currentContainer = container;
@@ -171,10 +178,7 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         clientSecret,
         appearance: {
           theme: "stripe",
-          variables: {
-            borderRadius: "8px",
-            fontFamily: "system-ui, -apple-system, sans-serif",
-          },
+          variables: getStripeThemeVariables(),
         },
       });
 
@@ -230,6 +234,15 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         redirect: "if_required",
       });
       if (error) {
+        const recoveredIntent = error.payment_intent;
+        if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+          return {
+            success: true,
+            nonce: recoveredIntent.id,
+            paymentIntentId: recoveredIntent.id,
+            status: recoveredIntent.status,
+          };
+        }
         const msg = error.message || "Payment validation failed.";
         setErrorText(msg);
         return { success: false, error: msg, errorMessage: msg, errorCode: error.code };
@@ -272,28 +285,50 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         redirect: "if_required",
       });
 
+      let resolvedPaymentIntent: StripePaymentIntentLike | undefined = paymentIntent;
       if (error) {
-        const msg = error.message || "Card payment failed.";
-        setErrorText(msg);
-        return { success: false, error: msg, errorMessage: msg };
+        const recoveredIntent = error.payment_intent;
+        if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+          resolvedPaymentIntent = recoveredIntent;
+        } else {
+          const msg = error.message || "Card payment failed.";
+          setErrorText(msg);
+          return { success: false, error: msg, errorMessage: msg };
+        }
       }
 
-      if (paymentIntent) {
+      if (resolvedPaymentIntent) {
+        const providerAlias = currentSession?.providerAlias || "stripe";
+        const isConfirmedIntent = isConfirmedStripePaymentIntentStatus(resolvedPaymentIntent.status);
         const vault = getVaultSettings();
-        const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            invoiceId,
-            providerAlias: currentSession?.providerAlias || "stripe",
-            methodAlias: currentSession?.methodAlias || "cards",
-            paymentMethodToken: paymentIntent.id,
-            transactionId: paymentIntent.id,
-            idempotencyKey: options.idempotencyKey,
-            savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
-            setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
-          }),
-        });
+        const consentCtx = getCustomerContext();
+
+        let response: Response;
+        try {
+          response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              invoiceId,
+              providerAlias,
+              methodAlias: currentSession?.methodAlias || "cards-elements",
+              paymentMethodToken: resolvedPaymentIntent.id,
+              transactionId: resolvedPaymentIntent.id,
+              idempotencyKey: options.idempotencyKey,
+              savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
+              setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+              acceptedTerms: options.acceptedTerms ?? consentCtx?.acceptedTerms,
+              acceptedRecurringBilling: options.acceptedRecurringBilling ?? consentCtx?.acceptedRecurringBilling,
+            }),
+          });
+        } catch (fetchError) {
+          if (isConfirmedIntent) {
+            return buildStripePendingReturnResult(invoiceId, providerAlias);
+          }
+          const msg = fetchError instanceof Error ? fetchError.message : "Payment failed. Please try again.";
+          setErrorText(msg);
+          return { success: false, error: msg, errorMessage: msg };
+        }
 
         const parsed = await parseJsonResponse<ProcessPaymentResultDto>(
           response,
@@ -301,13 +336,13 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         );
 
         if (!parsed.ok || !parsed.data) {
-          if (paymentIntent.status === "processing") {
-            return {
-              success: true,
-              status: "pending",
-              invoiceId,
-              redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
-            };
+          const isTransientOrServerError =
+            parsed.status >= 500 || parsed.status === 408 || parsed.status === 429 || !parsed.data;
+          if (
+            resolvedPaymentIntent.status === "processing" ||
+            (isConfirmedIntent && isTransientOrServerError)
+          ) {
+            return buildStripePendingReturnResult(invoiceId, providerAlias);
           }
           const msg = parsed.errorMessage || "Payment confirmation failed.";
           setErrorText(msg);
@@ -315,13 +350,8 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         }
 
         const result = parsed.data;
-        if (!result.success && paymentIntent.status === "processing") {
-          return {
-            success: true,
-            status: "pending",
-            invoiceId,
-            redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
-          };
+        if (!result.success && resolvedPaymentIntent.status === "processing") {
+          return buildStripePendingReturnResult(invoiceId, providerAlias);
         }
         return result;
       }

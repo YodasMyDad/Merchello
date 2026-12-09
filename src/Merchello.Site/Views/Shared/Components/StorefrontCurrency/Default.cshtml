@@ -1,11 +1,29 @@
-@model Merchello.Core.Storefront.Models.StorefrontCurrencyContext
-@using System.Globalization
+@model Merchello.Site.Shared.Components.StorefrontCurrency.StorefrontCurrencyViewModel
+@using System.Text.Json
+@{
+    var currencyPayload = JsonSerializer.Serialize(new
+    {
+        code = Model.Currency.CurrencyCode,
+        symbol = Model.Currency.CurrencySymbol,
+        decimals = Model.Currency.DecimalPlaces,
+        rate = Model.Currency.ExchangeRate,
+        storeCode = Model.Currency.StoreCurrencyCode
+    });
+    var storePayload = JsonSerializer.Serialize(new
+    {
+        storeId = Model.StoreId,
+        storeKey = Model.StoreKey,
+        pathPrefix = Model.PathPrefix,
+        homeUrl = Model.HomeUrl,
+        basketUrl = Model.BasketUrl,
+        checkoutUrl = Model.CheckoutUrl
+    });
+}
+@if (!string.IsNullOrWhiteSpace(Model.StoreKey))
+{
+    <meta name="merchello-store" content="@Model.StoreKey" />
+}
 <script>
-window.merchelloCurrency = {
-    code: '@Model.CurrencyCode',
-    symbol: '@Model.CurrencySymbol',
-    decimals: @Model.DecimalPlaces,
-    rate: @Model.ExchangeRate.ToString(CultureInfo.InvariantCulture),
-    storeCode: '@Model.StoreCurrencyCode'
-};
+window.merchelloCurrency = @Html.Raw(currencyPayload);
+window.merchelloStore = @Html.Raw(storePayload);
 </script>

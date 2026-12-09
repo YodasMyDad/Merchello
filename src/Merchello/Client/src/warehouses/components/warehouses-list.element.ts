@@ -16,6 +16,7 @@ import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 
 @customElement("merchello-warehouses-list")
 export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) {
@@ -28,6 +29,9 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #onStoreChanged = (): void => {
+    if (this.#isConnected) void this._loadWarehouses();
+  };
 
   constructor() {
     super();
@@ -42,10 +46,12 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._loadWarehouses();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
   }

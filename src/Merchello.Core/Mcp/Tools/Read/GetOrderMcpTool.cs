@@ -5,12 +5,15 @@ using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
 public class GetOrderMcpTool(
     IInvoiceService invoiceService,
-    IPaymentService paymentService) : IMcpTool
+    IPaymentService paymentService,
+    IStoreContext? storeContext = null) : IMcpTool
 {
     public string Name => "get_order";
     public string Description => "Gets detailed invoice/order summary, line items, shipments, notes, and authoritative payment status (strips payment tokens and minimizes PII).";
@@ -34,7 +37,7 @@ public class GetOrderMcpTool(
         }
 
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId.Value, ct);
-        if (invoice == null)
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             return McpToolResult.Error("not_found", $"Invoice '{invoiceId}' was not found.");
         }

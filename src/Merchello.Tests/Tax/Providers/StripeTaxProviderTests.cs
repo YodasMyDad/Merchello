@@ -1068,6 +1068,166 @@ public class StripeTaxProviderTests
         result.ErrorMessage.ShouldContain("address could not be resolved");
     }
 
+    [Fact]
+    public async Task CalculateOrderTaxAsync_WithMoreThanTenLineItems_PaginatesRemainingLineItems()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v1/tax/calculations")
+            {
+                var firstTen = string.Join(",", Enumerable.Range(0, 10).Select(i =>
+                    $$"""
+                    {
+                      "id": "tax_li_{{i}}",
+                      "object": "tax.calculation_line_item",
+                      "amount": 1000,
+                      "amount_tax": 100,
+                      "quantity": 1,
+                      "reference": "{{i}}",
+                      "tax_behavior": "exclusive",
+                      "tax_code": "txcd_99999999"
+                    }
+                    """));
+
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    $$"""
+                    {
+                      "id": "taxcalc_paginated",
+                      "object": "tax.calculation",
+                      "currency": "usd",
+                      "tax_amount_exclusive": 1200,
+                      "tax_amount_inclusive": 0,
+                      "line_items": {
+                        "object": "list",
+                        "has_more": true,
+                        "data": [{{firstTen}}]
+                      }
+                    }
+                    """));
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/tax/calculations/taxcalc_paginated/line_items")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """
+                    {
+                      "object": "list",
+                      "has_more": false,
+                      "data": [
+                        {
+                          "id": "tax_li_10",
+                          "object": "tax.calculation_line_item",
+                          "amount": 1000,
+                          "amount_tax": 100,
+                          "quantity": 1,
+                          "reference": "10",
+                          "tax_behavior": "exclusive",
+                          "tax_code": "txcd_99999999"
+                        },
+                        {
+                          "id": "tax_li_11",
+                          "object": "tax.calculation_line_item",
+                          "amount": 1000,
+                          "amount_tax": 100,
+                          "quantity": 1,
+                          "reference": "11",
+                          "tax_behavior": "exclusive",
+                          "tax_code": "txcd_99999999"
+                        }
+                      ]
+                    }
+                    """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var lineItems = Enumerable.Range(0, 12)
+            .Select(i => new TaxableLineItem
+            {
+                LineItemId = Guid.NewGuid(),
+                Sku = $"SKU-{i}",
+                Name = $"Item {i}",
+                Amount = 10m,
+                Quantity = 1
+            })
+            .ToList();
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            LineItems = lineItems
+        });
+
+        result.Success.ShouldBeTrue();
+        result.TotalTax.ShouldBe(12m);
+        result.LineResults.Count.ShouldBe(12);
+        result.LineResults.ShouldAllBe(r => r.TaxAmount == 1m && r.TaxRate == 10m);
+
+        harness.Handler.Requests.Count.ShouldBe(2);
+        harness.Handler.Requests[1].Method.ShouldBe(HttpMethod.Get);
+        harness.Handler.Requests[1].Uri.AbsolutePath.ShouldBe("/v1/tax/calculations/taxcalc_paginated/line_items");
+        harness.Handler.Requests[1].Uri.Query.ShouldContain("starting_after=tax_li_9");
+        harness.Handler.Requests[1].Uri.Query.ShouldContain("limit=100");
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_InclusiveLineWithoutBreakdown_ComputesEffectiveRateOverNetDenominator()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": "taxcalc_inclusive_fallback",
+              "object": "tax.calculation",
+              "currency": "gbp",
+              "tax_amount_exclusive": 0,
+              "tax_amount_inclusive": 2000,
+              "line_items": {
+                "object": "list",
+                "has_more": false,
+                "data": [
+                  {
+                    "id": "tax_li_inc",
+                    "object": "tax.calculation_line_item",
+                    "amount": 12000,
+                    "amount_tax": 2000,
+                    "quantity": 1,
+                    "reference": "0",
+                    "tax_behavior": "inclusive",
+                    "tax_code": "txcd_99999999"
+                  }
+                ]
+              }
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("GB", null, "SW1A 1AA", "London", "10 Downing St"),
+            CurrencyCode = "GBP",
+            PricesIncludeTax = true,
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "UK-GROSS", Name = "UK Gross Item", Amount = 120m, Quantity = 1 }
+            ]
+        });
+
+        result.Success.ShouldBeTrue();
+        result.TotalTax.ShouldBe(20m);
+        result.LineResults.ShouldHaveSingleItem();
+        result.LineResults[0].TaxAmount.ShouldBe(20m);
+        // 2000 / (12000 - 2000) * 100 = 20%, NOT 2000 / 12000 * 100 = 16.6667%
+        result.LineResults[0].TaxRate.ShouldBe(20m);
+    }
+
     #endregion
 
     #region Shipping Tax Configuration

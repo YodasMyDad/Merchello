@@ -124,6 +124,8 @@ export interface ShippingOptionDto {
   allowsDeliveryDateSelection: boolean;
   costCount: number;
   weightTierCount: number;
+  priceTierCount?: number;
+  quantityTierCount?: number;
   exclusionCount: number;
   updateDate: string;
   /** The provider key (e.g., "flat-rate", "ups", "fedex") */
@@ -147,6 +149,8 @@ export interface ShippingOptionDetailDto extends ShippingOptionDto {
   isDeliveryDateGuaranteed: boolean;
   costs: ShippingCostDto[];
   weightTiers: ShippingWeightTierDto[];
+  priceTiers?: ShippingPriceTierDto[];
+  quantityTiers?: ShippingQuantityTierDto[];
   excludedRegions: ShippingDestinationExclusionDto[];
   postcodeRules: ShippingPostcodeRuleDto[];
   /** Provider-specific settings (JSON parsed to key-value pairs) */
@@ -172,6 +176,64 @@ export interface ShippingWeightTierDto {
   surcharge: number;
   weightRangeDisplay?: string;
   regionDisplay?: string;
+}
+
+/** How a price tier calculates shipping cost */
+export enum ShippingPriceTierRateMode {
+  FixedPerOrder = 0,
+  PercentageOfSubtotal = 10,
+}
+
+/** DTO for order-value price tier entries */
+export interface ShippingPriceTierDto {
+  id: string;
+  countryCode: string;
+  regionCode?: string;
+  minOrderTotal: number;
+  maxOrderTotal?: number;
+  rateMode: ShippingPriceTierRateMode;
+  rate: number;
+  includeTaxInThreshold: boolean;
+  displayLocation?: string;
+}
+
+/** Request to create or update a price tier */
+export interface CreateShippingPriceTierDto {
+  countryCode: string;
+  regionCode?: string;
+  minOrderTotal: number;
+  maxOrderTotal?: number | null;
+  rateMode: ShippingPriceTierRateMode;
+  rate: number;
+  includeTaxInThreshold: boolean;
+}
+
+/** How a quantity tier calculates shipping cost */
+export enum ShippingQuantityTierRateMode {
+  FixedPerOrder = 0,
+  FixedPerItem = 10,
+}
+
+/** DTO for item-quantity tier entries */
+export interface ShippingQuantityTierDto {
+  id: string;
+  countryCode: string;
+  regionCode?: string;
+  minQuantity: number;
+  maxQuantity?: number;
+  rateMode: ShippingQuantityTierRateMode;
+  rate: number;
+  displayLocation?: string;
+}
+
+/** Request to create or update a quantity tier */
+export interface CreateShippingQuantityTierDto {
+  countryCode: string;
+  regionCode?: string;
+  minQuantity: number;
+  maxQuantity?: number | null;
+  rateMode: ShippingQuantityTierRateMode;
+  rate: number;
 }
 
 /** DTO for destination exclusions on shipping options */

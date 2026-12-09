@@ -21,8 +21,18 @@ public class LineItemDbMapping : IEntityTypeConfiguration<LineItem>
         builder.Property(x => x.CostInStoreCurrency).HasPrecision(18, 4);
         builder.Property(x => x.OriginalAmount).HasPrecision(18, 4);
         builder.Property(x => x.OriginalAmountInStoreCurrency).HasPrecision(18, 4);
+        builder.Property(x => x.FrozenUnitPrice).HasPrecision(18, 4);
+        builder.Property(x => x.PriceListId).IsRequired(false);
+        builder.Property(x => x.PresentmentUnitPriceOverride).HasPrecision(18, 4);
+        builder.Property(x => x.PriceFrozenAtUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
         builder.Property(x => x.TaxRate).HasPrecision(5, 2);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
         builder.HasOne(d => d.Order)
             .WithMany(p => p.LineItems)
             .HasForeignKey(d => d.OrderId)

@@ -47,9 +47,23 @@ function isSafeProductUrl(url) {
     }
 }
 
+function readJsonScript(id, fallback) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    try {
+        return JSON.parse(el.textContent || "");
+    } catch {
+        return fallback;
+    }
+}
+
 export function registerBasketPage(Alpine) {
-    Alpine.data("basketPage", (config) => ({
+    Alpine.data("basketPage", (configArg, itemMetaArg) => {
+        const config = configArg && typeof configArg === "object" ? configArg : readJsonScript("basket-page-config", {});
+        const itemMeta = itemMetaArg && typeof itemMetaArg === "object" ? itemMetaArg : readJsonScript("basket-item-meta", {});
+        return {
         items: config.items || [],
+        itemMeta: itemMeta || {},
         subTotal: config.subTotal || 0,
         discount: config.discount || 0,
         tax: config.tax || 0,
@@ -68,6 +82,9 @@ export function registerBasketPage(Alpine) {
         isEmpty: config.isEmpty ?? true,
         updatingItemId: null,
         removingItemId: null,
+        isClearing: false,
+        confirmingClear: false,
+        liveMessage: "",
 
         itemAvailability: config.itemAvailability || {},
         allItemsAvailable: config.allItemsAvailable ?? true,
@@ -98,6 +115,20 @@ export function registerBasketPage(Alpine) {
 
         get productItems() {
             return this.items.filter((item) => item.lineItemType === "Product" || item.lineItemType === "Custom");
+        },
+
+        getItemMeta(sku) {
+            if (!sku) return null;
+            return this.itemMeta[sku] || this.itemMeta[sku.toUpperCase()] || this.itemMeta[sku.toLowerCase()] || null;
+        },
+
+        getItemImage(sku) {
+            return this.getItemMeta(sku)?.imageUrl || null;
+        },
+
+        getItemUrl(sku) {
+            const url = this.getItemMeta(sku)?.productUrl;
+            return isSafeProductUrl(url) ? url : null;
         },
 
         getAddonsForProduct(productLineItemId, productSku) {
@@ -144,14 +175,16 @@ export function registerBasketPage(Alpine) {
 
             this.$nextTick(async () => {
                 let attempts = 0;
-                while (!Alpine.store("country").code && attempts < 20) {
+                while (!Alpine.store("country").code && attempts < 25) {
                     await new Promise((resolve) => setTimeout(resolve, 100));
                     attempts += 1;
                 }
 
                 await this.fetchRegions();
-                await this.fetchEstimatedShipping();
-                await this.loadUpsells();
+                if (!this.isEmpty) {
+                    await this.fetchEstimatedShipping();
+                    await this.loadUpsells();
+                }
             });
         },
 
@@ -159,12 +192,19 @@ export function registerBasketPage(Alpine) {
             const api = getApi();
             if (!api) return;
 
-            const countryCode = Alpine.store("country").code;
+            const countryStore = Alpine.store("country");
+            const countryCode = countryStore.code;
             if (!countryCode) return;
 
             const result = await api.shipping.getRegions(countryCode);
             if (result.success) {
-                this.regions = result.data;
+                this.regions = result.data || [];
+                if (
+                    countryStore.regionCode &&
+                    this.regions.some((r) => r.regionCode === countryStore.regionCode)
+                ) {
+                    this.selectedRegion = countryStore.regionCode;
+                }
             }
         },
 
@@ -178,10 +218,10 @@ export function registerBasketPage(Alpine) {
             this.isLoadingAvailability = true;
             try {
                 const result = await api.basket.checkAvailability(countryCode, this.selectedRegion);
-                if (result.success) {
+                if (result.success && result.data) {
                     this.allItemsAvailable = result.data.allItemsAvailable;
                     this.itemAvailability = {};
-                    result.data.items.forEach((item) => {
+                    (result.data.items || []).forEach((item) => {
                         this.itemAvailability[item.lineItemId] = item;
                     });
                 }
@@ -208,7 +248,7 @@ export function registerBasketPage(Alpine) {
             this.isLoadingShipping = true;
             try {
                 const result = await api.basket.getEstimatedShipping(countryCode, this.selectedRegion);
-                if (result.success && result.data.success) {
+                if (result.success && result.data?.success) {
                     const data = result.data;
                     this.displayEstimatedShipping = data.displayEstimatedShipping || 0;
                     this.formattedDisplayEstimatedShipping = data.formattedDisplayEstimatedShipping || "";
@@ -258,11 +298,23 @@ export function registerBasketPage(Alpine) {
             const api = getApi();
             if (!api) return;
 
-            const result = await api.basket.get();
-            if (result.success) {
+            const countryCode = Alpine.store("country").code || undefined;
+            const regionCode = this.selectedRegion || undefined;
+
+            const result = await api.basket.get({
+                includeAvailability: true,
+                countryCode,
+                regionCode
+            });
+            if (result.success && result.data) {
                 this.updateFromResponse(result.data);
-                await this.fetchEstimatedShipping();
-                await this.loadUpsells();
+                if (!this.isEmpty) {
+                    await this.fetchEstimatedShipping();
+                    await this.loadUpsells();
+                } else {
+                    this.hasShippingEstimate = false;
+                    this.upsellSuggestions = [];
+                }
             }
         },
 
@@ -288,6 +340,18 @@ export function registerBasketPage(Alpine) {
             this.itemCount = data.itemCount;
             this.isEmpty = data.isEmpty;
 
+            if (data.allItemsAvailable !== undefined) {
+                this.allItemsAvailable = data.allItemsAvailable;
+            } else if (this.isEmpty) {
+                this.allItemsAvailable = true;
+            }
+
+            if (data.itemAvailability !== undefined && data.itemAvailability !== null) {
+                this.itemAvailability = data.itemAvailability;
+            } else if (this.isEmpty) {
+                this.itemAvailability = {};
+            }
+
             this.displayPricesIncTax = data.displayPricesIncTax || false;
             this.taxInclusiveDisplaySubTotal = data.taxInclusiveDisplaySubTotal || 0;
             this.formattedTaxInclusiveDisplaySubTotal = data.formattedTaxInclusiveDisplaySubTotal || "";
@@ -308,17 +372,19 @@ export function registerBasketPage(Alpine) {
             const api = getApi();
             if (!api) return;
 
-            if (newQuantity < 1) {
+            const parsedQty = Number.parseInt(newQuantity, 10);
+            if (!Number.isFinite(parsedQty) || parsedQty < 1) {
                 await this.removeItem(itemId);
                 return;
             }
 
             this.updatingItemId = itemId;
             try {
-                const result = await api.basket.updateQuantity(itemId, newQuantity);
+                const result = await api.basket.updateQuantity(itemId, parsedQty);
 
                 if (result.success && result.data.success) {
                     await this.refreshBasket();
+                    this.liveMessage = `Basket updated. Total is now ${this.formattedEstimatedTotal}.`;
                     Alpine.store("toast").show("Quantity updated", "success");
                 } else {
                     Alpine.store("toast").show(
@@ -344,6 +410,9 @@ export function registerBasketPage(Alpine) {
 
                 if (result.success && result.data.success) {
                     await this.refreshBasket();
+                    this.liveMessage = this.isEmpty
+                        ? "Item removed. Your basket is now empty."
+                        : `Item removed. Basket now has ${this.itemCount} ${this.itemCount === 1 ? "item" : "items"}.`;
                     Alpine.store("toast").show("Item removed", "success");
                 } else {
                     Alpine.store("toast").show(
@@ -356,6 +425,32 @@ export function registerBasketPage(Alpine) {
                 Alpine.store("toast").show("An error occurred", "danger");
             } finally {
                 this.removingItemId = null;
+            }
+        },
+
+        async clearBasket() {
+            const api = getApi();
+            if (!api || this.isClearing) return;
+
+            this.isClearing = true;
+            this.confirmingClear = false;
+            try {
+                const result = await api.basket.clear();
+                if (result.success && result.data?.success) {
+                    await this.refreshBasket();
+                    this.liveMessage = "Your basket has been cleared.";
+                    Alpine.store("toast").show("Basket cleared", "success");
+                } else {
+                    Alpine.store("toast").show(
+                        result.data?.message || result.error || "Failed to clear basket",
+                        "danger"
+                    );
+                }
+            } catch (error) {
+                console.error("Clear basket error:", error);
+                Alpine.store("toast").show("An error occurred", "danger");
+            } finally {
+                this.isClearing = false;
             }
         },
 
@@ -439,5 +534,6 @@ export function registerBasketPage(Alpine) {
                 displayLocation: 2
             }]);
         }
-    }));
+    };
+    });
 }

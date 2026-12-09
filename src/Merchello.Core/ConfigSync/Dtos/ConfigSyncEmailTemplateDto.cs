@@ -1,0 +1,17 @@
+namespace Merchello.Core.ConfigSync.Dtos;
+
+public class ConfigSyncEmailTemplateDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Topic { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public string TemplatePath { get; set; } = string.Empty;
+    public string ToExpression { get; set; } = string.Empty;
+    public string? CcExpression { get; set; }
+    public string? BccExpression { get; set; }
+    public string? FromExpression { get; set; }
+    public string? ReplyToExpression { get; set; }
+    public string SubjectExpression { get; set; } = string.Empty;
+    public string? Description { get; set; }
+}

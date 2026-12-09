@@ -18,6 +18,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Upsells.Models;
+using Merchello.Core.Webhooks.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -419,5 +420,90 @@ public class CustomerLifecycleAndMergeTests : IClassFixture<ServiceTestFixture>
         _fixture.DbContext.ChangeTracker.Clear();
         var surviving = await _fixture.DbContext.Customers.AsNoTracking().FirstAsync(c => c.Id == target.Id);
         surviving.MemberKey.ShouldBe(memberA);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_CleansUpAbandonedCheckoutsAndOutboundDeliveries()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var deletable = builder.CreateCustomer("cleanup@example.com", "Clean", "Delete");
+        var basket = builder.CreateBasket(deletable.Id, "USD", "$");
+        _fixture.DbContext.Baskets.Add(basket);
+
+        var abandoned = new AbandonedCheckout
+        {
+            Id = Guid.NewGuid(),
+            BasketId = basket.Id,
+            CustomerId = deletable.Id,
+            Email = deletable.Email,
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-1)
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(abandoned);
+
+        var delivery = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            Status = OutboundDeliveryStatus.Succeeded,
+            Topic = "checkout.abandoned.first",
+            EntityType = "AbandonedCheckout",
+            EntityId = abandoned.Id,
+            EmailRecipients = deletable.Email,
+            EmailSubject = "Cart",
+            EmailBody = "<p>Cart</p>"
+        };
+        _fixture.DbContext.OutboundDeliveries.Add(delivery);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var customerService = _fixture.GetService<ICustomerService>();
+        var result = await customerService.DeleteAsync(deletable.Id);
+        result.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await _fixture.DbContext.AbandonedCheckouts.AnyAsync(a => a.Id == abandoned.Id)).ShouldBeFalse();
+        (await _fixture.DbContext.OutboundDeliveries.AnyAsync(d => d.Id == delivery.Id)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task MergeAsync_TransfersGuestAbandonedCheckoutsAndExpiresBasketlessOnes()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var source = builder.CreateCustomer("guest-abandoned@example.com", "Guest", "One");
+        var target = builder.CreateCustomer("canonical@example.com", "Canonical", "One");
+        var sourceBasket = builder.CreateBasket(source.Id, "USD", "$");
+        var targetBasket = builder.CreateBasket(target.Id, "USD", "$");
+        _fixture.DbContext.Baskets.AddRange(sourceBasket, targetBasket);
+
+        // Guest abandoned checkout matching source email (CustomerId == null)
+        var guestAbandoned = new AbandonedCheckout
+        {
+            Id = Guid.NewGuid(),
+            BasketId = sourceBasket.Id,
+            CustomerId = null,
+            Email = source.Email,
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            RecoveryToken = "guest-token-to-revoke"
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(guestAbandoned);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var mergeService = _fixture.GetService<ICustomerMergeService>();
+        var merged = await mergeService.MergeAsync(new MergeCustomersParameters
+        {
+            SourceCustomerId = source.Id,
+            TargetCustomerId = target.Id,
+            ActorUserName = "admin"
+        });
+        merged.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var updatedAbandoned = await _fixture.DbContext.AbandonedCheckouts.AsNoTracking().FirstAsync(a => a.Id == guestAbandoned.Id);
+        updatedAbandoned.CustomerId.ShouldBe(target.Id);
+        updatedAbandoned.Status.ShouldBe(AbandonedCheckoutStatus.Expired);
+        updatedAbandoned.RecoveryToken.ShouldBeNull();
     }
 }

@@ -10,4 +10,6 @@ internal sealed class MollieCreateRefundRequest
     public string? Description { get; set; }
 
     public Dictionary<string, string>? Metadata { get; set; }
+
+    public bool? Testmode { get; set; }
 }

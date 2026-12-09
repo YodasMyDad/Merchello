@@ -36,6 +36,11 @@ public sealed class GetProvidersOverviewTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var inspector = scope.ServiceProvider.GetRequiredService<IMcpProviderInspectorService>();
         var category = string.IsNullOrWhiteSpace(args.Category) ? "all" : args.Category.Trim();
 

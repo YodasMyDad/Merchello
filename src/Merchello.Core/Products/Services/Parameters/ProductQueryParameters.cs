@@ -16,6 +16,13 @@ public class ProductQueryParameters
     public string? ProductTypeAlias { get; set; }
     public List<Guid>? CollectionIds { get; set; }
     public List<Guid>? FilterKeys { get; set; }
+
+    /// <summary>
+    /// Faceted filter groups where each inner list matches ANY filter within that group (OR),
+    /// and multiple groups must ALL match (AND across groups).
+    /// </summary>
+    public List<List<Guid>>? FilterKeyGroups { get; set; }
+
     public List<Guid>? SupplierIds { get; set; }
     public bool AllVariants { get;set;}
     public bool IncludeProductWarehouses { get; set; } = false;
@@ -81,4 +88,21 @@ public class ProductQueryParameters
     /// via ProductRootWarehouse are included.
     /// </summary>
     public Guid? WarehouseId { get; set; }
+
+    /// <summary>
+    /// Optional explicit publishing lifecycle status filter (Draft, Active, Archived) (P5.3).
+    /// </summary>
+    public ProductStatus? Status { get; set; }
+
+    /// <summary>
+    /// When true, restricts results to currently published products (Status == Active and within [PublishAtUtc, UnpublishAtUtc)) (P5.3).
+    /// Defaults to false so Backoffice queries continue returning all products.
+    /// </summary>
+    public bool PublishedOnly { get; set; }
+
+    /// <summary>
+    /// When true, bypasses the active store's RestrictCatalogToAssignedProducts allow-list filter
+    /// (used by Backoffice pickers that need to assign products from the shared catalog).
+    /// </summary>
+    public bool IgnoreStoreCatalogFilter { get; set; }
 }

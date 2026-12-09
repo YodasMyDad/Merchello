@@ -2,6 +2,8 @@ import { html, css, customElement, state, nothing } from "@umbraco-cms/backoffic
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 
 @customElement("merchello-settings-workspace-editor")
 export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
@@ -12,15 +14,18 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
   private _canSave = false;
 
   #permissions = new MerchelloPermissionsController(this);
+  #storeController = new MerchelloActiveStoreController(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:settings-save-state", this.#onSaveStateChange as EventListener);
+    window.addEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:settings-save-state", this.#onSaveStateChange as EventListener);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
   #onSaveStateChange = (e: CustomEvent<{ isSaving: boolean; canSave: boolean }>): void => {
@@ -28,25 +33,48 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
     this._canSave = e.detail.canSave;
   };
 
+  #onStoreChanged = (): void => {
+    this._canSave = false;
+    this._isSaving = false;
+  };
+
   #handleSaveClick(): void {
+    if (this._isSaving || !this._canSave) {
+      return;
+    }
     window.dispatchEvent(new CustomEvent("merchello:trigger-settings-save"));
   }
 
   override render() {
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const isAllStores = (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const activeStore = this.#storeController.activeStore;
+
+    const headline =
+      isMultiStore && !isAllStores && activeStore
+        ? `Store Settings — ${activeStore.displayName}`
+        : "Store Settings";
+    const showSaveFooter = canWriteSettings && !(isMultiStore && isAllStores);
+    const saveButtonText = this._isSaving
+      ? "Saving..."
+      : isMultiStore && activeStore
+        ? `Save ${activeStore.displayName} settings`
+        : "Save settings";
+
     return html`
-      <umb-workspace-editor headline="Store Settings" .enforceNoFooter=${!canWriteSettings}>
-        ${canWriteSettings
+      <umb-workspace-editor headline=${headline} .enforceNoFooter=${!showSaveFooter}>
+        ${showSaveFooter
           ? html`
               <uui-button
                 slot="actions"
                 look="primary"
                 color="positive"
-                label="Save settings"
+                label=${saveButtonText}
                 .state=${this._isSaving ? "waiting" : undefined}
                 ?disabled=${this._isSaving || !this._canSave}
                 @click=${this.#handleSaveClick}>
-                ${this._isSaving ? "Saving..." : "Save settings"}
+                ${saveButtonText}
               </uui-button>
             `
           : nothing}

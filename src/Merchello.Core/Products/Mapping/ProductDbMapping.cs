@@ -74,6 +74,14 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
             .IsRequired()
             .HasDefaultValue(ShippingRestrictionMode.None);
 
+        // Bundle / composite product configuration (P5.2)
+        builder.Property(x => x.IsBundle)
+            .IsRequired()
+            .HasDefaultValue(false);
+        builder.Property(x => x.BundleFulfilmentMode)
+            .IsRequired()
+            .HasDefaultValue(BundleFulfilmentMode.PrePacked);
+
         // Configure many-to-many relationship for AllowedShippingOptions
         builder.HasMany(p => p.AllowedShippingOptions)
             .WithMany()

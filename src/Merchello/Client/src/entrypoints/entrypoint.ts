@@ -10,6 +10,12 @@ import {
   preloadPermissions,
   setCurrentPermissionsUserId,
 } from "@permissions/services/permissions.store.js";
+import {
+  getActiveStoreId,
+  preloadAccessibleStores,
+  setActiveStoreUserId,
+} from "@stores/services/active-store.store.js";
+import { preloadLanguages } from "@localization/services/languages.store.js";
 
 const MERCHELLO_MODAL_WIDTH_STYLE_ID = "merchello-modal-width";
 const MERCHELLO_MODAL_DIALOG_SELECTOR = "uui-modal-dialog";
@@ -36,8 +42,6 @@ const MERCHELLO_SELECT_FIX_STYLES = `
   }
 
   #native {
-    display: flex;
-    align-items: center;
     appearance: none;
     -webkit-appearance: none;
     padding-right: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
@@ -305,6 +309,20 @@ const uninstallModalWidthStyles = (): void => {
 };
 
 let currentUserSubscription: { unsubscribe: () => void } | null = null;
+let authStateSubscription: { unsubscribe: () => void } | null = null;
+let isAuthAuthorized = false;
+let latestUserUnique: string | null | undefined = undefined;
+
+function preloadAuthenticatedCaches(): void {
+  preloadSettings();
+  preloadPermissions();
+  preloadAccessibleStores();
+  preloadLanguages();
+  if (latestUserUnique !== undefined) {
+    setCurrentPermissionsUserId(latestUserUnique);
+    setActiveStoreUserId(latestUserUnique);
+  }
+}
 
 // load up the manifests here
 export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
@@ -314,18 +332,37 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
   installModalWidthStyles();
   installSelectCaretFix();
 
-  _host.consumeContext(UMB_AUTH_CONTEXT, async (authContext) => {
-    const config = authContext?.getOpenApiConfiguration();
+  _host.consumeContext(UMB_AUTH_CONTEXT, (authContext) => {
+    authStateSubscription?.unsubscribe();
+    authStateSubscription = null;
+    if (!authContext) {
+      isAuthAuthorized = false;
+      return;
+    }
+
+    const config = authContext.getOpenApiConfiguration();
 
     setApiConfig({
       token: config?.token,
       baseUrl: config?.base ?? "",
       credentials: config?.credentials ?? "include",
+      storeId: () => getActiveStoreId(),
+      isAuthorized: () => authContext.getIsAuthorized(),
     });
 
-    // Preload store settings and effective permissions
-    preloadSettings();
-    preloadPermissions();
+    if (authContext.isAuthorized && typeof authContext.isAuthorized.subscribe === "function") {
+      authStateSubscription = authContext.isAuthorized.subscribe((authorized) => {
+        isAuthAuthorized = Boolean(authorized);
+        if (isAuthAuthorized) {
+          preloadAuthenticatedCaches();
+        }
+      });
+    } else {
+      isAuthAuthorized = authContext.getIsAuthorized();
+      if (isAuthAuthorized) {
+        preloadAuthenticatedCaches();
+      }
+    }
   });
 
   _host.consumeContext(UMB_CURRENT_USER_CONTEXT, (currentUserContext) => {
@@ -333,14 +370,21 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
     currentUserSubscription = null;
     if (!currentUserContext) return;
     currentUserSubscription = currentUserContext.unique.subscribe((unique) => {
+      latestUserUnique = unique;
+      if (!isAuthAuthorized) return;
       setCurrentPermissionsUserId(unique);
+      setActiveStoreUserId(unique);
     });
   });
 };
 
 export const onUnload: UmbEntryPointOnUnload = (_host, _extensionRegistry) => {
+  authStateSubscription?.unsubscribe();
+  authStateSubscription = null;
   currentUserSubscription?.unsubscribe();
   currentUserSubscription = null;
+  isAuthAuthorized = false;
+  latestUserUnique = undefined;
   uninstallModalWidthStyles();
   uninstallSelectCaretFix();
 };

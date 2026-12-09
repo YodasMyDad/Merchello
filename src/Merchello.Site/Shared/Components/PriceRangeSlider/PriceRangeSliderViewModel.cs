@@ -18,8 +18,13 @@ public class PriceRangeSliderViewModel
     // Formula: displayPrice = storePrice * DisplayMultiplier
     // Where DisplayMultiplier = taxMultiplier * exchangeRate
     public decimal DisplayMultiplier { get; set; } = 1m;
+    public decimal Step { get; set; } = 1m;
 
-    // Currency context for formatting
+    // Currency & tax context for formatting
+    public string CurrencyCode { get; set; } = "GBP";
     public string CurrencySymbol { get; set; } = "£";
     public int DecimalPlaces { get; set; } = 2;
+    public bool IncludesTax { get; set; }
+    public decimal TaxRate { get; set; }
+    public bool HasMixedTaxRates { get; set; }
 }

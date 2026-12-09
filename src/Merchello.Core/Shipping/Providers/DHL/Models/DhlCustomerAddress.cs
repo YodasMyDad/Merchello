@@ -16,6 +16,12 @@ public class DhlCustomerAddress
     [JsonPropertyName("countryCode")]
     public string CountryCode { get; set; } = string.Empty;
 
+    [JsonPropertyName("provinceCode")]
+    public string? ProvinceCode { get; set; }
+
     [JsonPropertyName("addressLine1")]
     public string? AddressLine1 { get; set; }
+
+    [JsonPropertyName("addressLine2")]
+    public string? AddressLine2 { get; set; }
 }

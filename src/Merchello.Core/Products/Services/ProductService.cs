@@ -43,7 +43,9 @@ public class ProductService(
     IOptions<MerchelloSettings> settings,
     ILogger<ProductService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    InventoryMovementFactory? inventoryMovementFactory = null) : IProductService
+    InventoryMovementFactory? inventoryMovementFactory = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null) : IProductService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -903,13 +905,36 @@ public class ProductService(
     /// </summary>
     public async Task<(decimal MinPrice, decimal MaxPrice)> GetPriceRangeForCollection(Guid collectionId, CancellationToken cancellationToken = default)
     {
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(
+                storeContext.CurrentStoreId,
+                cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return (0m, 1000m);
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var prices = await db.Products
+            var query = db.Products
                 .Where(p => p.ProductRoot.Collections.Any(c => c.Id == collectionId))
                 .Where(p => p.AvailableForPurchase && p.CanPurchase)
-                .Where(p => p.Default) // Only default variants for consistency
+                .Where(p => p.Default); // Only default variants for consistency
+
+            if (allowedProductRootIds != null)
+            {
+                var allowedList = allowedProductRootIds.ToList();
+                query = query.Where(p => allowedList.Contains(p.ProductRootId));
+            }
+
+            var prices = await query
                 .Select(p => p.Price)
                 .ToListAsync(cancellationToken);
 
@@ -1172,6 +1197,15 @@ public class ProductService(
             baseQuery = baseQuery.Where(x => x.Filters.Any(pc => parameters.FilterKeys.Contains(pc.Id)));
         }
 
+        if (parameters.FilterKeyGroups?.Any() == true)
+        {
+            foreach (var groupFilterIds in parameters.FilterKeyGroups.Where(g => g.Count > 0))
+            {
+                var ids = groupFilterIds;
+                baseQuery = baseQuery.Where(x => x.Filters.Any(pc => ids.Contains(pc.Id)));
+            }
+        }
+
         if (parameters.SupplierIds?.Any() == true)
         {
             baseQuery = baseQuery.Where(x =>
@@ -1265,8 +1299,27 @@ public class ProductService(
                 x.ProductRoot.ProductRootWarehouses.Any(prw => prw.WarehouseId == parameters.WarehouseId.Value));
         }
 
+        if (parameters.Status.HasValue)
+        {
+            var status = parameters.Status.Value;
+            baseQuery = baseQuery.Where(x => x.ProductRoot.Status == status);
+        }
+
+        if (parameters.PublishedOnly)
+        {
+            var nowUtc = DateTime.UtcNow;
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.Status == ProductStatus.Active &&
+                (x.ProductRoot.PublishAtUtc == null || x.ProductRoot.PublishAtUtc <= nowUtc) &&
+                (x.ProductRoot.UnpublishAtUtc == null || x.ProductRoot.UnpublishAtUtc > nowUtc));
+        }
+
         return baseQuery;
     }
+
+    private static bool HasFilterSelection(ProductQueryParameters parameters) =>
+        parameters.FilterKeys?.Any() == true ||
+        parameters.FilterKeyGroups?.Any(g => g.Count > 0) == true;
 
     public async Task<PaginatedList<Product>> QueryProducts(ProductQueryParameters parameters, CancellationToken cancellationToken = default)
     {
@@ -1274,16 +1327,35 @@ public class ProductService(
             ? parameters.LowStockThreshold
             : await GetLowStockThresholdAsync(cancellationToken);
 
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (!parameters.IgnoreStoreCatalogFilter &&
+            multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return new PaginatedList<Product>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build a base query without Includes; apply Includes only when materializing items.
             var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
+            if (allowedProductRootIds != null)
+            {
+                baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
+            }
 
             // Build the result query (collapsed to one variant per root when filters are applied)
+            var hasFilterSelection = HasFilterSelection(parameters);
             IQueryable<Product> resultQuery;
 
-            if (parameters.FilterKeys?.Any() == true)
+            if (hasFilterSelection)
             {
                 // Collapse to one matching variant per root using a correlated subquery
                 var rootIdsQuery = baseQuery.Select(p => p.ProductRootId).Distinct();
@@ -1420,7 +1492,7 @@ public class ProductService(
                 .Include(x => x.ProductRoot)
                 .ThenInclude(x => x.ProductType);
 
-            if (parameters.IncludeProductFilters || parameters.FilterKeys?.Any() == true)
+            if (parameters.IncludeProductFilters || hasFilterSelection)
             {
                 itemsQuery = itemsQuery.Include(x => x.Filters);
             }
@@ -1442,7 +1514,9 @@ public class ProductService(
             if (parameters.IncludeSiblingVariants)
             {
                 itemsQuery = itemsQuery.Include(x => x.ProductRoot)
-                    .ThenInclude(x => x.Products);
+                    .ThenInclude(x => x.Products)
+                        .ThenInclude(v => v.ProductWarehouses)
+                            .ThenInclude(pw => pw.Warehouse);
             }
 
             if (parameters.IncludeProductRootWarehouses)
@@ -1461,7 +1535,7 @@ public class ProductService(
 
             var hasMultipleCollectionIncludes =
                 parameters.IncludeProductFilters ||
-                parameters.FilterKeys?.Any() == true ||
+                hasFilterSelection ||
                 parameters.IncludeProductWarehouses ||
                 parameters.IncludeSiblingVariants ||
                 parameters.IncludeProductRootWarehouses;
@@ -1505,16 +1579,34 @@ public class ProductService(
             ? parameters.LowStockThreshold
             : await GetLowStockThresholdAsync(cancellationToken);
 
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (!parameters.IgnoreStoreCatalogFilter &&
+            multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            {
+                return new PaginatedList<ProductListItemDto>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build filtered base query (shared with QueryProducts)
             var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
+            if (allowedProductRootIds != null)
+            {
+                baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
+            }
 
             // Only default variants for the list view; when variant-level filters are applied,
             // match product roots where ANY variant satisfies the filter and project the root's default variant
             IQueryable<Product> resultQuery;
-            if (parameters.FilterKeys?.Any() == true)
+            if (HasFilterSelection(parameters))
             {
                 var matchingRootIds = baseQuery.Select(p => p.ProductRootId).Distinct();
                 resultQuery = db.Products.Where(p => p.Default && matchingRootIds.Contains(p.ProductRootId));
@@ -1582,7 +1674,10 @@ public class ProductService(
                     ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
                     CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
                     ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
-                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct
+                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                    Status = p.ProductRoot.Status,
+                    IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                    IsBundle = p.IsBundle
                 })
                 .AsNoTracking()
                 .ToListAsync(cancellationToken);
@@ -1762,6 +1857,23 @@ public class ProductService(
             {
                 productRoot.ShoppingFeedCondition = NormalizeShoppingFeedCondition(request.ShoppingFeedCondition);
             }
+
+            if (request.Status.HasValue)
+            {
+                productRoot.Status = request.Status.Value;
+            }
+            if (request.PublishAtUtc.HasValue)
+            {
+                productRoot.PublishAtUtc = request.PublishAtUtc;
+            }
+            if (request.UnpublishAtUtc.HasValue)
+            {
+                productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+            }
+            productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct;
+            productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
+            productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
+            productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
 
             if (!string.IsNullOrWhiteSpace(elementTypeAlias))
             {
@@ -2043,6 +2155,15 @@ public class ProductService(
                 productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
             }
             if (request.ViewAlias != null) productRoot.ViewAlias = request.ViewAlias;
+            if (request.Status.HasValue) productRoot.Status = request.Status.Value;
+            if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
+            else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = request.PublishAtUtc;
+            if (request.ClearUnpublishAtUtc) productRoot.UnpublishAtUtc = null;
+            else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+            if (request.IsSubscriptionProduct.HasValue) productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct.Value;
+            if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
+            if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
+            if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
 
             // Update tax group
             if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
@@ -2709,6 +2830,11 @@ public class ProductService(
                 option.IsVariant = optionRequest.IsVariant;
                 option.IsMultiSelect = optionRequest.IsVariant ? false : optionRequest.IsMultiSelect;
                 option.IsRequired = optionRequest.IsVariant ? false : optionRequest.IsRequired;
+                option.InputType = optionRequest.IsVariant ? OptionInputType.Select : optionRequest.InputType;
+                option.MaxLength = optionRequest.IsVariant ? null : optionRequest.MaxLength;
+                option.ValidationRegex = optionRequest.IsVariant ? null : optionRequest.ValidationRegex;
+                option.AllowedFileExtensions = optionRequest.IsVariant ? null : optionRequest.AllowedFileExtensions;
+                option.MaxFileSizeBytes = optionRequest.IsVariant ? null : optionRequest.MaxFileSizeBytes;
 
                 // Handle values
                 var requestValueIds = optionRequest.Values.Where(v => v.Id.HasValue).Select(v => v.Id!.Value).ToHashSet();
@@ -3251,7 +3377,14 @@ public class ProductService(
             AvailableShippingOptions = MapToShippingOptionExclusionDtos(productRoot),
             ElementProperties = DeserializeElementProperties(productRoot.ElementPropertyData),
             ElementTypeAlias = productRoot.ElementTypeAlias,
-            ViewAlias = productRoot.ViewAlias
+            ViewAlias = productRoot.ViewAlias,
+            Status = productRoot.Status,
+            PublishAtUtc = productRoot.PublishAtUtc,
+            UnpublishAtUtc = productRoot.UnpublishAtUtc,
+            IsSubscriptionProduct = productRoot.IsSubscriptionProduct,
+            SubscriptionBillingInterval = productRoot.SubscriptionBillingInterval,
+            SubscriptionBillingIntervalCount = productRoot.SubscriptionBillingIntervalCount,
+            SubscriptionTrialDays = productRoot.SubscriptionTrialDays
         };
     }
 
@@ -3415,6 +3548,11 @@ public class ProductService(
             IsVariant = option.IsVariant,
             IsMultiSelect = option.IsMultiSelect,
             IsRequired = option.IsRequired,
+            InputType = option.InputType,
+            MaxLength = option.MaxLength,
+            ValidationRegex = option.ValidationRegex,
+            AllowedFileExtensions = option.AllowedFileExtensions,
+            MaxFileSizeBytes = option.MaxFileSizeBytes,
             Values = option.ProductOptionValues.OrderBy(v => v.SortOrder).Select(MapToProductOptionValueDto).ToList()
         };
     }
@@ -3960,8 +4098,10 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync<ProductRoot?>(async db =>
         {
-            // Load ProductRoot with Products, warehouse associations, and shipping restrictions
+            // Load ProductRoot with Products, Collections, ProductType, warehouse associations, and shipping restrictions
             var query = db.RootProducts
+                .Include(pr => pr.Collections)
+                .Include(pr => pr.ProductType)
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
                         .ThenInclude(pw => pw.Warehouse)

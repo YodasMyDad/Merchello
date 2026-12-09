@@ -15,6 +15,7 @@ import {
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
   getCustomerContext,
+  getPayPalDecimalPlaces,
   loadScript,
   requestExpressQuote,
   safeAdapterRedirect,
@@ -40,12 +41,33 @@ interface BraintreeGooglePayInstance extends BraintreeTeardownable {
 interface BraintreePayPalCheckoutInstance extends BraintreeTeardownable {
   loadPayPalSDK(options: Record<string, unknown>): Promise<void>;
   createPayment(options: Record<string, unknown>): Promise<string>;
+  updatePayment?(options: Record<string, unknown>): Promise<void>;
   tokenizePayment(data: unknown): Promise<{ nonce: string; type?: string; details?: Record<string, unknown> }>;
 }
 
 interface BraintreeVenmoInstance extends BraintreeTeardownable {
   isBrowserSupported(): boolean;
+  hasTokenizationResult?(): boolean;
   tokenize(): Promise<{ nonce: string; details?: Record<string, unknown> }>;
+}
+
+interface VenmoPayerAddressLike {
+  fullName?: string;
+  addressLine1?: string;
+  addressLine2?: string;
+  adminArea2?: string;
+  adminArea1?: string;
+  postalCode?: string;
+  countryCode?: string;
+}
+
+interface VenmoPayerInfoLike {
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  phoneNumber?: string;
+  billingAddress?: VenmoPayerAddressLike;
+  shippingAddress?: VenmoPayerAddressLike;
 }
 
 interface BraintreeDataCollectorInstance extends BraintreeTeardownable {
@@ -69,6 +91,7 @@ interface ApplePaySessionLike {
 interface ApplePaySessionCtor {
   STATUS_SUCCESS: number;
   STATUS_FAILURE: number;
+  supportsVersion?(version: number): boolean;
   canMakePayments(): boolean;
   new (version: number, request: Record<string, unknown>): ApplePaySessionLike;
 }
@@ -177,43 +200,78 @@ function extractGooglePayCustomerData(paymentData: Record<string, unknown>): Exp
   };
 }
 
+function mapVenmoPayerAddress(
+  addr: VenmoPayerAddressLike | undefined,
+): {
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  countryCode: string;
+} | null {
+  if (!addr?.addressLine1) {
+    return null;
+  }
+  return {
+    line1: addr.addressLine1,
+    line2: addr.addressLine2 ?? "",
+    city: addr.adminArea2 ?? "",
+    region: addr.adminArea1 ?? "",
+    postalCode: addr.postalCode ?? "",
+    countryCode: (addr.countryCode ?? "").toUpperCase(),
+  };
+}
+
 function extractVenmoCustomerData(
   payload: { details?: Record<string, unknown> },
   checkout?: ExpressHostApi,
 ): ExpressCustomerData {
   const details = payload.details ?? {};
+  const payerInfo = (details.payerInfo ?? {}) as VenmoPayerInfoLike;
   const fallback = checkout?.getFormAddressFallback?.();
   const ship = fallback?.shippingAddress;
   const bill = fallback?.billingAddress;
 
+  const payerShipping = mapVenmoPayerAddress(payerInfo.shippingAddress);
+  const payerBilling = mapVenmoPayerAddress(payerInfo.billingAddress);
+
+  const payerName = `${payerInfo.firstName ?? details.firstName ?? ""} ${payerInfo.lastName ?? details.lastName ?? ""}`.trim();
+
   return {
-    email: String(details.email ?? fallback?.email ?? ""),
+    email: String(payerInfo.email ?? details.email ?? fallback?.email ?? ""),
     fullName:
-      `${details.firstName ?? ""} ${details.lastName ?? ""}`.trim() ||
+      payerName ||
+      payerInfo.shippingAddress?.fullName ||
+      payerInfo.billingAddress?.fullName ||
       ship?.name ||
       bill?.name ||
       String(details.username ?? ""),
-    phone: String(details.phoneNumber ?? ship?.phone ?? bill?.phone ?? ""),
-    shippingAddress: ship?.addressOne
-      ? {
-          line1: ship.addressOne,
-          line2: ship.addressTwo,
-          city: ship.townCity,
-          region: ship.regionCode || ship.countyState,
-          postalCode: ship.postalCode,
-          countryCode: ship.countryCode.toUpperCase(),
-        }
-      : null,
-    billingAddress: bill?.addressOne
-      ? {
-          line1: bill.addressOne,
-          line2: bill.addressTwo,
-          city: bill.townCity,
-          region: bill.regionCode || bill.countyState,
-          postalCode: bill.postalCode,
-          countryCode: bill.countryCode.toUpperCase(),
-        }
-      : null,
+    phone: String(payerInfo.phoneNumber ?? details.phoneNumber ?? ship?.phone ?? bill?.phone ?? ""),
+    shippingAddress:
+      payerShipping ??
+      (ship?.addressOne
+        ? {
+            line1: ship.addressOne,
+            line2: ship.addressTwo,
+            city: ship.townCity,
+            region: ship.regionCode || ship.countyState,
+            postalCode: ship.postalCode,
+            countryCode: ship.countryCode.toUpperCase(),
+          }
+        : null),
+    billingAddress:
+      payerBilling ??
+      (bill?.addressOne
+        ? {
+            line1: bill.addressOne,
+            line2: bill.addressTwo,
+            city: bill.townCity,
+            region: bill.regionCode || bill.countyState,
+            postalCode: bill.postalCode,
+            countryCode: bill.countryCode.toUpperCase(),
+          }
+        : null),
   };
 }
 
@@ -358,6 +416,8 @@ async function renderPayPal(
   container.appendChild(buttonContainer);
 
   const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
+  const ppDecimals = getPayPalDecimalPlaces(config.currency, config.decimalPlaces);
+  let selectedPayPalShippingKey: string | undefined;
   const buttons = window.paypal.Buttons({
     fundingSource: window.paypal.FUNDING?.PAYPAL,
     style: {
@@ -367,18 +427,94 @@ async function renderPayPal(
       label: "paypal",
       height: expressStyle.buttonHeight,
     },
-    createOrder: () =>
-      ppInstance.createPayment({
+    createOrder: () => {
+      const createPaymentOptions: Record<string, unknown> = {
         flow: "checkout",
-        amount: formatFixedSdkAmount(
-          config.amount,
-          getCurrencyDecimalPlaces(config.currency, config.decimalPlaces),
-        ),
+        amount: formatFixedSdkAmount(config.amount, ppDecimals),
         currency: config.currency,
         intent: "capture",
         enableShippingAddress: config.isDigitalOnly !== true,
-        shippingAddressEditable: true,
-      }),
+        shippingAddressEditable: config.isDigitalOnly !== true,
+      };
+      if (
+        config.isDigitalOnly !== true &&
+        Number.isFinite(config.shipping) &&
+        config.shipping >= 0 &&
+        config.shipping <= config.amount
+      ) {
+        createPaymentOptions.shippingOptions = [
+          {
+            id: "default",
+            label: "Standard Shipping",
+            type: "SHIPPING",
+            selected: true,
+            amount: {
+              value: formatFixedSdkAmount(config.shipping, ppDecimals),
+              currency: config.currency,
+            },
+          },
+        ];
+      }
+      return ppInstance.createPayment(createPaymentOptions);
+    },
+    onShippingChange: async (
+      data: {
+        paymentId?: string;
+        orderID?: string;
+        shipping_address?: { country_code?: string; state?: string; postal_code?: string; city?: string };
+        selected_shipping_option?: { id?: string };
+      },
+      actions: { reject(): Promise<void> },
+    ) => {
+      const addr = data.shipping_address;
+      if (!addr?.country_code) {
+        return;
+      }
+
+      const quote = await requestExpressQuote(
+        {
+          countryCode: addr.country_code,
+          regionCode: addr.state ?? null,
+          postalCode: addr.postal_code ?? null,
+          townCity: addr.city ?? null,
+          selectedSelectionKey: data.selected_shipping_option?.id ?? selectedPayPalShippingKey ?? null,
+          providerAlias: "braintree",
+        },
+        checkout,
+      );
+
+      if (!quote.success || !quote.isShippable) {
+        await actions.reject();
+        return;
+      }
+
+      selectedPayPalShippingKey = quote.selectedSelectionKey ?? selectedPayPalShippingKey;
+      if (typeof ppInstance.updatePayment === "function") {
+        const quoteCurrency = quote.currencyCode || config.currency;
+        const quoteDecimals = getPayPalDecimalPlaces(quoteCurrency, quote.decimalPlaces);
+        const updatePayload: Record<string, unknown> = {
+          paymentId: data.paymentId || data.orderID,
+          amount: formatFixedSdkAmount(quote.total, quoteDecimals),
+          currency: quoteCurrency,
+        };
+        if (quote.shippingOptions.length > 0) {
+          updatePayload.shippingOptions = quote.shippingOptions.map((opt) => ({
+            id: opt.selectionKey,
+            label: opt.name,
+            type: "SHIPPING",
+            selected: opt.selectionKey === selectedPayPalShippingKey || opt.isSelected,
+            amount: {
+              value: formatFixedSdkAmount(opt.amount, quoteDecimals),
+              currency: quoteCurrency,
+            },
+          }));
+        }
+        await ppInstance.updatePayment(updatePayload);
+      } else if (Math.abs(quote.total - config.amount) > 0.005) {
+        // Reject unupdatable amount drift so PayPal popup never displays a stale total
+        await actions.reject();
+      }
+    },
     onApprove: async (data: unknown) => {
       if (!checkout || checkout.isProcessing) return;
       checkout.isProcessing = true;
@@ -386,10 +522,15 @@ async function renderPayPal(
       try {
         const payload = await ppInstance.tokenizePayment(data);
         const customerData = extractPayPalCustomerData(payload);
-        await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+        const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: payload.type ?? "",
+          selectedShippingKey: selectedPayPalShippingKey ?? "",
         });
+        if (!result?.success) {
+          checkout.error = result?.errorMessage || "PayPal checkout failed. Please try again.";
+          checkout.isProcessing = false;
+        }
       } catch (error) {
         checkout.error = error instanceof Error ? error.message : "PayPal checkout failed.";
         checkout.isProcessing = false;
@@ -419,7 +560,11 @@ async function renderApplePay(
 ): Promise<void> {
   const alias = method.methodAlias.toLowerCase();
   const ApplePayCtor = window.ApplePaySession;
-  if (!ApplePayCtor || !ApplePayCtor.canMakePayments()) {
+  if (
+    !ApplePayCtor ||
+    (typeof ApplePayCtor.supportsVersion === "function" && !ApplePayCtor.supportsVersion(3)) ||
+    !ApplePayCtor.canMakePayments()
+  ) {
     container.style.display = "none";
     return;
   }
@@ -531,11 +676,15 @@ async function renderApplePay(
         checkout,
       );
 
+      const isQuoteValid = quote.success && quote.isShippable;
       session.completeShippingMethodSelection({
-        status: quote.success && quote.isShippable ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
+        status: isQuoteValid ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
           label: storeLabel,
-          amount: formatFixedSdkAmount(quote.total ?? config.amount, quote.decimalPlaces ?? decimals),
+          amount: formatFixedSdkAmount(
+            isQuoteValid ? quote.total : config.amount,
+            isQuoteValid ? quote.decimalPlaces : decimals,
+          ),
         },
       });
     };
@@ -565,11 +714,13 @@ async function renderApplePay(
           { deferRedirect: true },
         );
 
-        if (result.success) {
+        if (result?.success) {
           session.completePayment(ApplePayCtor.STATUS_SUCCESS);
           safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`);
         } else {
           session.completePayment(ApplePayCtor.STATUS_FAILURE);
+          checkout.error = result?.errorMessage || "Apple Pay failed. Please try again.";
+          checkout.isProcessing = false;
         }
       } catch (error) {
         session.completePayment(ApplePayCtor.STATUS_FAILURE);
@@ -609,10 +760,15 @@ async function renderGooglePay(
   }
 
   const isTestMode = Boolean(sdkConfig.isTestMode);
+  const environment = isTestMode ? "TEST" : "PRODUCTION";
+  const configuredGoogleMerchantId =
+    environment === "PRODUCTION" && typeof sdkConfig.googleMerchantId === "string"
+      ? sdkConfig.googleMerchantId.trim()
+      : "";
   let selectedShippingKey: string | undefined;
 
   const paymentsClient = new PaymentsClient({
-    environment: isTestMode ? "TEST" : "PRODUCTION",
+    environment,
     paymentDataCallbacks: {
       onPaymentDataChanged: async (intermediate: {
         shippingAddress?: { countryCode?: string; administrativeArea?: string; postalCode?: string; locality?: string };
@@ -670,7 +826,7 @@ async function renderGooglePay(
   const googlePayInstance = (await gpApi.create({
     client: clientInstances[alias],
     googlePayVersion: 2,
-    googleMerchantId: sdkConfig.googleMerchantId || undefined,
+    ...(configuredGoogleMerchantId ? { googleMerchantId: configuredGoogleMerchantId } : {}),
   })) as BraintreeGooglePayInstance;
   googlePayInstances[alias] = googlePayInstance;
 
@@ -688,7 +844,10 @@ async function renderGooglePay(
   const storeLabel = String(
     sdkConfig.storeName || getCustomerContext()?.storeName || sdkConfig.displayName || "Store",
   );
-  const decimals = Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2;
+  const decimals = getCurrencyDecimalPlaces(
+    config.currency,
+    Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2,
+  );
 
   const button = paymentsClient.createButton({
     onClick: async () => {
@@ -702,7 +861,7 @@ async function renderGooglePay(
           },
           merchantInfo: {
             merchantName: storeLabel,
-            ...(sdkConfig.googleMerchantId ? { merchantId: String(sdkConfig.googleMerchantId) } : {}),
+            ...(configuredGoogleMerchantId ? { merchantId: configuredGoogleMerchantId } : {}),
           },
           callbackIntents: config.isDigitalOnly === true ? [] : ["SHIPPING_ADDRESS", "SHIPPING_OPTION"],
         });
@@ -731,11 +890,15 @@ async function renderGooglePay(
         const payload = await googlePayInstance.parseResponse(paymentData);
         const customerData = extractGooglePayCustomerData(paymentData);
 
-        await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+        const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: "AndroidPayCard",
           selectedShippingKey: selectedShippingKey ?? "",
         });
+        if (!result?.success) {
+          checkout.error = result?.errorMessage || "Google Pay failed. Please try again.";
+          checkout.isProcessing = false;
+        }
       } catch (error) {
         const status = (error as { statusCode?: string })?.statusCode;
         if (status === "CANCELED") {
@@ -775,7 +938,9 @@ async function renderVenmo(
     allowDesktop: sdkConfig.allowDesktop !== false,
     allowDesktopWebLogin: sdkConfig.allowDesktopWebLogin !== false,
     mobileWebFallBack: sdkConfig.mobileWebFallBack !== false,
-    paymentMethodUsage: sdkConfig.paymentMethodUsage || "multi_use",
+    paymentMethodUsage: sdkConfig.paymentMethodUsage || "single_use",
+    collectCustomerBillingAddress: true,
+    collectCustomerShippingAddress: true,
   })) as BraintreeVenmoInstance;
   venmoInstances[alias] = venmoInstance;
 
@@ -783,6 +948,32 @@ async function renderVenmo(
     container.style.display = "none";
     return;
   }
+
+  const handleVenmoTokenize = async (): Promise<void> => {
+    if (!checkout || checkout.isProcessing) return;
+    try {
+      checkout.isProcessing = true;
+      checkout.error = null;
+      const payload = await venmoInstance.tokenize();
+      const customerData = extractVenmoCustomerData(payload, checkout);
+      const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+        deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
+        type: "VenmoAccount",
+        details: payload.details ? JSON.stringify(payload.details) : "",
+      });
+      if (!result?.success) {
+        checkout.error = result?.errorMessage || "Venmo payment failed. Please try again.";
+        checkout.isProcessing = false;
+      }
+    } catch (error) {
+      if ((error as { code?: string })?.code === "VENMO_CANCELED") {
+        checkout.isProcessing = false;
+        return;
+      }
+      checkout.error = error instanceof Error ? error.message : "Venmo payment failed.";
+      checkout.isProcessing = false;
+    }
+  };
 
   const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
   const button = document.createElement("button");
@@ -792,29 +983,13 @@ async function renderVenmo(
   button.style.backgroundColor = "#3D95CE";
   button.textContent = "Venmo";
 
-  button.addEventListener("click", async () => {
-    if (!checkout || checkout.isProcessing) return;
-    try {
-      checkout.isProcessing = true;
-      checkout.error = null;
-      const payload = await venmoInstance.tokenize();
-      const customerData = extractVenmoCustomerData(payload, checkout);
-      await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
-        deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
-        type: "VenmoAccount",
-        details: payload.details ? JSON.stringify(payload.details) : "",
-      });
-    } catch (error) {
-      if ((error as { code?: string })?.code === "VENMO_CANCELED") {
-        checkout.isProcessing = false;
-        return;
-      }
-      checkout.error = error instanceof Error ? error.message : "Venmo payment failed.";
-      checkout.isProcessing = false;
-    }
-  });
-
+  button.addEventListener("click", handleVenmoTokenize);
   container.appendChild(button);
+
+  // Resume mobile web fallback redirect return if Venmo already returned a tokenization result in the URL hash
+  if (typeof venmoInstance.hasTokenizationResult === "function" && venmoInstance.hasTokenizationResult()) {
+    await handleVenmoTokenize();
+  }
 }
 
 window.MerchelloExpressAdapters = window.MerchelloExpressAdapters || {};

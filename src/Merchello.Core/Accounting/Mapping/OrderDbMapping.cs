@@ -12,6 +12,8 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
         builder.ToTable("merchelloOrders");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.HasOne(d => d.Invoice)
             .WithMany(p => p.Orders)
@@ -33,6 +35,11 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
 
         // Status fields
         builder.Property(x => x.Status).IsRequired().HasDefaultValue(OrderStatus.Pending);
+        builder.Property(x => x.CustomOrderStatusId).IsRequired(false);
+        builder.HasOne(x => x.CustomOrderStatus)
+            .WithMany()
+            .HasForeignKey(x => x.CustomOrderStatusId)
+            .OnDelete(DeleteBehavior.SetNull);
         builder.Property(x => x.ProcessingStartedDate).IsRequired(false);
         builder.Property(x => x.ShippedDate).IsRequired(false);
         builder.Property(x => x.CompletedDate).IsRequired(false);
@@ -40,6 +47,8 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
         builder.Property(x => x.CancellationReason).HasMaxLength(1000);
         builder.Property(x => x.InternalNotes).HasMaxLength(2000);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
 
         // Fulfilment provider fields
         builder.Property(x => x.FulfilmentProviderConfigurationId).IsRequired(false);
@@ -55,6 +64,7 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
 
         // Indexes for fulfillment queries
         builder.HasIndex(x => x.Status);
+        builder.HasIndex(x => x.CustomOrderStatusId);
         builder.HasIndex(x => x.WarehouseId);
         builder.HasIndex(x => x.FulfilmentProviderConfigurationId);
         builder.HasIndex(x => x.FulfilmentProviderReference);

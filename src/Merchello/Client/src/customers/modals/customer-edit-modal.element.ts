@@ -3,6 +3,9 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { CustomerAddressDto } from "@customers/types/customer.types.js";
+import type { SubscriptionListItemDto } from "@subscriptions/types/subscription.types.js";
+import { normalizeSubscriptionStatus } from "@subscriptions/types/subscription.types.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import type { CustomerEditModalData, CustomerEditModalValue } from "@customers/modals/customer-edit-modal.token.js";
 import { MERCHELLO_CUSTOMER_DSAR_MODAL } from "@customers/modals/customer-dsar-modal.token.js";
 import { MERCHELLO_CUSTOMER_ERASE_MODAL } from "@customers/modals/customer-erase-modal.token.js";
@@ -38,6 +41,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _originalTaxExemptionNumber = "";
   @state() private _addresses: CustomerAddressDto[] = [];
   @state() private _isLoadingAddresses = false;
+  @state() private _subscriptions: SubscriptionListItemDto[] = [];
+  @state() private _isLoadingSubscriptions = false;
   @state() private _memberKey = "";
   @state() private _originalMemberKey = "";
   @state() private _tags: string[] = [];
@@ -122,6 +127,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     this._loadAllTags();
     if (this._isEditMode) {
       this._loadAddresses();
+      this._loadSubscriptions();
     }
   }
 
@@ -155,6 +161,16 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
     this._addresses = data ?? [];
     this._isLoadingAddresses = false;
+  }
+
+  private async _loadSubscriptions(): Promise<void> {
+    const customerId = this.data?.customer?.id;
+    if (!customerId) return;
+    this._isLoadingSubscriptions = true;
+    const { data } = await MerchelloApi.getSubscriptions({ customerId, page: 1, pageSize: 20 });
+    if (!this.#isConnected) return;
+    this._subscriptions = data?.items ?? [];
+    this._isLoadingSubscriptions = false;
   }
 
   private _validateEmail(email: string): boolean {
@@ -730,6 +746,42 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                     </div>
                                   `
                                 )}
+                              </div>
+                            `}
+                    </uui-box>
+
+                    <uui-box headline="Subscriptions">
+                      ${this._isLoadingSubscriptions
+                        ? html`<uui-loader></uui-loader>`
+                        : this._subscriptions.length === 0
+                          ? html`<p class="hint">No subscriptions found for this customer.</p>`
+                          : html`
+                              <div class="address-list">
+                                ${this._subscriptions.map((sub) => {
+                                  const statusName = normalizeSubscriptionStatus(sub.status);
+                                  return html`
+                                    <div class="address-card">
+                                      <div class="address-card-header">
+                                        <strong>${sub.planName}</strong>
+                                        <uui-tag
+                                          color=${statusName === "Active" || statusName === "Trialing"
+                                            ? "positive"
+                                            : statusName === "Paused" || statusName === "PastDue"
+                                              ? "warning"
+                                              : "default"}
+                                          look="secondary">
+                                          ${sub.statusLabel || statusName}
+                                        </uui-tag>
+                                      </div>
+                                      <div class="address-lines">
+                                        <div>${formatCurrency(sub.amount, sub.currencyCode)} × ${sub.quantity} (${sub.paymentProviderAlias})</div>
+                                        ${sub.nextBillingDate
+                                          ? html`<div class="hint">Next billing: ${formatDateTime(sub.nextBillingDate)}</div>`
+                                          : nothing}
+                                      </div>
+                                    </div>
+                                  `;
+                                })}
                               </div>
                             `}
                     </uui-box>

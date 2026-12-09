@@ -11,6 +11,7 @@ import {
   fetchWithTimeout,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
+  getCustomerContext,
   getVaultSettings,
   renderAdapterError,
   safeAdapterRedirect,
@@ -29,6 +30,7 @@ export interface ShopPayCompleteSessionPayload {
 }
 
 export interface ShopPayConfirmationError {
+  type?: string;
   message: string;
 }
 
@@ -52,6 +54,8 @@ export interface ShopPaySessionInstance {
   removeEventListener(eventName: string, listener: (event: ShopPaySdkEvent) => void): void;
   completeSessionRequest(payload: ShopPayCompleteSessionPayload): void | Promise<void>;
   completePaymentConfirmationRequest?(payload?: ShopPayCompleteConfirmationPayload): void | Promise<void>;
+  close?(): void;
+  abort?(): void;
   destroy?(): void;
 }
 
@@ -79,6 +83,7 @@ interface ShopPaySdkConfig {
   orderId?: string;
   amount?: number | string;
   currency?: string;
+  locale?: string;
   debug?: boolean;
 }
 
@@ -91,6 +96,12 @@ interface ShopPayCreateOrderResponse {
   sourceIdentifier?: string;
   sdkConfiguration?: Record<string, unknown>;
   errorMessage?: string;
+}
+
+interface ShopPayCaptureOrderResultDto extends ProcessPaymentResultDto {
+  isPending?: boolean;
+  requiresAction?: boolean;
+  actionUrl?: string | null;
 }
 
 interface ShopPayHostCallbacks extends Partial<PaymentHostApi> {
@@ -109,10 +120,18 @@ let currentButton: ShopPayButtonInstance | null = null;
 let currentSessionInstance: ShopPaySessionInstance | null = null;
 let currentHostCallbacks: ShopPayHostCallbacks | null = null;
 let activeOrderId: string | null = null;
+let currentIdempotencyKey: string | null = null;
 let isCapturing = false;
 let boundSessionRequestedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
 let boundConfirmationRequestedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
 let boundWindowClosedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `sp-${crypto.randomUUID()}`;
+  }
+  return `sp-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
+}
 
 function showInlineError(message: string): void {
   const errorEl = currentContainer?.querySelector<HTMLElement>("#shoppay-errors");
@@ -145,6 +164,21 @@ function parseShopId(value: number | string | undefined): number | null {
   return null;
 }
 
+function resolvePaymentLocale(config: ShopPaySdkConfig): string {
+  const configured = readNonEmptyString(config.locale);
+  if (configured) {
+    return configured;
+  }
+
+  const docLang = typeof document !== "undefined" ? readNonEmptyString(document.documentElement?.lang) : "";
+  if (docLang) {
+    return docLang;
+  }
+
+  const navLang = typeof navigator !== "undefined" ? readNonEmptyString(navigator.language) : "";
+  return navLang || "en";
+}
+
 function buildPaymentRequestConfig(
   session: PaymentSessionResultDto,
   config: ShopPaySdkConfig,
@@ -163,6 +197,7 @@ function buildPaymentRequestConfig(
     : formatFixedSdkAmount(0, decimals);
 
   return {
+    locale: resolvePaymentLocale(config),
     presentmentCurrency: currency,
     subtotal: { amount: formattedAmount, currencyCode: currency },
     total: { amount: formattedAmount, currencyCode: currency },
@@ -242,6 +277,11 @@ async function resolveSessionRequestPayload(
     session.invoiceId = data.invoiceId;
   }
 
+  config.token = resolvedToken;
+  config.orderId = resolvedToken;
+  config.checkoutUrl = resolvedCheckoutUrl;
+  config.sourceIdentifier = resolvedSourceIdentifier;
+
   return {
     token: resolvedToken,
     checkoutUrl: resolvedCheckoutUrl,
@@ -258,10 +298,20 @@ async function handleSessionRequested(
   try {
     const payload = await resolveSessionRequestPayload(session, config);
     activeOrderId = payload.token;
+    currentIdempotencyKey = generateIdempotencyKey();
     await shopPaySession.completeSessionRequest(payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to initialize Shop Pay session.";
     showInlineError(message);
+    try {
+      if (typeof shopPaySession.close === "function") {
+        shopPaySession.close();
+      } else if (typeof shopPaySession.abort === "function") {
+        shopPaySession.abort();
+      }
+    } catch {
+      // Ignore SDK close/abort errors when failing session initialization
+    }
     currentHostCallbacks?.onPaymentError?.(message);
   }
 }
@@ -301,6 +351,11 @@ async function handlePaymentConfirmationRequested(
       throw new Error("Shop Pay session token is missing.");
     }
 
+    if (!currentIdempotencyKey) {
+      currentIdempotencyKey = generateIdempotencyKey();
+    }
+
+    const consentCtx = getCustomerContext();
     const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -309,20 +364,26 @@ async function handlePaymentConfirmationRequested(
         sessionId: session.sessionId ?? token,
         invoiceId: session.invoiceId,
         methodAlias: session.methodAlias || "shoppay",
+        idempotencyKey: currentIdempotencyKey,
         paymentMethodData,
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
+        acceptedTerms: consentCtx?.acceptedTerms,
+        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
       }),
     });
 
     const result = (await response.json().catch(() => ({
       success: false,
       errorMessage: `Shop Pay payment confirmation failed (HTTP ${response.status}).`,
-    }))) as ProcessPaymentResultDto;
+    }))) as ShopPayCaptureOrderResultDto;
 
-    if (response.ok && result.success) {
+    const isPending = result.isPending === true || result.status === "pending";
+    const requiresAction = result.requiresAction === true || result.status === "requires_action";
+
+    if (response.ok && (result.success || isPending)) {
       try {
-        await shopPaySession.completePaymentConfirmationRequest?.();
+        await shopPaySession.completePaymentConfirmationRequest?.({});
       } catch {
         // Ignore SDK confirmation callback errors after successful capture
       }
@@ -330,18 +391,34 @@ async function handlePaymentConfirmationRequested(
       if (typeof currentHostCallbacks?.onPaymentSuccess === "function") {
         currentHostCallbacks.onPaymentSuccess(result);
       } else {
-        const targetUrl =
-          result.redirectUrl || `/checkout/confirmation/${result.invoiceId || session.invoiceId || ""}`;
-        safeAdapterRedirect(targetUrl);
+        const resolvedInvoiceId = result.invoiceId || session.invoiceId || "";
+        const fallbackUrl = isPending
+          ? `/checkout/return?invoiceId=${encodeURIComponent(resolvedInvoiceId)}&provider=${encodeURIComponent(providerAlias)}`
+          : `/checkout/confirmation/${resolvedInvoiceId}`;
+        safeAdapterRedirect(result.redirectUrl || fallbackUrl);
       }
       return;
+    }
+
+    if (requiresAction) {
+      const actionUrl =
+        readNonEmptyString(result.actionUrl) || readNonEmptyString(result.actionRequired?.redirectUrl);
+      if (actionUrl) {
+        try {
+          await shopPaySession.completePaymentConfirmationRequest?.({});
+        } catch {
+          // Ignore SDK confirmation callback errors before action redirect
+        }
+        safeAdapterRedirect(actionUrl);
+        return;
+      }
     }
 
     const errorMessage = result.errorMessage || result.error || "Shop Pay payment confirmation failed.";
     showInlineError(errorMessage);
     try {
       await shopPaySession.completePaymentConfirmationRequest?.({
-        errors: [{ message: errorMessage }],
+        errors: [{ type: "generalError", message: errorMessage }],
       });
     } catch {
       // Ignore SDK error notification failures
@@ -352,7 +429,7 @@ async function handlePaymentConfirmationRequested(
     showInlineError(message);
     try {
       await shopPaySession.completePaymentConfirmationRequest?.({
-        errors: [{ message }],
+        errors: [{ type: "generalError", message }],
       });
     } catch {
       // Ignore SDK error notification failures
@@ -397,6 +474,7 @@ async function teardownAdapter(): Promise<void> {
   currentContainer = null;
   currentHostCallbacks = null;
   activeOrderId = null;
+  currentIdempotencyKey = null;
   isCapturing = false;
   boundSessionRequestedHandler = null;
   boundConfirmationRequestedHandler = null;
@@ -425,7 +503,7 @@ const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
         throw new Error("Shop Pay SDK not loaded. Ensure the Shop Pay script URL is accessible.");
       }
 
-      const config = (session.sdkConfiguration ?? {}) as ShopPaySdkConfig;
+      const config: ShopPaySdkConfig = { ...((session.sdkConfiguration ?? {}) as ShopPaySdkConfig) };
       const shopId = parseShopId(config.shopId);
       const clientId = typeof config.clientId === "string" ? config.clientId.trim() : "";
 
@@ -472,6 +550,11 @@ const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
       };
       boundWindowClosedHandler = (): void => {
         isCapturing = false;
+        activeOrderId = null;
+        currentIdempotencyKey = null;
+        config.token = undefined;
+        config.orderId = undefined;
+        config.checkoutUrl = undefined;
       };
 
       shopPaySession.addEventListener("sessionrequested", boundSessionRequestedHandler);

@@ -38,4 +38,21 @@ public class CalculateBasketParameters
     /// When null, all of ShippingAmount is treated as taxable (subject to shipping tax configuration).
     /// </summary>
     public decimal? TaxableShippingAmountOverride { get; init; }
+
+    /// <summary>
+    /// Optional selected payment provider alias for payment method fee / surcharge calculation.
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Optional selected payment method alias for payment method fee / surcharge calculation.
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears any previously persisted selected payment provider/method
+    /// from protected basket metadata so stale payment fees are removed (e.g. null selection,
+    /// zero-total orders, or express checkout).
+    /// </summary>
+    public bool ClearPaymentMethodSelection { get; init; }
 }

@@ -419,7 +419,7 @@ describe("Shop Pay Payment Adapter", () => {
     expect(errorEl?.textContent).toBe("Card declined by Shop Pay.");
     expect(errorEl?.classList.contains("hidden")).toBe(false);
     expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledWith({
-      errors: [{ message: "Card declined by Shop Pay." }],
+      errors: [{ type: "generalError", message: "Card declined by Shop Pay." }],
     });
     expect(onPaymentError).toHaveBeenCalledWith("Card declined by Shop Pay.");
     expect(onPaymentSuccess).not.toHaveBeenCalled();

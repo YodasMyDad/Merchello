@@ -9,9 +9,11 @@ import type {
   ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
+  GiftCardCheckoutResultDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
   RegionDto,
+  SavedCustomerAddressDto,
   ShippingGroupDto,
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
@@ -25,6 +27,7 @@ export interface ApiResultBase {
   message?: string;
   errorMessage?: string;
   errors?: Record<string, string>;
+  warnings?: string[];
 }
 
 export interface InitializeCheckoutPayload {
@@ -80,8 +83,11 @@ export interface DiscountResponse extends ApiResultBase {
 }
 
 export interface ValidatePasswordResponse {
+  success?: boolean;
   isValid: boolean;
   errors: string[];
+  message?: string;
+  errorMessage?: string;
 }
 
 export interface SignInResponse {
@@ -134,6 +140,8 @@ export interface ExpressProcessPayload {
   paymentToken: string;
   customerData: ExpressCustomerData;
   providerData?: Record<string, unknown>;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface ExpressProcessResponse {
@@ -152,6 +160,35 @@ export interface UpsellEventItem {
   displayLocation: number;
 }
 
+export interface RecoverUnavailableItemDto {
+  lineItemId: string;
+  sku?: string | null;
+  name?: string | null;
+  hasStock: boolean;
+  canShipToLocation: boolean;
+  statusMessage?: string | null;
+}
+
+export interface RecoverBasketResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  hasUnavailableItems?: boolean;
+  unavailableItems?: RecoverUnavailableItemDto[];
+  warnings?: string[];
+}
+
+export interface ValidateRecoveryTokenResponse {
+  valid: boolean;
+  message?: string;
+  basketTotal?: number;
+  formattedTotal?: string;
+  itemCount?: number;
+  customerEmail?: string | null;
+}
+
+export interface UnsubscribeRecoveryResponse extends ApiResultBase {
+  maskedEmail?: string | null;
+}
+
 function resolveApiUrl(url: string): string {
   if (!url.startsWith("/")) {
     return url;
@@ -161,6 +198,77 @@ function resolveApiUrl(url: string): string {
     return url;
   }
   return `${baseUrl.replace(/\/+$/, "")}${url}`;
+}
+
+export function resolveActiveStoreKey(): string | null {
+  const fromPayment = window.MerchelloPayment?.storeKey?.trim();
+  if (fromPayment) {
+    return fromPayment;
+  }
+  const fromStore = window.merchelloStore?.storeKey?.trim();
+  if (fromStore) {
+    return fromStore;
+  }
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
+    if (meta) {
+      return meta;
+    }
+  }
+  if (typeof window !== "undefined" && window.location?.search) {
+    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
+    if (fromQuery) {
+      return fromQuery;
+    }
+  }
+  return null;
+}
+
+export function resolveCheckoutBaseUrl(): string {
+  const raw =
+    window.MerchelloPayment?.checkoutBaseUrl?.trim() ||
+    window.merchelloStore?.checkoutUrl?.trim() ||
+    "/checkout";
+  const normalized = raw.replace(/\/+$/, "");
+  if (!normalized || !normalized.startsWith("/")) {
+    return "/checkout";
+  }
+  return normalized;
+}
+
+export function resolveStoreHomeUrl(): string {
+  const raw =
+    window.MerchelloPayment?.storeHomeUrl?.trim() ||
+    window.merchelloStore?.homeUrl?.trim() ||
+    "/";
+  return raw.startsWith("/") ? raw : "/";
+}
+
+function mergeStoreHeader(existing?: HeadersInit): HeadersInit | undefined {
+  const storeKey = resolveActiveStoreKey();
+  if (!storeKey) {
+    return existing;
+  }
+
+  if (existing instanceof Headers) {
+    const merged = new Headers(existing);
+    if (!merged.has("X-Merchello-Store")) {
+      merged.set("X-Merchello-Store", storeKey);
+    }
+    return merged;
+  }
+
+  if (Array.isArray(existing)) {
+    const hasHeader = existing.some(([k]) => k.toLowerCase() === "x-merchello-store");
+    return hasHeader ? existing : [...existing, ["X-Merchello-Store", storeKey]];
+  }
+
+  const record: Record<string, string> = { ...(existing ?? {}) };
+  const hasHeader = Object.keys(record).some((k) => k.toLowerCase() === "x-merchello-store");
+  if (!hasHeader) {
+    record["X-Merchello-Store"] = storeKey;
+  }
+  return record;
 }
 
 export async function fetchWithTimeout(
@@ -185,12 +293,18 @@ export async function fetchWithTimeout(
 
   const timeoutId = window.setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
 
+  const mergedHeaders = mergeStoreHeader(options.headers);
+  const requestInit: RequestInit = {
+    credentials: "include",
+    ...options,
+    signal: controller.signal,
+  };
+  if (mergedHeaders !== undefined) {
+    requestInit.headers = mergedHeaders;
+  }
+
   try {
-    return await fetch(resolveApiUrl(url), {
-      credentials: "include",
-      ...options,
-      signal: controller.signal,
-    });
+    return await fetch(resolveApiUrl(url), requestInit);
   } finally {
     window.clearTimeout(timeoutId);
     if (externalSignal) {
@@ -239,6 +353,7 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
     const record = data as Record<string, unknown>;
     const msg =
       (typeof record.errorMessage === "string" && record.errorMessage) ||
+      (typeof record.error === "string" && record.error) ||
       (typeof record.message === "string" && record.message) ||
       (typeof record.detail === "string" && record.detail) ||
       (typeof record.title === "string" && record.title) ||
@@ -354,6 +469,7 @@ export class CheckoutApiClient {
     return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-email`, {
       method: "POST",
       body: JSON.stringify({ email }),
+      keepalive: true,
       signal,
     });
   }
@@ -362,6 +478,28 @@ export class CheckoutApiClient {
     return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-address`, {
       method: "POST",
       body: JSON.stringify(payload),
+      keepalive: true,
+      signal,
+    });
+  }
+
+  public async recoverBasket(token: string, signal?: AbortSignal): Promise<RecoverBasketResponse> {
+    return fetchJson<RecoverBasketResponse>(`${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}`, {
+      signal,
+    });
+  }
+
+  public async validateRecoveryToken(token: string, signal?: AbortSignal): Promise<ValidateRecoveryTokenResponse> {
+    return fetchJson<ValidateRecoveryTokenResponse>(
+      `${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}/validate`,
+      { signal },
+    );
+  }
+
+  public async unsubscribeRecovery(token: string, signal?: AbortSignal): Promise<UnsubscribeRecoveryResponse> {
+    return fetchJson<UnsubscribeRecoveryResponse>(`${CHECKOUT_BASE_URL}/recover/unsubscribe`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
       signal,
     });
   }
@@ -424,7 +562,41 @@ export class CheckoutApiClient {
   }
 
   public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
-    return fetchJson<CheckoutPaymentOptionsDto>(`${CHECKOUT_BASE_URL}/payment-options`, { signal });
+    const result = await fetchJson<CheckoutPaymentOptionsDto & Partial<ApiResultBase>>(
+      `${CHECKOUT_BASE_URL}/payment-options`,
+      { signal },
+    );
+    if (result.success === false || !Array.isArray(result.providers)) {
+      throw new Error(result.errorMessage || result.message || "Unable to load payment methods.");
+    }
+    return result;
+  }
+
+  public async selectPaymentMethod(
+    payload: { providerAlias?: string | null; methodAlias?: string | null },
+    signal?: AbortSignal,
+  ): Promise<CheckoutBasketDto> {
+    return fetchJson<CheckoutBasketDto>(`${CHECKOUT_BASE_URL}/payment-method`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async completeFreeOrder(
+    payload?: {
+      purchaseOrder?: string | null;
+      idempotencyKey?: string | null;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<ProcessPaymentResultDto> {
+    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/complete-free-order`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+      signal,
+    });
   }
 
   public async initiatePayment(
@@ -434,6 +606,8 @@ export class CheckoutApiClient {
       returnUrl: string;
       cancelUrl: string;
       savePaymentMethod?: boolean;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -445,7 +619,14 @@ export class CheckoutApiClient {
   }
 
   public async processSavedPayment(
-    payload: { invoiceId?: string | null; savedPaymentMethodId: string; idempotencyKey: string },
+    payload: {
+      invoiceId?: string | null;
+      savedPaymentMethodId: string;
+      idempotencyKey: string;
+      confirmedPaymentIntentId?: string | null;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
     return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
@@ -462,6 +643,8 @@ export class CheckoutApiClient {
       methodAlias?: string | null;
       formData: Record<string, string>;
       idempotencyKey?: string;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
@@ -571,6 +754,45 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async getAppliedGiftCards(signal?: AbortSignal): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards`, { signal });
+  }
+
+  public async applyGiftCard(
+    code: string,
+    pin?: string | null,
+    amount?: number | null,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code, pin: pin || null, amount: amount ?? null }),
+      signal,
+    });
+  }
+
+  public async removeGiftCard(
+    giftCardId: string,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(
+      `${CHECKOUT_BASE_URL}/gift-cards/${encodeURIComponent(giftCardId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
+  }
+
+  public async getSavedAddresses(signal?: AbortSignal): Promise<SavedCustomerAddressDto[]> {
+    const response = await fetchWithTimeout(`${CHECKOUT_BASE_URL}/saved-addresses`, { signal });
+    if (!response.ok) {
+      return [];
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? (data as SavedCustomerAddressDto[]) : [];
   }
 }
 

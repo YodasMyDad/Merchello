@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Strings;
@@ -314,6 +315,106 @@ public class StorefrontUpsellControllerTests
         capturedImpressions.Impressions[0].ProductIds.Count.ShouldBe(2);
         capturedImpressions.Impressions[0].ProductIds.ShouldContain(firstProductId);
         capturedImpressions.Impressions[0].ProductIds.ShouldContain(secondProductId);
+    }
+
+    [Fact]
+    public async Task GetSuggestions_ResolvesUmbracoMediaUsingPropertyEditorAlias_NotContentTypeAlias()
+    {
+        var mediaKey = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var productRootId = Guid.NewGuid();
+        var expectedMediaPath = "/media/test/beanie-knit.jpg";
+
+        var propertyTypeMock = new Mock<IPropertyType>();
+        propertyTypeMock.SetupGet(pt => pt.Alias).Returns("umbracoFile");
+        propertyTypeMock.SetupGet(pt => pt.PropertyEditorAlias).Returns("Umbraco.ImageCropper");
+
+        var propertyMock = new Mock<IProperty>();
+        propertyMock.SetupGet(p => p.Alias).Returns("umbracoFile");
+        propertyMock.SetupGet(p => p.PropertyType).Returns(propertyTypeMock.Object);
+        propertyMock.Setup(p => p.GetValue(null, null, false)).Returns("{\"src\":\"/media/test/beanie-knit.jpg\"}");
+
+        var properties = new PropertyCollection([propertyMock.Object]);
+
+        var contentTypeMock = new Mock<ISimpleContentType>();
+        contentTypeMock.SetupGet(ct => ct.Alias).Returns("Image");
+
+        var mediaMock = new Mock<IMedia>();
+        mediaMock.SetupGet(m => m.Key).Returns(mediaKey);
+        mediaMock.SetupGet(m => m.ContentType).Returns(contentTypeMock.Object);
+        mediaMock.SetupGet(m => m.Properties).Returns(properties);
+
+        var generatorMock = new Mock<IMediaUrlGenerator>();
+        string? outPath = expectedMediaPath;
+        generatorMock
+            .Setup(g => g.TryGetMediaPath("Umbraco.ImageCropper", It.IsAny<object?>(), out outPath))
+            .Returns(true);
+
+        var mediaUrlGenerators = new MediaUrlGeneratorCollection(() => [generatorMock.Object]);
+
+        _mediaServiceMock
+            .Setup(x => x.GetById(mediaKey))
+            .Returns(mediaMock.Object);
+
+        var basket = CreateBasket("US", null);
+        var displayContext = CreateDisplayContext("US", null);
+        _checkoutServiceMock
+            .Setup(x => x.GetBasket(It.IsAny<GetBasketParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(basket);
+        _upsellContextBuilderMock
+            .Setup(x => x.BuildLineItemsAsync(It.IsAny<IEnumerable<LineItem>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([CreateContextLineItem()]);
+        _storefrontContextServiceMock
+            .Setup(x => x.GetDisplayContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(displayContext);
+        _upsellEngineMock
+            .Setup(x => x.GetSuggestionsForLocationAsync(
+                It.IsAny<UpsellContext>(),
+                UpsellDisplayLocation.Basket,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new UpsellSuggestion
+                {
+                    UpsellRuleId = Guid.NewGuid(),
+                    Heading = "Complete Your Look",
+                    Products =
+                    [
+                        new UpsellProduct
+                        {
+                            ProductId = productId,
+                            ProductRootId = productRootId,
+                            Name = "Knit Beanie",
+                            Images = [mediaKey.ToString()]
+                        }
+                    ]
+                }
+            ]);
+
+        var controller = new StorefrontUpsellController(
+            _upsellEngineMock.Object,
+            _analyticsServiceMock.Object,
+            _checkoutServiceMock.Object,
+            _upsellContextBuilderMock.Object,
+            _storefrontContextServiceMock.Object,
+            _checkoutSessionServiceMock.Object,
+            _mediaServiceMock.Object,
+            mediaUrlGenerators,
+            _richTextRendererMock.Object);
+
+        var actionResult = await controller.GetSuggestions(
+            UpsellDisplayLocation.Basket,
+            null,
+            null,
+            CancellationToken.None);
+
+        var okResult = actionResult.ShouldBeOfType<OkObjectResult>();
+        var suggestions = okResult.Value.ShouldBeOfType<List<UpsellSuggestionDto>>();
+        suggestions.Count.ShouldBe(1);
+        suggestions[0].Products[0].ImageUrl.ShouldBe(expectedMediaPath);
+
+        var mediaUrlResolver = new MediaUrlResolver(_mediaServiceMock.Object, mediaUrlGenerators);
+        mediaUrlResolver.ResolveMediaUrl(mediaKey).ShouldBe(expectedMediaPath);
     }
 
     private static Basket CreateBasket(string shippingCountryCode, string? shippingRegionCode)

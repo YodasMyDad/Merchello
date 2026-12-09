@@ -211,6 +211,21 @@ public class Product
     public List<ProductPackage> PackageConfigurations { get; set; } = [];
 
     /// <summary>
+    /// Whether this product variant is a bundle/composite kit composed of other product variants (P5.2).
+    /// </summary>
+    public bool IsBundle { get; set; }
+
+    /// <summary>
+    /// Controls whether bundle inventory/fulfilment is PrePacked or ExplodeComponents (P5.2).
+    /// </summary>
+    public BundleFulfilmentMode BundleFulfilmentMode { get; set; } = BundleFulfilmentMode.PrePacked;
+
+    /// <summary>
+    /// Component variants belonging to this bundle when <see cref="IsBundle"/> is true (P5.2).
+    /// </summary>
+    public virtual ICollection<ProductBundleComponent> BundleComponents { get; set; } = [];
+
+    /// <summary>
     /// Total stock across all warehouses.
     /// </summary>
     public int TotalStock => ProductWarehouses?.Sum(pw => pw.Stock) ?? 0;

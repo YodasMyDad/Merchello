@@ -1,3 +1,5 @@
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Models;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -13,6 +15,18 @@ public class MerchelloProductViewModel : IContentModel
         IPublishedContent content,
         ProductRoot productRoot,
         Product selectedVariant)
+        : this(content, productRoot, selectedVariant, null, null, null)
+    {
+    }
+
+    public MerchelloProductViewModel(
+        IPublishedContent content,
+        ProductRoot productRoot,
+        Product selectedVariant,
+        string? culture,
+        ProductRootTranslationDto? translation = null,
+        IReadOnlyList<ProductAlternateUrl>? alternateUrls = null,
+        string? storePathPrefix = null)
     {
         Content = content;
         ProductRoot = productRoot;
@@ -20,7 +34,37 @@ public class MerchelloProductViewModel : IContentModel
         AllVariants = productRoot.Products.ToList().AsReadOnly();
         VariantOptions = productRoot.ProductOptions.Where(o => o.IsVariant).ToList().AsReadOnly();
         AddOnOptions = productRoot.ProductOptions.Where(o => !o.IsVariant).ToList().AsReadOnly();
+        Culture = culture;
+        Translation = translation;
+        AlternateUrls = alternateUrls ?? [];
+        StorePathPrefix = string.IsNullOrWhiteSpace(storePathPrefix)
+            ? string.Empty
+            : "/" + storePathPrefix.Trim().Trim('/');
     }
+
+    /// <summary>
+    /// Matched store path prefix (e.g. "/uk" or empty string for root store).
+    /// </summary>
+    public string StorePathPrefix { get; }
+
+    public string? Culture { get; }
+
+    public ProductRootTranslationDto? Translation { get; }
+
+    /// <summary>
+    /// Alternate culture URLs for emitting <c>&lt;link rel="alternate" hreflang="..." /&gt;</c> tags (P4.3).
+    /// </summary>
+    public IReadOnlyList<ProductAlternateUrl> AlternateUrls { get; }
+
+    public string LocalizedRootName =>
+        !string.IsNullOrWhiteSpace(Translation?.RootName)
+            ? Translation.RootName
+            : (ProductRoot.RootName ?? string.Empty);
+
+    public string? LocalizedDescription =>
+        !string.IsNullOrWhiteSpace(Translation?.Description)
+            ? Translation.Description
+            : ProductRoot.Description;
 
     /// <summary>
     /// IContentModel implementation (for Umbraco view compatibility).
@@ -83,13 +127,21 @@ public class MerchelloProductViewModel : IContentModel
         }
     }
 
-    // SEO (from ProductRoot)
-    public string? MetaTitle => ProductRoot.PageTitle ?? ProductRoot.RootName;
-    public string? MetaDescription => ProductRoot.MetaDescription;
+    // SEO (prefers localized translation when available, falls back to ProductRoot default)
+    public string? MetaTitle =>
+        !string.IsNullOrWhiteSpace(Translation?.PageTitle)
+            ? Translation.PageTitle
+            : (!string.IsNullOrWhiteSpace(Translation?.RootName)
+                ? Translation.RootName
+                : (ProductRoot.PageTitle ?? ProductRoot.RootName));
+    public string? MetaDescription =>
+        !string.IsNullOrWhiteSpace(Translation?.MetaDescription)
+            ? Translation.MetaDescription
+            : ProductRoot.MetaDescription;
     public string? CanonicalUrl => ProductRoot.CanonicalUrl;
 
     // URLs
-    public string ProductUrl => $"/{ProductRoot.RootUrl}";
+    public string ProductUrl => $"{StorePathPrefix}/{ProductRoot.RootUrl?.TrimStart('/')}";
     public string SelectedVariantUrl => GetVariantUrl(SelectedVariant);
 
     /// <summary>
@@ -99,7 +151,7 @@ public class MerchelloProductViewModel : IContentModel
     {
         if (string.IsNullOrEmpty(variant.Url) || variant.Default)
             return ProductUrl;
-        return $"/{ProductRoot.RootUrl}/{variant.Url}";
+        return $"{StorePathPrefix}/{ProductRoot.RootUrl?.TrimStart('/')}/{variant.Url.TrimStart('/')}";
     }
 
     /// <summary>

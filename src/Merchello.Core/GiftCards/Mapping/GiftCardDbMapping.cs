@@ -16,6 +16,8 @@ public class GiftCardDbMapping : IEntityTypeConfiguration<GiftCard>
         // Card identification
         builder.Property(x => x.Code).IsRequired().HasMaxLength(50);
         builder.Property(x => x.Pin).HasMaxLength(10);
+        builder.Property(x => x.PinHash).HasMaxLength(256);
+        builder.Property(x => x.ConcurrencyStamp).HasMaxLength(40).IsConcurrencyToken();
 
         // Balance
         builder.Property(x => x.InitialBalance).HasPrecision(18, 4);
@@ -47,7 +49,16 @@ public class GiftCardDbMapping : IEntityTypeConfiguration<GiftCard>
             .OnDelete(DeleteBehavior.NoAction);
 
         // Indexes
-        builder.HasIndex(x => x.Code).IsUnique();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+        builder.HasIndex(x => x.Code)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloGiftCards_Code_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Code })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloGiftCards_StoreId_Code");
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.PurchasedByCustomerId);
         builder.HasIndex(x => x.IssuedToCustomerId);

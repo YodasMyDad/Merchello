@@ -1,10 +1,10 @@
 ---
-description: Learn how Merchello calculates product tax using Tax Groups, geographic overrides, tax-inclusive vs tax-exclusive display, and the 4 built-in tax providers.
+description: Learn how Merchello calculates product tax using Tax Groups, geographic overrides, tax-inclusive vs tax-exclusive display, the tax orchestration pipeline, and the 4 built-in tax providers.
 ---
 
 # Tax System Overview
 
-Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain. Out of the box it supports **four built-in tax providers** (**Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`)), so you can start with simple table rates or delegate rooftop-level compliance to a real-time tax engine.
+Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain, shipping **four built-in tax providers**: **Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -20,30 +20,20 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 
 ## Quick Setup by Region
 
-Choose the starting setup that fits where you collect tax:
-
 | Store Scenario | Recommended Provider | How to Configure |
-|----------------|----------------------|------------------|
-| **Single-rate domestic store** | **Manual Tax Rates** (default) | Open **Merchello > Providers > Tax > Manual Tax Rates > Configure**, create one Tax Group (e.g., `"Standard"` at your national rate), and assign it to every product. |
-| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create Tax Groups for **Standard**, **Reduced**, and **Zero-Rated** goods; add country rate overrides (e.g., `GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** in **Merchello > Settings**; set shipping tax to **Proportional** (see [Shipping Tax](shipping-tax.md)). |
-| **US sales tax (multi-state / county / city)** | **Avalara AvaTax**, **Stripe Tax**, or **TaxJar** | US local county/city/district rates change frequently and cannot be modeled accurately with state-level Manual rates alone. Keep **Display Prices Including Tax** off, enter reasonable fallback Manual rates, and map every Tax Group to provider tax codes in [Tax Providers](tax-providers.md). |
+| --- | --- | --- |
+| **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello > Providers > Tax > Manual Tax Rates > Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
+| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello > Settings**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
+| **US sales tax (multi-state / local)** | **Avalara AvaTax**, **Stripe Tax**, or **TaxJar** | Keep **Display Prices Including Tax** off, enter fallback Manual rates, and map every Tax Group to provider tax codes in [Tax Providers](tax-providers.md). |
 
 ## Tax Groups and Geographic Rates
 
-A **Tax Group** defines a product tax category (e.g., Standard Rate, Reduced Rate, Zero Rate, Exempt) with a fallback rate:
-
-| Property | Description |
-| --- | --- |
-| `Id` | Unique identifier |
-| `Name` | Display name (e.g., `"Standard Rate"`) |
-| `TaxPercentage` | Fallback rate (`0`–`100`) used when no geographic rate matches |
-
-Manage Tax Groups and geographic rates in the backoffice under **Merchello > Providers > Tax > Manual Tax Rates > Configure** (Product tab), and assign a group to each product via `ProductRoot.TaxGroupId`.
+A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello > Providers > Tax > Manual Tax Rates > Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
 
 !!! warning "Preserve `TaxGroupId` end-to-end"
-    `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. Avalara, Stripe Tax, and TaxJar all use this ID to look up your mapped product tax codes.
+    `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. Avalara, Stripe Tax, and TaxJar rely on it to resolve mapped product tax codes.
 
-**Tax Group Rates** override the group's fallback percentage by country or state/province (`TaxGroupId`, ISO `CountryCode`, optional ISO `RegionCode`, `TaxPercentage` `0`–`100`):
+**Tax Group Rates** override the fallback by country or state/province (`TaxGroupId`, ISO `CountryCode`, optional ISO `RegionCode`, `TaxPercentage` `0`–`100`):
 
 ```mermaid
 flowchart LR
@@ -56,99 +46,69 @@ flowchart LR
     US --> TX["US-TX (State): 6.25%"]
 ```
 
-## Rate Lookup Chain
+### Rate Lookup Chain & Caching
 
-[`ITaxService.GetApplicableRateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/ITaxService.cs) resolves product tax rates in strict priority order (returning `0m` if `countryCode` is empty):
+[`ITaxService.GetApplicableRateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/ITaxService.cs) resolves rates in strict priority (returning `0m` if `countryCode` is empty): **1. State/province** (`US-CA` → `7.25%`) → **2. Country** (`US`, `RegionCode = null` → `6%`) → **3. `TaxGroup.TaxPercentage` fallback** (`FR` → `20%`, or `0%` if missing).
 
-1. **State/province rate** (`CountryCode` + `RegionCode`): e.g., `US-CA` → `7.25%`
-2. **Country rate** (`CountryCode`, `RegionCode = null`): e.g., `US-FL` (no state override) → `6%`
-3. **`TaxGroup.TaxPercentage` fallback:** e.g., `FR` (no overrides) → `20%` (`0%` if the group does not exist)
+Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / `Constants.CacheKeys.TaxRatePrefix`, tag `merchello:tax` / `Constants.CacheTags.Tax`). Creating, updating, or deleting tax groups, rates, or shipping tax overrides invalidates `merchello:tax`.
 
-!!! tip "Caching"
-    Resolved rates are cached for 5 minutes via `ICacheService` under prefix `merchello:tax-rate:` (`Constants.CacheKeys.TaxRatePrefix`) and tag `merchello:tax` (`Constants.CacheTags.Tax`). Creating, updating, or deleting tax groups, rates, or shipping tax overrides automatically invalidates `merchello:tax`.
+## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-## Tax-Inclusive vs Tax-Exclusive Pricing
+Configure under **Merchello > Settings > Store** (with live Gross/Net calculator preview) or per `Market`:
 
-Merchello **always stores product prices as net (tax-exclusive) amounts** in your store currency. The **Display Prices Including Tax** setting (`DisplayPricesIncTax` under **Merchello > Settings**; defaults to `false`, with the first-run Setup Wizard automatically applying regional presets such as `true` for UK/EU/AU/NZ and `false` for US/CA; see [Store Settings & Modes](../store-configuration/store-settings.md) and [Price Display](../storefront/price-display.md)) controls how those prices are presented to shoppers:
+- **Net Base Pricing (`PricesIncludeTax = false`, default):** Prices store net of tax; enable `DisplayPricesIncTax = true` to multiply net prices by the visitor's rate for display.
+- **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
+- **B2B Tax-Exempt VAT Stripping:** For `Customer.TaxExempt = true` on a gross catalog, embedded home VAT is stripped first (`net = Round(gross / (1 + homeRate))`, `tax = 0`) so exempt buyers pay true net (`£16.67` on a `£20.00` 20%-VAT item).
+- **Cross-Border Dynamic VAT (`EnableCrossBorderDynamicVat`):** Strips home VAT (`HomeTaxCountryCode`) and re-applies destination VAT (EU OSS/IOSS).
+- **Origin vs. Destination Tax (`TaxCalculationSource`):** Switch between destination-based (default) and warehouse origin-based tax.
 
-Suppose a jacket has a stored net price of **£100.00** and belongs to a **20% VAT** Tax Group:
+Example for a **£100.00** stored net price at **20% VAT**:
 
-| Stage | Tax-Exclusive (`DisplayPricesIncTax = false`, e.g. US) | Tax-Inclusive (`DisplayPricesIncTax = true`, e.g. UK/EU) |
-|-------|--------------------------------------------------------|----------------------------------------------------------|
-| Stored DB price (`Product.Price`) | £100.00 (net) | £100.00 (net) |
+| Stage | Tax-Exclusive (`DisplayPricesIncTax = false`) | Tax-Inclusive (`DisplayPricesIncTax = true`) |
+| --- | --- | --- |
+| Stored `Product.Price` | £100.00 (net) | £100.00 (net) |
 | Product page display | **£100.00** | **£120.00** (`100.00 × 1.20`) |
 | Checkout subtotal display | Subtotal: £100.00 + Tax: £20.00 | Subtotal: **£120.00** (`TaxInclusiveDisplaySubTotal`, *"Includes £20.00 tax"*) |
 | Final invoice total charged | **£120.00** | **£120.00** |
 
-`CheckoutBasketDto` exposes these fields directly so your frontend never has to guess: `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `FormattedTaxInclusiveDisplayDiscount`, `TaxIncludedMessage`, `IsTaxEstimated`, and `TaxEstimationReason`.
+`CheckoutBasketDto` exposes `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `FormattedTaxInclusiveDisplayDiscount`, `TaxIncludedMessage`, `IsTaxEstimated`, and `TaxEstimationReason`.
 
-### Understanding `IsTaxEstimated` and `TaxEstimationReason`
+### `IsTaxEstimated` & `TaxEstimationReason`
 
-When an external tax provider (Avalara, Stripe Tax, or TaxJar) is active, Merchello sets `IsTaxEstimated = true` whenever checkout is displaying a temporary Manual-rate estimate instead of a live provider response. Use this flag to show an *"Estimated tax"* label until the final rate is confirmed:
+When an external provider is active, `IsTaxEstimated = true` signals a temporary Manual-rate estimate:
 
-| `TaxEstimationReason` | What Happened | What Happens at Invoice Creation |
-|-----------------------|---------------|----------------------------------|
-| `"ShippingAddressMissing"` | The shopper hasn't entered a shipping (or billing) country yet, so Merchello cannot call the external provider. | Once the shopper enters an address, Merchello fetches authoritative live rates. |
-| `"ProviderUnavailable"` | The external tax API timed out or returned an error during checkout browsing (`AllowEstimate = true`), so Merchello fell back to Manual rates so checkout stays responsive. | Invoice creation and editing run with `AllowEstimate = false` and **fail closed** (return an error) so an order never locks unverified tax. |
+| `TaxEstimationReason` | Cause | Invoice Creation Behavior |
+| --- | --- | --- |
+| `"ShippingAddressMissing"` | Shopper has not entered a shipping/billing country yet. | Live provider rate fetched once address is provided. |
+| `"ProviderUnavailable"` | External API timed out/errored during checkout browsing (`AllowEstimate = true`); fell back to Manual rates. | Invoice creation/editing runs with `AllowEstimate = false` and **fails closed** so orders never lock unverified tax. |
 
 ## Tax Pipeline Flow
 
-1. `ProductRoot.TaxGroupId` is assigned on the product root.
-2. `LineItemFactory` captures `TaxGroupId` and default `TaxRate` when creating basket line items.
-3. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) resolves rates and invokes [`ITaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
-4. The active provider (Manual centralized math, Avalara, Stripe Tax, or TaxJar) returns line and shipping tax amounts.
-5. Invoice creation locks tax amounts on the invoice and order line items.
+1. `ProductRoot.TaxGroupId` is captured by `LineItemFactory` (with default `TaxRate`) on basket line items.
+2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
+3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it invokes `provider.CalculateOrderTaxAsync()`.
+4. On success, authoritative line and shipping tax amounts apply; on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
+5. Invoice creation locks tax amounts onto the invoice and order line items.
 
 !!! warning "Orchestration boundary"
-    Controllers must never call `ITaxProvider` directly. Always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line item types are sent to external tax providers; `Discount` lines are excluded.
+    Controllers must never call `ITaxProvider` directly — always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external tax providers (`Discount` lines are excluded).
 
 ## Customer Tax Exemptions
 
-For B2B or tax-exempt buyers, configure `Customer.TaxExempt = true` and an optional certificate or VAT registration ID in `Customer.TaxExemptionNumber` (editable under **Merchello > Customers** or via `POST/PUT /umbraco/api/v1/customers`):
+Set `Customer.TaxExempt = true` and optional certificate/VAT ID in `Customer.TaxExemptionNumber` under **Merchello > Customers** or `POST/PUT /umbraco/api/v1/customers`:
 
-- **Authenticated checkout & invoicing:** When a basket or invoice is linked to a tax-exempt `Customer`, `BasketCalculationService`, `InvoiceService`, and `InvoiceEditService` set `TaxOrchestrationRequest.IsTaxExempt = true` and forward `TaxExemptionNumber` to the active tax provider (for example, Avalara AvaTax `exemptionNo`).
-- **Zero-tax calculation:** Both product tax and shipping tax resolve to `0` (`TaxableShipping = 0`, `Tax = 0`) for verified tax-exempt customers so net line prices and net shipping remain authoritative.
-- **Audit preservation:** When GDPR erasure anonymizes a customer, `TaxExemptionNumber` is scrubbed as PII while historical invoice totals and tax jurisdiction codes remain preserved.
+- `BasketCalculationService`, `InvoiceService`, and `InvoiceEditService` set `TaxOrchestrationRequest.IsTaxExempt = true` and forward `TaxExemptionNumber` (e.g., Avalara `exemptionNo`).
+- Product and shipping tax resolve to `0` (`TaxableShipping = 0`, `Tax = 0`).
+- GDPR erasure scrubs `TaxExemptionNumber` as PII while preserving historical invoice totals and tax jurisdiction codes.
 
-## Admin API (`/umbraco/api/v1`)
+## Admin API, Service & Notifications
 
-| Method & Route | Purpose |
-| --- | --- |
-| `GET /umbraco/api/v1/tax-groups` / `/{id}` | List or get tax groups |
-| `POST /umbraco/api/v1/tax-groups` | Create tax group (`name`, `taxPercentage`) |
-| `PUT /umbraco/api/v1/tax-groups/{id}` | Update tax group (`name`, `taxPercentage`) |
-| `DELETE /umbraco/api/v1/tax-groups/{id}` | Delete tax group (fails if referenced by any `ProductRoot`) |
-| `GET / POST /umbraco/api/v1/tax-groups/{taxGroupId}/rates` | List or add geographic rate (`countryCode`, `regionCode`, `taxPercentage`) |
-| `PUT / DELETE /umbraco/api/v1/tax-groups/rates/{rateId}` | Update (`taxPercentage`) or delete geographic rate |
+Admin API (`/umbraco/api/v1`): `GET /tax-groups`, `GET /tax-groups/{id}`, `POST /tax-groups` (`{ name, taxPercentage }`), `PUT /tax-groups/{id}`, `DELETE /tax-groups/{id}` (fails if referenced by any `ProductRoot`), `GET/POST /tax-groups/{taxGroupId}/rates` (`{ countryCode, regionCode, taxPercentage }`), `PUT/DELETE /tax-groups/rates/{rateId}`.
 
-```http
-POST /umbraco/api/v1/tax-groups
-Content-Type: application/json
-
-{ "name": "Standard Rate", "taxPercentage": 20 }
-```
-
-```http
-POST /umbraco/api/v1/tax-groups/{taxGroupId}/rates
-Content-Type: application/json
-
-{ "countryCode": "US", "regionCode": "CA", "taxPercentage": 7.25 }
-```
-
-## Notifications and Key Service Methods
-
-`TaxGroup` mutations publish CRUD notifications (`TaxGroupRate` mutations invalidate cache without separate notifications):
-
-| Operation | Before (Cancelable) | After |
-| --- | --- | --- |
-| Create | `TaxGroupCreatingNotification` | `TaxGroupCreatedNotification` |
-| Update | `TaxGroupSavingNotification` | `TaxGroupSavedNotification` |
-| Delete | `TaxGroupDeletingNotification` | `TaxGroupDeletedNotification` |
-
-Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTaxGroup()`, `CreateTaxGroup()`, `UpdateTaxGroup()`, `DeleteTaxGroup()`, `GetRatesForTaxGroup()`, `CreateTaxGroupRate()`, `UpdateTaxGroupRate()`, `DeleteTaxGroupRate()`.
+`TaxGroup` mutations publish cancelable before / after notifications (`TaxGroupCreating`/`Created`, `TaxGroupSaving`/`Saved`, `TaxGroupDeleting`/`Deleted`); `TaxGroupRate` mutations invalidate cache without separate notifications. Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTaxGroup()`, `CreateTaxGroup()`, `UpdateTaxGroup()`, `DeleteTaxGroup()`, `GetRatesForTaxGroup()`, `CreateTaxGroupRate()`, `UpdateTaxGroupRate()`, `DeleteTaxGroupRate()`.
 
 ## Next Steps
 
 - [Shipping Tax](shipping-tax.md): shipping tax modes, regional overrides, and proportional VAT math
 - [Tax Providers](tax-providers.md): comparing and configuring Manual, Avalara AvaTax, Stripe Tax, and TaxJar
-- [Price Display](../storefront/price-display.md): rendering tax-inclusive prices cleanly in Razor views
+- [Price Display](../storefront/price-display.md): rendering tax-inclusive prices in Razor views

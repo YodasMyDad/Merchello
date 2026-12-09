@@ -56,6 +56,11 @@ public class UpdateEmailConfigurationParameters
     public string? FromExpression { get; set; }
 
     /// <summary>
+    /// Expression for the Reply-To header. Supports {{token}} syntax.
+    /// </summary>
+    public string? ReplyToExpression { get; set; }
+
+    /// <summary>
     /// Optional description for this email configuration.
     /// </summary>
     public string? Description { get; set; }

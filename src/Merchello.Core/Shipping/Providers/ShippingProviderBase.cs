@@ -102,6 +102,9 @@ public abstract class ShippingProviderBase : IShippingProvider
             ProviderKey = quote.ProviderKey,
             ProviderName = quote.ProviderName,
             ServiceLevels = filteredLevels,
+            Metadata = quote.Metadata,
+            IsFallbackRate = quote.IsFallbackRate,
+            FallbackReason = quote.FallbackReason,
             Errors = quote.Errors
         };
     }

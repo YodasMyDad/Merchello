@@ -174,6 +174,9 @@ public class MolliePaymentProviderTests : IDisposable
         var captureResult = await provider.CapturePaymentAsync("tr_WDqYK6vllg", 10m, "EUR");
         captureResult.Success.ShouldBeFalse();
 
+        var voidResult = await provider.VoidPaymentAsync("tr_WDqYK6vllg");
+        voidResult.Success.ShouldBeFalse();
+
         var refundResult = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
@@ -253,6 +256,8 @@ public class MolliePaymentProviderTests : IDisposable
         sent.RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payments");
         sent.AuthorizationScheme.ShouldBe("Bearer");
         sent.AuthorizationParameter.ShouldBe(TestApiKey);
+        sent.Headers.ShouldContainKey("Idempotency-Key");
+        sent.Headers["Idempotency-Key"].ShouldNotBeNullOrWhiteSpace();
 
         using var doc = JsonDocument.Parse(sent.Body!);
         var root = doc.RootElement;
@@ -265,10 +270,61 @@ public class MolliePaymentProviderTests : IDisposable
             .ShouldBe($"https://shop.example.com/checkout/cancel?step=payment&invoiceId={invoiceId}&provider=mollie");
         root.GetProperty("webhookUrl").GetString()
             .ShouldBe("https://shop.example.com/umbraco/merchello/webhooks/payments/mollie");
-        root.GetProperty("profileId").GetString().ShouldBe("pfl_QkEhN94Ba");
+        // Standard test_/live_ API keys are already profile-scoped: profileId and testmode must be omitted to avoid 422
+        root.TryGetProperty("profileId", out _).ShouldBeFalse();
+        root.TryGetProperty("testmode", out _).ShouldBeFalse();
         root.GetProperty("metadata").GetProperty("invoiceId").GetString().ShouldBe(invoiceId.ToString());
         root.TryGetProperty("method", out _).ShouldBeFalse();
         root.TryGetProperty("captureMode", out _).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("test_dHar4XY7LxsDOtmnkVtjNVWXLSlXsM", true, false, false)]
+    [InlineData("live_dHar4XY7LxsDOtmnkVtjNVWXLSlXsM", false, false, false)]
+    [InlineData("access_oauth_org_token_12345", true, true, true)]
+    [InlineData("access_oauth_org_token_12345", false, true, false)]
+    public async Task CreatePaymentSessionAsync_ProfileIdAndTestmode_OnlySerializedForOAuthOrOrgTokens(
+        string apiKey,
+        bool isTestMode,
+        bool expectProfileId,
+        bool expectTestmode)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
+            {
+                "id": "tr_oauth_123",
+                "status": "open",
+                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/tr_oauth_123" } }
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler, isTestMode: isTestMode, extraConfig: new Dictionary<string, string>
+        {
+            ["apiKey"] = apiKey,
+            ["profileId"] = "pfl_QkEhN94Ba"
+        });
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = 30m,
+            Currency = "EUR",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel"
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(handler.Requests.Single().Body!);
+        doc.RootElement.TryGetProperty("profileId", out var profileEl).ShouldBe(expectProfileId);
+        if (expectProfileId)
+        {
+            profileEl.GetString().ShouldBe("pfl_QkEhN94Ba");
+        }
+
+        doc.RootElement.TryGetProperty("testmode", out var testmodeEl).ShouldBe(expectTestmode);
+        if (expectTestmode)
+        {
+            testmodeEl.GetBoolean().ShouldBeTrue();
+        }
     }
 
     [Theory]
@@ -312,9 +368,9 @@ public class MolliePaymentProviderTests : IDisposable
     {
         var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
             {
-                "id": "tr_ideal_123",
+                "id": "tr_card_123",
                 "status": "open",
-                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/ideal/tr_ideal_123" } }
+                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/creditcard/tr_card_123" } }
             }
             """));
 
@@ -326,7 +382,7 @@ public class MolliePaymentProviderTests : IDisposable
         var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = Guid.NewGuid(),
-            MethodAlias = "ideal",
+            MethodAlias = "creditcard",
             Amount = 25m,
             Currency = "EUR",
             ReturnUrl = "https://localhost:44391/checkout/return",
@@ -336,9 +392,143 @@ public class MolliePaymentProviderTests : IDisposable
 
         result.Success.ShouldBeTrue();
         using var doc = JsonDocument.Parse(handler.Requests.Single().Body!);
-        doc.RootElement.GetProperty("method").GetString().ShouldBe("ideal");
+        doc.RootElement.GetProperty("method").GetString().ShouldBe("creditcard");
         doc.RootElement.GetProperty("captureMode").GetString().ShouldBe("manual");
         doc.RootElement.TryGetProperty("webhookUrl", out _).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("mollie", true)]
+    [InlineData("creditcard", true)]
+    [InlineData("klarna", true)]
+    [InlineData("ideal", false)]
+    [InlineData("bancontact", false)]
+    [InlineData("banktransfer", false)]
+    [InlineData("eps", false)]
+    [InlineData("przelewy24", false)]
+    public async Task CreatePaymentSessionAsync_ManualCaptureAllowlist_OnlySetsCaptureModeForEligibleMethods(
+        string methodAlias,
+        bool shouldSetManualCapture)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
+            {
+                "id": "tr_allowlist_1",
+                "status": "open",
+                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/tr_allowlist_1" } }
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler, extraConfig: new Dictionary<string, string>
+        {
+            ["captureMode"] = "manual"
+        });
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = methodAlias,
+            Amount = 40m,
+            Currency = "EUR",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel"
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(handler.Requests.Single().Body!);
+        doc.RootElement.TryGetProperty("captureMode", out var captureModeEl).ShouldBe(shouldSetManualCapture);
+        if (shouldSetManualCapture)
+        {
+            captureModeEl.GetString().ShouldBe("manual");
+        }
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_KlarnaMethod_PopulatesLinesAndBillingAddressAndTruncatesDescription()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
+            {
+                "id": "tr_klarna_1",
+                "status": "open",
+                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/klarna/tr_klarna_1" } }
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+        var longDescription = new string('A', 300);
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "klarna",
+            Amount = 120m,
+            Currency = "EUR",
+            Description = longDescription,
+            CustomerName = "Jane Van Der Berg",
+            CustomerEmail = "jane@example.com",
+            BillingPhone = "+31612345678",
+            BillingAddressOne = "Keizersgracht 126",
+            BillingAddressTwo = "Apt 4B",
+            BillingTownCity = "Amsterdam",
+            BillingPostalCode = "1015 CW",
+            BillingRegionCode = "NH",
+            BillingCountryCode = "nl",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel",
+            OrderLines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Nordic Lamp",
+                    Sku = "LAMP-01",
+                    Quantity = 2,
+                    UnitPrice = 50m,
+                    TotalAmount = 100m,
+                    TaxRate = 21m,
+                    TaxAmount = 17.36m,
+                    Type = "physical"
+                },
+                new PaymentRequestLineItem
+                {
+                    Name = "Express Shipping",
+                    Quantity = 1,
+                    UnitPrice = 20m,
+                    TotalAmount = 20m,
+                    TaxRate = 21m,
+                    TaxAmount = 3.47m,
+                    Type = "shipping_fee"
+                }
+            ]
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(handler.Requests.Single().Body!);
+        var root = doc.RootElement;
+        root.GetProperty("method").GetString().ShouldBe("klarna");
+        root.GetProperty("description").GetString()!.Length.ShouldBe(255);
+
+        var billing = root.GetProperty("billingAddress");
+        billing.GetProperty("givenName").GetString().ShouldBe("Jane");
+        billing.GetProperty("familyName").GetString().ShouldBe("Van Der Berg");
+        billing.GetProperty("email").GetString().ShouldBe("jane@example.com");
+        billing.GetProperty("phone").GetString().ShouldBe("+31612345678");
+        billing.GetProperty("streetAndNumber").GetString().ShouldBe("Keizersgracht 126");
+        billing.GetProperty("streetAdditional").GetString().ShouldBe("Apt 4B");
+        billing.GetProperty("postalCode").GetString().ShouldBe("1015 CW");
+        billing.GetProperty("city").GetString().ShouldBe("Amsterdam");
+        billing.GetProperty("region").GetString().ShouldBe("NH");
+        billing.GetProperty("country").GetString().ShouldBe("NL");
+
+        var lines = root.GetProperty("lines");
+        lines.GetArrayLength().ShouldBe(2);
+        lines[0].GetProperty("type").GetString().ShouldBe("physical");
+        lines[0].GetProperty("description").GetString().ShouldBe("Nordic Lamp");
+        lines[0].GetProperty("sku").GetString().ShouldBe("LAMP-01");
+        lines[0].GetProperty("quantity").GetInt32().ShouldBe(2);
+        lines[0].GetProperty("unitPrice").GetProperty("value").GetString().ShouldBe("50.00");
+        lines[0].GetProperty("totalAmount").GetProperty("value").GetString().ShouldBe("100.00");
+        lines[0].GetProperty("vatRate").GetString().ShouldBe("21.00");
+        lines[0].GetProperty("vatAmount").GetProperty("value").GetString().ShouldBe("17.36");
+        lines[1].GetProperty("type").GetString().ShouldBe("shipping_fee");
     }
 
     [Theory]
@@ -483,8 +673,118 @@ public class MolliePaymentProviderTests : IDisposable
         var sent = handler.Requests.ShouldHaveSingleItem();
         sent.Method.ShouldBe(HttpMethod.Post);
         sent.RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payments/tr_auth_123/captures");
+        sent.Headers.ShouldContainKey("Idempotency-Key");
         using var doc = JsonDocument.Parse(sent.Body!);
         doc.RootElement.TryGetProperty("amount", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CapturePaymentAsync_WhenCaptureStatusIsFailed_ReturnsFailure()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
+            {
+                "id": "cpt_failed_1",
+                "status": "failed",
+                "amount": { "currency": "EUR", "value": "80.00" }
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.CapturePaymentAsync("tr_auth_123", amount: 80m, currencyCode: "EUR");
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("capture_failed");
+    }
+
+    // =====================================================
+    // 7b. VoidPaymentAsync (Release Authorization & Open Cancel Fallback)
+    // =====================================================
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.Accepted)]
+    [InlineData(HttpStatusCode.NoContent)]
+    public async Task VoidPaymentAsync_AuthorizedPayment_CallsReleaseAuthorizationWithIdempotencyKey(HttpStatusCode statusCode)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => new HttpResponseMessage(statusCode));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.VoidPaymentAsync("tr_auth_void_1");
+
+        result.Success.ShouldBeTrue();
+        result.TransactionId.ShouldBe("tr_auth_void_1");
+
+        var sent = handler.Requests.ShouldHaveSingleItem();
+        sent.Method.ShouldBe(HttpMethod.Post);
+        sent.RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payments/tr_auth_void_1/release-authorization");
+        sent.Headers.ShouldContainKey("Idempotency-Key");
+        sent.Headers["Idempotency-Key"].ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task VoidPaymentAsync_WhenOpenAndCancelable_FallsBackToDeletePayment()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/release-authorization", StringComparison.Ordinal))
+            {
+                return JsonResponse(HttpStatusCode.UnprocessableEntity, """
+                    { "status": 422, "title": "Unprocessable Entity", "detail": "The payment is open and cannot be released" }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v2/payments/tr_open_cancel_1")
+            {
+                return JsonResponse(HttpStatusCode.OK, """
+                    { "id": "tr_open_cancel_1", "status": "open", "isCancelable": true }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Delete && req.RequestUri!.AbsolutePath == "/v2/payments/tr_open_cancel_1")
+            {
+                return JsonResponse(HttpStatusCode.OK, """{ "id": "tr_open_cancel_1", "status": "canceled" }""");
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.VoidPaymentAsync("tr_open_cancel_1");
+
+        result.Success.ShouldBeTrue();
+        result.TransactionId.ShouldBe("tr_open_cancel_1");
+        handler.Requests.Count.ShouldBe(3);
+        handler.Requests[0].Method.ShouldBe(HttpMethod.Post);
+        handler.Requests[1].Method.ShouldBe(HttpMethod.Get);
+        handler.Requests[2].Method.ShouldBe(HttpMethod.Delete);
+    }
+
+    [Fact]
+    public async Task VoidPaymentAsync_WhenOpenButNotCancelable_FailsWithoutCallingDelete()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post)
+            {
+                return JsonResponse(HttpStatusCode.UnprocessableEntity, """
+                    { "status": 422, "title": "Unprocessable Entity", "detail": "Cannot release authorization" }
+                    """);
+            }
+
+            return JsonResponse(HttpStatusCode.OK, """
+                { "id": "tr_open_nocancel", "status": "open", "isCancelable": false }
+                """);
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.VoidPaymentAsync("tr_open_nocancel");
+
+        result.Success.ShouldBeFalse();
+        handler.Requests.Count.ShouldBe(2);
+        handler.Requests.ShouldNotContain(r => r.Method == HttpMethod.Delete);
     }
 
     [Fact]
@@ -657,6 +957,17 @@ public class MolliePaymentProviderTests : IDisposable
         {
             ["X-Mollie-Signature"] = $"sha256={validHex}"
         })).ShouldBeFalse();
+
+        // Comma-separated rotated signatures: accepts if any candidate matches
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Mollie-Signature"] = $"sha256=0000000000000000000000000000000000000000000000000000000000000000, sha256={validHex}"
+        })).ShouldBeTrue();
+
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Mollie-Signature"] = "sha256=1111, sha256=2222"
+        })).ShouldBeFalse();
     }
 
     [Fact]
@@ -754,6 +1065,201 @@ public class MolliePaymentProviderTests : IDisposable
         result.CurrencyCode.ShouldBe("EUR");
     }
 
+    [Theory]
+    [InlineData("queued", WebhookEventType.RefundCompleted)]
+    [InlineData("pending", WebhookEventType.RefundCompleted)]
+    [InlineData("processing", WebhookEventType.RefundCompleted)]
+    [InlineData("refunded", WebhookEventType.RefundCompleted)]
+    [InlineData("failed", WebhookEventType.Unknown)]
+    [InlineData("canceled", WebhookEventType.Unknown)]
+    public async Task ProcessWebhookAsync_NextGenRefundEntity_PreservesRefundIdAndFiltersStatuses(
+        string refundStatus,
+        WebhookEventType expectedEventType)
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("No HTTP call expected."));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var payload = $$"""
+            {
+                "resource": "event",
+                "id": "event_ref_{{refundStatus}}",
+                "type": "refund.{{refundStatus}}",
+                "entityId": "re_delta_001",
+                "_embedded": {
+                    "entity": {
+                        "resource": "refund",
+                        "id": "re_delta_001",
+                        "paymentId": "tr_parent_001",
+                        "status": "{{refundStatus}}",
+                        "amount": { "currency": "EUR", "value": "15.00" },
+                        "metadata": { "invoiceId": "{{invoiceId}}" }
+                    }
+                }
+            }
+            """;
+
+        var result = await provider.ProcessWebhookAsync(payload, new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(expectedEventType);
+        result.TransactionId.ShouldBe("re_delta_001");
+        result.OriginalTransactionId.ShouldBe("tr_parent_001");
+        result.IsCumulativeRefundAmount.ShouldBeFalse();
+        result.Amount.ShouldBe(15.00m);
+        result.CurrencyCode.ShouldBe("EUR");
+        result.InvoiceId.ShouldBe(invoiceId);
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_ChargebackNextGenAndClassic_MapsDisputeOpenedAndResolved()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+            {
+                "resource": "payment",
+                "id": "tr_classic_cb_1",
+                "status": "paid",
+                "amount": { "currency": "EUR", "value": "80.00" },
+                "amountChargedBack": { "currency": "EUR", "value": "80.00" },
+                "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+            """));
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        // 1. Classic id=tr_* webhook with amountChargedBack > 0
+        var classicResult = await provider.ProcessWebhookAsync("id=tr_classic_cb_1", new Dictionary<string, string>());
+        classicResult.Success.ShouldBeTrue();
+        classicResult.EventType.ShouldBe(WebhookEventType.DisputeOpened);
+        classicResult.TransactionId.ShouldBe("tr_classic_cb_1");
+        classicResult.OriginalTransactionId.ShouldBe("tr_classic_cb_1");
+        classicResult.Amount.ShouldBe(80.00m);
+        classicResult.InvoiceId.ShouldBe(invoiceId);
+
+        // 2. Next-Gen chargeback.received
+        var receivedPayload = $$"""
+            {
+                "resource": "event",
+                "id": "event_chb_1",
+                "type": "chargeback.received",
+                "entityId": "chb_n9z0tp",
+                "_embedded": {
+                    "entity": {
+                        "resource": "chargeback",
+                        "id": "chb_n9z0tp",
+                        "paymentId": "tr_pay_cb_1",
+                        "amount": { "currency": "EUR", "value": "45.00" },
+                        "reason": { "code": "AM04", "description": "Insufficient funds" },
+                        "metadata": { "invoiceId": "{{invoiceId}}" }
+                    }
+                }
+            }
+            """;
+
+        var receivedResult = await provider.ProcessWebhookAsync(receivedPayload, new Dictionary<string, string>());
+        receivedResult.Success.ShouldBeTrue();
+        receivedResult.EventType.ShouldBe(WebhookEventType.DisputeOpened);
+        receivedResult.TransactionId.ShouldBe("chb_n9z0tp");
+        receivedResult.OriginalTransactionId.ShouldBe("tr_pay_cb_1");
+        receivedResult.Amount.ShouldBe(45.00m);
+        receivedResult.Reason.ShouldBe("AM04: Insufficient funds");
+        receivedResult.DisputeOutcome.ShouldBeNull();
+
+        // 3. Next-Gen chargeback.reversed
+        var reversedPayload = $$"""
+            {
+                "resource": "event",
+                "id": "event_chb_2",
+                "type": "chargeback.reversed",
+                "entityId": "chb_n9z0tp",
+                "_embedded": {
+                    "entity": {
+                        "resource": "chargeback",
+                        "id": "chb_n9z0tp",
+                        "paymentId": "tr_pay_cb_1",
+                        "amount": { "currency": "EUR", "value": "45.00" },
+                        "reversedAt": "2026-04-01T10:00:00+00:00"
+                    }
+                }
+            }
+            """;
+
+        var reversedResult = await provider.ProcessWebhookAsync(reversedPayload, new Dictionary<string, string>());
+        reversedResult.Success.ShouldBeTrue();
+        reversedResult.EventType.ShouldBe(WebhookEventType.DisputeResolved);
+        reversedResult.TransactionId.ShouldBe("chb_n9z0tp");
+        reversedResult.OriginalTransactionId.ShouldBe("tr_pay_cb_1");
+        reversedResult.DisputeOutcome.ShouldBe("won");
+    }
+
+    [Fact]
+    public async Task ValidateAndProcessWebhookAsync_PaymentLinkId_FetchesPaymentsAndResolvesInvoiceId()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v2/payment-links/pl_4Y0eZitmBnQ6IDoEaVLfo")
+            {
+                return JsonResponse(HttpStatusCode.OK, """
+                    { "resource": "payment-link", "id": "pl_4Y0eZitmBnQ6IDoEaVLfo", "description": "Invoice link" }
+                    """);
+            }
+
+            if (req.RequestUri!.AbsolutePath == "/v2/payment-links/pl_4Y0eZitmBnQ6IDoEaVLfo/payments")
+            {
+                return JsonResponse(HttpStatusCode.OK, $$"""
+                    {
+                        "count": 1,
+                        "_embedded": {
+                            "payments": [
+                                {
+                                    "resource": "payment",
+                                    "id": "tr_from_link_1",
+                                    "status": "paid",
+                                    "amount": { "currency": "EUR", "value": "120.00" },
+                                    "description": "Invoice #{{invoiceId}}"
+                                }
+                            ]
+                        }
+                    }
+                    """);
+            }
+
+            return JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        // Classic id=pl_* validation & processing
+        (await provider.ValidateWebhookAsync("id=pl_4Y0eZitmBnQ6IDoEaVLfo", new Dictionary<string, string>())).ShouldBeTrue();
+
+        var classicResult = await provider.ProcessWebhookAsync("id=pl_4Y0eZitmBnQ6IDoEaVLfo", new Dictionary<string, string>());
+        classicResult.Success.ShouldBeTrue();
+        classicResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        classicResult.TransactionId.ShouldBe("tr_from_link_1");
+        classicResult.Amount.ShouldBe(120.00m);
+        classicResult.CurrencyCode.ShouldBe("EUR");
+        classicResult.InvoiceId.ShouldBe(invoiceId);
+
+        // Next-Gen payment-link.paid processing
+        var nextGenPayload = """
+            {
+                "resource": "event",
+                "id": "event_pl_1",
+                "type": "payment-link.paid",
+                "entityId": "pl_4Y0eZitmBnQ6IDoEaVLfo"
+            }
+            """;
+
+        var nextGenResult = await provider.ProcessWebhookAsync(nextGenPayload, new Dictionary<string, string>());
+        nextGenResult.Success.ShouldBeTrue();
+        nextGenResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        nextGenResult.EventId.ShouldBe("event_pl_1");
+        nextGenResult.TransactionId.ShouldBe("tr_from_link_1");
+        nextGenResult.InvoiceId.ShouldBe(invoiceId);
+    }
+
     // =====================================================
     // 10. Webhook Simulator & Payment Links
     // =====================================================
@@ -766,7 +1272,7 @@ public class MolliePaymentProviderTests : IDisposable
         var provider = await CreateConfiguredProviderAsync(handler, isTestMode: true);
 
         var templates = await provider.GetWebhookEventTemplatesAsync();
-        templates.Count.ShouldBe(6);
+        templates.Count.ShouldBe(8);
 
         var invoiceId = Guid.NewGuid();
         foreach (var template in templates)
@@ -789,7 +1295,21 @@ public class MolliePaymentProviderTests : IDisposable
             var processed = await provider.ProcessWebhookAsync(payload, headers);
             processed.Success.ShouldBeTrue();
             processed.EventType.ShouldBe(template.MerchelloEventType);
-            processed.TransactionId.ShouldBe("tr_sim_12345");
+            if (template.Category == WebhookEventCategory.Dispute)
+            {
+                processed.TransactionId.ShouldNotBeNull();
+                processed.TransactionId!.StartsWith("chb_", StringComparison.Ordinal).ShouldBeTrue();
+                processed.OriginalTransactionId.ShouldBe("tr_sim_12345");
+                if (template.EventType == "chargeback.reversed")
+                {
+                    processed.DisputeOutcome.ShouldBe("won");
+                }
+            }
+            else
+            {
+                processed.TransactionId.ShouldBe("tr_sim_12345");
+            }
+
             processed.InvoiceId.ShouldBe(invoiceId);
             processed.Amount.ShouldBe(42.50m);
             processed.CurrencyCode.ShouldBe("EUR");
@@ -808,6 +1328,7 @@ public class MolliePaymentProviderTests : IDisposable
                         "id": "pl_4Y0eZitmBnQ6IDoEaVLfo",
                         "description": "Invoice #42",
                         "amount": { "currency": "EUR", "value": "120.00" },
+                        "expiresAt": "2026-06-01T14:00:00+02:00",
                         "_links": {
                             "paymentLink": { "href": "https://useplink.com/payment/4Y0eZitmBnQ6IDoEaVLfo", "type": "text/html" }
                         }
@@ -825,12 +1346,15 @@ public class MolliePaymentProviderTests : IDisposable
             InvoiceId = Guid.NewGuid(),
             Amount = 120m,
             Currency = "EUR",
-            Description = "Invoice #42"
+            Description = new string('B', 280),
+            WebhookUrl = "https://shop.example.com/umbraco/merchello/webhooks/payments/mollie",
+            ReturnUrl = "https://shop.example.com/checkout/return"
         });
 
         createResult.Success.ShouldBeTrue();
         createResult.ProviderLinkId.ShouldBe("pl_4Y0eZitmBnQ6IDoEaVLfo");
         createResult.PaymentUrl.ShouldBe("https://useplink.com/payment/4Y0eZitmBnQ6IDoEaVLfo");
+        createResult.ExpiresAt.ShouldBe(new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc));
 
         var deactivated = await provider.DeactivatePaymentLinkAsync("pl_4Y0eZitmBnQ6IDoEaVLfo");
         deactivated.ShouldBeTrue();
@@ -838,8 +1362,51 @@ public class MolliePaymentProviderTests : IDisposable
         handler.Requests.Count.ShouldBe(2);
         handler.Requests[0].Method.ShouldBe(HttpMethod.Post);
         handler.Requests[0].RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payment-links");
+        handler.Requests[0].Headers.ShouldContainKey("Idempotency-Key");
+        using (var doc = JsonDocument.Parse(handler.Requests[0].Body!))
+        {
+            doc.RootElement.GetProperty("description").GetString()!.Length.ShouldBe(255);
+            doc.RootElement.GetProperty("webhookUrl").GetString()
+                .ShouldBe("https://shop.example.com/umbraco/merchello/webhooks/payments/mollie");
+            doc.RootElement.GetProperty("redirectUrl").GetString()
+                .ShouldBe("https://shop.example.com/checkout/return");
+        }
+
         handler.Requests[1].Method.ShouldBe(HttpMethod.Delete);
         handler.Requests[1].RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payment-links/pl_4Y0eZitmBnQ6IDoEaVLfo");
+    }
+
+    [Fact]
+    public async Task DeactivatePaymentLinkAsync_WhenDeleteReturns422_FallsBackToPatchArchivedTrue()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Delete)
+            {
+                return JsonResponse(HttpStatusCode.UnprocessableEntity, """
+                    { "status": 422, "title": "Unprocessable Entity", "detail": "Payment link already has payments" }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Patch)
+            {
+                return JsonResponse(HttpStatusCode.OK, """{ "id": "pl_used_1", "archived": true }""");
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var deactivated = await provider.DeactivatePaymentLinkAsync("pl_used_1");
+
+        deactivated.ShouldBeTrue();
+        handler.Requests.Count.ShouldBe(2);
+        handler.Requests[0].Method.ShouldBe(HttpMethod.Delete);
+        handler.Requests[1].Method.ShouldBe(HttpMethod.Patch);
+        handler.Requests[1].RequestUri!.ToString().ShouldBe("https://api.mollie.com/v2/payment-links/pl_used_1");
+        using var patchDoc = JsonDocument.Parse(handler.Requests[1].Body!);
+        patchDoc.RootElement.GetProperty("archived").GetBoolean().ShouldBeTrue();
     }
 
     // =====================================================

@@ -5,12 +5,15 @@ using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -38,6 +41,7 @@ public class WebhookNotificationHandler(
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderSavedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<InvoiceDeletedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
@@ -77,7 +81,23 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<FulfilmentSubmittedNotification>,
       INotificationAsyncHandler<FulfilmentSubmissionFailedNotification>,
       INotificationAsyncHandler<FulfilmentInventoryUpdatedNotification>,
-      INotificationAsyncHandler<FulfilmentProductSyncedNotification>
+      INotificationAsyncHandler<FulfilmentProductSyncedNotification>,
+      INotificationAsyncHandler<GiftCardCreatedNotification>,
+      INotificationAsyncHandler<GiftCardActivatedNotification>,
+      INotificationAsyncHandler<GiftCardRedeemedNotification>,
+      INotificationAsyncHandler<GiftCardReloadedNotification>,
+      INotificationAsyncHandler<GiftCardExpiredNotification>,
+      INotificationAsyncHandler<DraftOrderCreatedNotification>,
+      INotificationAsyncHandler<DraftOrderLinkSentNotification>,
+      INotificationAsyncHandler<DraftOrderConvertedNotification>,
+      INotificationAsyncHandler<DraftOrderExpiredNotification>,
+      INotificationAsyncHandler<SubscriptionCreatedNotification>,
+      INotificationAsyncHandler<SubscriptionRenewedNotification>,
+      INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<SubscriptionPausedNotification>,
+      INotificationAsyncHandler<SubscriptionResumedNotification>,
+      INotificationAsyncHandler<SubscriptionEndedNotification>
 {
     private readonly WebhookSettings _settings = options.Value;
 
@@ -114,6 +134,43 @@ public class WebhookNotificationHandler(
             NewStatus = notification.NewStatus.ToString(),
             notification.Reason
         }, notification.Order.Id, "Order", ct);
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
+    {
+        var payload = new
+        {
+            Order = new
+            {
+                notification.Order.Id,
+                notification.Order.InvoiceId,
+                notification.Order.Status
+            },
+            PreviousCustomStatus = notification.PreviousStatus == null ? null : new
+            {
+                notification.PreviousStatus.Id,
+                notification.PreviousStatus.Alias,
+                notification.PreviousStatus.Name,
+                notification.PreviousStatus.ColorHex
+            },
+            NewCustomStatus = notification.NewStatus == null ? null : new
+            {
+                notification.NewStatus.Id,
+                notification.NewStatus.Alias,
+                notification.NewStatus.Name,
+                notification.NewStatus.ColorHex
+            },
+            notification.Reason
+        };
+
+        await DispatchAsync(Constants.WebhookTopics.OrderCustomStatusChanged, payload, notification.Order.Id, "Order", ct);
+
+        var customTopic = notification.NewStatus?.TriggerWebhookTopic;
+        if (!string.IsNullOrWhiteSpace(customTopic) &&
+            !string.Equals(customTopic, Constants.WebhookTopics.OrderCustomStatusChanged, StringComparison.OrdinalIgnoreCase))
+        {
+            await DispatchAsync(customTopic, payload, notification.Order.Id, "Order", ct);
+        }
+    }
 
     #endregion
 
@@ -651,6 +708,185 @@ public class WebhookNotificationHandler(
             notification.SyncLog.ItemsFailed,
             notification.SyncLog.CompletedAt
         }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", ct);
+
+    #endregion
+
+    #region Gift Cards
+
+    public Task HandleAsync(GiftCardCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardCreated, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.GiftCard.InitialBalance,
+            notification.GiftCard.CurrentBalance,
+            notification.GiftCard.CurrencyCode,
+            Status = notification.GiftCard.Status.ToString(),
+            notification.GiftCard.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardActivated, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.GiftCard.CurrentBalance,
+            notification.GiftCard.CurrencyCode,
+            Status = notification.GiftCard.Status.ToString()
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardRedeemedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardRedeemed, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.Transaction.Amount,
+            notification.Transaction.BalanceAfter,
+            notification.GiftCard.CurrencyCode,
+            notification.Transaction.InvoiceId,
+            notification.Transaction.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardReloadedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardReloaded, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.Transaction.Amount,
+            notification.Transaction.BalanceAfter,
+            notification.GiftCard.CurrencyCode,
+            notification.Transaction.DateCreated
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardExpiredNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.GiftCardExpired, new
+        {
+            notification.GiftCard.Id,
+            MaskedCode = MaskGiftCardCode(notification.GiftCard.Code),
+            notification.ExpiredBalance,
+            notification.GiftCard.CurrencyCode
+        }, notification.GiftCard.Id, "GiftCard", ct);
+
+    private static string MaskGiftCardCode(string code) =>
+        code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+
+    #endregion
+
+    #region Draft Orders
+
+    public Task HandleAsync(DraftOrderCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderCreated, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            Status = notification.DraftOrder.Status.ToString(),
+            notification.DraftOrder.Total,
+            notification.DraftOrder.CurrencyCode,
+            notification.DraftOrder.DateCreated
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderLinkSentNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderLinkSent, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            notification.PaymentLinkUrl,
+            notification.ExpiresAtUtc
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderConvertedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderConverted, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            notification.InvoiceId,
+            notification.InvoiceNumber
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    public Task HandleAsync(DraftOrderExpiredNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.DraftOrderExpired, new
+        {
+            notification.DraftOrder.Id,
+            notification.DraftOrder.DraftNumber,
+            Status = notification.DraftOrder.Status.ToString()
+        }, notification.DraftOrder.Id, "DraftOrder", ct);
+
+    #endregion
+
+    #region Subscriptions
+
+    public Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCreated, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Subscription.Amount,
+            notification.Subscription.CurrencyCode,
+            notification.Subscription.CustomerId,
+            notification.Subscription.DateCreated
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionRenewed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            InvoiceId = notification.RenewalInvoice?.Id,
+            notification.Subscription.Amount,
+            notification.Subscription.CurrencyCode,
+            notification.Subscription.CurrentPeriodEnd
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaymentFailed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            Reason = notification.FailureReason
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionCancelled, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Reason,
+            notification.Subscription.CancelAtPeriodEnd
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionPaused, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionResumed, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
+
+    public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.SubscriptionEnded, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString()
+        }, notification.Subscription.Id, "Subscription", ct);
 
     #endregion
 

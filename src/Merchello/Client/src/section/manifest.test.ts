@@ -9,7 +9,9 @@ interface PermissionCondition {
 
 interface SidebarManifest {
   type: string;
+  kind?: string;
   alias: string;
+  weight?: number;
   meta?: { menu?: string; label?: string; menus?: string[]; icon?: string; entityType?: string };
   conditions?: PermissionCondition[];
 }
@@ -28,12 +30,17 @@ function getPermissionVerbs(conditions: PermissionCondition[] | undefined): Set<
 
 describe("section grouped sidebar RBAC invariants", () => {
   const typedManifests = manifests as unknown as SidebarManifest[];
-  const sidebarApps = typedManifests.filter((m) => m.type === "sectionSidebarApp");
+  const menuSidebarApps = typedManifests.filter(
+    (m) => m.type === "sectionSidebarApp" && m.kind === "menu",
+  );
+  const storeSwitcherApp = typedManifests.find(
+    (m) => m.type === "sectionSidebarApp" && m.alias === "Merchello.SidebarApp.StoreSwitcher",
+  );
   const menuItems = typedManifests.filter((m) => m.type === "menuItem");
 
   it("defines 4 grouped sidebar menus with non-empty menu items", () => {
-    expect(sidebarApps).toHaveLength(4);
-    for (const app of sidebarApps) {
+    expect(menuSidebarApps).toHaveLength(4);
+    for (const app of menuSidebarApps) {
       const menuAlias = app.meta?.menu;
       expect(menuAlias).toBeTruthy();
       const children = menuItems.filter((item) => item.meta?.menus?.includes(menuAlias!));
@@ -41,8 +48,19 @@ describe("section grouped sidebar RBAC invariants", () => {
     }
   });
 
+  it("pins the Multi-Store Switcher sidebar app above menu groups and hides it on single-store installs", () => {
+    expect(storeSwitcherApp).toBeDefined();
+    expect(storeSwitcherApp?.weight).toBe(500);
+    expect(storeSwitcherApp?.conditions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ alias: "Umb.Condition.SectionAlias", match: "Merchello.Section" }),
+        expect.objectContaining({ alias: "Merchello.Condition.MultiStore" }),
+      ]),
+    );
+  });
+
   it("gates every sidebar group on the exact union of its child menu items' permission verbs", () => {
-    for (const app of sidebarApps) {
+    for (const app of menuSidebarApps) {
       const menuAlias = app.meta!.menu!;
       const groupVerbs = getPermissionVerbs(app.conditions);
       const children = menuItems.filter((item) => item.meta?.menus?.includes(menuAlias));
@@ -63,6 +81,14 @@ describe("section grouped sidebar RBAC invariants", () => {
   it("uses unique icons across all sidebar menu items", () => {
     const icons = menuItems.map((item) => item.meta?.icon).filter(Boolean);
     expect(new Set(icons).size).toBe(icons.length);
+  });
+
+  it("orders Stores above Store Settings in Configuration & Developer", () => {
+    const storesItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Stores");
+    const storeSettingsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.StoreSettings");
+    expect(storesItem).toBeDefined();
+    expect(storeSettingsItem).toBeDefined();
+    expect(storesItem!.weight!).toBeGreaterThan(storeSettingsItem!.weight!);
   });
 
   it("gates every Logistics item on Merchello.Condition.StoreMode", () => {

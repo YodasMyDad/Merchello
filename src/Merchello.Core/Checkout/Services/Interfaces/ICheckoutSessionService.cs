@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Upsells.Models;
@@ -73,4 +74,22 @@ public interface ICheckoutSessionService
     /// </summary>
     Task TrackRemovedAutoAddAsync(Guid basketId, RemovedAutoAddRecord record, CancellationToken ct = default);
 
+    /// <summary>
+    /// Saves the selected payment method in the checkout session for payment method fee calculation.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveSelectedPaymentMethodAsync(
+        Guid basketId,
+        string? providerAlias,
+        string? methodAlias,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists the list of applied gift cards in the checkout session.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveAppliedGiftCardsAsync(
+        Guid basketId,
+        List<AppliedGiftCardSessionItem> appliedGiftCards,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

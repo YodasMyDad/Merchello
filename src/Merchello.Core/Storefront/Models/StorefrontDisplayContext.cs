@@ -26,4 +26,46 @@ public record StorefrontDisplayContext(
     string? TaxRegionCode,
     bool IsShippingTaxable = true,
     decimal? ShippingTaxRate = null,
-    Tax.Providers.Models.ShippingTaxMode ShippingTaxMode = Tax.Providers.Models.ShippingTaxMode.ProviderCalculated);
+    Tax.Providers.Models.ShippingTaxMode ShippingTaxMode = Tax.Providers.Models.ShippingTaxMode.ProviderCalculated)
+{
+    /// <summary>
+    /// Whether catalog prices are stored tax-inclusive (gross).
+    /// </summary>
+    public bool CatalogPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Whether shipping rates are stored tax-inclusive (gross).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
+
+    public StorefrontDisplayContext(
+        string CurrencyCode,
+        string CurrencySymbol,
+        int DecimalPlaces,
+        decimal ExchangeRate,
+        string StoreCurrencyCode,
+        bool DisplayPricesIncTax,
+        string TaxCountryCode,
+        string? TaxRegionCode,
+        bool IsShippingTaxable,
+        decimal? ShippingTaxRate,
+        Tax.Providers.Models.ShippingTaxMode ShippingTaxMode,
+        bool CatalogPricesIncludeTax,
+        bool ShippingPricesIncludeTax = false)
+        : this(
+            CurrencyCode,
+            CurrencySymbol,
+            DecimalPlaces,
+            ExchangeRate,
+            StoreCurrencyCode,
+            DisplayPricesIncTax,
+            TaxCountryCode,
+            TaxRegionCode,
+            IsShippingTaxable,
+            ShippingTaxRate,
+            ShippingTaxMode)
+    {
+        this.CatalogPricesIncludeTax = CatalogPricesIncludeTax;
+        this.ShippingPricesIncludeTax = ShippingPricesIncludeTax;
+    }
+}

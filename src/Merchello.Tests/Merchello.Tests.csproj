@@ -23,6 +23,7 @@
     <PackageReference Include="Shouldly" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Umbraco.Automate.Testing" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,6 +36,10 @@
     <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
     <ProjectReference Include="..\Merchello\Merchello.csproj" />
     <ProjectReference Include="..\Merchello.AI\Merchello.AI.csproj" />
+    <ProjectReference Include="..\Merchello.Automate\Merchello.Automate.csproj" />
+    <ProjectReference Include="..\Merchello.uSync\Merchello.uSync.csproj" />
+    <ProjectReference Include="..\Merchello.Deploy\Merchello.Deploy.csproj" />
+    <ProjectReference Include="..\Merchello.Testing\Merchello.Testing.csproj" />
   </ItemGroup>
 
 </Project>

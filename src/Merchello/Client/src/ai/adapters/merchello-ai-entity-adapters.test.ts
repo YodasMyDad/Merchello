@@ -296,12 +296,27 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
       getIsNew: () => false,
       getName: () => "Order Confirmed",
       hasActiveEmail: () => true,
-      getData: () => ({ id: "email-1", name: "Order Confirmed", subjectExpression: "Thanks {{orderNumber}}" }),
+      getData: () => ({
+        id: "email-1",
+        name: "Order Confirmed",
+        subjectExpression: "Thanks {{invoice.invoiceNumber}}",
+        replyToExpression: "support@example.com",
+        ccExpression: "ops@example.com",
+        bccExpression: "archive@example.com",
+        attachmentAliases: ["invoice-pdf"],
+      }),
       applyFieldChange: vi.fn().mockResolvedValue({ success: true }),
       requestSubmit: vi.fn().mockResolvedValue(undefined),
     };
     expect(emailAdapter.canHandle(emailCtx)).toBe(true);
-    expect((await emailAdapter.serializeForLlm(emailCtx)).unique).toBe("email-1");
+    const emailSerialized = await emailAdapter.serializeForLlm(emailCtx);
+    expect(emailSerialized.unique).toBe("email-1");
+    const emailData = emailSerialized.data as Record<string, unknown>;
+    expect(emailData.attachmentAliases).toEqual(["invoice-pdf"]);
+    const emailProps = emailData.properties as Array<{ alias: string; value: unknown }>;
+    expect(emailProps.find((p) => p.alias === "replyToExpression")?.value).toBe("support@example.com");
+    expect(emailProps.find((p) => p.alias === "ccExpression")?.value).toBe("ops@example.com");
+    expect(emailProps.find((p) => p.alias === "bccExpression")?.value).toBe("archive@example.com");
     expect(await emailAdapter.applyValueChange(emailCtx, { path: "subjectExpression", value: "Your order is confirmed" })).toEqual({ success: true });
 
     const upsellAdapter = new MerchelloUpsellAiEntityAdapter();

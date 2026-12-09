@@ -1,11 +1,14 @@
 using System.Net.Mail;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.DraftOrders.Models;
+using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
@@ -94,6 +97,59 @@ public class CustomerService(
                 .FirstOrDefaultAsync(c => c.MemberKey == memberKey, ct));
         scope.Complete();
         return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasCustomerHistoryAsync(Guid customerId, CancellationToken ct = default)
+    {
+        if (customerId == Guid.Empty)
+        {
+            return false;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasHistory = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var customer = await db.Customers
+                .AsNoTracking()
+                .Where(c => c.Id == customerId)
+                .Select(c => new { c.TaxExempt })
+                .FirstOrDefaultAsync(ct);
+
+            if (customer == null)
+            {
+                return false;
+            }
+
+            if (customer.TaxExempt)
+            {
+                return true;
+            }
+
+            if (await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == customerId && !i.IsDeleted, ct))
+            {
+                return true;
+            }
+
+            if (await db.CustomerAddresses.AsNoTracking().AnyAsync(a => a.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.SavedPaymentMethods.AsNoTracking().AnyAsync(pm => pm.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.Subscriptions.AsNoTracking().AnyAsync(s => s.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            return false;
+        });
+        scope.Complete();
+        return hasHistory;
     }
 
     /// <inheritdoc />
@@ -259,6 +315,12 @@ public class CustomerService(
         GetOrCreateCustomerParameters parameters,
         CancellationToken ct)
     {
+        // Never mutate GDPR-anonymized customer records
+        if (existing.IsAnonymized)
+        {
+            return;
+        }
+
         var updated = false;
 
         // Update name if we have newer info from billing address and current is empty
@@ -478,7 +540,7 @@ public class CustomerService(
                     return ((Customer?)null, new List<string>(), new List<Guid>());
                 }
 
-                var foundBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                var foundBlockers = await GetDeleteBlockersAsync(db, customerId, found.Email, ct);
                 var methodIds = foundBlockers.Count == 0
                     ? await db.SavedPaymentMethods
                         .AsNoTracking()
@@ -536,6 +598,9 @@ public class CustomerService(
 
         // Capture customer for after-notification (before deletion)
         var deletedCustomer = customer;
+        List<Guid> deletedDeliveryIds = [];
+        HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        var customLineItemFileService = serviceProvider?.GetService<Checkout.Services.Interfaces.ICustomLineItemFileService>();
 
         bool deleted;
         try
@@ -546,13 +611,15 @@ public class CustomerService(
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
 
-                var txBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                var txBlockers = await GetDeleteBlockersAsync(db, customerId, toDelete.Email, ct);
                 if (txBlockers.Count > 0)
                 {
                     result.AddErrorMessage(
                         $"Cannot delete customer because they have existing {string.Join(", ", txBlockers)}. Use GDPR Erasure / Anonymization instead.");
                     return false;
                 }
+
+                var normalizedEmail = toDelete.Email.Trim().ToLowerInvariant();
 
                 // Clean up all unenforced customer references so zero orphan rows remain
                 var segmentMembers = await db.CustomerSegmentMembers
@@ -570,8 +637,10 @@ public class CustomerService(
 
                 var abandonedCheckouts = await db.AbandonedCheckouts
                     .Where(a => a.CustomerId == customerId ||
-                                (a.BasketId.HasValue && basketIds.Contains(a.BasketId.Value)))
+                                (a.BasketId.HasValue && basketIds.Contains(a.BasketId.Value)) ||
+                                (a.Email != null && a.Email.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
+                var abandonedIds = abandonedCheckouts.Select(a => a.Id).ToList();
                 if (abandonedCheckouts.Count > 0)
                 {
                     foreach (var abandoned in abandonedCheckouts)
@@ -584,7 +653,57 @@ public class CustomerService(
 
                 if (baskets.Count > 0)
                 {
+                    if (customLineItemFileService != null)
+                    {
+                        foreach (var basket in baskets)
+                        {
+                            CollectUploadTokens(basket.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                            foreach (var li in basket.LineItems ?? [])
+                            {
+                                CollectUploadTokens(li.CustomPropertiesJson, customLineItemFileService, customUploadTokensToDelete);
+                            }
+                        }
+                    }
+
                     db.Baskets.RemoveRange(baskets);
+                }
+
+                // Clean up outbound deliveries associated with this customer, their abandoned checkouts/baskets, or exact email
+                var deliveryIdsToRemove = (await db.OutboundDeliveries.AsNoTracking()
+                        .Where(d =>
+                            (d.EntityType == "Customer" && d.EntityId == customerId) ||
+                            (d.EntityType == "AbandonedCheckout" && d.EntityId.HasValue && abandonedIds.Contains(d.EntityId.Value)) ||
+                            (d.EntityType == "Basket" && d.EntityId.HasValue && basketIds.Contains(d.EntityId.Value)))
+                        .Select(d => d.Id)
+                        .ToListAsync(ct))
+                    .ToHashSet();
+
+                if (!string.IsNullOrWhiteSpace(normalizedEmail))
+                {
+                    var emailDeliveryCandidates = await db.OutboundDeliveries.AsNoTracking()
+                        .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))
+                        .Select(d => new { d.Id, d.EmailRecipients })
+                        .ToListAsync(ct);
+
+                    foreach (var candidate in emailDeliveryCandidates)
+                    {
+                        if (CustomerPrivacyService.ContainsExactEmailAddress(candidate.EmailRecipients, normalizedEmail))
+                        {
+                            deliveryIdsToRemove.Add(candidate.Id);
+                        }
+                    }
+                }
+
+                if (deliveryIdsToRemove.Count > 0)
+                {
+                    var deliveriesToRemove = await db.OutboundDeliveries
+                        .Where(d => deliveryIdsToRemove.Contains(d.Id))
+                        .ToListAsync(ct);
+                    if (deliveriesToRemove.Count > 0)
+                    {
+                        deletedDeliveryIds = deliveriesToRemove.Select(d => d.Id).ToList();
+                        db.OutboundDeliveries.RemoveRange(deliveriesToRemove);
+                    }
                 }
 
                 var downloadLinks = await db.DownloadLinks
@@ -603,6 +722,14 @@ public class CustomerService(
                     usage.CustomerId = null;
                 }
 
+                var redeemedCouponCodes = await db.DiscountCouponCodes
+                    .Where(c => c.RedeemedByCustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var coupon in redeemedCouponCodes)
+                {
+                    coupon.RedeemedByCustomerId = null;
+                }
+
                 var upsellEvents = await db.UpsellEvents
                     .Where(ue => ue.CustomerId == customerId)
                     .ToListAsync(ct);
@@ -612,7 +739,7 @@ public class CustomerService(
                     upsellEvent.BasketId = null;
                 }
 
-                // Detach zero-balance gift card references
+                // Detach zero-balance gift card references & scrub recipient PII when deleted customer was recipient
                 var zeroBalanceGiftCards = await db.GiftCards
                     .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId)
                     .ToListAsync(ct);
@@ -626,7 +753,43 @@ public class CustomerService(
                     if (giftCard.IssuedToCustomerId == customerId)
                     {
                         giftCard.IssuedToCustomerId = null;
+                        giftCard.RecipientEmail = null;
+                        giftCard.RecipientName = null;
+                        giftCard.PersonalMessage = null;
                     }
+                }
+
+                // Detach and scrub closed/cancelled/expired draft orders referencing this customer
+                var linkedDraftOrders = await db.DraftOrders
+                    .Where(d => d.CustomerId == customerId ||
+                                (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
+                    .ToListAsync(ct);
+                foreach (var draft in linkedDraftOrders)
+                {
+                    draft.CustomerId = null;
+                    draft.CustomerEmail = null;
+                    draft.PurchaseOrder = null;
+                    draft.Notes = null;
+                    draft.PaymentLinkToken = null;
+                    draft.PaymentLinkUrl = null;
+                    draft.PaymentLinkLandingUrl = null;
+                    draft.PaymentLinkExpiresAtUtc = null;
+                    draft.BillingAddress.Name = "Anonymized";
+                    draft.BillingAddress.Company = null;
+                    draft.BillingAddress.AddressOne = null;
+                    draft.BillingAddress.AddressTwo = null;
+                    draft.BillingAddress.TownCity = null;
+                    draft.BillingAddress.PostalCode = null;
+                    draft.BillingAddress.Email = null;
+                    draft.BillingAddress.Phone = null;
+                    draft.ShippingAddress.Name = "Anonymized";
+                    draft.ShippingAddress.Company = null;
+                    draft.ShippingAddress.AddressOne = null;
+                    draft.ShippingAddress.AddressTwo = null;
+                    draft.ShippingAddress.TownCity = null;
+                    draft.ShippingAddress.PostalCode = null;
+                    draft.ShippingAddress.Email = null;
+                    draft.ShippingAddress.Phone = null;
                 }
 
                 var dataSyncRecords = await db.DataSyncRunRecords
@@ -671,6 +834,41 @@ public class CustomerService(
 
         if (deleted)
         {
+            if (customLineItemFileService != null && customUploadTokensToDelete.Count > 0)
+            {
+                foreach (var token in customUploadTokensToDelete)
+                {
+                    try
+                    {
+                        await customLineItemFileService.DeleteUploadAsync(token, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to delete custom upload {Token} while deleting customer {CustomerId}", token, customerId);
+                    }
+                }
+            }
+
+            // Clean up any temp disk attachments for deleted outbound email deliveries outside DB transaction
+            if (deletedDeliveryIds.Count > 0)
+            {
+                var attachmentStorage = serviceProvider?.GetService<IEmailAttachmentStorageService>();
+                if (attachmentStorage != null)
+                {
+                    foreach (var deliveryId in deletedDeliveryIds)
+                    {
+                        try
+                        {
+                            attachmentStorage.DeleteDeliveryAttachments(deliveryId);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Failed to delete email attachments for delivery {DeliveryId} during customer hard delete", deliveryId);
+                        }
+                    }
+                }
+            }
+
             // Publish "After" notification
             await notificationPublisher.PublishAsync(new CustomerDeletedNotification(deletedCustomer), ct);
 
@@ -1270,12 +1468,34 @@ public class CustomerService(
         };
     }
 
+    private static void CollectUploadTokens(
+        string? customPropertiesJson,
+        Checkout.Services.Interfaces.ICustomLineItemFileService fileService,
+        HashSet<string> tokens)
+    {
+        if (string.IsNullOrWhiteSpace(customPropertiesJson))
+        {
+            return;
+        }
+
+        var dict = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(customPropertiesJson);
+        foreach (var val in dict.Values)
+        {
+            if (fileService.IsValidToken(val))
+            {
+                tokens.Add(val.Trim());
+            }
+        }
+    }
+
     private static async Task<List<string>> GetDeleteBlockersAsync(
         MerchelloDbContext db,
         Guid customerId,
+        string? customerEmail,
         CancellationToken ct)
     {
         List<string> blockers = [];
+        var normalizedEmail = (customerEmail ?? string.Empty).Trim().ToLowerInvariant();
 
         if (await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct))
         {
@@ -1294,17 +1514,30 @@ public class CustomerService(
 
         var hasActiveGiftCardBalance = db.Database.IsSqlite()
             ? await db.GiftCards.AnyAsync(
-                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                gc => (gc.PurchasedByCustomerId == customerId ||
+                       gc.IssuedToCustomerId == customerId ||
+                       (!string.IsNullOrEmpty(normalizedEmail) && gc.IssuedToCustomerId == null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)) &&
                       (double)gc.CurrentBalance > 0d,
                 ct)
             : await db.GiftCards.AnyAsync(
-                gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                gc => (gc.PurchasedByCustomerId == customerId ||
+                       gc.IssuedToCustomerId == customerId ||
+                       (!string.IsNullOrEmpty(normalizedEmail) && gc.IssuedToCustomerId == null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)) &&
                       gc.CurrentBalance > 0m,
                 ct);
 
         if (hasActiveGiftCardBalance)
         {
             blockers.Add("active gift cards with remaining balance");
+        }
+
+        if (await db.DraftOrders.AnyAsync(
+                d => (d.CustomerId == customerId ||
+                      (!string.IsNullOrEmpty(normalizedEmail) && d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail)) &&
+                     (d.Status == DraftOrderStatus.Open || d.Status == DraftOrderStatus.LinkSent),
+                ct))
+        {
+            blockers.Add("open draft orders");
         }
 
         return blockers;

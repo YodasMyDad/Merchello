@@ -41,8 +41,8 @@ public class ProductAddonValueViewModel
     public string GetPriceLabel(string currencySymbol, int decimalPlaces)
     {
         if (DisplayPriceAdjustment == 0) return "";
-        var sign = DisplayPriceAdjustment > 0 ? "+" : "";
+        var sign = DisplayPriceAdjustment > 0 ? "+" : "-";
         var format = $"N{decimalPlaces}";
-        return $" ({sign}{currencySymbol}{DisplayPriceAdjustment.ToString(format)})";
+        return $" ({sign}{currencySymbol}{Math.Abs(DisplayPriceAdjustment).ToString(format)})";
     }
 }

@@ -1,4 +1,4 @@
-using Merchello.Core.Storefront.Services;
+using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,43 +11,55 @@ public class PriceRangeSliderViewComponent(IStorefrontContextService storefrontC
         decimal rangeMax,
         decimal? selectedMin,
         decimal? selectedMax,
-        decimal taxRate = 0m)
+        decimal taxRate = 0m,
+        bool hasMixedTaxRates = false,
+        StorefrontDisplayContext? displayContext = null)
     {
-        var displayContext = await storefrontContext.GetDisplayContextAsync();
+        var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync();
 
-        // Calculate display multiplier: taxMultiplier * exchangeRate
-        // Per TaxInclusive.md: tax is applied BEFORE currency conversion
-        var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
-        var displayMultiplier = taxMultiplier * displayContext.ExchangeRate;
+        // Normalize bounds to whole units so the max thumb is always reachable with integer steps
+        var normalizedMin = Math.Floor(rangeMin);
+        var normalizedMax = Math.Ceiling(rangeMax);
+        var span = normalizedMax - normalizedMin;
 
-        // Calculate display prices for the range bounds
-        var displayRangeMin = Math.Round(rangeMin * displayMultiplier, displayContext.DecimalPlaces);
-        var displayRangeMax = Math.Round(rangeMax * displayMultiplier, displayContext.DecimalPlaces);
+        var step = span switch
+        {
+            <= 0 => 1m,
+            <= 2 => 0.5m,
+            _ => 1m
+        };
+
+        var includesTax = resolvedContext.DisplayPricesIncTax && !hasMixedTaxRates && taxRate > 0;
+        var taxMultiplier = includesTax ? 1m + (taxRate / 100m) : 1m;
+        var displayMultiplier = taxMultiplier * resolvedContext.ExchangeRate;
+
+        var displayRangeMin = Math.Round(normalizedMin * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);
+        var displayRangeMax = Math.Round(normalizedMax * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);
         var displaySelectedMin = selectedMin.HasValue
-            ? Math.Round(selectedMin.Value * displayMultiplier, displayContext.DecimalPlaces)
+            ? Math.Round(selectedMin.Value * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero)
             : (decimal?)null;
         var displaySelectedMax = selectedMax.HasValue
-            ? Math.Round(selectedMax.Value * displayMultiplier, displayContext.DecimalPlaces)
+            ? Math.Round(selectedMax.Value * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero)
             : (decimal?)null;
 
         var model = new PriceRangeSliderViewModel
         {
-            // Store prices for filtering
-            RangeMin = rangeMin,
-            RangeMax = rangeMax,
+            RangeMin = normalizedMin,
+            RangeMax = normalizedMax,
             SelectedMin = selectedMin,
             SelectedMax = selectedMax,
-
-            // Display prices for UI labels
             DisplayRangeMin = displayRangeMin,
             DisplayRangeMax = displayRangeMax,
             DisplaySelectedMin = displaySelectedMin,
             DisplaySelectedMax = displaySelectedMax,
             DisplayMultiplier = displayMultiplier,
-
-            // Currency context
-            CurrencySymbol = displayContext.CurrencySymbol,
-            DecimalPlaces = displayContext.DecimalPlaces
+            Step = step,
+            CurrencyCode = resolvedContext.CurrencyCode,
+            CurrencySymbol = resolvedContext.CurrencySymbol,
+            DecimalPlaces = resolvedContext.DecimalPlaces,
+            IncludesTax = includesTax,
+            TaxRate = taxRate,
+            HasMixedTaxRates = resolvedContext.DisplayPricesIncTax && hasMixedTaxRates
         };
 
         return View(model);

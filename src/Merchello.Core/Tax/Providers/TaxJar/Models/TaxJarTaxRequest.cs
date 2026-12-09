@@ -45,4 +45,8 @@ public class TaxJarTaxRequest
 
     [JsonPropertyName("line_items")]
     public List<TaxJarLineItemRequest>? LineItems { get; init; }
+
+    [JsonPropertyName("exemption_type")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExemptionType { get; init; }
 }

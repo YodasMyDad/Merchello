@@ -7,4 +7,5 @@ public class PaginationViewModel
     public int TotalItems { get; set; }
     public bool HasPreviousPage => CurrentPage > 1;
     public bool HasNextPage => CurrentPage < TotalPages;
+    public Func<int, string> BuildPageUrl { get; set; } = page => $"?page={page}";
 }

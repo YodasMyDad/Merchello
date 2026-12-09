@@ -39,6 +39,11 @@ public sealed class SearchProductsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var stockFilter = ProductStockStatusFilter.All;
         if (!string.IsNullOrWhiteSpace(args.StockStatus)
             && !Enum.TryParse(args.StockStatus, ignoreCase: true, out stockFilter))

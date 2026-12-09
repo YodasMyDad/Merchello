@@ -9,4 +9,7 @@ public class EasyPostOrderShipmentPayload
 {
     [JsonPropertyName("parcel")]
     public EasyPostParcel Parcel { get; set; } = null!;
+
+    [JsonPropertyName("options")]
+    public EasyPostShipmentOptions? Options { get; set; }
 }

@@ -1,7 +1,10 @@
 using Merchello.Core.AddressLookup.Models;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Models;
+using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -17,13 +20,13 @@ public class AddressLookupProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<AddressLookupProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IAddressLookupProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IAddressLookupProviderManager, IDisposable
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
-    private volatile IReadOnlyCollection<RegisteredAddressLookupProvider>? _cachedProviders;
-    private IServiceScope? _providerScope;
+    private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider>> _storeCaches = new();
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredAddressLookupProvider>> GetProvidersAsync(
@@ -31,10 +34,10 @@ public class AddressLookupProviderManager(
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var cached = _cachedProviders;
-        if (cached != null)
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        if (_storeCaches.TryGetValue(cacheKey, out var cachedSlot))
         {
-            return cached;
+            return cachedSlot.Providers;
         }
 
         await _cacheLock.WaitAsync(cancellationToken);
@@ -42,24 +45,15 @@ public class AddressLookupProviderManager(
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            cached = _cachedProviders;
-            if (cached != null)
+            if (_storeCaches.TryGetValue(cacheKey, out cachedSlot))
             {
-                return cached;
+                return cachedSlot.Providers;
             }
 
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredAddressLookupProvider> registeredProviders = [];
             try
             {
-                var providerInstances = extensionManager.GetInstances<IAddressLookupProvider>(
-                        predicate: null,
-                        useCaching: true,
-                        serviceProvider: newScope.ServiceProvider)
-                    .Where(p => p != null)
-                    .Cast<IAddressLookupProvider>()
-                    .ToList();
-
                 List<AddressLookupProviderSetting> settings;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
@@ -67,9 +61,18 @@ public class AddressLookupProviderManager(
                         await db.ProviderConfigurations
                             .OfType<AddressLookupProviderSetting>()
                             .AsNoTracking()
+                            .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
                             .ToListAsync(cancellationToken));
                     scope.Complete();
                 }
+
+                var providerInstances = extensionManager.GetInstances<IAddressLookupProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IAddressLookupProvider>()
+                    .ToList();
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
@@ -94,8 +97,7 @@ public class AddressLookupProviderManager(
                         continue;
                     }
 
-                    var setting = settings.FirstOrDefault(s =>
-                        string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
 
                     try
                     {
@@ -122,9 +124,7 @@ public class AddressLookupProviderManager(
                     registeredProviders.Add(new RegisteredAddressLookupProvider(provider, setting));
                 }
 
-                _providerScope?.Dispose();
-                _providerScope = newScope;
-                _cachedProviders = registeredProviders;
+                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider>(registeredProviders, newScope);
                 return registeredProviders;
             }
             catch
@@ -143,8 +143,12 @@ public class AddressLookupProviderManager(
     public async Task<RegisteredAddressLookupProvider?> GetActiveProviderAsync(
         CancellationToken cancellationToken = default)
     {
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
         var providers = await GetProvidersAsync(cancellationToken);
-        return providers.FirstOrDefault(p => p.IsActive);
+        return (cacheKey != Guid.Empty
+                ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
+                : null)
+            ?? providers.FirstOrDefault(p => p.IsActive);
     }
 
     public async Task<bool> SetActiveProviderAsync(
@@ -158,6 +162,8 @@ public class AddressLookupProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -165,22 +171,66 @@ public class AddressLookupProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId || (targetStoreId.HasValue && s.StoreId == null && s.IsEnabled))
                     .ToListAsync(cancellationToken);
 
-                foreach (var setting in allSettings.Where(s => s.IsEnabled))
+                var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
+                foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                 }
 
-                var target = allSettings.FirstOrDefault(s =>
+                if (targetStoreId.HasValue)
+                {
+                    var globalActive = allSettings.Where(s => !s.StoreId.HasValue && s.IsEnabled).ToList();
+                    foreach (var globalSetting in globalActive)
+                    {
+                        if (string.Equals(globalSetting.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var existingShadow = scopedSettings.FirstOrDefault(s =>
+                            string.Equals(s.ProviderKey, globalSetting.ProviderKey, StringComparison.OrdinalIgnoreCase));
+                        if (existingShadow == null)
+                        {
+                            var shadow = new AddressLookupProviderSetting
+                            {
+                                StoreId = targetStoreId,
+                                ProviderKey = globalSetting.ProviderKey,
+                                SettingsJson = globalSetting.SettingsJson,
+                                IsEnabled = false,
+                                CreateDate = DateTime.UtcNow,
+                                UpdateDate = DateTime.UtcNow
+                            };
+                            db.ProviderConfigurations.Add(shadow);
+                            scopedSettings.Add(shadow);
+                        }
+                        else
+                        {
+                            existingShadow.IsEnabled = false;
+                            existingShadow.UpdateDate = DateTime.UtcNow;
+                        }
+                    }
+                }
+
+                var target = scopedSettings.FirstOrDefault(s =>
                     string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
 
                 if (target == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<AddressLookupProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     target = new AddressLookupProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
+                        SettingsJson = inheritedGlobal?.SettingsJson,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -223,24 +273,57 @@ public class AddressLookupProviderManager(
         CancellationToken cancellationToken = default)
     {
         bool success;
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             success = await scope.ExecuteWithContextAsync(async db =>
             {
-                var settings = await db.ProviderConfigurations
+                var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
-                    .Where(s => s.IsEnabled)
+                    .Where(s => s.StoreId == targetStoreId || (targetStoreId.HasValue && s.StoreId == null && s.IsEnabled))
                     .ToListAsync(cancellationToken);
 
-                if (settings.Count == 0)
-                {
-                    return true;
-                }
+                var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
+                var modified = false;
 
-                foreach (var setting in settings)
+                foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
+                    modified = true;
+                }
+
+                if (targetStoreId.HasValue)
+                {
+                    foreach (var globalSetting in allSettings.Where(s => !s.StoreId.HasValue && s.IsEnabled))
+                    {
+                        var existingShadow = scopedSettings.FirstOrDefault(s =>
+                            string.Equals(s.ProviderKey, globalSetting.ProviderKey, StringComparison.OrdinalIgnoreCase));
+                        if (existingShadow == null)
+                        {
+                            db.ProviderConfigurations.Add(new AddressLookupProviderSetting
+                            {
+                                StoreId = targetStoreId,
+                                ProviderKey = globalSetting.ProviderKey,
+                                SettingsJson = globalSetting.SettingsJson,
+                                IsEnabled = false,
+                                CreateDate = DateTime.UtcNow,
+                                UpdateDate = DateTime.UtcNow
+                            });
+                            modified = true;
+                        }
+                        else if (existingShadow.IsEnabled)
+                        {
+                            existingShadow.IsEnabled = false;
+                            existingShadow.UpdateDate = DateTime.UtcNow;
+                            modified = true;
+                        }
+                    }
+                }
+
+                if (!modified)
+                {
+                    return true;
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
@@ -271,6 +354,8 @@ public class AddressLookupProviderManager(
         var json = new AddressLookupProviderConfiguration(settings).ToJson();
         var protectedJson = ProtectSettingsJson(json);
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -278,6 +363,7 @@ public class AddressLookupProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
                 var existing = allSettings.FirstOrDefault(s =>
@@ -285,11 +371,18 @@ public class AddressLookupProviderManager(
 
                 if (existing == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<AddressLookupProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     db.ProviderConfigurations.Add(new AddressLookupProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         SettingsJson = protectedJson,
-                        IsEnabled = false,
+                        IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     });
@@ -354,7 +447,7 @@ public class AddressLookupProviderManager(
         }
     }
 
-    private void RefreshCache()
+    public void RefreshCache()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
@@ -371,9 +464,6 @@ public class AddressLookupProviderManager(
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {
@@ -390,8 +480,13 @@ public class AddressLookupProviderManager(
 
     private void DisposeProviders()
     {
-        var providers = Interlocked.Exchange(ref _cachedProviders, null);
-        DisposeProviderList(providers);
+        var slots = _storeCaches.Values.ToList();
+        _storeCaches.Clear();
+        foreach (var slot in slots)
+        {
+            DisposeProviderList(slot.Providers);
+            slot.ServiceScope.Dispose();
+        }
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredAddressLookupProvider>? providers)
@@ -427,9 +522,6 @@ public class AddressLookupProviderManager(
         try
         {
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {

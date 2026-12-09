@@ -64,9 +64,15 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._page = 1;
+    void this._initializeAndLoad();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
     this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
       this.#currencyCode = settings.currencyCode;
       this.#currencySymbol = settings.currencySymbol;
@@ -87,6 +93,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
     this.#unsubscribeStoreSettings?.();
     this.#unsubscribeStoreSettings = undefined;
     if (this._searchDebounceTimer) {

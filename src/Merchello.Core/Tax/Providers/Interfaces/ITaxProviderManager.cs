@@ -41,4 +41,9 @@ public interface ITaxProviderManager
         string countryCode,
         string? stateCode,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Clears cached provider instances so subsequent reads reload settings from the database.
+    /// </summary>
+    void RefreshCache() { }
 }

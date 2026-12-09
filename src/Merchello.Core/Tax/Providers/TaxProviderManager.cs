@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
@@ -15,13 +18,13 @@ public class TaxProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IProviderSettingsProtector providerSettingsProtector,
-    ILogger<TaxProviderManager> logger) : ITaxProviderManager, IDisposable
+    ILogger<TaxProviderManager> logger,
+    IStoreContext? storeContext = null) : ITaxProviderManager, IDisposable
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
-    private volatile IReadOnlyCollection<RegisteredTaxProvider>? _cachedProviders;
-    private IServiceScope? _providerScope;
+    private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredTaxProvider>> _storeCaches = new();
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredTaxProvider>> GetProvidersAsync(
@@ -29,10 +32,10 @@ public class TaxProviderManager(
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var cached = _cachedProviders;
-        if (cached != null)
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        if (_storeCaches.TryGetValue(cacheKey, out var cachedSlot))
         {
-            return cached;
+            return cachedSlot.Providers;
         }
 
         await _cacheLock.WaitAsync(cancellationToken);
@@ -40,24 +43,15 @@ public class TaxProviderManager(
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            cached = _cachedProviders;
-            if (cached != null)
+            if (_storeCaches.TryGetValue(cacheKey, out cachedSlot))
             {
-                return cached;
+                return cachedSlot.Providers;
             }
 
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredTaxProvider> registeredProviders = [];
             try
             {
-                var providerInstances = extensionManager.GetInstances<ITaxProvider>(
-                        predicate: null,
-                        useCaching: true,
-                        serviceProvider: newScope.ServiceProvider)
-                    .Where(p => p != null)
-                    .Cast<ITaxProvider>()
-                    .ToList();
-
                 List<TaxProviderSetting> settings;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
@@ -65,9 +59,18 @@ public class TaxProviderManager(
                         await db.ProviderConfigurations
                             .OfType<TaxProviderSetting>()
                             .AsNoTracking()
+                            .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
                             .ToListAsync(cancellationToken));
                     scope.Complete();
                 }
+
+                var providerInstances = extensionManager.GetInstances<ITaxProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<ITaxProvider>()
+                    .ToList();
 
                 HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
@@ -93,8 +96,7 @@ public class TaxProviderManager(
                         continue;
                     }
 
-                    var setting = settings.FirstOrDefault(s =>
-                        string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
 
                     try
                     {
@@ -118,9 +120,7 @@ public class TaxProviderManager(
                     }
                 }
 
-                _providerScope?.Dispose();
-                _providerScope = newScope;
-                _cachedProviders = registeredProviders;
+                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredTaxProvider>(registeredProviders, newScope);
                 return registeredProviders;
             }
             catch
@@ -139,8 +139,12 @@ public class TaxProviderManager(
     public async Task<RegisteredTaxProvider?> GetActiveProviderAsync(
         CancellationToken cancellationToken = default)
     {
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
         var providers = await GetProvidersAsync(cancellationToken);
-        var active = providers.FirstOrDefault(p => p.IsActive);
+        var active = (cacheKey != Guid.Empty
+                ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
+                : null)
+            ?? providers.FirstOrDefault(p => p.IsActive);
         if (active != null)
         {
             return active;
@@ -163,7 +167,10 @@ public class TaxProviderManager(
 
         RefreshCache();
         providers = await GetProvidersAsync(cancellationToken);
-        return providers.FirstOrDefault(p => p.IsActive)
+        return (cacheKey != Guid.Empty
+                ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
+                : null)
+               ?? providers.FirstOrDefault(p => p.IsActive)
                ?? providers.FirstOrDefault(p =>
                    string.Equals(p.Metadata.Alias, defaultProvider.Metadata.Alias, StringComparison.OrdinalIgnoreCase));
     }
@@ -179,6 +186,8 @@ public class TaxProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -186,22 +195,67 @@ public class TaxProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId || (targetStoreId.HasValue && s.StoreId == null && s.IsEnabled))
                     .ToListAsync(cancellationToken);
 
-                foreach (var setting in allSettings.Where(s => s.IsEnabled))
+                var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
+                foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                 }
 
-                var target = allSettings.FirstOrDefault(s =>
+                // Shadow any globally active provider in this store so only the newly activated provider is active
+                if (targetStoreId.HasValue)
+                {
+                    var globalActive = allSettings.Where(s => !s.StoreId.HasValue && s.IsEnabled).ToList();
+                    foreach (var globalSetting in globalActive)
+                    {
+                        if (string.Equals(globalSetting.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var existingShadow = scopedSettings.FirstOrDefault(s =>
+                            string.Equals(s.ProviderKey, globalSetting.ProviderKey, StringComparison.OrdinalIgnoreCase));
+                        if (existingShadow == null)
+                        {
+                            var shadow = new TaxProviderSetting
+                            {
+                                StoreId = targetStoreId,
+                                ProviderKey = globalSetting.ProviderKey,
+                                SettingsJson = globalSetting.SettingsJson,
+                                IsEnabled = false,
+                                CreateDate = DateTime.UtcNow,
+                                UpdateDate = DateTime.UtcNow
+                            };
+                            db.ProviderConfigurations.Add(shadow);
+                            scopedSettings.Add(shadow);
+                        }
+                        else
+                        {
+                            existingShadow.IsEnabled = false;
+                            existingShadow.UpdateDate = DateTime.UtcNow;
+                        }
+                    }
+                }
+
+                var target = scopedSettings.FirstOrDefault(s =>
                     string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
 
                 if (target == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<TaxProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     target = new TaxProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
+                        SettingsJson = inheritedGlobal?.SettingsJson,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -254,6 +308,8 @@ public class TaxProviderManager(
         var json = new TaxProviderConfiguration(settings).ToJson();
         var protectedJson = _settingsProtector.Protect(json);
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
@@ -261,6 +317,7 @@ public class TaxProviderManager(
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()
+                    .Where(s => s.StoreId == targetStoreId)
                     .ToListAsync(cancellationToken);
 
                 var existing = allSettings.FirstOrDefault(s =>
@@ -268,11 +325,18 @@ public class TaxProviderManager(
 
                 if (existing == null)
                 {
+                    var inheritedGlobal = targetStoreId.HasValue
+                        ? await db.ProviderConfigurations
+                            .OfType<TaxProviderSetting>()
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
+                        : null;
                     db.ProviderConfigurations.Add(new TaxProviderSetting
                     {
+                        StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
                         SettingsJson = protectedJson,
-                        IsEnabled = false,
+                        IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     });
@@ -346,7 +410,7 @@ public class TaxProviderManager(
         }
     }
 
-    private void RefreshCache()
+    public void RefreshCache()
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
@@ -370,9 +434,6 @@ public class TaxProviderManager(
             }
 
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {
@@ -389,8 +450,13 @@ public class TaxProviderManager(
 
     private void DisposeProviders()
     {
-        var providers = Interlocked.Exchange(ref _cachedProviders, null);
-        DisposeProviderList(providers);
+        var slots = _storeCaches.Values.ToList();
+        _storeCaches.Clear();
+        foreach (var slot in slots)
+        {
+            DisposeProviderList(slot.Providers);
+            slot.ServiceScope.Dispose();
+        }
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredTaxProvider>? providers)
@@ -434,9 +500,6 @@ public class TaxProviderManager(
         try
         {
             DisposeProviders();
-            _providerScope?.Dispose();
-            _providerScope = null;
-            _cachedProviders = null;
         }
         finally
         {

@@ -59,6 +59,11 @@ public class ShippingQuoteRequest
     public decimal ItemsSubtotal { get; init; }
 
     /// <summary>
+    /// Optional estimated tax on items (used by order-value shipping tiers with IncludeTaxInThreshold).
+    /// </summary>
+    public decimal ItemsTax { get; init; }
+
+    /// <summary>
     /// Currency code for pricing.
     /// </summary>
     public string? CurrencyCode { get; init; }

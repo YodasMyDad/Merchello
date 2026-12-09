@@ -9,6 +9,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Strategies.Models;
@@ -79,18 +80,26 @@ public class CheckoutApiController(
     IDataProtectionProvider? dataProtectionProvider = null,
     IInvoiceService? invoiceService = null,
     IUpsellEngine? upsellEngine = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : ControllerBase
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ICustomerAddressService? customerAddressService = null,
+    ICheckoutPaymentGuardService? guardService = null,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
+    private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
+
     private const int MaxRecoveryAttemptsPerMinute = 10;
+    private const int MaxCaptureAttemptsPerMinute = 30;
     private static readonly TimeSpan RecoveryRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxCheckEmailAttemptsPerMinute = 10;
     private static readonly TimeSpan CheckEmailRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxAddressLookupSuggestionsPerMinute = 30;
     private const int MaxAddressLookupResolvesPerMinute = 20;
     private const int MaxResetTokenAttemptsPerMinute = 10;
+    private const int MaxCheckoutFlowRequestsPerMinute = 60;
     private static readonly TimeSpan AddressLookupRateLimitWindow = TimeSpan.FromMinutes(1);
     private static readonly HashSet<string> DisallowedTermsViewNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -100,6 +109,8 @@ public class CheckoutApiController(
         "Return",
         "Cancel",
         "Resetpassword",
+        "Recoverystatus",
+        "Recoveryunsubscribe",
         "Layout",
         "Ordersummary",
         "Addressform",
@@ -154,7 +165,7 @@ public class CheckoutApiController(
         Response.Headers["Pragma"] = "no-cache";
         Response.Headers["Expires"] = "0";
 
-        var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+        var confirmationToken = Request.Cookies[ConfirmationTokenCookieName];
         var hasValidToken = dataProtectionProvider != null &&
             ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId);
 
@@ -174,6 +185,14 @@ public class CheckoutApiController(
         var invoice = invoiceService != null
             ? await invoiceService.GetInvoiceAsync(invoiceId, ct)
             : null;
+
+        if (invoice != null && guardService != null && !guardService.IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "Cross-store confirmation API access blocked for invoice {InvoiceId}.",
+                invoiceId);
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+        }
 
         if (currentMember != null)
         {
@@ -246,12 +265,12 @@ public class CheckoutApiController(
 
         // Defensively clear the basket cookie only if it still references the completed invoice's basket
         if (invoice?.BasketId is Guid completedBasketId &&
-            Request.Cookies.TryGetValue(Core.Constants.Cookies.BasketId, out var basketCookie) &&
+            Request.Cookies.TryGetValue(BasketCookieName, out var basketCookie) &&
             Guid.TryParse(basketCookie, out var cookieBasketId) &&
             cookieBasketId == completedBasketId)
         {
             Response.Cookies.Delete(
-                Core.Constants.Cookies.BasketId,
+                BasketCookieName,
                 StorefrontCookieHelper.BuildDeleteOptions(
                     _settings.Cookies,
                     HttpContext,
@@ -437,8 +456,17 @@ public class CheckoutApiController(
     [HttpPost("addresses")]
     public async Task<IActionResult> SaveAddresses([FromBody] SaveAddressesRequestDto request, CancellationToken ct)
     {
-        // Validation
-        var errors = checkoutValidator.ValidateAddressRequest(request);
+        if (!TryAcquireCheckoutFlowRateLimit("addresses"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SaveAddressesResponseDto
+            {
+                Success = false,
+                Message = "Too many requests. Please wait a moment and try again."
+            });
+        }
+
+        // Validation (async to avoid sync-over-async settings reads and validate required regions) (H28, M32)
+        var errors = await checkoutValidator.ValidateAddressRequestAsync(request, ct);
         if (errors.Count > 0)
         {
             return BadRequest(new SaveAddressesResponseDto
@@ -670,6 +698,16 @@ public class CheckoutApiController(
             });
         }
 
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return BadRequest(new ApplyDiscountResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
+            });
+        }
+
         // Capture display-currency discount before the operation for analytics delta
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
@@ -739,6 +777,15 @@ public class CheckoutApiController(
         [FromBody] InitializeCheckoutRequestDto request,
         CancellationToken ct)
     {
+        if (!TryAcquireCheckoutFlowRateLimit("initialize"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = "Too many requests. Please wait a moment and try again."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.CountryCode))
         {
             return BadRequest(new InitializeCheckoutResponseDto
@@ -752,6 +799,7 @@ public class CheckoutApiController(
             ? request.StateCode
             : request.RegionCode;
 
+        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.Currency);
         storefrontContext.SetShippingCountry(request.CountryCode, resolvedStateCode);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -764,14 +812,18 @@ public class CheckoutApiController(
             });
         }
 
-        // Sync basket currency from storefront context (centralized service method)
-        var currencyCtx = await storefrontContext.GetCurrencyContextAsync(ct);
-        basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+        // Only pre-sync basket currency when the shopper explicitly selected a currency cookie;
+        // otherwise let InitializeCheckoutAsync resolve the new country's currency and Market/PriceList first.
+        if (hasExplicitCurrencyCookie)
         {
-            Basket = basket,
-            CurrencyCode = currencyCtx.CurrencyCode,
-            CurrencySymbol = currencyCtx.CurrencySymbol
-        }, ct);
+            var currencyCtx = await storefrontContext.GetCurrencyContextAsync(ct);
+            basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = basket,
+                CurrencyCode = currencyCtx.CurrencyCode,
+                CurrencySymbol = currencyCtx.CurrencySymbol
+            }, ct);
+        }
 
         var result = await checkoutService.InitializeCheckoutAsync(new InitializeCheckoutParameters
         {
@@ -783,6 +835,14 @@ public class CheckoutApiController(
             Email = await ResolveEmailAsync(request.Email),
             PreviousShippingSelections = request.PreviousShippingSelections
         }, ct);
+
+        if (result.Success &&
+            result.ResultObject != null &&
+            !hasExplicitCurrencyCookie &&
+            !string.IsNullOrWhiteSpace(result.ResultObject.Basket.Currency))
+        {
+            storefrontContext.SetCurrency(result.ResultObject.Basket.Currency);
+        }
 
         if (!result.Success)
         {
@@ -866,6 +926,15 @@ public class CheckoutApiController(
     [HttpGet("shipping-groups")]
     public async Task<IActionResult> GetShippingGroups(CancellationToken ct)
     {
+        if (!TryAcquireCheckoutFlowRateLimit("shipping-groups"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SelectShippingResponseDto
+            {
+                Success = false,
+                Message = "Too many requests. Please wait a moment and try again."
+            });
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null)
         {
@@ -920,6 +989,15 @@ public class CheckoutApiController(
     [HttpPost("shipping")]
     public async Task<IActionResult> SaveShippingSelections([FromBody] SelectShippingRequestDto request, CancellationToken ct)
     {
+        if (!TryAcquireCheckoutFlowRateLimit("shipping"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SelectShippingResponseDto
+            {
+                Success = false,
+                Message = "Too many requests. Please wait a moment and try again."
+            });
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null)
         {
@@ -1043,6 +1121,16 @@ public class CheckoutApiController(
             });
         }
 
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return BadRequest(new ApplyDiscountResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
+            });
+        }
+
         // Capture display-currency discount before the operation for analytics delta
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
@@ -1106,61 +1194,65 @@ public class CheckoutApiController(
         [FromServices] IRichTextRenderer richTextRenderer,
         CancellationToken ct)
     {
-        // Sanitize key to alpha characters only
-        var sanitized = new string(key.Where(char.IsLetter).ToArray());
-        if (string.IsNullOrEmpty(sanitized))
+        // Allow letters, digits, hyphens, and underscores (matching {key:Label} tokens) and convert safely to PascalCase view name
+        var trimmedKey = key.Trim();
+        if (string.IsNullOrEmpty(trimmedKey) || trimmedKey.Any(c => !char.IsLetterOrDigit(c) && c != '-' && c != '_'))
         {
             return Ok(new { success = false, message = "Invalid terms key." });
         }
 
-        var normalizedKey = sanitized.ToLowerInvariant();
+        var alphaOnly = new string(trimmedKey.Where(char.IsLetter).ToArray());
+        if (string.IsNullOrEmpty(alphaOnly))
+        {
+            return Ok(new { success = false, message = "Invalid terms key." });
+        }
 
-        // DB-backed policy content is the source of truth for checkout terms/privacy.
+        var normalizedKey = alphaOnly.ToLowerInvariant();
+        string? missingPolicyMessage = null;
+
+        // DB-backed policy content is the primary source of truth for checkout terms/privacy;
+        // falls back to ~/Views/Checkout/Terms.cshtml or Privacy.cshtml when DB content is unconfigured.
         if (normalizedKey is "terms" or "privacy")
         {
-            if (_storeSettingsService == null)
-            {
-                logger.LogWarning("Store settings service is unavailable while loading policy key: {PolicyKey}", normalizedKey);
-                return Ok(new { success = false, message = "Policy content is unavailable." });
-            }
+            missingPolicyMessage = normalizedKey == "terms"
+                ? "Terms content has not been configured."
+                : "Privacy content has not been configured.";
 
-            try
+            if (_storeSettingsService != null)
             {
-                var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-                var richTextJson = normalizedKey == "terms"
-                    ? runtime.Policies.TermsContent
-                    : runtime.Policies.PrivacyContent;
-
-                if (string.IsNullOrWhiteSpace(richTextJson))
+                try
                 {
-                    var missingMessage = normalizedKey == "terms"
-                        ? "Terms content has not been configured."
-                        : "Privacy content has not been configured.";
-                    return Ok(new { success = false, message = missingMessage });
-                }
+                    var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+                    var richTextJson = normalizedKey == "terms"
+                        ? runtime.Policies.TermsContent
+                        : runtime.Policies.PrivacyContent;
 
-                var html = richTextJson.ToTipTapHtml(richTextRenderer);
-                return Ok(new { success = true, html = html.ToHtmlString() });
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failed to render DB policy content for key: {PolicyKey}", normalizedKey);
-                return Ok(new { success = false, message = "Failed to load policy content." });
+                    if (!string.IsNullOrWhiteSpace(richTextJson))
+                    {
+                        var html = richTextJson.ToTipTapHtml(richTextRenderer);
+                        return Ok(new { success = true, html = html.ToHtmlString() });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to render DB policy content for key: {PolicyKey}", normalizedKey);
+                    return Ok(new { success = false, message = "Failed to load policy content." });
+                }
             }
         }
 
-        // Legacy/custom-key fallback: render Razor view for non-policy keys.
-        // Block internal checkout flow/partial views from being rendered through the terms endpoint.
-        var viewName = char.ToUpperInvariant(sanitized[0]) + sanitized[1..].ToLowerInvariant();
-        if (DisallowedTermsViewNames.Contains(viewName))
+        // Convert key to safe PascalCase view name (e.g. "returnPolicy" or "return-policy" -> "ReturnPolicy")
+        var segments = trimmedKey.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
+        var viewName = string.Concat(segments.Select(s => char.ToUpperInvariant(s[0]) + s[1..]));
+        if (string.IsNullOrEmpty(viewName) || DisallowedTermsViewNames.Contains(viewName))
         {
-            return Ok(new { success = false, message = "No terms view found." });
+            return Ok(new { success = false, message = missingPolicyMessage ?? "No terms view found." });
         }
 
         var viewResult = razorViewEngine.FindView(ControllerContext, $"Checkout/{viewName}", isMainPage: false);
         if (viewResult.View == null)
         {
-            return Ok(new { success = false, message = "No terms view found." });
+            return Ok(new { success = false, message = missingPolicyMessage ?? "No terms view found." });
         }
 
         try
@@ -1304,27 +1396,42 @@ public class CheckoutApiController(
         {
             logger.LogInformation("Member signed in during checkout: {Email}", request.Email);
 
-            // Link member to customer record
+            // Link member to customer record only when it has no prior unverified history
             if (result.MemberKey.HasValue && customerService != null)
             {
                 try
                 {
-                    var customer = await customerService.GetOrCreateByEmailAsync(
-                        new GetOrCreateCustomerParameters { Email = request.Email }, ct);
+                    var customer = await customerService.GetByMemberKeyAsync(result.MemberKey.Value, ct)
+                        ?? await customerService.GetOrCreateByEmailAsync(
+                            new GetOrCreateCustomerParameters { Email = request.Email }, ct);
+
                     if (!customer.MemberKey.HasValue)
                     {
-                        await customerService.UpdateAsync(new UpdateCustomerParameters
+                        if (await customerService.HasCustomerHistoryAsync(customer.Id, ct))
                         {
-                            Id = customer.Id,
-                            MemberKey = result.MemberKey
-                        }, ct);
-                        logger.LogInformation(
-                            "Linked member {MemberKey} to customer {CustomerId} during sign-in",
-                            result.MemberKey, customer.Id);
+                            logger.LogWarning(
+                                "Blocked auto-linking member {MemberKey} to unlinked guest customer {CustomerId} for email {Email} because the customer record has existing history.",
+                                result.MemberKey, customer.Id, request.Email);
+                        }
+                        else
+                        {
+                            await customerService.UpdateAsync(new UpdateCustomerParameters
+                            {
+                                Id = customer.Id,
+                                MemberKey = result.MemberKey
+                            }, ct);
+                            customer.MemberKey = result.MemberKey;
+                            logger.LogInformation(
+                                "Linked member {MemberKey} to customer {CustomerId} during sign-in",
+                                result.MemberKey, customer.Id);
+                        }
                     }
 
-                    // Attach or merge the current guest basket to this signed-in customer immediately
-                    await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
+                    if (customer.MemberKey == result.MemberKey)
+                    {
+                        // Attach or merge the current guest basket to this signed-in customer immediately
+                        await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1344,14 +1451,14 @@ public class CheckoutApiController(
     {
         await checkoutMemberService.SignOutAsync(ct);
         Response.Cookies.Delete(
-            Core.Constants.Cookies.ConfirmationToken,
+            ConfirmationTokenCookieName,
             StorefrontCookieHelper.BuildDeleteOptions(
                 _settings.Cookies,
                 HttpContext,
                 httpOnly: true,
                 defaultSameSite: SameSiteMode.Strict));
         Response.Cookies.Delete(
-            Core.Constants.Cookies.BasketId,
+            BasketCookieName,
             StorefrontCookieHelper.BuildDeleteOptions(
                 _settings.Cookies,
                 HttpContext,
@@ -1480,6 +1587,18 @@ public class CheckoutApiController(
     [HttpPost("capture-email")]
     public async Task<IActionResult> CaptureEmail([FromBody] CheckEmailRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"checkout-capture:{clientIp}", MaxCaptureAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again shortly.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
         if (!checkoutValidator.IsValidEmail(request.Email))
         {
             return BadRequest(new { success = false, message = "Invalid email format." });
@@ -1518,6 +1637,18 @@ public class CheckoutApiController(
     [HttpPost("capture-address")]
     public async Task<IActionResult> CaptureAddress([FromBody] SaveAddressesRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"checkout-capture:{clientIp}", MaxCaptureAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again shortly.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
         try
         {
             var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -1602,9 +1733,50 @@ public class CheckoutApiController(
         }
 
         var basket = result.ResultObject;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        var isOwnerAuthenticated = false;
+        if (basket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
+        {
+            var currentMember = await memberManager.GetCurrentMemberAsync();
+            if (currentMember != null)
+            {
+                if (customerService != null)
+                {
+                    var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+                    isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == basket.CustomerId.Value;
+                }
+                else
+                {
+                    isOwnerAuthenticated = true;
+                }
+            }
+        }
+
+        var isUnownedCustomerBasket = basket.CustomerId.HasValue && !isOwnerAuthenticated;
+
+        // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
+        // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
+        // so the original customer basket remains untouched and CustomerId/TaxExempt are never inherited.
+        if (isUnownedCustomerBasket)
+        {
+            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(basket, ct);
+        }
+
+        // Refresh catalog prices, totals, and promotional discounts
+        var recoveryWarnings = await checkoutService.RefreshRecoveredBasketAsync(basket, ct);
+
+        // Sync restored addresses into session
+        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = basket.Id,
+            Billing = basket.BillingAddress ?? new Address(),
+            Shipping = basket.ShippingAddress ?? new Address(),
+            SameAsBilling = string.IsNullOrWhiteSpace(basket.ShippingAddress?.AddressOne) ||
+                            string.Equals(basket.BillingAddress?.AddressOne, basket.ShippingAddress?.AddressOne, StringComparison.OrdinalIgnoreCase),
+            AcceptsMarketing = false
+        }, ct);
+
         EnsureBasketCookie(basket);
-        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
         {
             storefrontContext.SetShippingCountry(
                 basket.ShippingAddress.CountryCode,
@@ -1620,8 +1792,8 @@ public class CheckoutApiController(
         // Check availability of recovered items (stock may have changed since abandonment)
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
             basket.LineItems,
-            basket.ShippingAddress.CountryCode,
-            basket.ShippingAddress.CountyState?.RegionCode,
+            basket.ShippingAddress?.CountryCode,
+            basket.ShippingAddress?.CountyState?.RegionCode,
             ct);
 
         // Build a lookup of line items by ID for enriching availability info
@@ -1651,10 +1823,13 @@ public class CheckoutApiController(
             success = true,
             message = unavailableItems.Count > 0
                 ? "Your basket has been restored, but some items may no longer be available."
-                : "Your basket has been restored.",
+                : isUnownedCustomerBasket
+                    ? "Your basket has been restored. Sign in to use your saved shipping and billing details."
+                    : "Your basket has been restored.",
             basket = basketDto,
             hasUnavailableItems = unavailableItems.Count > 0,
-            unavailableItems
+            unavailableItems,
+            warnings = recoveryWarnings
         });
     }
 
@@ -1711,6 +1886,12 @@ public class CheckoutApiController(
             return Ok(new { valid = false, message = "This checkout has already been completed." });
         }
 
+        if (!abandonedCheckout.BasketId.HasValue ||
+            !await abandonedCheckoutService.HasValidBasketAsync(abandonedCheckout.BasketId.Value, ct))
+        {
+            return Ok(new { valid = false, message = "The basket for this checkout no longer exists." });
+        }
+
         var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)
             ? currencyService.FormatAmount(abandonedCheckout.BasketTotal, abandonedCheckout.CurrencyCode)
             : (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2");
@@ -1721,8 +1902,62 @@ public class CheckoutApiController(
             basketTotal = abandonedCheckout.BasketTotal,
             formattedTotal = formattedRecoveryTotal,
             itemCount = abandonedCheckout.ItemCount,
-            customerEmail = abandonedCheckout.Email
+            customerEmail = AbandonedCheckoutService.MaskEmail(abandonedCheckout.Email)
         });
+    }
+
+    /// <summary>
+    /// Unsubscribes a customer from abandoned-cart recovery emails using a signed token (for headless SPAs).
+    /// </summary>
+    [HttpPost("recover/unsubscribe")]
+    public async Task<IActionResult> UnsubscribeRecovery([FromBody] RecoveryUnsubscribeRequestDto request, CancellationToken ct)
+    {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire($"cart-unsubscribe:{clientIp}", MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(429, new
+            {
+                success = false,
+                message = "Too many requests. Please try again later.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            });
+        }
+
+        if (abandonedCheckoutService == null)
+        {
+            return StatusCode(503, new { success = false, message = "Cart recovery service is not available." });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Token))
+        {
+            return BadRequest(new { success = false, message = "Unsubscribe token is required." });
+        }
+
+        var result = await abandonedCheckoutService.UnsubscribeAsync(request.Token, ct);
+        if (!result.Success)
+        {
+            return BadRequest(new { success = false, message = result.Message });
+        }
+
+        return Ok(new
+        {
+            success = true,
+            message = result.Message,
+            maskedEmail = result.MaskedEmail
+        });
+    }
+
+    private bool TryAcquireCheckoutFlowRateLimit(string bucket)
+    {
+        var ip = HttpContext?.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(ip))
+        {
+            return true;
+        }
+
+        var result = rateLimiter.TryAcquire($"checkout-flow:{bucket}:{ip}", MaxCheckoutFlowRequestsPerMinute, TimeSpan.FromMinutes(1));
+        return result.IsAllowed;
     }
 
     private void EnsureBasketCookie(Basket basket)
@@ -1730,7 +1965,7 @@ public class CheckoutApiController(
         // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
         // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
-            Core.Constants.Cookies.BasketId,
+            BasketCookieName,
             basket.Id.ToString(),
             StorefrontCookieHelper.BuildAppendOptions(
                 _settings.Cookies,
@@ -1756,5 +1991,34 @@ public class CheckoutApiController(
         }
 
         return requestEmail ?? "";
+    }
+
+    /// <summary>
+    /// Returns saved billing/shipping addresses for the signed-in Umbraco Member so checkout can pre-fill addresses.
+    /// Returns an empty list for anonymous guests or members without a linked customer record.
+    /// </summary>
+    [HttpGet("saved-addresses")]
+    [ProducesResponseType<List<Core.Customers.Dtos.CustomerAddressDto>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSavedAddresses(CancellationToken ct = default)
+    {
+        if (memberManager == null || customerService == null || customerAddressService == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        if (customer == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var addresses = await customerAddressService.GetByCustomerIdAsync(customer.Id, ct);
+        return Ok(addresses);
     }
 }

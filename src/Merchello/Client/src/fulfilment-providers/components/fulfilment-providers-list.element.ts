@@ -17,6 +17,7 @@ import { getFulfilmentProviderIconSvg } from "@fulfilment-providers/utils/brand-
 import "@fulfilment-providers/components/sync-logs-list.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 const SUPPLIER_DIRECT_PROVIDER_KEY = "supplier-direct";
@@ -32,6 +33,9 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #onStoreChanged = (): void => {
+    if (this.#isConnected) void this._loadProviders();
+  };
 
   constructor() {
     super();
@@ -46,10 +50,12 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._loadProviders();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
   }

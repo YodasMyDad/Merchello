@@ -1,8 +1,22 @@
+using Merchello.Core.Settings.Models;
+
 namespace Merchello.Core.Settings.Dtos;
 
 public class StoreConfigurationStorePanelDto
 {
     public string InvoiceNumberPrefix { get; set; } = "INV-";
+
+    public string? InvoiceNumberTemplate { get; set; }
+
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    public bool FreezeBasketPrices { get; set; }
+
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
 
     public string Name { get; set; } = string.Empty;
 
@@ -19,6 +33,14 @@ public class StoreConfigurationStorePanelDto
     public string? LogoUrl { get; set; }
 
     public bool DisplayPricesIncTax { get; set; }
+
+    public bool PricesIncludeTax { get; set; }
+
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    public string? HomeTaxCountryCode { get; set; }
 
     public bool ShowStockLevels { get; set; }
 

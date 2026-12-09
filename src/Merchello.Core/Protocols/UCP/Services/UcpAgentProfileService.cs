@@ -30,14 +30,29 @@ public partial class UcpAgentProfileService(
     private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ForceRefreshCooldown = TimeSpan.FromSeconds(60);
     private const int MaxNegativeCacheEntries = 2_000;
+    internal const int MaxForceRefreshEntries = 2_000;
 
     private static readonly ConcurrentDictionary<string, (UcpAgentProfileFetchResult Result, DateTimeOffset ExpiresAt)> NegativeCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> LastForceRefreshByOrigin = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ForceRefreshLock = new();
 
     internal static void ClearCachesForTesting()
     {
         NegativeCache.Clear();
-        LastForceRefreshByOrigin.Clear();
+        lock (ForceRefreshLock)
+        {
+            LastForceRefreshByOrigin.Clear();
+        }
+    }
+
+    internal static int ForceRefreshEntryCount => LastForceRefreshByOrigin.Count;
+
+    internal static void SeedForceRefreshEntryForTesting(string originKey, DateTimeOffset timestampUtc)
+    {
+        lock (ForceRefreshLock)
+        {
+            LastForceRefreshByOrigin[originKey] = timestampUtc;
+        }
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -95,7 +110,7 @@ public partial class UcpAgentProfileService(
             }
             else
             {
-                LastForceRefreshByOrigin[originKey] = now;
+                RecordForceRefresh(originKey, now);
                 NegativeCache.TryRemove(cacheKey, out _);
                 await cacheService.RemoveAsync(cacheKey, ct);
             }
@@ -302,6 +317,38 @@ public partial class UcpAgentProfileService(
         {
             logger.LogWarning(ex, "Failed to parse UCP agent profile JSON from {ProfileUri}", profileUri);
             return UcpAgentProfileFetchResult.Malformed("Profile document is not valid UCP JSON.");
+        }
+    }
+
+    private static void RecordForceRefresh(string originKey, DateTimeOffset now)
+    {
+        lock (ForceRefreshLock)
+        {
+            foreach (var kvp in LastForceRefreshByOrigin)
+            {
+                if (now - kvp.Value >= ForceRefreshCooldown)
+                {
+                    LastForceRefreshByOrigin.TryRemove(kvp.Key, out _);
+                }
+            }
+
+            if (LastForceRefreshByOrigin.Count >= MaxForceRefreshEntries &&
+                !LastForceRefreshByOrigin.ContainsKey(originKey))
+            {
+                var toEvictCount = Math.Max(1, LastForceRefreshByOrigin.Count - (MaxForceRefreshEntries * 9 / 10));
+                var oldestOrigins = LastForceRefreshByOrigin
+                    .OrderBy(kvp => kvp.Value)
+                    .Take(toEvictCount)
+                    .Select(kvp => kvp.Key)
+                    .ToList();
+
+                foreach (var oldOrigin in oldestOrigins)
+                {
+                    LastForceRefreshByOrigin.TryRemove(oldOrigin, out _);
+                }
+            }
+
+            LastForceRefreshByOrigin[originKey] = now;
         }
     }
 

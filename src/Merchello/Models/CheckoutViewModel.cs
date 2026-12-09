@@ -245,4 +245,45 @@ public class CheckoutViewModel
     /// Non-post-purchase upsell suggestions for the order confirmation page.
     /// </summary>
     public List<UpsellSuggestionDto> ConfirmationUpsells { get; init; } = [];
+
+    /// <summary>
+    /// Optional banner notice shown when the shopper arrived via an abandoned-cart recovery link.
+    /// </summary>
+    public string? RecoveryNotice { get; init; }
+
+    /// <summary>
+    /// Optional warnings (price updates / unavailable items) shown after restoring a recovered basket.
+    /// </summary>
+    public List<string> RecoveryWarnings { get; init; } = [];
+
+    /// <summary>
+    /// Resolved storefront culture code (e.g., "en-US", "da-DK", "de-DE") for localized checkout rendering (P4.3).
+    /// </summary>
+    public string Culture { get; init; } = "en";
+
+    /// <summary>
+    /// Localized checkout UI string bundle resolved from Umbraco Dictionary / built-in defaults (P4.3).
+    /// </summary>
+    public Dictionary<string, string> LocalizedStrings { get; init; } = [];
+
+    /// <summary>
+    /// Active store key (e.g. "default", "uk", "eu") propagated as <c>X-Merchello-Store</c> by checkout frontend API calls.
+    /// </summary>
+    public string? StoreKey { get; init; }
+
+    /// <summary>
+    /// Base home URL for the active store (e.g. "/" or "/uk/").
+    /// </summary>
+    public string StoreHomeUrl { get; init; } = "/";
+
+    /// <summary>
+    /// Base checkout URL for the active store (e.g. "/checkout" or "/uk/checkout").
+    /// </summary>
+    public string CheckoutBaseUrl { get; init; } = "/checkout";
+
+    /// <summary>
+    /// Logical Razor layout view name for checkout pages (defaults to "Checkout/_Layout",
+    /// automatically upgraded to "Checkout/{storeKey}/_Layout" when a store-specific override exists).
+    /// </summary>
+    public string LayoutViewName { get; init; } = "Checkout/_Layout";
 }

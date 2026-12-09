@@ -13,17 +13,25 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
 
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
         builder.Property(x => x.LineItems).ToJsonConversion(null);
         builder.Property(x => x.BillingAddress).ToJsonConversion(null);
         builder.Property(x => x.ShippingAddress).ToJsonConversion(null);
         builder.Property(x => x.Currency).HasMaxLength(10);
         builder.Property(x => x.CurrencySymbol).HasMaxLength(10);
+        builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.MarketId).IsRequired(false);
+        builder.Property(x => x.Culture).HasMaxLength(20);
+        builder.Property(x => x.CustomPropertiesJson);
+        builder.Property(x => x.ProtectedExtendedDataJson);
         builder.Property(x => x.AdjustedSubTotal).HasPrecision(18, 4);
         builder.Property(x => x.Discount).HasPrecision(18, 4);
         builder.Property(x => x.SubTotal).HasPrecision(18, 4);
         builder.Property(x => x.Tax).HasPrecision(18, 4);
         builder.Property(x => x.Total).HasPrecision(18, 4);
         builder.Property(x => x.Shipping).HasPrecision(18, 4);
+        builder.Property(x => x.PaymentFee).HasPrecision(18, 4);
         builder.Property(x => x.DateCreated).IsRequired();
         builder.Property(x => x.DateUpdated).IsRequired();
         builder.Property(x => x.ConcurrencyStamp).HasMaxLength(36).IsConcurrencyToken();
@@ -35,5 +43,6 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.Ignore(x => x.AvailableShippingQuotes);
         builder.Ignore(x => x.EffectiveShippingTaxRate);
         builder.Ignore(x => x.TaxableShipping);
+        builder.Ignore(x => x.AppliedPriceAdjustments);
     }
 }

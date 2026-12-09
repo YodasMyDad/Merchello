@@ -24,4 +24,10 @@ public class AddProductWithAddonsParameters
     /// Optional customer ID for logged-in users.
     /// </summary>
     public Guid? CustomerId { get; set; }
+
+    /// <summary>
+    /// Optional customer-supplied custom personalization properties (engraving, date, file upload token, etc.) (P5.3).
+    /// Distinct property sets prevent identical-SKU basket line items from merging.
+    /// </summary>
+    public Dictionary<string, string>? CustomProperties { get; set; }
 }

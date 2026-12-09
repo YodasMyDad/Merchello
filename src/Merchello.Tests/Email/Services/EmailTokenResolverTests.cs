@@ -6,6 +6,8 @@ using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Shouldly;
@@ -461,6 +463,46 @@ public class EmailTokenResolverTests : IClassFixture<ServiceTestFixture>
     #endregion
 
     #region Helper Methods
+
+    [Fact]
+    public void ResolveTokens_FallbackSyntax_UsesFallbackWhenNullOrMissingAndValueWhenPresent()
+    {
+        var model = CreateInvoiceModel(invoiceNumber: "INV-555");
+        model.Notification.Invoice.PurchaseOrder = null;
+
+        _tokenResolver.ResolveTokens("PO: {{invoice.purchaseOrder | N/A}}", model).ShouldBe("PO: N/A");
+        _tokenResolver.ResolveTokens("Invoice: {{invoice.invoiceNumber | Unknown}}", model).ShouldBe("Invoice: INV-555");
+        _tokenResolver.ResolveTokens("Missing: {{does.not.exist | Default Value}}", model).ShouldBe("Missing: Default Value");
+    }
+
+    [Fact]
+    public void ResolveTokens_DepthFourPath_ResolvesShipmentOrderInvoiceBillingEmail()
+    {
+        var invoice = CreateInvoiceModel(billingEmail: "depth4@example.com").Notification.Invoice;
+        var order = new Order { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Invoice = invoice };
+        var shipment = new Shipment { Id = Guid.NewGuid(), OrderId = order.Id, Order = order };
+        var notification = new ShipmentCreatedNotification(shipment);
+        var model = new EmailModel<ShipmentCreatedNotification>
+        {
+            Notification = notification,
+            Store = new EmailStoreContext { Name = "Store", Email = "store@example.com" },
+            Configuration = new EmailConfiguration { Name = "Ship", Topic = Constants.EmailTopics.ShipmentCreated }
+        };
+
+        var resolved = _tokenResolver.ResolveTokens("{{shipment.order.invoice.billingAddress.email}}", model);
+        resolved.ShouldBe("depth4@example.com");
+
+        var tokens = _tokenResolver.GetAvailableTokens<ShipmentCreatedNotification>();
+        tokens.ShouldContain(t => t.Path == "shipment.order.invoice.billingAddress.email");
+    }
+
+    [Fact]
+    public void HasUnresolvedTokens_DetectsRemainingPlaceholders()
+    {
+        _tokenResolver.HasUnresolvedTokens("Hello {{customer.name}}").ShouldBeTrue();
+        _tokenResolver.HasUnresolvedTokens("Hello Jane").ShouldBeFalse();
+        _tokenResolver.HasUnresolvedTokens(null).ShouldBeFalse();
+    }
 
     private EmailModel<InvoiceSavedNotification> CreateInvoiceModel(
         string storeName = "Test Store",

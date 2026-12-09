@@ -1,4 +1,5 @@
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,9 +109,15 @@ public class DiscountStatusJob(
 
     private async Task UpdateExpiredDiscountsAsync(CancellationToken stoppingToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var discountService = scope.ServiceProvider.GetRequiredService<IDiscountService>();
-
-        await discountService.UpdateExpiredDiscountsAsync(stoppingToken);
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(DiscountStatusJob),
+            async (sp, _, ct) =>
+            {
+                var discountService = sp.GetRequiredService<IDiscountService>();
+                await discountService.UpdateExpiredDiscountsAsync(ct);
+            },
+            stoppingToken);
     }
 }

@@ -1,25 +1,70 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage
+@using Merchello.Site.Shared.Helpers
+@using Umbraco.Cms.Web.Common.PublishedModels
 @inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
+@inject Merchello.Core.Settings.Services.Interfaces.IStoreContext StoreContext
 @{
     Layout = null;
 
     var runtimeSettings = await StoreSettingsService.GetRuntimeSettingsAsync(Context.RequestAborted);
     var configuredStoreName = runtimeSettings.Merchello.Store.Name;
-    var storeName = string.IsNullOrWhiteSpace(configuredStoreName) ? "Store" : configuredStoreName;
+    var storeName = string.IsNullOrWhiteSpace(configuredStoreName) ? "Merchello Store" : configuredStoreName;
 
-    var root = Umbraco.ContentAtRoot().FirstOrDefault();
+    var root = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model);
+    var homeUrl = StorefrontSiteHelper.ResolveHomeUrl(Context, root);
+    var basketUrl = StorefrontSiteHelper.ResolveBasketUrl(Context, root, StoreContext);
+    var checkoutUrl = StorefrontSiteHelper.ResolveCheckoutUrl(Context, root);
     var categories = root?.Children().Where(x => x.ContentType.Alias == "category").ToList() ?? [];
-    var primaryCategories = categories.Take(4).ToList();
-    var overflowCategories = categories.Skip(4).ToList();
+    var primaryCategories = categories.Take(6).ToList();
+    var overflowCategories = categories.Skip(6).ToList();
+
+    var currentPath = Context.Request.Path.Value?.TrimEnd('/') ?? "";
+    bool IsCurrentPath(string? targetUrl)
+    {
+        var pathOnly = (targetUrl ?? "/").Split('?', 2)[0];
+        var normalized = pathOnly.TrimEnd('/');
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return string.IsNullOrEmpty(currentPath) || currentPath.Equals("/home", StringComparison.OrdinalIgnoreCase);
+        }
+        return currentPath.Equals(normalized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    var metaModel = Model as IMeta;
+    var explicitTitle = ViewData["Title"] as string;
+    var pageTitleCandidate = !string.IsNullOrWhiteSpace(explicitTitle)
+        ? explicitTitle
+        : !string.IsNullOrWhiteSpace(metaModel?.PageTitle)
+            ? metaModel!.PageTitle
+            : Model?.Name;
+
+    var documentTitle = string.IsNullOrWhiteSpace(pageTitleCandidate)
+        || string.Equals(pageTitleCandidate, storeName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(pageTitleCandidate, "Home", StringComparison.OrdinalIgnoreCase)
+        ? storeName
+        : $"{pageTitleCandidate} — {storeName}";
+
+    var explicitMetaDescription = ViewData["MetaDescription"] as string;
+    var metaDescription = !string.IsNullOrWhiteSpace(explicitMetaDescription)
+        ? explicitMetaDescription
+        : metaModel?.MetaDescription;
 }
 
 <!doctype html>
 <html lang="en">
 <head>
-    <meta charset="utf-8"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-    <base href="/"/>
-    <title>@(Model?.Name ?? storeName)</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <title>@documentTitle</title>
+    @if (!string.IsNullOrWhiteSpace(metaDescription))
+    {
+        <meta name="description" content="@metaDescription" />
+    }
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
           rel="stylesheet"
@@ -28,131 +73,288 @@
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css">
 
-    <link href="~/css/styles.css" rel="stylesheet"/>
+    <link href="~/css/styles.css" rel="stylesheet" asp-append-version="true" />
 
     <style>[x-cloak] { display: none !important; }</style>
 
-    @await Component.InvokeAsync("StorefrontCurrency")
+    @await Component.InvokeAsync("StorefrontCurrency", new { siteRoot = root })
 
     @await RenderSectionAsync("Head", required: false)
 </head>
 <body class="d-flex flex-column min-vh-100">
-    <header class="site-header border-bottom">
-        <div class="container py-3 py-lg-2">
-            <div class="site-header-top d-flex align-items-center justify-content-between gap-3">
-                <div class="d-flex align-items-center gap-2">
-                    <button class="btn btn-outline-dark btn-sm site-header-burger d-lg-none"
-                            type="button"
-                            data-bs-toggle="offcanvas"
-                            data-bs-target="#siteNav"
-                            aria-controls="siteNav"
-                            aria-label="Open menu">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
-                            <path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
+    <div class="site-chrome" x-data x-init="$store.country.init(); $store.basket.init();">
+        <!-- Desktop Utility Bar (keeps main navigation single-line and uncluttered) -->
+        <div class="site-topbar d-none d-lg-block">
+            <div class="container site-topbar-inner">
+                <p class="site-topbar-message mb-0">
+                    Complimentary standard shipping on qualifying orders &middot; Worldwide delivery
+                </p>
+
+                <div class="dropdown">
+                    <button type="button"
+                            class="site-topbar-country dropdown-toggle"
+                            data-bs-toggle="dropdown"
+                            aria-expanded="false"
+                            :disabled="$store.country.isLoading"
+                            :aria-label="'Shipping country: ' + ($store.country.name || 'Select country') + ', currency ' + ($store.currency.code || '')">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9.5" />
+                            <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
                         </svg>
+                        <span x-text="($store.country.name || 'Select country') + ($store.currency.code ? ' (' + $store.currency.code + ')' : '')"></span>
                     </button>
-                    <a href="/" class="site-brand text-decoration-none">
-                        <span class="site-brand-mark">
-                            <img class="site-brand-logo"
-                                 src="/App_Plugins/Merchello/img/merchello.png"
-                                 alt="Merchello logo" />
-                        </span>
-                        <span class="site-brand-text d-none d-lg-inline">@storeName</span>
-                    </a>
-                </div>
-
-                <div class="site-header-utility d-flex align-items-center gap-2" x-data x-init="$store.country.init(); $store.basket.init();">
-                    <div class="dropdown">
-                        <button class="btn btn-outline-dark btn-sm dropdown-toggle d-flex align-items-center gap-1 site-country-btn"
-                                data-bs-toggle="dropdown"
-                                :disabled="$store.country.isLoading"
-                                :aria-label="$store.country.name || 'Country'">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                                <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m7.5-6.923c-.67.204-1.335.82-1.887 1.855A8 8 0 0 0 5.145 4H7.5zM4.09 4a9.3 9.3 0 0 1 .64-1.539 7 7 0 0 1 .597-.933A7 7 0 0 0 2.255 4zm-.582 3.5c.03-.877.138-1.718.312-2.5H1.674a7 7 0 0 0-.656 2.5zM4.847 5a12.5 12.5 0 0 0-.338 2.5H7.5V5zM8.5 5v2.5h2.99a12.5 12.5 0 0 0-.337-2.5zM4.51 8.5a12.5 12.5 0 0 0 .337 2.5H7.5V8.5zm3.99 0V11h2.653c.187-.765.306-1.608.338-2.5zM5.145 12q.208.58.468 1.068c.552 1.035 1.218 1.65 1.887 1.855V12zm.182 2.472a7 7 0 0 1-.597-.933A9.3 9.3 0 0 1 4.09 12H2.255a7 7 0 0 0 3.072 2.472M3.82 11a13.7 13.7 0 0 1-.312-2.5h-2.49c.062.89.291 1.733.656 2.5zm6.853 3.472A7 7 0 0 0 13.745 12H11.91a9.3 9.3 0 0 1-.64 1.539 7 7 0 0 1-.597.933M8.5 12v2.923c.67-.204 1.335-.82 1.887-1.855q.26-.487.468-1.068zm3.68-1h2.146c.365-.767.594-1.61.656-2.5h-2.49a13.7 13.7 0 0 1-.312 2.5m2.802-3.5a7 7 0 0 0-.656-2.5H12.18c.174.782.282 1.623.312 2.5zM11.27 2.461c.247.464.462.98.64 1.539h1.835a7 7 0 0 0-3.072-2.472c.218.284.418.598.597.933M10.855 4a8 8 0 0 0-.468-1.068C9.835 1.897 9.17 1.282 8.5 1.077V4z"/>
-                            </svg>
-                            <span class="d-none d-lg-inline" x-text="$store.country.name || 'Country'"></span>
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <template x-for="country in $store.country.countries" :key="country.code">
-                                <li>
-                                    <button class="dropdown-item"
-                                            :class="{ 'active': country.code === $store.country.code }"
-                                            @@click="$store.country.setCountry(country.code)"
-                                            x-text="country.name"></button>
-                                </li>
-                            </template>
-                        </ul>
-                    </div>
-
-                    <a class="btn btn-dark btn-sm position-relative site-basket-btn" href="/basket" aria-label="Basket">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="d-lg-none" viewBox="0 0 16 16">
-                            <path d="M0 1.5A.5.5 0 0 1 .5 1H2a.5.5 0 0 1 .485.379L2.89 3H14.5a.5.5 0 0 1 .491.592l-1.5 8A.5.5 0 0 1 13 12H4a.5.5 0 0 1-.491-.408L2.01 3.607 1.61 2H.5a.5.5 0 0 1-.5-.5M3.102 4l1.313 7h8.17l1.313-7zM5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4m7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4m-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2"/>
-                        </svg>
-                        <span class="d-none d-lg-inline">Basket</span>
-                        <span x-show="$store.basket.count > 0"
-                              x-text="$store.basket.count"
-                              class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
-                              x-cloak></span>
-                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end site-dropdown-menu site-country-menu">
+                        <li class="dropdown-header">Shipping Country &amp; Currency</li>
+                        <template x-for="country in $store.country.countries" :key="country.code">
+                            <li>
+                                <button type="button"
+                                        class="dropdown-item d-flex align-items-center justify-content-between gap-2"
+                                        :class="{ 'active': country.code === $store.country.code }"
+                                        :aria-current="country.code === $store.country.code ? 'true' : null"
+                                        @@click="$store.country.setCountry(country.code)">
+                                    <span x-text="country.name"></span>
+                                    <span class="small opacity-75" x-text="country.code"></span>
+                                </button>
+                            </li>
+                        </template>
+                    </ul>
                 </div>
             </div>
+        </div>
 
-            <nav class="site-header-nav d-none d-lg-flex align-items-center gap-1 mt-3" aria-label="Primary">
-                <a class="site-nav-link" href="/">Home</a>
-                @foreach (var category in primaryCategories)
-                {
-                    <a class="site-nav-link" href="@category.Url()">@category.Name</a>
-                }
-                @if (overflowCategories.Count > 0)
-                {
-                    <div class="dropdown">
-                        <button class="site-nav-link dropdown-toggle border-0 bg-transparent" data-bs-toggle="dropdown">More</button>
-                        <ul class="dropdown-menu">
-                            @foreach (var category in overflowCategories)
-                            {
-                                <li><a class="dropdown-item" href="@category.Url()">@category.Name</a></li>
-                            }
-                        </ul>
+        <!-- Primary Sticky Header -->
+        <header class="site-header sticky-top">
+            <div class="container">
+                <div class="site-header-bar">
+                    <div class="site-header-start">
+                        <button class="site-icon-btn d-lg-none"
+                                type="button"
+                                data-bs-toggle="offcanvas"
+                                data-bs-target="#siteNav"
+                                aria-controls="siteNav"
+                                aria-label="Open navigation menu">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16" />
+                            </svg>
+                        </button>
+
+                        <a href="@homeUrl" class="site-brand" @(IsCurrentPath(homeUrl) ? Html.Raw("aria-current=\"page\"") : null)>
+                            <span class="site-brand-mark" aria-hidden="true">
+                                <img class="site-brand-logo"
+                                     src="/App_Plugins/Merchello/img/merchello.png"
+                                     alt="" />
+                            </span>
+                            <span class="site-brand-text">@storeName</span>
+                        </a>
                     </div>
-                }
-            </nav>
-        </div>
-    </header>
 
-    <div class="offcanvas offcanvas-start" tabindex="-1" id="siteNav" aria-labelledby="siteNavLabel">
+                    <nav class="site-nav d-none d-lg-flex" aria-label="Primary">
+                        @foreach (var category in primaryCategories)
+                        {
+                            var categoryUrl = category.Url();
+                            var isActive = IsCurrentPath(categoryUrl);
+                            <a class="site-nav-link @(isActive ? "is-active" : "")"
+                               href="@categoryUrl"
+                               @(isActive ? Html.Raw("aria-current=\"page\"") : null)>@category.Name</a>
+                        }
+
+                        @if (overflowCategories.Count > 0)
+                        {
+                            var isOverflowActive = overflowCategories.Any(c => IsCurrentPath(c.Url()));
+                            <div class="dropdown">
+                                <button type="button"
+                                        class="site-nav-link dropdown-toggle border-0 bg-transparent @(isOverflowActive ? "is-active" : "")"
+                                        data-bs-toggle="dropdown"
+                                        aria-expanded="false">More</button>
+                                <ul class="dropdown-menu site-dropdown-menu">
+                                    @foreach (var category in overflowCategories)
+                                    {
+                                        var categoryUrl = category.Url();
+                                        var isActive = IsCurrentPath(categoryUrl);
+                                        <li>
+                                            <a class="dropdown-item @(isActive ? "active" : "")"
+                                               href="@categoryUrl"
+                                               @(isActive ? Html.Raw("aria-current=\"page\"") : null)>@category.Name</a>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                    </nav>
+
+                    <div class="site-header-utility">
+                        <!-- Compact Country Picker for Mobile/Tablet -->
+                        <div class="dropdown d-lg-none">
+                            <button type="button"
+                                    class="site-utility-btn site-country-btn dropdown-toggle"
+                                    data-bs-toggle="dropdown"
+                                    aria-expanded="false"
+                                    :disabled="$store.country.isLoading"
+                                    :aria-label="'Shipping country: ' + ($store.country.name || 'Select country') + ', currency ' + ($store.currency.code || '')">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9.5" />
+                                    <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
+                                </svg>
+                                <span x-text="($store.country.code || 'Region') + ($store.currency.symbol ? ' · ' + $store.currency.symbol : '')"></span>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end site-dropdown-menu site-country-menu">
+                                <li class="dropdown-header">Shipping Country &amp; Currency</li>
+                                <template x-for="country in $store.country.countries" :key="'m-' + country.code">
+                                    <li>
+                                        <button type="button"
+                                                class="dropdown-item d-flex align-items-center justify-content-between gap-2"
+                                                :class="{ 'active': country.code === $store.country.code }"
+                                                :aria-current="country.code === $store.country.code ? 'true' : null"
+                                                @@click="$store.country.setCountry(country.code)">
+                                            <span x-text="country.name"></span>
+                                            <span class="small opacity-75" x-text="country.code"></span>
+                                        </button>
+                                    </li>
+                                </template>
+                            </ul>
+                        </div>
+
+                        <a class="site-basket-btn @(IsCurrentPath(basketUrl) ? "is-active" : "")"
+                           href="@basketUrl"
+                           @(IsCurrentPath(basketUrl) ? Html.Raw("aria-current=\"page\"") : null)
+                           :aria-label="'Basket, ' + $store.basket.count + ($store.basket.count === 1 ? ' item' : ' items')">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
+                            </svg>
+                            <span class="d-none d-sm-inline">Basket</span>
+                            <span x-show="$store.basket.count > 0"
+                                  x-text="$store.basket.count"
+                                  class="site-basket-badge"
+                                  aria-hidden="true"
+                                  x-cloak></span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </header>
+    </div>
+
+    <!-- Mobile Navigation Drawer -->
+    <div class="offcanvas offcanvas-start site-mobile-drawer"
+         tabindex="-1"
+         id="siteNav"
+         aria-labelledby="siteNavLabel"
+         x-data>
         <div class="offcanvas-header">
-            <h5 class="offcanvas-title" id="siteNavLabel">Browse Store</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+            <h2 class="offcanvas-title h5 mb-0" id="siteNavLabel">@storeName</h2>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close navigation menu"></button>
         </div>
-        <div class="offcanvas-body">
-            <div class="list-group list-group-flush">
-                <a class="list-group-item list-group-item-action" href="/">Home</a>
-                @foreach (var category in categories)
-                {
-                    <a class="list-group-item list-group-item-action" href="@category.Url()">@category.Name</a>
-                }
-                <a class="list-group-item list-group-item-action" href="/basket">Basket</a>
+        <div class="offcanvas-body d-flex flex-column justify-content-between">
+            <nav aria-label="Mobile navigation">
+                <ul class="site-mobile-nav-list">
+                    <li>
+                        <a class="site-mobile-nav-link @(IsCurrentPath(homeUrl) ? "is-active" : "")"
+                           href="@homeUrl"
+                           @(IsCurrentPath(homeUrl) ? Html.Raw("aria-current=\"page\"") : null)>
+                            <span>Home</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6" />
+                            </svg>
+                        </a>
+                    </li>
+                    @foreach (var category in categories)
+                    {
+                        var categoryUrl = category.Url();
+                        var isActive = IsCurrentPath(categoryUrl);
+                        <li>
+                            <a class="site-mobile-nav-link @(isActive ? "is-active" : "")"
+                               href="@categoryUrl"
+                               @(isActive ? Html.Raw("aria-current=\"page\"") : null)>
+                                <span>@category.Name</span>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6" />
+                                </svg>
+                            </a>
+                        </li>
+                    }
+                    <li>
+                        <a class="site-mobile-nav-link @(IsCurrentPath(basketUrl) ? "is-active" : "")"
+                           href="@basketUrl"
+                           @(IsCurrentPath(basketUrl) ? Html.Raw("aria-current=\"page\"") : null)>
+                            <span>Basket</span>
+                            <span class="site-mobile-nav-count"
+                                  x-show="$store.basket.count > 0"
+                                  x-text="$store.basket.count"
+                                  x-cloak></span>
+                        </a>
+                    </li>
+                </ul>
+            </nav>
+
+            <div class="site-mobile-drawer-footer" x-show="$store.country.countries.length > 0" x-cloak>
+                <label for="mobileCountrySelect" class="form-label small fw-semibold mb-2">
+                    Shipping Country (<span x-text="$store.currency.code"></span>)
+                </label>
+                <select id="mobileCountrySelect"
+                        class="form-select"
+                        :value="$store.country.code"
+                        :disabled="$store.country.isLoading"
+                        @@change="$store.country.setCountry($event.target.value)">
+                    <template x-for="country in $store.country.countries" :key="country.code">
+                        <option :value="country.code"
+                                :selected="country.code === $store.country.code"
+                                x-text="country.name"></option>
+                    </template>
+                </select>
             </div>
         </div>
     </div>
 
-    <main class="flex-grow-1 py-4">
+    <main id="main-content" tabindex="-1" class="site-main flex-grow-1">
         <div class="container">
             @RenderBody()
         </div>
     </main>
 
-    <footer class="site-footer py-4 mt-auto border-top">
+    <footer class="site-footer mt-auto">
         <div class="container">
-            <div class="row align-items-center">
-                <div class="col-md-6 mb-3 mb-md-0">
-                    <h5 class="mb-1">@storeName</h5>
-                    <p class="site-footer-muted mb-0">Build an ecommerce storefront with Merchello APIs and Razor templates.</p>
+            <div class="row g-4 py-5">
+                <div class="col-lg-5">
+                    <div class="site-footer-brand mb-3">
+                        <span class="site-brand-mark" aria-hidden="true">
+                            <img class="site-brand-logo" src="/App_Plugins/Merchello/img/merchello.png" alt="" />
+                        </span>
+                        <span class="site-brand-text">@storeName</span>
+                    </div>
+                    <p class="site-footer-muted mb-0">
+                        Everyday essentials designed for comfort, durability, and effortless style — delivered worldwide.
+                    </p>
                 </div>
-                <div class="col-md-6 text-md-end">
-                    <p class="mb-1">&copy; @DateTime.Now.Year @storeName</p>
-                    <p class="site-footer-muted mb-0">Powered by Merchello</p>
+
+                @if (categories.Count > 0)
+                {
+                    <div class="col-6 col-lg-4">
+                        <h2 class="site-footer-heading">Shop</h2>
+                        <ul class="site-footer-links">
+                            @foreach (var category in categories)
+                            {
+                                <li><a href="@category.Url()">@category.Name</a></li>
+                            }
+                        </ul>
+                    </div>
+                }
+
+                <div class="col-6 col-lg-3">
+                    <h2 class="site-footer-heading">Customer Care</h2>
+                    <ul class="site-footer-links">
+                        <li><a href="@homeUrl">Home</a></li>
+                        <li><a href="@basketUrl">Your Basket</a></li>
+                        <li><a href="@checkoutUrl">Checkout</a></li>
+                    </ul>
                 </div>
+            </div>
+
+            <div class="site-footer-bottom">
+                <p class="mb-0">&copy; @DateTime.Now.Year @storeName. All rights reserved.</p>
+                <p class="site-footer-muted mb-0">Powered by Merchello</p>
             </div>
         </div>
     </footer>
@@ -168,25 +370,30 @@
     @await RenderSectionAsync("Scripts", required: false)
 
     <div x-data="toastContainer()"
-         class="toast-container position-fixed bottom-0 end-0 p-3"
-         style="z-index: 1100;">
+         class="site-toast-region"
+         aria-label="Notifications">
         <template x-for="toast in toasts" :key="toast.id">
-            <div class="toast show align-items-center border-0"
-                 :class="'text-bg-' + toast.type"
-                 role="alert"
-                 aria-live="assertive"
+            <div class="site-toast"
+                 :class="'site-toast-' + toast.type"
+                 :role="toast.type === 'danger' ? 'alert' : 'status'"
+                 :aria-live="toast.type === 'danger' ? 'assertive' : 'polite'"
                  aria-atomic="true">
-                <div class="d-flex">
-                    <div class="toast-body" x-text="toast.message"></div>
-                    <button type="button"
-                            class="btn-close btn-close-white me-2 m-auto"
-                            @@click="removeToast(toast.id)"
-                            aria-label="Close"></button>
+                <div class="site-toast-content">
+                    <span class="site-toast-message" x-text="toast.message"></span>
+                    <template x-if="toast.action">
+                        <a :href="toast.action.href" class="site-toast-action" x-text="toast.action.label"></a>
+                    </template>
                 </div>
+                <button type="button"
+                        class="site-toast-close"
+                        @@click="removeToast(toast.id)"
+                        aria-label="Dismiss notification">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" d="M6 6l12 12M18 6 6 18" />
+                    </svg>
+                </button>
             </div>
         </template>
     </div>
-
-    <script src="//instant.page/5.2.0" type="module" integrity="sha384-jnZyxPjiipYXnSU0ygqeac2q7CVYMbh84q0uHVRRxEtvFPiQYbXWUorga2aqZJ0z"></script>
 </body>
 </html>

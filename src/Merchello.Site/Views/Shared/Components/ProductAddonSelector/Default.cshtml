@@ -4,185 +4,229 @@
 @{
     var priceFormat = $"N{Model.DecimalPlaces}";
     var isMultiSelectJs = Model.IsMultiSelect ? "true" : "false";
+    var errorId = $"addon-error-{Model.OptionId}";
+    var selectId = $"addon-select-{Model.OptionId}";
+    var isSelectUi = Model.UiType != "checkbox" && Model.UiType != "colour" && Model.UiType != "image" && Model.UiType != "radiobutton";
     string FormatJsDecimal(decimal amount) => amount.ToString(CultureInfo.InvariantCulture);
     string FormatSignedPrice(decimal amount) => amount >= 0
         ? $"+{Model.CurrencySymbol}{amount.ToString(priceFormat)}"
         : $"-{Model.CurrencySymbol}{Math.Abs(amount).ToString(priceFormat)}";
 }
 
-<div class="addon-group mb-3">
-    <label class="form-label fw-semibold">
-        @Model.Name
-        @if (Model.IsRequired)
-        {
-            <span class="text-danger">*</span>
-        }
-    </label>
-
-    @if (Model.UiType == "checkbox")
-    {
-        @foreach (var value in Model.Values)
-        {
-            <div class="form-check addon-item">
-                <input type="checkbox"
-                       class="form-check-input"
-                       id="addon-@value.Id"
-                       :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
-                       @@change="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), $event.target.checked, @Html.Raw(isMultiSelectJs))" />
-                <label class="form-check-label" for="addon-@value.Id">
-                    @value.Name
-                    @if (value.DisplayPriceAdjustment != 0)
-                    {
-                        <span class="addon-price @(value.DisplayPriceAdjustment > 0 ? "text-success" : "text-danger")">
-                            (@FormatSignedPrice(value.DisplayPriceAdjustment))
-                        </span>
-                    }
-                </label>
-            </div>
-        }
-    }
-    else if (Model.UiType == "colour")
-    {
-        @if (Model.UseSwiper)
-        {
-            <div class="option-swiper swiper">
-                <div class="swiper-wrapper">
-                    @foreach (var value in Model.Values)
-                    {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
-                        <div class="swiper-slide" style="width: auto;">
-                            <button type="button"
-                                    class="color-swatch"
-                                    :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
-                                    style="background-color: @(value.HexValue ?? "#ccc");"
-                                    title="@value.Name@priceLabel"
-                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
-                            </button>
-                        </div>
-                    }
-                </div>
-                <div class="swiper-button-prev swiper-button-sm"></div>
-                <div class="swiper-button-next swiper-button-sm"></div>
-            </div>
-        }
-        else
-        {
-            <div class="color-swatch-grid">
-                @foreach (var value in Model.Values)
-                {
-                    var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
-                    <button type="button"
-                            class="color-swatch"
-                            :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
-                            style="background-color: @(value.HexValue ?? "#ccc");"
-                            title="@value.Name@priceLabel"
-                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
-                    </button>
-                }
-            </div>
-        }
-    }
-    else if (Model.UiType == "image")
-    {
-        @if (Model.UseSwiper)
-        {
-            <div class="option-swiper swiper">
-                <div class="swiper-wrapper">
-                    @foreach (var value in Model.Values)
-                    {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
-                        <div class="swiper-slide" style="width: auto;">
-                            <button type="button"
-                                    class="image-swatch"
-                                    :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
-                                    title="@value.Name@priceLabel"
-                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
-                                @if (!string.IsNullOrEmpty(value.MediaUrl))
-                                {
-                                    <img src="@value.MediaUrl" alt="@value.Name" />
-                                }
-                                else
-                                {
-                                    <span>@value.Name</span>
-                                }
-                            </button>
-                        </div>
-                    }
-                </div>
-                <div class="swiper-button-prev swiper-button-sm"></div>
-                <div class="swiper-button-next swiper-button-sm"></div>
-            </div>
-        }
-        else
-        {
-            <div class="image-swatch-grid">
-                @foreach (var value in Model.Values)
-                {
-                    var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
-                    <button type="button"
-                            class="image-swatch"
-                            :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
-                            title="@value.Name@priceLabel"
-                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
-                        @if (!string.IsNullOrEmpty(value.MediaUrl))
-                        {
-                            <img src="@value.MediaUrl" alt="@value.Name" />
-                        }
-                        else
-                        {
-                            <span>@value.Name</span>
-                        }
-                    </button>
-                }
-            </div>
-        }
-    }
-    else if (Model.UiType == "radiobutton")
-    {
-        <div class="btn-group flex-wrap" role="group">
-            @foreach (var value in Model.Values)
+@if (isSelectUi)
+{
+    <div id="addon-group-@Model.OptionId" class="addon-group">
+        <label class="option-label" for="@selectId">
+            @Model.Name
+            @if (Model.IsRequired)
             {
-                <input type="radio"
-                       class="btn-check"
-                       name="addon-@Model.OptionId"
-                       id="addon-@Model.OptionId-@value.Id"
-                       value="@value.Id"
-                       :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
-                       @@change="selectAddonRadio('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment))" />
-                <label class="btn btn-outline-secondary" for="addon-@Model.OptionId-@value.Id">
-                    @value.Name
-                    @if (value.DisplayPriceAdjustment != 0)
-                    {
-                        <span class="addon-price-inline @(value.DisplayPriceAdjustment > 0 ? "text-success" : "text-danger")">
-                            (@FormatSignedPrice(value.DisplayPriceAdjustment))
-                        </span>
-                    }
-                </label>
+                <span class="required-mark" aria-hidden="true">*</span>
+                <span class="visually-hidden">(required)</span>
             }
-        </div>
-    }
-    else
-    {
-        @* Default: dropdown *@
-        <select class="form-select"
+        </label>
+
+        <select id="@selectId"
+                class="form-select option-select"
+                aria-required="@(Model.IsRequired ? "true" : "false")"
+                :aria-invalid="Boolean(getAddonValidationError('@Model.OptionId'))"
+                :aria-describedby="getAddonValidationError('@Model.OptionId') ? '@errorId' : null"
                 @@change="selectAddonRadio('@Model.OptionId', $event.target.value, parseFloat($event.target.options[$event.target.selectedIndex].dataset.price || 0), parseFloat($event.target.options[$event.target.selectedIndex].dataset.displayPrice || 0))">
-            <option value="" data-price="0" data-display-price="0">-- Select --</option>
+            <option value="" data-price="0" data-display-price="0">Choose an option&hellip;</option>
             @foreach (var value in Model.Values)
             {
                 <option value="@value.Id" data-price="@FormatJsDecimal(value.PriceAdjustment)" data-display-price="@FormatJsDecimal(value.DisplayPriceAdjustment)">
                     @value.Name
                     @if (value.DisplayPriceAdjustment != 0)
                     {
-                        @:(@FormatSignedPrice(value.DisplayPriceAdjustment))
+                        @: (@FormatSignedPrice(value.DisplayPriceAdjustment))
                     }
                 </option>
             }
         </select>
-    }
 
-    <div class="text-danger small mt-2"
-         x-show="getAddonValidationError('@Model.OptionId')"
-         x-text="getAddonValidationError('@Model.OptionId')"
-         role="alert">
+        <div id="@errorId"
+             class="addon-validation-error"
+             x-show="getAddonValidationError('@Model.OptionId')"
+             x-text="getAddonValidationError('@Model.OptionId')"
+             x-cloak
+             role="alert">
+        </div>
     </div>
-</div>
+}
+else
+{
+    <fieldset id="addon-group-@Model.OptionId" class="addon-group">
+        <legend class="option-label">
+            @Model.Name
+            @if (Model.IsRequired)
+            {
+                <span class="required-mark" aria-hidden="true">*</span>
+                <span class="visually-hidden">(required)</span>
+            }
+        </legend>
+
+        @if (Model.UiType == "checkbox")
+        {
+            <div class="addon-checkbox-list">
+                @foreach (var value in Model.Values)
+                {
+                    <div class="form-check addon-item">
+                        <input type="checkbox"
+                               class="form-check-input"
+                               id="addon-@value.Id"
+                               :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
+                               :aria-describedby="getAddonValidationError('@Model.OptionId') ? '@errorId' : null"
+                               @@change="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), $event.target.checked, @Html.Raw(isMultiSelectJs))" />
+                        <label class="form-check-label" for="addon-@value.Id">
+                            <span>@value.Name</span>
+                            @if (value.DisplayPriceAdjustment != 0)
+                            {
+                                <span class="addon-price @(value.DisplayPriceAdjustment > 0 ? "addon-price-positive" : "addon-price-negative")">
+                                    @FormatSignedPrice(value.DisplayPriceAdjustment)
+                                </span>
+                            }
+                        </label>
+                    </div>
+                }
+            </div>
+        }
+        else if (Model.UiType == "colour")
+        {
+            @if (Model.UseSwiper)
+            {
+                <div class="option-swiper swiper">
+                    <div class="swiper-wrapper">
+                        @foreach (var value in Model.Values)
+                        {
+                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            <div class="swiper-slide" style="width: auto;">
+                                <button type="button"
+                                        class="color-swatch"
+                                        :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
+                                        :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
+                                        aria-label="@Model.Name: @value.Name@priceLabel"
+                                        title="@value.Name@priceLabel"
+                                        style="background-color: @(value.HexValue ?? "#ccc");"
+                                        @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                                    <span class="visually-hidden">@value.Name@priceLabel</span>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                    <button type="button" class="swiper-button-prev swiper-button-sm" aria-label="Previous @Model.Name options"></button>
+                    <button type="button" class="swiper-button-next swiper-button-sm" aria-label="Next @Model.Name options"></button>
+                </div>
+            }
+            else
+            {
+                <div class="color-swatch-grid">
+                    @foreach (var value in Model.Values)
+                    {
+                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        <button type="button"
+                                class="color-swatch"
+                                :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
+                                :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
+                                aria-label="@Model.Name: @value.Name@priceLabel"
+                                title="@value.Name@priceLabel"
+                                style="background-color: @(value.HexValue ?? "#ccc");"
+                                @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                            <span class="visually-hidden">@value.Name@priceLabel</span>
+                        </button>
+                    }
+                </div>
+            }
+        }
+        else if (Model.UiType == "image")
+        {
+            @if (Model.UseSwiper)
+            {
+                <div class="option-swiper swiper">
+                    <div class="swiper-wrapper">
+                        @foreach (var value in Model.Values)
+                        {
+                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            <div class="swiper-slide" style="width: auto;">
+                                <button type="button"
+                                        class="image-swatch"
+                                        :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
+                                        :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
+                                        aria-label="@Model.Name: @value.Name@priceLabel"
+                                        title="@value.Name@priceLabel"
+                                        @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                                    @if (!string.IsNullOrEmpty(value.MediaUrl))
+                                    {
+                                        <img src="@value.MediaUrl" alt="" aria-hidden="true" />
+                                    }
+                                    else
+                                    {
+                                        <span>@value.Name</span>
+                                    }
+                                </button>
+                            </div>
+                        }
+                    </div>
+                    <button type="button" class="swiper-button-prev swiper-button-sm" aria-label="Previous @Model.Name options"></button>
+                    <button type="button" class="swiper-button-next swiper-button-sm" aria-label="Next @Model.Name options"></button>
+                </div>
+            }
+            else
+            {
+                <div class="image-swatch-grid">
+                    @foreach (var value in Model.Values)
+                    {
+                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        <button type="button"
+                                class="image-swatch"
+                                :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
+                                :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
+                                aria-label="@Model.Name: @value.Name@priceLabel"
+                                title="@value.Name@priceLabel"
+                                @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                            @if (!string.IsNullOrEmpty(value.MediaUrl))
+                            {
+                                <img src="@value.MediaUrl" alt="" aria-hidden="true" />
+                            }
+                            else
+                            {
+                                <span>@value.Name</span>
+                            }
+                        </button>
+                    }
+                </div>
+            }
+        }
+        else if (Model.UiType == "radiobutton")
+        {
+            <div class="option-pill-group">
+                @foreach (var value in Model.Values)
+                {
+                    <input type="radio"
+                           class="btn-check"
+                           name="addon-@Model.OptionId"
+                           id="addon-@Model.OptionId-@value.Id"
+                           value="@value.Id"
+                           :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
+                           @@change="selectAddonRadio('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment))" />
+                    <label class="option-pill" for="addon-@Model.OptionId-@value.Id">
+                        <span>@value.Name</span>
+                        @if (value.DisplayPriceAdjustment != 0)
+                        {
+                            <span class="addon-price-inline">
+                                @FormatSignedPrice(value.DisplayPriceAdjustment)
+                            </span>
+                        }
+                    </label>
+                }
+            </div>
+        }
+
+        <div id="@errorId"
+             class="addon-validation-error"
+             x-show="getAddonValidationError('@Model.OptionId')"
+             x-text="getAddonValidationError('@Model.OptionId')"
+             x-cloak
+             role="alert">
+        </div>
+    </fieldset>
+}

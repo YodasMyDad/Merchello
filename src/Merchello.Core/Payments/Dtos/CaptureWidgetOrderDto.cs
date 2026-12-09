@@ -52,4 +52,24 @@ public class CaptureWidgetOrderDto
     /// Optional provider-specific form/confirmation metadata from the widget SDK.
     /// </summary>
     public Dictionary<string, string>? FormData { get; set; }
+
+    /// <summary>
+    /// Whether the customer accepted store order terms (enforced server-side when required).
+    /// </summary>
+    public bool? AcceptedTerms { get; set; }
+
+    /// <summary>
+    /// Whether the customer authorized recurring billing (enforced server-side when order contains subscriptions).
+    /// </summary>
+    public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// Optional client-supplied idempotency key to prevent duplicate charges on widget capture retries.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
+
+    /// <summary>
+    /// Optional payment method metadata returned by the widget SDK (e.g. Shop Pay paymentMethodData).
+    /// </summary>
+    public Dictionary<string, string>? PaymentMethodData { get; set; }
 }

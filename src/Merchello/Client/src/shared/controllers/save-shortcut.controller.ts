@@ -49,6 +49,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     if (this.#options.isDirty) {
       window.addEventListener("beforeunload", this.#onBeforeUnload);
       window.addEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
+      window.addEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
     }
   }
 
@@ -57,6 +58,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     window.removeEventListener("keydown", this.#onKeydown);
     window.removeEventListener("beforeunload", this.#onBeforeUnload);
     window.removeEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
+    window.removeEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
   }
 
   #onKeydown = (e: KeyboardEvent): void => {
@@ -76,11 +78,20 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     e.returnValue = "";
   };
 
-  #onWillChangeState = async (e: CustomEvent<{ url?: string }>): Promise<void> => {
+  #onBeforeStoreChange = (e: CustomEvent<{ isDirty?: boolean }>): void => {
+    if (this.#allowNavigateAway || !this.#options.isDirty?.()) return;
+    if (e.detail && typeof e.detail === "object") {
+      e.detail.isDirty = true;
+    }
+    e.preventDefault();
+  };
+
+  #onWillChangeState = async (e: CustomEvent<{ url?: string | URL }>): Promise<void> => {
     if (this.#allowNavigateAway || this.#isPromptOpen) return;
     if (!this.#options.isDirty?.()) return;
 
-    const targetUrl = e.detail?.url ?? "";
+    const rawUrl = e.detail?.url;
+    const targetUrl = typeof rawUrl === "string" ? rawUrl : rawUrl ? String(rawUrl) : "";
     const prefix = this.#options.sameWorkspacePrefix?.();
     if (prefix && targetUrl.includes(prefix)) {
       return;

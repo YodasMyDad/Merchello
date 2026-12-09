@@ -72,7 +72,10 @@ public class ShipmentFactory
         {
             Id = GuidExtensions.NewSequentialGuid,
             OrderId = order.Id,
+            Order = order,
             WarehouseId = order.WarehouseId,
+            Address = order.Invoice?.ShippingAddress ?? new Address(),
+            LineItems = [],
             TrackingNumber = trackingNumber,
             TrackingUrl = trackingUrl,
             Carrier = carrier,

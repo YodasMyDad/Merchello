@@ -19,6 +19,8 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
@@ -31,6 +33,7 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
@@ -458,15 +461,863 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         capturedKey.ShouldBe(expectedKey);
     }
 
+    [Fact]
+    public async Task BUG01_MultiCurrencyGrossPricing_ExpressIntentQuoteAndConfig_MatchInvoiceTotal()
+    {
+        // Store GBP with gross pricing + gross shipping; shopper in EUR at 1 EUR = 0.85 GBP.
+        // Product £24.00 gross @ 20% VAT -> €28.24 gross (embedded VAT €4.71).
+        // Shipping £6.00 gross @ 20% VAT -> €7.06 gross (embedded VAT €1.18).
+        // Expected Total = €35.30 (3530 minor units) — NOT €42.36 from re-adding 20% exclusive tax!
+        const string storeCurrency = "GBP";
+        const string presentmentCurrency = "EUR";
+        const decimal eurToGbpRate = 0.85m;
+
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = storeCurrency;
+                s.PricesIncludeTax = true;
+                s.ShippingPricesIncludeTax = true;
+                s.HomeTaxCountryCode = "GB";
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate(presentmentCurrency, storeCurrency, eurToGbpRate);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("UK Standard 20%", 20m);
+                var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+                dataBuilder.AddServiceRegion(warehouse, "GB");
+                dataBuilder.CreateShippingOption("Standard UK", warehouse, fixedCost: 6m);
+
+                var productRoot = dataBuilder.CreateProductRoot("Gross Hoodie", taxGroup);
+                var product = dataBuilder.CreateProduct("Gross Hoodie", productRoot, price: 24m);
+                product.Sku = "SKU-BUG01-GROSS";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency,
+                    presentmentCurrency,
+                    "€",
+                    eurToGbpRate,
+                    taxCountryCode: "GB",
+                    isShippingTaxable: true,
+                    shippingTaxRate: 20m);
+
+                decimal capturedIntentAmount = -1m;
+                const string intentId = "pi_bug01_gross_1";
+                var providerMock = CreateStripeExpressParityProviderMock(
+                    presentmentCurrency,
+                    intentId,
+                    amount => capturedIntentAmount = amount,
+                    () => capturedIntentAmount);
+
+                var basket = _checkoutService.CreateBasket(storeCurrency);
+                var lineItem = _checkoutService.CreateLineItem(product, 1);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "GB");
+                var address = dataBuilder.CreateTestAddress("gross@example.com", "GB", "Gross", "Shopper");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: storeCurrency,
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var configDto = await expressService.GetExpressCheckoutConfigAsync();
+                var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+                {
+                    CountryCode = "GB",
+                    PostalCode = "SW1A 1AA",
+                    TownCity = "London",
+                    ProviderAlias = "stripe"
+                });
+                var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+
+                var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    CountryCode = "GB"
+                });
+                var intentDto = intentResult.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>();
+                intentDto.Success.ShouldBeTrue();
+
+                await _checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = basket,
+                    CountryCode = "GB",
+                    ShippingAmountOverride = 6m,
+                    TaxableShippingAmountOverride = 6m
+                });
+                var fromBasketConfig = await expressService.BuildExpressConfigFromBasketAsync(basket);
+
+                var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = intentId,
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = address.Email!,
+                        FullName = address.Name,
+                        ShippingAddress = MapToExpressAddress(address),
+                        BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+                var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+
+                // Assert exact parity across config, quote, intent, and finalized invoice
+                capturedIntentAmount.ShouldBe(35.30m);
+                configDto.Amount.ShouldBe(35.30m);
+                quoteDto.Success.ShouldBeTrue();
+                quoteDto.Total.ShouldBe(35.30m);
+                fromBasketConfig.Amount.ShouldBe(35.30m);
+                processDto.Success.ShouldBeTrue();
+                processDto.InvoiceId.ShouldNotBeNull();
+
+                _fixture.DbContext.ChangeTracker.Clear();
+                var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == processDto.InvoiceId.Value);
+                invoice.PricesIncludeTax.ShouldBeTrue();
+                invoice.Total.ShouldBe(capturedIntentAmount);
+                _currencyService.ToMinorUnits(invoice.Total, presentmentCurrency)
+                    .ShouldBe(_currencyService.ToMinorUnits(capturedIntentAmount, presentmentCurrency));
+
+                providerMock.Verify(
+                    p => p.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()),
+                    Times.Once);
+            });
+    }
+
+    [Fact]
+    public async Task BUG01_MultiCurrencyTaxExempt_GrossPricing_StripsHomeVatAndMatchesInvoiceTotal()
+    {
+        // Store GBP with gross pricing; authenticated B2B tax-exempt customer in EUR (1 EUR = 0.85 GBP).
+        // Product £24.00 gross @ 20% VAT -> €28.24 gross -> strip 20% embedded home VAT -> €23.53 net, Tax = €0.00.
+        const string storeCurrency = "GBP";
+        const string presentmentCurrency = "EUR";
+        const decimal eurToGbpRate = 0.85m;
+
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = storeCurrency;
+                s.PricesIncludeTax = true;
+                s.ShippingPricesIncludeTax = false;
+                s.HomeTaxCountryCode = "GB";
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate(presentmentCurrency, storeCurrency, eurToGbpRate);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.NotTaxed());
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("UK Standard 20%", 20m);
+                var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+                dataBuilder.AddServiceRegion(warehouse, "GB");
+                dataBuilder.CreateShippingOption("Free B2B Freight", warehouse, fixedCost: 0m);
+
+                var productRoot = dataBuilder.CreateProductRoot("Wholesale Case", taxGroup);
+                var product = dataBuilder.CreateProduct("Wholesale Case", productRoot, price: 24m);
+                product.Sku = "SKU-BUG01-EXEMPT";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+                var exemptCustomer = dataBuilder.CreateCustomer("b2b-exempt@example.com", "B2B", "Buyer");
+                exemptCustomer.TaxExempt = true;
+                exemptCustomer.MemberKey = Guid.NewGuid();
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency,
+                    presentmentCurrency,
+                    "€",
+                    eurToGbpRate,
+                    taxCountryCode: "GB",
+                    isShippingTaxable: false,
+                    shippingTaxRate: 0m);
+
+                decimal capturedIntentAmount = -1m;
+                const string intentId = "pi_bug01_exempt_1";
+                CreateStripeExpressParityProviderMock(
+                    presentmentCurrency,
+                    intentId,
+                    amount => capturedIntentAmount = amount,
+                    () => capturedIntentAmount);
+
+                var basket = _checkoutService.CreateBasket(storeCurrency);
+                basket.CustomerId = exemptCustomer.Id;
+                var lineItem = _checkoutService.CreateLineItem(product, 1);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "GB");
+                var address = dataBuilder.CreateTestAddress(exemptCustomer.Email, "GB", "B2B", "Buyer");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: storeCurrency,
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+                {
+                    CountryCode = "GB",
+                    PostalCode = "SW1A 1AA",
+                    TownCity = "London",
+                    ProviderAlias = "stripe"
+                });
+                var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+
+                var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    CountryCode = "GB"
+                });
+                var intentDto = intentResult.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>();
+                intentDto.Success.ShouldBeTrue();
+
+                var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = intentId,
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = exemptCustomer.Email,
+                        FullName = "B2B Buyer",
+                        ShippingAddress = MapToExpressAddress(address),
+                        BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+                var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+
+                capturedIntentAmount.ShouldBe(23.53m);
+                quoteDto.Total.ShouldBe(23.53m);
+                quoteDto.Tax.ShouldBe(0m);
+                processDto.Success.ShouldBeTrue();
+                processDto.InvoiceId.ShouldNotBeNull();
+
+                _fixture.DbContext.ChangeTracker.Clear();
+                var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == processDto.InvoiceId.Value);
+                invoice.Tax.ShouldBe(0m);
+                invoice.Total.ShouldBe(capturedIntentAmount);
+            });
+    }
+
+    [Fact]
+    public async Task BUG03_MultiCurrencyTaxExempt_GrossShipping_StripsShippingVatAndMatchesInvoiceTotal()
+    {
+        // Store GBP with gross product + gross shipping pricing (home 20% VAT);
+        // authenticated B2B tax-exempt customer in EUR (1 EUR = 0.85 GBP).
+        // Product £24.00 gross -> €28.24 gross -> strip 20% home VAT -> €23.53 net.
+        // Shipping £12.00 gross -> €14.12 gross -> strip 20% home VAT -> €11.77 net.
+        // Expected Tax = €0.00, Total = €35.30 across config, quote, intent, fromBasketConfig, and finalized invoice!
+        const string storeCurrency = "GBP";
+        const string presentmentCurrency = "EUR";
+        const decimal eurToGbpRate = 0.85m;
+
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = storeCurrency;
+                s.PricesIncludeTax = true;
+                s.ShippingPricesIncludeTax = true;
+                s.HomeTaxCountryCode = "GB";
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate(presentmentCurrency, storeCurrency, eurToGbpRate);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("UK Standard 20%", 20m);
+                var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+                dataBuilder.AddServiceRegion(warehouse, "GB");
+                var shippingOption = dataBuilder.CreateShippingOption("Gross UK Freight", warehouse, fixedCost: 12m);
+                _fixture.ShippingQuoteServiceMock
+                    .Setup(x => x.GetQuotesAsync(
+                        It.IsAny<Basket>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(
+                    [
+                        new ShippingRateQuote
+                        {
+                            ProviderKey = "flat-rate",
+                            ProviderName = "Flat Rate",
+                            ServiceLevels =
+                            [
+                                new ShippingServiceLevel
+                                {
+                                    ServiceCode = shippingOption.Id.ToString(),
+                                    ServiceName = shippingOption.Name ?? "Gross UK Freight",
+                                    TotalCost = 12m,
+                                    CurrencyCode = storeCurrency
+                                }
+                            ]
+                        }
+                    ]);
+
+                var productRoot = dataBuilder.CreateProductRoot("Wholesale Desk", taxGroup);
+                var product = dataBuilder.CreateProduct("Wholesale Desk", productRoot, price: 24m);
+                product.Sku = "SKU-BUG03-EXEMPT-SHIP";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+                var exemptCustomer = dataBuilder.CreateCustomer("b2b-gross-ship@example.com", "B2B", "Exempt");
+                exemptCustomer.TaxExempt = true;
+                exemptCustomer.MemberKey = Guid.NewGuid();
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                var taxService = _fixture.GetService<ITaxService>();
+                (await taxService.CreateTaxGroupRate(taxGroup.Id, "GB", null, 20m)).Success.ShouldBeTrue();
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency,
+                    presentmentCurrency,
+                    "€",
+                    eurToGbpRate,
+                    taxCountryCode: "GB",
+                    isShippingTaxable: true,
+                    shippingTaxRate: 20m);
+
+                decimal capturedIntentAmount = -1m;
+                const string intentId = "pi_bug03_exempt_ship_1";
+                CreateStripeExpressParityProviderMock(
+                    presentmentCurrency,
+                    intentId,
+                    amount => capturedIntentAmount = amount,
+                    () => capturedIntentAmount);
+
+                var basket = _checkoutService.CreateBasket(storeCurrency);
+                basket.CustomerId = exemptCustomer.Id;
+                var lineItem = _checkoutService.CreateLineItem(product, 1);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "GB");
+                var address = dataBuilder.CreateTestAddress(exemptCustomer.Email, "GB", "B2B", "Exempt");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                // Store-currency basket itself must strip both product (£24->£20) and shipping (£12->£10)
+                basket.AdjustedSubTotal.ShouldBe(20.00m);
+                basket.Shipping.ShouldBe(10.00m);
+                basket.Tax.ShouldBe(0m);
+                basket.Total.ShouldBe(30.00m);
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: storeCurrency,
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: taxService,
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var configDto = await expressService.GetExpressCheckoutConfigAsync();
+                var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+                {
+                    CountryCode = "GB",
+                    PostalCode = "SW1A 1AA",
+                    TownCity = "London",
+                    ProviderAlias = "stripe"
+                });
+                var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+
+                var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    CountryCode = "GB"
+                });
+                var intentDto = intentResult.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>();
+                intentDto.Success.ShouldBeTrue();
+
+                var fromBasketConfig = await expressService.BuildExpressConfigFromBasketAsync(basket);
+
+                var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = intentId,
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = exemptCustomer.Email,
+                        FullName = "B2B Exempt",
+                        ShippingAddress = MapToExpressAddress(address),
+                        BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+                var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+
+                // Assert exact penny parity across all express paths and finalized invoice
+                quoteDto.Success.ShouldBeTrue();
+                quoteDto.Shipping.ShouldBe(11.77m);
+                quoteDto.Tax.ShouldBe(0m);
+                quoteDto.Total.ShouldBe(35.30m);
+                capturedIntentAmount.ShouldBe(35.30m);
+                configDto.Amount.ShouldBe(35.30m);
+                fromBasketConfig.Amount.ShouldBe(35.30m);
+                processDto.Success.ShouldBeTrue();
+                processDto.InvoiceId.ShouldNotBeNull();
+
+                _fixture.DbContext.ChangeTracker.Clear();
+                var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == processDto.InvoiceId.Value);
+                invoice.AdjustedSubTotal.ShouldBe(23.53m);
+                invoice.Tax.ShouldBe(0m);
+                invoice.Total.ShouldBe(35.30m);
+                invoice.Total.ShouldBe(capturedIntentAmount);
+            });
+    }
+
+    [Fact]
+    public async Task BUG01_MultiCurrencyNonDefaultRoundingMode_UnitRounding_ExpressIntentMatchesInvoiceTotal()
+    {
+        // Store USD with OrderRoundingMode.Unit; shopper in EUR (1 EUR = 1.25 USD).
+        // 3 units @ $12.55 -> €10.04 each, 7.5% tax:
+        // Unit rounding: Round(10.04 * 0.075) * 3 = 0.75 * 3 = €2.25 -> Total €32.37
+        // (Default line rounding would produce Round(30.12 * 0.075) = €2.26 -> Total €32.38, causing amount_mismatch!)
+        const string storeCurrency = "USD";
+        const string presentmentCurrency = "EUR";
+        const decimal eurToUsdRate = 1.25m;
+
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = storeCurrency;
+                s.PricesIncludeTax = false;
+                s.ShippingPricesIncludeTax = false;
+                s.OrderRoundingMode = OrderRoundingMode.Unit;
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate(presentmentCurrency, storeCurrency, eurToUsdRate);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.NotTaxed());
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("Special 7.5%", 7.5m);
+                var warehouse = dataBuilder.CreateWarehouse("US Main", "GB");
+                dataBuilder.AddServiceRegion(warehouse, "GB");
+                dataBuilder.CreateShippingOption("Free Shipping", warehouse, fixedCost: 0m);
+
+                var productRoot = dataBuilder.CreateProductRoot("Precision Bolt", taxGroup);
+                var product = dataBuilder.CreateProduct("Precision Bolt", productRoot, price: 12.55m);
+                product.Sku = "SKU-BUG01-UNITROUND";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 20);
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency,
+                    presentmentCurrency,
+                    "€",
+                    eurToUsdRate,
+                    taxCountryCode: "GB",
+                    isShippingTaxable: false,
+                    shippingTaxRate: 0m);
+
+                decimal capturedIntentAmount = -1m;
+                const string intentId = "pi_bug01_unit_round_1";
+                CreateStripeExpressParityProviderMock(
+                    presentmentCurrency,
+                    intentId,
+                    amount => capturedIntentAmount = amount,
+                    () => capturedIntentAmount);
+
+                var basket = _checkoutService.CreateBasket(storeCurrency);
+                var lineItem = _checkoutService.CreateLineItem(product, 3);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "GB");
+                var address = dataBuilder.CreateTestAddress("rounding@example.com", "GB", "Round", "Tester");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: storeCurrency,
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    CountryCode = "GB"
+                });
+                var intentDto = intentResult.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>();
+                intentDto.Success.ShouldBeTrue();
+
+                var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = intentId,
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = address.Email!,
+                        FullName = address.Name,
+                        ShippingAddress = MapToExpressAddress(address),
+                        BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+                var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+
+                capturedIntentAmount.ShouldBe(32.37m);
+                processDto.Success.ShouldBeTrue();
+                processDto.InvoiceId.ShouldNotBeNull();
+
+                _fixture.DbContext.ChangeTracker.Clear();
+                var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == processDto.InvoiceId.Value);
+                invoice.Tax.ShouldBe(2.25m);
+                invoice.Total.ShouldBe(32.37m);
+                invoice.Total.ShouldBe(capturedIntentAmount);
+            });
+    }
+
+    [Fact]
+    public async Task BUG01_ProcessExpressCheckout_AmountMismatch_CompensatesUnrecordedIntent_AndSkipsAlreadyRecordedReplay()
+    {
+        // Case 1: Captured Stripe PaymentIntent fails with amount_mismatch -> Void fails -> Refund succeeds
+        const string capturedMismatchIntent = "pi_mismatch_captured_1";
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsRefunds = true
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        providerMock
+            .Setup(x => x.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ExpressCheckoutResult.Failed(
+                "PaymentIntent amount does not match checkout total.",
+                errorCode: "amount_mismatch"));
+        providerMock
+            .Setup(x => x.VoidPaymentAsync(capturedMismatchIntent, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentVoidResult.Failure("You cannot cancel this PaymentIntent because it has a status of succeeded."));
+        RefundRequest? capturedRefundRequest = null;
+        providerMock
+            .Setup(x => x.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<RefundRequest, CancellationToken>((req, _) => capturedRefundRequest = req)
+            .ReturnsAsync(RefundResult.Successful("re_comp_1", 45m));
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+
+        var (basket1, session1) = await SeedCheckoutBasketAsync("SKU-COMP-1", 40m);
+        await PersistBasketAndSessionAsync(basket1, session1);
+
+        var expressService = CreateExpressService();
+        var mismatchResult1 = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = capturedMismatchIntent,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session1.BillingAddress.Email!,
+                FullName = session1.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session1.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session1.BillingAddress)
+            }
+        });
+        var mismatchDto1 = mismatchResult1.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        mismatchDto1.Success.ShouldBeFalse();
+        mismatchDto1.ErrorCode.ShouldBe("amount_mismatch");
+        providerMock.Verify(x => x.VoidPaymentAsync(capturedMismatchIntent, It.IsAny<CancellationToken>()), Times.Once);
+        capturedRefundRequest.ShouldNotBeNull();
+        capturedRefundRequest.TransactionId.ShouldBe(capturedMismatchIntent);
+        capturedRefundRequest.Amount.ShouldBeNull();
+        capturedRefundRequest.IdempotencyKey.ShouldBe($"express_comp_{capturedMismatchIntent}");
+
+        // Case 2: Uncaptured (authorized) Stripe PaymentIntent fails with amount_mismatch -> Void succeeds, Refund is NOT called
+        const string authMismatchIntent = "pi_mismatch_auth_2";
+        providerMock.Invocations.Clear();
+        providerMock
+            .Setup(x => x.VoidPaymentAsync(authMismatchIntent, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentVoidResult.Successful(authMismatchIntent));
+
+        var mismatchResult2 = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = authMismatchIntent,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session1.BillingAddress.Email!,
+                FullName = session1.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session1.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session1.BillingAddress)
+            }
+        });
+        mismatchResult2.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
+        providerMock.Verify(x => x.VoidPaymentAsync(authMismatchIntent, It.IsAny<CancellationToken>()), Times.Once);
+        providerMock.Verify(x => x.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Case 3: Replayed PaymentIntent already recorded on another invoice MUST NOT be voided or refunded
+        const string recordedIntent = "pi_already_recorded_3";
+        var existingInvoice = _fixture.CreateDataBuilder().CreateInvoice(total: 45m);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var recordExisting = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = existingInvoice.Id,
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            MethodDisplayName = "Apple Pay",
+            Amount = 45m,
+            CurrencyCode = existingInvoice.CurrencyCode,
+            TransactionId = recordedIntent
+        });
+        recordExisting.Success.ShouldBeTrue();
+
+        providerMock.Invocations.Clear();
+        var mismatchResult3 = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = recordedIntent,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session1.BillingAddress.Email!,
+                FullName = session1.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session1.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session1.BillingAddress)
+            }
+        });
+        mismatchResult3.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
+        providerMock.Verify(x => x.VoidPaymentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        providerMock.Verify(x => x.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private async Task WithStoreSettingsAsync(Action<MerchelloSettings> configure, Func<Task> action)
+    {
+        var s = _fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        var prevCurrency = s.StoreCurrencyCode;
+        var prevPricesIncTax = s.PricesIncludeTax;
+        var prevShipIncTax = s.ShippingPricesIncludeTax;
+        var prevDynamicVat = s.EnableCrossBorderDynamicVat;
+        var prevRounding = s.OrderRoundingMode;
+        var prevHomeTaxCountry = s.HomeTaxCountryCode;
+        var prevDefaultShippingCountry = s.DefaultShippingCountry;
+        try
+        {
+            configure(s);
+            await action();
+        }
+        finally
+        {
+            s.StoreCurrencyCode = prevCurrency;
+            s.PricesIncludeTax = prevPricesIncTax;
+            s.ShippingPricesIncludeTax = prevShipIncTax;
+            s.EnableCrossBorderDynamicVat = prevDynamicVat;
+            s.OrderRoundingMode = prevRounding;
+            s.HomeTaxCountryCode = prevHomeTaxCountry;
+            s.DefaultShippingCountry = prevDefaultShippingCountry;
+        }
+    }
+
+    private static Mock<IStorefrontContextService> CreateMultiCurrencyStorefrontContextMock(
+        string storeCurrency,
+        string presentmentCurrency,
+        string presentmentSymbol,
+        decimal presentmentToStoreRate,
+        string taxCountryCode,
+        bool isShippingTaxable,
+        decimal shippingTaxRate)
+    {
+        var mock = new Mock<IStorefrontContextService>();
+        mock.Setup(x => x.GetDisplayContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontDisplayContext(
+                CurrencyCode: presentmentCurrency,
+                CurrencySymbol: presentmentSymbol,
+                DecimalPlaces: 2,
+                ExchangeRate: 1m / presentmentToStoreRate,
+                StoreCurrencyCode: storeCurrency,
+                DisplayPricesIncTax: false,
+                TaxCountryCode: taxCountryCode,
+                TaxRegionCode: null,
+                IsShippingTaxable: isShippingTaxable,
+                ShippingTaxRate: shippingTaxRate));
+        mock.Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontCurrencyContext(
+                CurrencyCode: presentmentCurrency,
+                CurrencySymbol: presentmentSymbol,
+                DecimalPlaces: 2,
+                ExchangeRate: 1m / presentmentToStoreRate,
+                StoreCurrencyCode: storeCurrency));
+        return mock;
+    }
+
+    private Mock<IPaymentProvider> CreateStripeExpressParityProviderMock(
+        string presentmentCurrency,
+        string intentId,
+        Action<decimal> onIntentAmountCaptured,
+        Func<decimal> getCapturedIntentAmount)
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsRefunds = true
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        providerMock
+            .Setup(x => x.GetExpressCheckoutClientConfigAsync("applepay", It.IsAny<decimal>(), presentmentCurrency, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ExpressCheckoutClientConfig
+            {
+                ProviderAlias = "stripe",
+                MethodAlias = "applepay",
+                IsAvailable = true,
+                MethodType = "ApplePay"
+            });
+        providerMock
+            .Setup(x => x.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<PaymentRequest, CancellationToken>((req, _) => onIntentAmountCaptured(req.Amount))
+            .ReturnsAsync(PaymentSessionResult.Widget(
+                providerAlias: "stripe",
+                methodAlias: "applepay",
+                adapterUrl: "/adapter.js",
+                jsSdkUrl: "https://js.stripe.com/v3/",
+                clientToken: $"{intentId}_secret",
+                sessionId: intentId));
+        providerMock
+            .Setup(x => x.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ExpressCheckoutRequest req, CancellationToken _) =>
+            {
+                var intentMinor = _currencyService.ToMinorUnits(getCapturedIntentAmount(), presentmentCurrency);
+                var expectedMinor = _currencyService.ToMinorUnits(req.Amount, req.Currency);
+                return intentMinor == expectedMinor
+                    ? ExpressCheckoutResult.Completed(intentId, req.Amount)
+                    : ExpressCheckoutResult.Failed(
+                        $"PaymentIntent amount ({intentMinor}) does not match checkout total ({expectedMinor}).",
+                        errorCode: "amount_mismatch");
+            });
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PaymentMethodDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    DisplayName = "Apple Pay",
+                    MethodType = "ApplePay",
+                    IsExpressCheckout = true
+                }
+            ]);
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+
+        return providerMock;
+    }
+
     private CheckoutExpressPaymentService CreateExpressService(
         IInvoiceService? invoiceService = null,
         IBasketCalculationService? basketCalculationService = null,
         IStorefrontContextService? storefrontContext = null,
         IExchangeRateCache? exchangeRateCache = null,
         ITaxProviderManager? taxProviderManager = null,
-        string storeCurrencyCode = "USD")
+        string storeCurrencyCode = "USD",
+        IMerchelloStoreSettingsService? storeSettingsService = null,
+        ITaxService? taxService = null,
+        ITaxOrchestrationService? taxOrchestrationService = null,
+        IMemberManager? memberManager = null)
     {
-        var guardService = CreateGuardService();
+        var guardService = CreateGuardService(memberManager);
         return new CheckoutExpressPaymentService(
             _fixture.PaymentProviderManagerMock.Object,
             _paymentService,
@@ -479,7 +1330,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
             storefrontContext ?? _fixture.GetService<IStorefrontContextService>(),
             _currencyService,
             exchangeRateCache ?? _fixture.GetService<IExchangeRateCache>(),
-            new Mock<IMemberManager>().Object,
+            memberManager ?? new Mock<IMemberManager>().Object,
             _addressFactory,
             _fixture.GetService<BasketFactory>(),
             _fixture.GetService<LineItemFactory>(),
@@ -487,9 +1338,12 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
             Options.Create(new MerchelloSettings { StoreCurrencyCode = storeCurrencyCode }),
             _httpContextAccessor,
             new Mock<ILogger<CheckoutExpressPaymentService>>().Object,
-            storeSettingsService: null,
+            storeSettingsService: storeSettingsService,
             lineItemService: _lineItemService,
-            taxProviderManager: taxProviderManager);
+            taxProviderManager: taxProviderManager,
+            giftCardService: null,
+            taxService: taxService,
+            taxOrchestrationService: taxOrchestrationService);
     }
 
     private CheckoutPaymentsOrchestrationService CreateOrchestrationService()

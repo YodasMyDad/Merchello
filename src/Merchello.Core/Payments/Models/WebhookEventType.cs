@@ -38,5 +38,15 @@ public enum WebhookEventType
     /// <summary>
     /// Unknown or unhandled event type.
     /// </summary>
-    Unknown
+    Unknown,
+
+    // Subscription lifecycle webhook events (Milestone P5.1 — explicit numbered values >= 100 preserve all legacy integers)
+    SubscriptionCreated = 100,
+    SubscriptionRenewed = 101,
+    SubscriptionPaymentFailed = 102,
+    SubscriptionCancelled = 103,
+    SubscriptionPaused = 104,
+    SubscriptionResumed = 105,
+    SubscriptionEnded = 106,
+    SubscriptionTrialEnding = 107
 }

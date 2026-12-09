@@ -45,7 +45,6 @@ const DISPLAY_NAMES: Record<string, string> = {
   bancontact: "Bancontact",
   eps: "eps",
   p24: "Przelewy24",
-  sepa: "SEPA Direct Debit",
 };
 
 const DEFAULT_COUNTRIES: Record<string, string> = {
@@ -53,7 +52,6 @@ const DEFAULT_COUNTRIES: Record<string, string> = {
   bancontact: "BE",
   eps: "AT",
   p24: "PL",
-  sepa: "DE",
 };
 
 const DEFAULT_CURRENCIES: Record<string, string> = {
@@ -61,8 +59,14 @@ const DEFAULT_CURRENCIES: Record<string, string> = {
   bancontact: "EUR",
   eps: "EUR",
   p24: "PLN",
-  sepa: "EUR",
 };
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `bt-lp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 const braintreeLocalPaymentAdapter: IMerchelloPaymentAdapter = {
   async render(
@@ -71,6 +75,7 @@ const braintreeLocalPaymentAdapter: IMerchelloPaymentAdapter = {
     hostOrContext?: PaymentHostApi | Record<string, unknown>,
   ): Promise<void> {
     try {
+      await this.teardown?.();
       currentSession = session;
       currentCheckout = (hostOrContext as PaymentHostApi | undefined) ?? null;
       const config = (session.sdkConfiguration ?? {}) as Record<string, unknown>;
@@ -208,9 +213,16 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
   if (!currency) {
     throw new Error("Currency is required for local payment methods.");
   }
-  const decimals = getCurrencyDecimalPlaces(currency, 2);
-  const countryCode =
-    String(billing?.countryCode || config.countryCode || DEFAULT_COUNTRIES[methodAlias] || "DE").toUpperCase();
+  const decimals = getCurrencyDecimalPlaces(
+    currency,
+    typeof config.decimalPlaces === "number" ? config.decimalPlaces : 2,
+  );
+  const paymentTypeCountryCode = DEFAULT_COUNTRIES[methodAlias];
+  const billingCountryCode = String(
+    billing?.countryCode || config.countryCode || paymentTypeCountryCode || "",
+  )
+    .trim()
+    .toUpperCase();
 
   const rawAmount =
     typeof config.amount === "number" || typeof config.amount === "string"
@@ -228,11 +240,15 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
     onPaymentStart: (_data: unknown, start: () => void) => start(),
   };
 
+  if (paymentTypeCountryCode) {
+    paymentOptions.paymentTypeCountryCode = paymentTypeCountryCode;
+  }
+
   if (email) paymentOptions.email = email;
   if (billing?.firstName || config.givenName) paymentOptions.givenName = billing?.firstName || config.givenName;
   if (billing?.lastName || config.surname) paymentOptions.surname = billing?.lastName || config.surname;
   if (billing?.phone || config.phone) paymentOptions.phone = billing?.phone || config.phone;
-  if (countryCode) paymentOptions.countryCode = countryCode;
+  if (billingCountryCode) paymentOptions.countryCode = billingCountryCode;
 
   if (billing) {
     paymentOptions.address = {
@@ -241,7 +257,7 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
       locality: billing.city || "",
       region: billing.region || "",
       postalCode: billing.postalCode || "",
-      countryCode,
+      countryCode: billingCountryCode,
     };
   }
 
@@ -278,6 +294,7 @@ async function submitLocalPaymentNonce(payload: {
 
   try {
     const vault = getVaultSettings();
+    const consentCtx = getCustomerContext();
     const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -286,6 +303,7 @@ async function submitLocalPaymentNonce(payload: {
         providerAlias: currentSession?.providerAlias || "braintree",
         methodAlias: currentSession?.methodAlias || "ideal",
         paymentMethodToken: payload.nonce,
+        idempotencyKey: generateIdempotencyKey(),
         formData: {
           deviceData: dataCollectorInstance?.deviceData ?? "",
           type: payload.type ?? "",
@@ -293,6 +311,8 @@ async function submitLocalPaymentNonce(payload: {
         },
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
+        acceptedTerms: consentCtx?.acceptedTerms,
+        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
       }),
     });
 
@@ -320,7 +340,7 @@ async function submitLocalPaymentNonce(payload: {
 }
 
 window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
-for (const method of ["ideal", "bancontact", "eps", "p24", "sepa"]) {
+for (const method of ["ideal", "bancontact", "eps", "p24"]) {
   window.MerchelloPaymentAdapters[`braintree:${method}`] = braintreeLocalPaymentAdapter;
 }
 

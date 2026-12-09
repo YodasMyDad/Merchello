@@ -1,0 +1,68 @@
+using System.ComponentModel.DataAnnotations;
+using Umbraco.Automate.Core.Settings;
+
+namespace Merchello.Automate.Actions.GiftCards;
+
+public sealed class IssueGiftCardActionSettings
+{
+    [Required]
+    [Field(
+        Label = "Initial Balance",
+        Description = "The monetary balance of the issued gift card (must be greater than zero).",
+        SortOrder = 1)]
+    public decimal InitialBalance { get; set; } = 25m;
+
+    [Field(
+        Label = "Currency Code",
+        Description = "Optional 3-letter ISO currency code. Leave blank to use the store currency.",
+        SupportsBindings = true,
+        SortOrder = 2)]
+    public string? CurrencyCode { get; set; }
+
+    [Field(
+        Label = "Recipient Email",
+        Description = "Optional recipient email address (supports ${...} bindings).",
+        SupportsBindings = true,
+        SortOrder = 3)]
+    public string? RecipientEmail { get; set; }
+
+    [Field(
+        Label = "Recipient Name",
+        Description = "Optional recipient display name (supports ${...} bindings).",
+        SupportsBindings = true,
+        SortOrder = 4)]
+    public string? RecipientName { get; set; }
+
+    [Field(
+        Label = "Customer ID",
+        Description = "Optional customer GUID to associate the gift card with (supports ${...} bindings).",
+        SupportsBindings = true,
+        SortOrder = 5)]
+    public string? CustomerId { get; set; }
+
+    [Field(
+        Label = "Personal Message",
+        Description = "Optional message included with the gift card (supports ${...} bindings).",
+        SupportsBindings = true,
+        SortOrder = 6)]
+    public string? PersonalMessage { get; set; }
+
+    [Field(
+        Label = "Expiry (Days)",
+        Description = "Optional number of days until the gift card expires. Leave blank for no expiry.",
+        SortOrder = 7)]
+    public int? ExpiryDays { get; set; }
+
+    [Field(
+        Label = "Activate Immediately",
+        Description = "When checked, activates the gift card immediately and triggers delivery notifications.",
+        SortOrder = 8)]
+    public bool ActivateImmediately { get; set; } = true;
+
+    [Field(
+        Label = "Suppress Re-Triggering",
+        Description = "When checked, suppresses GiftCardCreated trigger bridging for this issued card.",
+        Group = "Advanced",
+        SortOrder = 10)]
+    public bool SuppressReTrigger { get; set; } = true;
+}

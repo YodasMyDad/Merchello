@@ -22,6 +22,7 @@ public class StripeTaxProvider(
     private const string DefaultShippingTaxCodeValue = "txcd_92010001";
     private const string NonTaxableTaxCodeValue = "txcd_00000000";
     private const string ExclusiveTaxBehaviorValue = "exclusive";
+    private const string InclusiveTaxBehaviorValue = "inclusive";
     private const string ShippingOnlyPlaceholderReference = "__shipping_only__";
 
     /// <summary>
@@ -213,7 +214,7 @@ public class StripeTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt)
+        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
@@ -257,12 +258,13 @@ public class StripeTaxProvider(
                 ? ResolveMappedTaxCode(config, item.TaxGroupId) ?? explicitTaxCode ?? config.DefaultTaxCode
                 : NonTaxableTaxCodeValue;
 
+            var lineTaxBehavior = request.PricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue;
             stripeLineItems.Add(new CalculationLineItemOptions
             {
                 Amount = lineAmountMinorUnits,
                 Quantity = item.Quantity,
                 Reference = i.ToString(CultureInfo.InvariantCulture),
-                TaxBehavior = ExclusiveTaxBehaviorValue,
+                TaxBehavior = lineTaxBehavior,
                 TaxCode = taxCode
             });
         }
@@ -276,7 +278,7 @@ public class StripeTaxProvider(
                 shippingCost = new CalculationShippingCostOptions
                 {
                     Amount = shippingMinorUnits,
-                    TaxBehavior = ExclusiveTaxBehaviorValue,
+                    TaxBehavior = request.ShippingPricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue,
                     TaxCode = config.ShippingTaxCode
                 };
             }
@@ -307,7 +309,7 @@ public class StripeTaxProvider(
             {
                 Address = MapAddress(request.ShippingAddress),
                 AddressSource = "shipping",
-                TaxabilityOverride = "none"
+                TaxabilityOverride = request.IsTaxExempt ? "customer_exempt" : "none"
             },
             LineItems = stripeLineItems,
             ShippingCost = shippingCost,
@@ -330,15 +332,55 @@ public class StripeTaxProvider(
             var calculationService = new CalculationService(stripeClient);
             var calculation = await calculationService.CreateAsync(options, cancellationToken: cancellationToken);
 
+            var allStripeLineItems = new List<CalculationLineItem>();
+            if (calculation.LineItems?.Data != null)
+            {
+                allStripeLineItems.AddRange(calculation.LineItems.Data);
+            }
+
+            if (calculation.LineItems?.HasMore == true && !string.IsNullOrWhiteSpace(calculation.Id))
+            {
+                var lineItemService = new CalculationLineItemService(stripeClient);
+                var hasMore = true;
+                var startingAfter = allStripeLineItems.LastOrDefault()?.Id;
+                while (hasMore && !string.IsNullOrWhiteSpace(startingAfter))
+                {
+                    var page = await lineItemService.ListAsync(
+                        calculation.Id,
+                        new CalculationLineItemListOptions
+                        {
+                            StartingAfter = startingAfter,
+                            Limit = 100
+                        },
+                        cancellationToken: cancellationToken);
+
+                    if (page?.Data is not { Count: > 0 })
+                    {
+                        break;
+                    }
+
+                    allStripeLineItems.AddRange(page.Data);
+                    hasMore = page.HasMore;
+                    var nextStartingAfter = page.Data[^1].Id;
+                    if (string.Equals(nextStartingAfter, startingAfter, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+
+                    startingAfter = nextStartingAfter;
+                }
+            }
+
             if (config.EnableLogging)
             {
                 _logger?.LogDebug(
-                    "Stripe Tax calculation {CalculationId} completed with exclusiveTax={ExclusiveTax}.",
+                    "Stripe Tax calculation {CalculationId} completed with exclusiveTax={ExclusiveTax}, lineItems={LineItemCount}.",
                     calculation.Id,
-                    calculation.TaxAmountExclusive);
+                    calculation.TaxAmountExclusive,
+                    allStripeLineItems.Count);
             }
 
-            return MapCalculationResult(request, calculation, currencyCode, config.EnableLogging);
+            return MapCalculationResult(request, calculation, allStripeLineItems, currencyCode, config.EnableLogging);
         }
         catch (StripeException ex)
         {
@@ -402,6 +444,7 @@ public class StripeTaxProvider(
     private TaxCalculationResult MapCalculationResult(
         TaxCalculationRequest request,
         Calculation calculation,
+        IReadOnlyList<CalculationLineItem> stripeLineItems,
         string requestedCurrency,
         bool enableLogging)
     {
@@ -410,14 +453,11 @@ public class StripeTaxProvider(
             : requestedCurrency;
 
         var stripeLinesByReference = new Dictionary<string, CalculationLineItem>(StringComparer.Ordinal);
-        if (calculation.LineItems?.Data != null)
+        foreach (var stripeLine in stripeLineItems)
         {
-            foreach (var stripeLine in calculation.LineItems.Data)
+            if (!string.IsNullOrWhiteSpace(stripeLine.Reference))
             {
-                if (!string.IsNullOrWhiteSpace(stripeLine.Reference))
-                {
-                    stripeLinesByReference[stripeLine.Reference] = stripeLine;
-                }
+                stripeLinesByReference[stripeLine.Reference] = stripeLine;
             }
         }
 
@@ -465,8 +505,11 @@ public class StripeTaxProvider(
                 responseCurrency)
             : 0m;
 
+        var totalTaxMinorUnits = (request.PricesIncludeTax || request.ShippingPricesIncludeTax)
+            ? calculation.TaxAmountExclusive + calculation.TaxAmountInclusive
+            : calculation.TaxAmountExclusive;
         var totalTax = _currencyService.Round(
-            ConvertFromStripeAmount(calculation.TaxAmountExclusive, responseCurrency),
+            ConvertFromStripeAmount(totalTaxMinorUnits, responseCurrency),
             responseCurrency);
 
         var lineAndShippingSum = lineResults.Sum(r => r.TaxAmount) + shippingTax;
@@ -529,7 +572,9 @@ public class StripeTaxProvider(
 
         if (taxableAmountMinorUnits <= 0)
         {
-            taxableAmountMinorUnits = stripeLine.Amount;
+            taxableAmountMinorUnits = string.Equals(stripeLine.TaxBehavior, InclusiveTaxBehaviorValue, StringComparison.OrdinalIgnoreCase)
+                ? stripeLine.Amount - stripeLine.AmountTax
+                : stripeLine.Amount;
         }
 
         if (taxableAmountMinorUnits <= 0)

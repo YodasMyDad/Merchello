@@ -136,18 +136,23 @@ public class StorefrontDtoMapper(
             };
         }
 
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
+        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
+            ? basket.PricesIncludeTax
+            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        var effectiveContext = displayContext with
+        {
+            CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,
+            ShippingTaxRate = displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate
+        };
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
         var displayDecimals = displayContext.DecimalPlaces;
         var storeDecimals = GetStoreCurrencyDecimalPlaces(displayContext.StoreCurrencyCode);
         var productLines = basket.LineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .ToList();
         var totalProductStoreAmount = productLines.Sum(li => li.Amount * li.Quantity);
         var orderLevelTaxRatePercent = totalProductStoreAmount > 0m
-            ? productLines.Where(li => li.IsTaxable && li.TaxRate > 0m)
+            ? productLines.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductStoreAmount
             : 0m;
 
@@ -203,15 +208,15 @@ public class StorefrontDtoMapper(
             }
             else
             {
-                displayUnitPrice = li.GetDisplayLineItemUnitPrice(displayContext, currencyService);
-                displayLineTotal = li.GetDisplayLineItemTotal(displayContext, currencyService);
+                displayUnitPrice = li.GetDisplayLineItemUnitPrice(effectiveContext, currencyService);
+                displayLineTotal = li.GetDisplayLineItemTotal(effectiveContext, currencyService);
                 displayUnitPriceWithAddons = li.GetDisplayLineItemUnitPriceWithAddons(
                     basket.LineItems,
-                    displayContext,
+                    effectiveContext,
                     currencyService);
                 displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(
                     basket.LineItems,
-                    displayContext,
+                    effectiveContext,
                     currencyService);
             }
 
@@ -220,6 +225,18 @@ public class StorefrontDtoMapper(
                                 parsedAutoAddId != Guid.Empty
                 ? parsedAutoAddId
                 : (Guid?)null;
+
+            var customProps = li.GetCustomProperties();
+            var isSubscription = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var isSubObj) &&
+                                 string.Equals(isSubObj.UnwrapJsonElement()?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+            var subInterval = isSubscription && li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingInterval, out var subIntObj)
+                ? subIntObj.UnwrapJsonElement()?.ToString()
+                : null;
+            int? subIntervalCount = isSubscription &&
+                                    li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingIntervalCount, out var subCntObj) &&
+                                    int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt)
+                ? parsedSubCnt
+                : null;
 
             return new StorefrontLineItemDto
             {
@@ -252,7 +269,11 @@ public class StorefrontDtoMapper(
                 DependentLineItemSku = li.DependantLineItemSku,
                 ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                 IsAutoAdded = autoAddRuleId.HasValue,
-                AutoAddedByUpsellRuleId = autoAddRuleId
+                AutoAddedByUpsellRuleId = autoAddRuleId,
+                CustomProperties = customProps.Count > 0 ? customProps : null,
+                IsSubscription = isSubscription,
+                SubscriptionBillingInterval = subInterval,
+                SubscriptionBillingIntervalCount = subIntervalCount
             };
         }).ToList();
 

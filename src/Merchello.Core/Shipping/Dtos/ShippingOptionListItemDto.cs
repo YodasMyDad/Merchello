@@ -13,6 +13,8 @@ public class ShippingOptionListItemDto : ShippingOptionBaseDto
     public bool AllowsDeliveryDateSelection { get; set; }
     public int CostCount { get; set; }
     public int WeightTierCount { get; set; }
+    public int PriceTierCount { get; set; }
+    public int QuantityTierCount { get; set; }
     public int ExclusionCount { get; set; }
     public DateTime UpdateDate { get; set; }
 

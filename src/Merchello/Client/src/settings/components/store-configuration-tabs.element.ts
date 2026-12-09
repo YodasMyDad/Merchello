@@ -19,7 +19,9 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto, type InvoiceNumberPreviewDto } from "@api/merchello-api.js";
+import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
+import { getEmailsListHref, getStoresListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
@@ -30,6 +32,10 @@ import type {
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
+import "@settings/components/custom-order-statuses-tab.element.js";
+import "@settings/components/document-templates-tab.element.js";
+import "@settings/components/search-providers-tab.element.js";
+import "@settings/components/config-sync-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -37,6 +43,11 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
+import { calculateGrossVatPreview } from "@markets/types/market.types.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN, getActiveStoreId, setActiveStore } from "@stores/services/active-store.store.js";
+import { formatStoreModeLabel } from "@stores/types/store.types.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -76,6 +87,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _isSaving = false;
 
   #permissions = new MerchelloPermissionsController(this);
+  #storeController = new MerchelloActiveStoreController(this);
 
   @state()
   private _errorMessage: string | null = null;
@@ -98,6 +110,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _isSwitchingMode = false;
 
+  @state()
+  private _smtpStatus: EmailSmtpStatusDto | null = null;
+
+  @state()
+  private _invoiceNumberPreview: InvoiceNumberPreviewDto | null = null;
+
+  @state()
+  private _vatPreviewPrice = 19.99;
+
+  @state()
+  private _vatPreviewRate = 20;
+
+  @state()
+  private _isDirty = false;
+
   @query("merchello-mcp-settings-tab")
   private _mcpSettingsTab?: MerchelloMcpSettingsTabElement;
 
@@ -105,15 +132,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
+  #loadRequestId = 0;
+  #loadedDataTypeKey: string | null = null;
 
   constructor() {
     super();
     new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
-      canSave: () =>
-        Boolean(this._configuration) &&
-        !this._isSaving &&
-        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+      canSave: () => this.#canSaveConfiguration(),
+      isDirty: () => this._isDirty,
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
@@ -128,9 +155,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     });
   }
 
+  #canSaveConfiguration(): boolean {
+    return (
+      Boolean(this._configuration) &&
+      !this._isLoading &&
+      !this._isSaving &&
+      this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+    );
+  }
+
+  #onStoreChanged = (): void => {
+    this._isDirty = false;
+    this._configuration = null;
+    this._isSaving = false;
+    void this._loadConfiguration();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.addEventListener("merchello:store-changed", this.#onStoreChanged);
     this._applyQueryParams();
     void this._loadConfiguration();
   }
@@ -140,8 +184,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const tabParam = params.get("tab")?.trim().toLowerCase();
     const proposalId = params.get("mcpProposal")?.trim();
 
-    if (tabParam === "mcp" || proposalId) {
+    if (proposalId || tabParam === "mcp") {
       this._activeTab = "mcp";
+    } else if (tabParam === "store") {
+      this._activeTab = "store";
+    } else if (tabParam === "policies") {
+      this._activeTab = "policies";
+    } else if (tabParam === "checkout") {
+      this._activeTab = "checkout";
+    } else if (tabParam === "email") {
+      this._activeTab = "email";
+    } else if (tabParam === "ucp") {
+      this._activeTab = "ucp";
+    } else if (tabParam === "order-statuses") {
+      this._activeTab = "order-statuses";
+    } else if (tabParam === "document-templates") {
+      this._activeTab = "document-templates";
+    } else if (tabParam === "search") {
+      this._activeTab = "search";
+    } else if (tabParam === "config-sync") {
+      this._activeTab = "config-sync";
     }
 
     if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
@@ -193,6 +255,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
     // Reset save button state so switching away from Store Configuration doesn't leave Save enabled
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
@@ -209,17 +272,71 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     await this._loadConfiguration();
   }
 
+  private _isAllStoresSelectedInMultiStore(): boolean {
+    return (
+      this.#storeController.isMultiStore &&
+      this.#storeController.stores.length > 1 &&
+      (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN
+    );
+  }
+
+  private async _handleInlineStoreSwitch(targetStoreId: string): Promise<void> {
+    if (!targetStoreId || targetStoreId.toLowerCase() === (this.#storeController.activeStoreId ?? "").toLowerCase()) {
+      return;
+    }
+
+    if (this._isDirty && this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Discard Unsaved Changes?",
+          content:
+            "You have unsaved configuration changes for this store. Switching stores will discard them. Continue?",
+          confirmLabel: "Switch Store",
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        this.requestUpdate();
+        return;
+      }
+    }
+
+    await setActiveStore(targetStoreId);
+  }
+
   private async _loadConfiguration(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
+    const loadStoreId = getActiveStoreId();
+
+    if (this._isAllStoresSelectedInMultiStore()) {
+      this._configuration = null;
+      this._isDirty = false;
+      this._errorMessage = null;
+      this._isLoading = false;
+      this.#dispatchSaveState();
+      return;
+    }
+
     this._isLoading = true;
     this._errorMessage = null;
+    this.#dispatchSaveState();
 
-    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult] = await Promise.all([
+    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult, smtpResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
       MerchelloApi.getDescriptionEditorSettings(),
       MerchelloApi.getCountries(),
       MerchelloApi.getCurrencies(),
+      MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+      return;
+    }
+
+    if (smtpResult.data) {
+      this._smtpStatus = smtpResult.data;
+    }
 
     if (countriesResult.data) {
       this._countries = countriesResult.data;
@@ -239,16 +356,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = configurationResult.data;
-    this.#dispatchSaveState();
+    this._isDirty = false;
 
-    if (editorSettingsResult.data?.dataTypeKey) {
-      await this._loadDataTypeConfig(editorSettingsResult.data.dataTypeKey);
-      if (!this.isConnected) return;
-    } else {
+    const dataTypeKey = editorSettingsResult.data?.dataTypeKey ?? null;
+    if (dataTypeKey) {
+      if (this.#loadedDataTypeKey !== dataTypeKey || !this._descriptionEditorConfig) {
+        this.#loadedDataTypeKey = dataTypeKey;
+        await this._loadDataTypeConfig(dataTypeKey);
+        if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+          return;
+        }
+      }
+    } else if (!this._descriptionEditorConfig) {
       this._setFallbackEditorConfig();
     }
 
     this._isLoading = false;
+    this.#dispatchSaveState();
   }
 
   private async _loadDataTypeConfig(dataTypeKey: string): Promise<void> {
@@ -311,14 +435,30 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSave(): Promise<void> {
-    if (!this._configuration || this._isSaving) {
+    if (!this._configuration || this._isLoading || this._isSaving) {
       return;
     }
 
+    const saveLoadRequestId = this.#loadRequestId;
+    const saveActiveStoreId = getActiveStoreId();
+    const saveStoreKey = this._configuration.storeKey;
+    const payload = this._configuration;
+
     this._isSaving = true;
     this.#dispatchSaveState();
-    const { data, error } = await MerchelloApi.saveStoreConfiguration(this._configuration);
+    const { data, error } = await MerchelloApi.saveStoreConfiguration(payload);
     if (!this.isConnected) return;
+
+    // Discard stale responses if the active store switched or a newer load started while saving.
+    const isStaleSave =
+      saveLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== saveActiveStoreId ||
+      (Boolean(data?.storeKey) &&
+        Boolean(saveStoreKey) &&
+        data!.storeKey.toLowerCase() !== saveStoreKey.toLowerCase());
+    if (isStaleSave) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -333,6 +473,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = data;
+    this._isDirty = false;
     this._errorMessage = null;
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
@@ -351,7 +492,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #dispatchSaveState(): void {
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
-        detail: { isSaving: this._isSaving, canSave: !!this._configuration },
+        detail: {
+          isSaving: this._isSaving,
+          canSave: Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+        },
       }),
     );
   }
@@ -516,20 +660,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
   }
 
-  private _getEmailFontFamilyConfig(): UmbPropertyEditorConfig {
-    return [
-      {
-        alias: "items",
-        value: [
-          { name: "Helvetica Neue", value: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
-          { name: "Arial", value: "Arial, Helvetica, sans-serif" },
-          { name: "Georgia", value: "Georgia, 'Times New Roman', Times, serif" },
-          { name: "Verdana", value: "Verdana, Geneva, sans-serif" },
-          { name: "Trebuchet MS", value: "'Trebuchet MS', Helvetica, sans-serif" },
-          { name: "Tahoma", value: "Tahoma, Geneva, sans-serif" },
-        ],
-      },
+  private _getEmailFontFamilyConfig(currentFont?: string): UmbPropertyEditorConfig {
+    const items = [
+      { name: "Helvetica Neue", value: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
+      { name: "Arial", value: "Arial, Helvetica, sans-serif" },
+      { name: "Georgia", value: "Georgia, 'Times New Roman', Times, serif" },
+      { name: "Verdana", value: "Verdana, Geneva, sans-serif" },
+      { name: "Trebuchet MS", value: "'Trebuchet MS', Helvetica, sans-serif" },
+      { name: "Tahoma", value: "Tahoma, Geneva, sans-serif" },
     ];
+
+    if (currentFont && !items.some((i) => i.value === currentFont)) {
+      items.unshift({ name: `Custom (${currentFont})`, value: currentFont });
+    }
+
+    return [{ alias: "items", value: items }];
   }
 
   private _getColorValueFromEvent(e: Event): string {
@@ -684,20 +829,32 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     allowClear = false,
     onClear?: () => void,
   ): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     return html`
       <umb-property-layout .label=${label} .description=${description ?? ""}>
         <div slot="editor" class="color-picker-field">
-          <uui-color-picker .label=${label} .value=${value} @change=${onChange}></uui-color-picker>
+          <uui-color-picker
+            .label=${label}
+            .value=${value}
+            ?disabled=${!canWriteSettings}
+            @change=${(e: Event) => {
+              this._isDirty = true;
+              onChange(e);
+            }}>
+          </uui-color-picker>
           ${value
             ? html`<code class="color-hex-value">${value}</code>`
             : html`<span class="color-hex-empty">Not set</span>`}
-          ${allowClear && value && onClear
+          ${canWriteSettings && allowClear && value && onClear
             ? html`
                 <uui-button
                   look="secondary"
                   compact
                   label=${`Clear ${label}`}
-                  @click=${onClear}>
+                  @click=${() => {
+                    this._isDirty = true;
+                    onClear();
+                  }}>
                   Clear
                 </uui-button>
               `
@@ -902,6 +1059,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _getAbandonedCheckoutDatasetValue(): UmbPropertyValueData[] {
     const configuration = this._configuration!;
     return [
+      { alias: "enabled", value: configuration.abandonedCheckout.enabled },
+      { alias: "requireMarketingConsent", value: configuration.abandonedCheckout.requireMarketingConsent },
       { alias: "abandonmentThresholdHours", value: configuration.abandonedCheckout.abandonmentThresholdHours },
       { alias: "recoveryExpiryDays", value: configuration.abandonedCheckout.recoveryExpiryDays },
       { alias: "checkIntervalMinutes", value: configuration.abandonedCheckout.checkIntervalMinutes },
@@ -916,11 +1075,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    this._isDirty = true;
+
+    const rawMaxEmails = this._getNumberFromPropertyValue(
+      values.maxRecoveryEmails,
+      this._configuration.abandonedCheckout.maxRecoveryEmails,
+    );
 
     this._configuration = {
       ...this._configuration,
       abandonedCheckout: {
         ...this._configuration.abandonedCheckout,
+        enabled: this._getBooleanFromPropertyValue(
+          values.enabled,
+          this._configuration.abandonedCheckout.enabled,
+        ),
+        requireMarketingConsent: this._getBooleanFromPropertyValue(
+          values.requireMarketingConsent,
+          this._configuration.abandonedCheckout.requireMarketingConsent,
+        ),
         abandonmentThresholdHours: this._getNumberFromPropertyValue(
           values.abandonmentThresholdHours,
           this._configuration.abandonedCheckout.abandonmentThresholdHours,
@@ -945,10 +1118,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           values.finalEmailDelayHours,
           this._configuration.abandonedCheckout.finalEmailDelayHours,
         ),
-        maxRecoveryEmails: this._getNumberFromPropertyValue(
-          values.maxRecoveryEmails,
-          this._configuration.abandonedCheckout.maxRecoveryEmails,
-        ),
+        maxRecoveryEmails: Math.max(0, Math.min(3, Math.trunc(rawMaxEmails))),
       },
     };
   }
@@ -958,6 +1128,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     return [
       { alias: "defaultFromAddress", value: configuration.email.defaultFromAddress ?? "" },
       { alias: "defaultFromName", value: configuration.email.defaultFromName ?? "" },
+      { alias: "defaultReplyToAddress", value: configuration.email.defaultReplyToAddress ?? "" },
       { alias: "themeFontFamily", value: [configuration.email.theme.fontFamily] },
     ];
   }
@@ -966,6 +1137,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    this._isDirty = true;
     const fontFamily =
       this._getFirstDropdownValue(values.themeFontFamily) || this._configuration.email.theme.fontFamily;
 
@@ -975,6 +1147,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...this._configuration.email,
         defaultFromAddress: this._getStringOrNullFromPropertyValue(values.defaultFromAddress),
         defaultFromName: this._getStringOrNullFromPropertyValue(values.defaultFromName),
+        defaultReplyToAddress: this._getStringOrNullFromPropertyValue(values.defaultReplyToAddress),
         theme: {
           ...this._configuration.email.theme,
           fontFamily,
@@ -1036,7 +1209,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
-    if (!this._configuration || this._isSwitchingMode) return;
+    if (!this._configuration || this._isLoading || this._isSwitchingMode) return;
+
+    const switchLoadRequestId = this.#loadRequestId;
+    const switchActiveStoreId = getActiveStoreId();
 
     const isUpgrading = targetMode === "advanced";
     const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
@@ -1056,12 +1232,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    if (!this.isConnected) return;
+    if (!this.isConnected || switchLoadRequestId !== this.#loadRequestId || getActiveStoreId() !== switchActiveStoreId) {
+      return;
+    }
     this._isSwitchingMode = true;
 
     const { data, error } = await MerchelloApi.switchStoreMode(targetMode);
     if (!this.isConnected) return;
     this._isSwitchingMode = false;
+
+    if (
+      switchLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== switchActiveStoreId ||
+      !this._configuration
+    ) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -1159,22 +1345,34 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ? "Currency is locked because orders already exist in this store."
             : "Store currency used for product prices, basket storage, and accounting reports."}>
           <div slot="editor">
-            <uui-select
-              label="Base Currency"
-              ?disabled=${store.isCurrencyLocked}
-              .options=${currencyOptions}
-              @change=${(e: Event) => {
-                if (!this._configuration) return;
-                const code = (e.target as HTMLSelectElement).value;
-                this._configuration = {
-                  ...this._configuration,
-                  store: {
-                    ...this._configuration.store,
-                    storeCurrencyCode: code,
-                  },
-                };
-              }}>
-            </uui-select>
+            ${store.isCurrencyLocked
+              ? html`
+                  <div class="locked-field-value" aria-label="Base Currency (locked)">
+                    <uui-icon name="icon-lock"></uui-icon>
+                    <span>
+                      ${currencyOptions.find((o) => o.selected)?.name ??
+                        (store.storeCurrencyCode ?? "USD").toUpperCase()}
+                    </span>
+                    <uui-tag look="secondary">Locked</uui-tag>
+                  </div>
+                `
+              : html`
+                  <uui-select
+                    label="Base Currency"
+                    .options=${currencyOptions}
+                    @change=${(e: Event) => {
+                      if (!this._configuration) return;
+                      const code = (e.target as HTMLSelectElement).value;
+                      this._configuration = {
+                        ...this._configuration,
+                        store: {
+                          ...this._configuration.store,
+                          storeCurrencyCode: code,
+                        },
+                      };
+                    }}>
+                  </uui-select>
+                `}
           </div>
         </umb-property-layout>
 
@@ -1273,6 +1471,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-dataset>
       </uui-box>
 
+      ${this._renderOrderCalculationAndNumberingBox()}
+
       <uui-box headline="Invoice Reminders">
         <umb-property-dataset
           .value=${this._getInvoiceRemindersDatasetValue()}
@@ -1348,10 +1548,75 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _getContrastingTextColor(hexColor: string | null | undefined, fallbackTextColor: string): string {
+    const parseHex = (value: string | null | undefined): [number, number, number] | null => {
+      if (!value) return null;
+      const trimmed = value.trim();
+      const match = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+      if (!match) return null;
+      let hex = match[1];
+      if (hex.length === 3) {
+        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+      }
+      return [
+        Number.parseInt(hex.slice(0, 2), 16),
+        Number.parseInt(hex.slice(2, 4), 16),
+        Number.parseInt(hex.slice(4, 6), 16),
+      ];
+    };
+
+    const luminance = ([r, g, b]: [number, number, number]): number => {
+      const linearize = (ch: number): number => {
+        const s = ch / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+    };
+
+    const bgRgb = parseHex(hexColor);
+    if (!bgRgb) return fallbackTextColor;
+    if (luminance(bgRgb) < 0.35) return "#FFFFFF";
+
+    const fallbackRgb = parseHex(fallbackTextColor);
+    if (fallbackRgb && luminance(fallbackRgb) >= 0.5) return "#111827";
+    return fallbackTextColor;
+  }
+
   private _renderCheckoutTab(): unknown {
     const configuration = this._configuration!;
+    const checkout = configuration.checkout;
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const activeStore = this.#storeController.activeStore;
+    const previewStoreKey = activeStore?.storeKey || configuration.storeKey || "default";
+    const previewStoreName = configuration.store.name || activeStore?.displayName || "Your Store Name";
+    const previewLogoAlign =
+      checkout.logoPosition === "Center"
+        ? "center"
+        : checkout.logoPosition === "Right"
+          ? "flex-end"
+          : "flex-start";
+    const previewHeaderBg = checkout.headerBackgroundColor || checkout.backgroundColor;
+    const previewHeaderText = this._getContrastingTextColor(previewHeaderBg, checkout.textColor);
+    const previewPrimaryText = this._getContrastingTextColor(checkout.primaryColor, "#FFFFFF");
 
     return html`
+      ${isMultiStore && activeStore
+        ? html`
+            <div class="developer-scope-callout" role="note">
+              <uui-icon name="icon-brush"></uui-icon>
+              <div>
+                <strong>Per-store checkout customization for ${activeStore.displayName}</strong>
+                <p>
+                  Branding, colors, fonts, policies, scripts, and confirmation redirects saved here apply only to
+                  <strong>${activeStore.displayName}</strong>. For store-specific Razor markup or layout overrides, place files at
+                  <code>~/Views/Checkout/${previewStoreKey}/SinglePage.cshtml</code> (or <code>_Layout.cshtml</code>) or scope CSS with
+                  <code>body[data-store-key="${previewStoreKey}"]</code>.
+                </p>
+              </div>
+            </div>
+          `
+        : nothing}
+
       <uui-box headline="Checkout">
         <umb-property-dataset
           .value=${this._getCheckoutBrandingDatasetValue()}
@@ -1481,59 +1746,172 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-dataset>
       </uui-box>
 
+      <uui-box headline="Live Checkout Preview">
+        <div
+          class="checkout-theme-preview"
+          style=${`background:${checkout.backgroundColor};color:${checkout.textColor};font-family:${checkout.bodyFontFamily}, system-ui, sans-serif;`}>
+          <div
+            class="checkout-preview-header"
+            style=${`background:${previewHeaderBg};justify-content:${previewLogoAlign};border-bottom:1px solid color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+            <span
+              class="checkout-preview-brand"
+              style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${previewHeaderText};`}>
+              ${previewStoreName}
+            </span>
+          </div>
+          <div class="checkout-preview-grid">
+            <div class="checkout-preview-main">
+              <h4
+                class="checkout-preview-heading"
+                style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${checkout.textColor};`}>
+                Contact &amp; Delivery
+              </h4>
+              <div
+                class="checkout-preview-input"
+                style=${`border-color:color-mix(in srgb, ${checkout.textColor} 20%, ${checkout.backgroundColor});`}>
+                customer@example.com
+              </div>
+              <div class="checkout-preview-error" style=${`color:${checkout.errorColor};`}>
+                Example validation message
+              </div>
+              ${checkout.orderTerms.showCheckbox
+                ? html`
+                    <div class="checkout-preview-terms">
+                      <span
+                        class="checkout-preview-checkbox"
+                        style=${`border-color:${checkout.accentColor};`}></span>
+                      <span>
+                        ${checkout.orderTerms.checkboxText
+                          .replace(/\{terms:([^}]+)\}/g, "$1")
+                          .replace(/\{privacy:([^}]+)\}/g, "$1")}
+                      </span>
+                    </div>
+                  `
+                : nothing}
+              <div class="checkout-preview-actions">
+                <span class="checkout-preview-cta" style=${`background:${checkout.primaryColor};color:${previewPrimaryText};`}>
+                  Pay Now
+                </span>
+                <span class="checkout-preview-link" style=${`color:${checkout.accentColor};`}>
+                  Return to store
+                </span>
+              </div>
+            </div>
+            <div
+              class="checkout-preview-summary"
+              style=${`background:color-mix(in srgb, ${checkout.textColor} 4%, ${checkout.backgroundColor});border-color:color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+              <strong style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;`}>
+                Order Summary
+              </strong>
+              <div class="checkout-preview-summary-line">
+                <span>Subtotal</span>
+                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+              </div>
+              <div class="checkout-preview-summary-line checkout-preview-summary-total">
+                <span>Total</span>
+                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </uui-box>
+
       <uui-box headline="Abandoned Checkout">
+        <div class="box-hint">
+          <span>
+            Configure detection thresholds, consent policy, and recovery timing. Recovery email templates and delivery status are managed in
+            <a href=${getEmailsListHref()}>Merchello &gt; Emails</a>.
+          </span>
+        </div>
         <umb-property-dataset
           .value=${this._getAbandonedCheckoutDatasetValue()}
           @change=${this._handleAbandonedCheckoutDatasetChange}>
           <umb-property
-            alias="abandonmentThresholdHours"
-            label="Abandonment Threshold Hours"
-            description="Time after last activity before a checkout is considered abandoned."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-            .config=${[{ alias: "min", value: 0.5 }]}>
+            alias="enabled"
+            label="Enable Abandoned Checkout Recovery"
+            description="When enabled, Merchello tracks abandoned checkouts and dispatches scheduled recovery emails."
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
           <umb-property
-            alias="recoveryExpiryDays"
-            label="Recovery Expiry Days"
-            description="Days after abandonment before recovery attempts stop."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }]}>
+            alias="requireMarketingConsent"
+            label="Require Marketing Consent"
+            description="Off (default): send recovery emails unless the customer unsubscribes via the one-click link. On: send only to customers who explicitly opted into marketing."
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
-          <umb-property
-            alias="checkIntervalMinutes"
-            label="Check Interval Minutes"
-            description="How often the system checks for newly abandoned checkouts."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 5 }]}>
-          </umb-property>
-          <umb-property
-            alias="firstEmailDelayHours"
-            label="First Email Delay Hours"
-            description="Hours after abandonment before the first recovery email is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="reminderEmailDelayHours"
-            label="Reminder Email Delay Hours"
-            description="Hours after the first email before a follow-up reminder is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="finalEmailDelayHours"
-            label="Final Email Delay Hours"
-            description="Hours after the reminder before the final recovery email is sent."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
-          <umb-property
-            alias="maxRecoveryEmails"
-            label="Max Recovery Emails"
-            description="Maximum number of recovery emails sent per abandoned checkout."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
-          </umb-property>
+          ${configuration.abandonedCheckout.enabled
+            ? html`
+                <umb-property
+                  alias="abandonmentThresholdHours"
+                  label="Abandonment Threshold Hours"
+                  description="Time after last activity before a checkout is considered abandoned."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 0.5 }]}>
+                </umb-property>
+                <umb-property
+                  alias="recoveryExpiryDays"
+                  label="Recovery Expiry Days"
+                  description="Days after abandonment before recovery links expire and attempts stop."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 1 }]}>
+                </umb-property>
+                <umb-property
+                  alias="checkIntervalMinutes"
+                  label="Check Interval Minutes"
+                  description="How often the background job checks for abandoned checkouts and scheduled emails."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 5 }]}>
+                </umb-property>
+                <umb-property
+                  alias="maxRecoveryEmails"
+                  label="Max Recovery Emails"
+                  description="Maximum number of recovery emails in the sequence (0 to 3)."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                  ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                  .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3 }]}>
+                </umb-property>
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 1
+                  ? html`
+                      <umb-property
+                        alias="firstEmailDelayHours"
+                        label="First Email Delay Hours"
+                        description="Hours after abandonment before the first recovery email is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 2
+                  ? html`
+                      <umb-property
+                        alias="reminderEmailDelayHours"
+                        label="Reminder Email Delay Hours"
+                        description="Hours after the first email before the follow-up reminder is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+                ${configuration.abandonedCheckout.maxRecoveryEmails >= 3
+                  ? html`
+                      <umb-property
+                        alias="finalEmailDelayHours"
+                        label="Final Email Delay Hours"
+                        description="Hours after the reminder before the final recovery email is sent."
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                        ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+                        .config=${[{ alias: "min", value: 0 }]}>
+                      </umb-property>
+                    `
+                  : nothing}
+              `
+            : nothing}
         </umb-property-dataset>
       </uui-box>
     `;
@@ -1541,8 +1919,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _renderEmailTab(): unknown {
     const configuration = this._configuration!;
+    const theme = configuration.email.theme;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
+      ${this._smtpStatus
+        ? html`
+            <uui-box headline="Mail Transport (Umbraco SMTP)">
+              <div class="smtp-status-row">
+                <uui-tag color=${this._smtpStatus.isConfigured ? "positive" : "warning"} look="secondary">
+                  ${this._smtpStatus.isConfigured ? "Configured" : "Not Configured"}
+                </uui-tag>
+                <span class="smtp-status-message">${this._smtpStatus.message}</span>
+              </div>
+            </uui-box>
+          `
+        : nothing}
+
       <uui-box headline="Email">
         <umb-property-dataset
           .value=${this._getEmailSettingsDatasetValue()}
@@ -1551,29 +1944,38 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             alias="defaultFromAddress"
             label="Default From Address"
             description="Email address used as the sender for all outgoing store emails."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="defaultFromName"
             label="Default From Name"
             description="Display name shown alongside the from address in customer emails."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="defaultReplyToAddress"
+            label="Default Reply-To Address"
+            description="Optional Reply-To email address applied when an individual email configuration does not override it."
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           ${this._renderColorProperty(
             "Primary Color",
-            configuration.email.theme.primaryColor,
+            theme.primaryColor,
             (e: Event) => this._handleEmailThemeColorChange("primaryColor", e),
             "Brand color used for buttons, links, and key highlights in emails.",
           )}
           ${this._renderColorProperty(
             "Text Color",
-            configuration.email.theme.textColor,
+            theme.textColor,
             (e: Event) => this._handleEmailThemeColorChange("textColor", e),
             "Default text color used throughout email templates.",
           )}
           ${this._renderColorProperty(
             "Background Color",
-            configuration.email.theme.backgroundColor,
+            theme.backgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("backgroundColor", e),
             "Outer background color surrounding the email content area.",
           )}
@@ -1582,21 +1984,48 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             label="Font Family"
             description="Font used for all text in email templates."
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
-            .config=${this._getEmailFontFamilyConfig()}>
+            ?readonly=${!canWriteSettings}
+            .config=${this._getEmailFontFamilyConfig(theme.fontFamily)}>
           </umb-property>
           ${this._renderColorProperty(
             "Secondary Text Color",
-            configuration.email.theme.secondaryTextColor,
+            theme.secondaryTextColor,
             (e: Event) => this._handleEmailThemeColorChange("secondaryTextColor", e),
             "Color used for supporting text such as footers and captions.",
           )}
           ${this._renderColorProperty(
             "Content Background Color",
-            configuration.email.theme.contentBackgroundColor,
+            theme.contentBackgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("contentBackgroundColor", e),
             "Background color of the main content area within emails.",
           )}
         </umb-property-dataset>
+      </uui-box>
+
+      <uui-box headline="Live Email Theme Preview">
+        <div
+          class="email-theme-preview"
+          style=${`background:${theme.backgroundColor};font-family:${theme.fontFamily};`}>
+          <div class="preview-header" style=${`background:${theme.primaryColor};`}>
+            ${configuration.store.name || "Your Store Name"}
+          </div>
+          <div
+            class="preview-body"
+            style=${`background:${theme.contentBackgroundColor};color:${theme.textColor};`}>
+            <h4 style="margin:0 0 8px 0;">Order Confirmed</h4>
+            <p style="margin:0 0 12px 0;">
+              Thank you for your order! Your items are being prepared for dispatch.
+            </p>
+            <span
+              class="preview-button"
+              style=${`background:${theme.primaryColor};`}>
+              View Order
+            </span>
+          </div>
+          <div class="preview-footer" style=${`color:${theme.secondaryTextColor};`}>
+            ${configuration.store.name || "Your Store Name"} · ${configuration.store.email || "support@example.com"}
+          </div>
+        </div>
       </uui-box>
     `;
   }
@@ -1699,9 +2128,281 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderUcpTab();
       case "mcp":
         return this._renderMcpTab();
+      case "order-statuses":
+        return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
+      case "document-templates":
+        return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
+      case "search":
+        return html`<merchello-search-providers-tab></merchello-search-providers-tab>`;
+      case "config-sync":
+        return html`<merchello-config-sync-tab></merchello-config-sync-tab>`;
       default:
         return nothing;
     }
+  }
+
+  private async _refreshInvoiceNumberPreview(template?: string | null, prefix?: string | null): Promise<void> {
+    const { data } = await MerchelloApi.getInvoiceNumberPreview(template, prefix);
+    if (data) {
+      this._invoiceNumberPreview = data;
+    }
+  }
+
+  private _renderOrderCalculationAndNumberingBox(): unknown {
+    if (!this._configuration) return nothing;
+    const store = this._configuration.store;
+    const roundingMode = store.orderRoundingMode ?? 0;
+    const taxSource = store.taxCalculationSource ?? 0;
+    const measurementSystem = store.measurementSystem ?? 0;
+    const freezePrices = store.freezeBasketPrices ?? false;
+    const freezeDuration = store.priceFreezeDurationMinutes ?? 1440;
+    const pricesIncludeTax = store.pricesIncludeTax ?? false;
+    const shippingPricesIncludeTax = store.shippingPricesIncludeTax ?? false;
+    const enableCrossBorderDynamicVat = store.enableCrossBorderDynamicVat ?? false;
+    const vatPreview = calculateGrossVatPreview(this._vatPreviewPrice, this._vatPreviewRate, pricesIncludeTax);
+    const homeCountryOptions = [
+      { name: "Use Default Shipping Country", value: "", selected: !store.homeTaxCountryCode },
+      ...this._countries.map((c) => ({
+        name: c.name,
+        value: c.code,
+        selected: c.code.toUpperCase() === (store.homeTaxCountryCode ?? "").toUpperCase(),
+      })),
+    ];
+
+    const roundingOptions = [
+      { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
+      { name: "Unit (Round each unit before multiplying qty)", value: "10", selected: roundingMode === 10 },
+      { name: "Line (Round each line total individually)", value: "20", selected: roundingMode === 20 },
+      { name: "Total (Sum exact values, round order totals)", value: "30", selected: roundingMode === 30 },
+    ];
+
+    const taxSourceOptions = [
+      { name: "Destination (Customer shipping address)", value: "0", selected: taxSource === 0 },
+      { name: "Origin (Warehouse / store address)", value: "10", selected: taxSource === 10 },
+    ];
+
+    const measurementOptions = [
+      { name: "Metric (kg / cm)", value: "0", selected: measurementSystem === 0 },
+      { name: "Imperial (lb / in)", value: "10", selected: measurementSystem === 10 },
+    ];
+
+    const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
+      if (!this._configuration) return;
+      this._configuration = {
+        ...this._configuration,
+        store: {
+          ...this._configuration.store,
+          ...patch,
+        },
+      };
+      this._isDirty = true;
+    };
+
+    return html`
+      <uui-box headline="Order Calculation, Numbering &amp; Measurements">
+        <umb-property-layout
+          label="Invoice Number Template"
+          description="Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.">
+          <div slot="editor" class="template-preview-row">
+            <uui-input
+              label="Invoice number template"
+              .value=${store.invoiceNumberTemplate ?? ""}
+              placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
+              @input=${(e: Event) => {
+                const val = (e.target as HTMLInputElement).value;
+                updateStorePatch({ invoiceNumberTemplate: val || null });
+              }}
+            ></uui-input>
+            <uui-button
+              look="secondary"
+              label="Preview"
+              @click=${() => void this._refreshInvoiceNumberPreview(store.invoiceNumberTemplate, store.invoiceNumberPrefix)}>
+              Preview
+            </uui-button>
+            ${this._invoiceNumberPreview
+              ? html`
+                  <uui-tag
+                    color=${this._invoiceNumberPreview.preview ? "positive" : "danger"}
+                    look="secondary">
+                    ${this._invoiceNumberPreview.preview
+                      ? `Example: ${this._invoiceNumberPreview.preview}`
+                      : "Invalid template"}
+                  </uui-tag>
+                `
+              : nothing}
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Order Rounding Mode"
+          description="Controls where tax and line totals are rounded to match ERP or local VAT accounting rules.">
+          <div slot="editor">
+            <uui-select
+              label="Order rounding mode"
+              .options=${roundingOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ orderRoundingMode: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Tax Calculation Source"
+          description="Choose whether centralized tax rates and shipping tax resolve from the customer's destination address or your origin warehouse address.">
+          <div slot="editor">
+            <uui-select
+              label="Tax calculation source"
+              .options=${taxSourceOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Measurement System"
+          description="Display weight and dimensions in Metric (kg/cm) or Imperial (lb/in) across Backoffice product &amp; shipping editors. Values always persist canonically in metric.">
+          <div slot="editor">
+            <uui-select
+              label="Measurement system"
+              .options=${measurementOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ measurementSystem: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Freeze Basket Prices"
+          description="Locks product unit prices when added to a basket so mid-checkout catalog edits do not change totals during the freeze window.">
+          <div slot="editor">
+            <uui-toggle
+              label="Freeze basket prices"
+              .checked=${freezePrices}
+              @change=${(e: Event) =>
+                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${freezePrices
+          ? html`
+              <umb-property-layout
+                label="Price Freeze Duration (Minutes)"
+                description="How long frozen basket prices remain valid before automatically thawing to current catalog prices (default 1440 = 24 hours).">
+                <div slot="editor">
+                  <uui-input
+                    label="Price freeze duration in minutes"
+                    type="number"
+                    min="1"
+                    .value=${String(freezeDuration)}
+                    @input=${(e: Event) => {
+                      const val = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      updateStorePatch({
+                        priceFreezeDurationMinutes: Number.isFinite(val) && val > 0 ? val : 1440,
+                      });
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+
+        <umb-property-layout
+          label="Catalog Prices Include Tax (Gross Pricing)"
+          description="When enabled, catalog prices are stored inclusive of VAT/GST (e.g. UK/EU retail). Tax is extracted cleanly via penny-accurate back-out instead of added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Catalog prices include tax"
+              .checked=${pricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Shipping Prices Include Tax"
+          description="When enabled, flat-rate shipping prices are entered inclusive of VAT/GST and tax is backed out rather than added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Shipping prices include tax"
+              .checked=${shippingPricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${pricesIncludeTax
+          ? html`
+              <umb-property-layout
+                label="Cross-Border Dynamic VAT"
+                description="For gross catalogs selling across VAT jurisdictions, strip home VAT to derive the net base price and re-apply the destination country's VAT rate (OSS/IOSS).">
+                <div slot="editor">
+                  <uui-toggle
+                    label="Enable cross-border dynamic VAT"
+                    .checked=${enableCrossBorderDynamicVat}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}
+                  ></uui-toggle>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label="Home Tax Country"
+                description="Country whose VAT rate is embedded in your gross catalog prices (used for B2B Tax-Exempt VAT stripping and Cross-Border Dynamic VAT).">
+                <div slot="editor">
+                  <uui-select
+                    label="Home tax country"
+                    .options=${homeCountryOptions}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ homeTaxCountryCode: (e.target as HTMLSelectElement).value || null })}
+                  ></uui-select>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+
+        <div class="vat-preview-box">
+          <div class="vat-preview-header">
+            <strong>Live Tax Preview (${pricesIncludeTax ? "Gross / Tax-Inclusive" : "Net / Tax-Exclusive"})</strong>
+            <div class="vat-preview-inputs">
+              <label>
+                Price
+                <uui-input
+                  label="Sample catalog price"
+                  type="number"
+                  step="0.01"
+                  .value=${String(this._vatPreviewPrice)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewPrice = n;
+                  }}></uui-input>
+              </label>
+              <label>
+                VAT %
+                <uui-input
+                  label="Sample tax rate percent"
+                  type="number"
+                  step="0.5"
+                  .value=${String(this._vatPreviewRate)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewRate = n;
+                  }}></uui-input>
+              </label>
+            </div>
+          </div>
+          <div class="vat-preview-results">
+            <span>Net: <strong>${formatCurrency(vatPreview.netPrice, store.storeCurrencyCode)}</strong></span>
+            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${formatCurrency(vatPreview.taxAmount, store.storeCurrencyCode)}</strong></span>
+            <span>Customer Total: <strong>${formatCurrency(vatPreview.grossTotal, store.storeCurrencyCode)}</strong></span>
+            <span>B2B Tax-Exempt: <strong>${formatCurrency(vatPreview.b2bTaxExemptTotal, store.storeCurrencyCode)}</strong></span>
+          </div>
+        </div>
+      </uui-box>
+    `;
   }
 
   private _renderErrorBanner(): unknown {
@@ -1710,7 +2411,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     return html`
-      <uui-box class="error-box">
+      <uui-box class="error-box" role="alert">
         <div class="error-message">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
@@ -1719,7 +2420,59 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _renderAllStoresPicker(): unknown {
+    const stores = this.#storeController.stores;
+    return html`
+      <uui-box headline="Select a Store to Configure">
+        <div slot="header-actions">
+          <uui-button look="secondary" compact label="Manage Stores" href=${getStoresListHref()}>
+            Manage Stores
+          </uui-button>
+        </div>
+
+        <p class="all-stores-intro">
+          Store settings — including base currency, store identity, checkout branding, policies, email theme, order statuses,
+          and document templates — are configured individually per store. Choose a store below to edit its settings.
+        </p>
+
+        <div class="store-picker-grid">
+          ${stores.map(
+            (store) => html`
+              <div class="store-picker-card">
+                <div class="store-picker-meta">
+                  <div class="store-picker-title">
+                    <strong>${store.displayName}</strong>
+                    ${store.isDefault
+                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      : nothing}
+                  </div>
+                  <div class="store-picker-sub">
+                    <code>${store.storeKey}</code>
+                    <span>·</span>
+                    <span>${store.storeCurrencyCode} (${store.storeCurrencySymbol})</span>
+                    <span>·</span>
+                    <span>${formatStoreModeLabel(store.storeMode)}</span>
+                  </div>
+                </div>
+                <uui-button
+                  look="primary"
+                  label="Configure ${store.displayName}"
+                  @click=${() => void this._handleInlineStoreSwitch(store.id)}>
+                  Configure
+                </uui-button>
+              </div>
+            `,
+          )}
+        </div>
+      </uui-box>
+    `;
+  }
+
   override render() {
+    if (this._isAllStoresSelectedInMultiStore()) {
+      return this._renderAllStoresPicker();
+    }
+
     if (this._isLoading) {
       return html`
         <div class="loading">
@@ -1737,8 +2490,63 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       `;
     }
 
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const activeStore = this.#storeController.activeStore;
+    const switchOptions = this.#storeController.stores.map((s) => ({
+      name: `${s.displayName} (${s.storeCurrencyCode})`,
+      value: s.id,
+      selected: Boolean(activeStore && s.id.toLowerCase() === activeStore.id.toLowerCase()),
+    }));
+
     return html`
+      ${isMultiStore && activeStore
+        ? html`
+            <div class="store-context-banner" role="status">
+              <div class="store-context-left">
+                <div class="store-context-icon">
+                  <uui-icon name="icon-globe-alt"></uui-icon>
+                </div>
+                <div class="store-context-copy">
+                  <span class="store-context-kicker">Per-store configuration</span>
+                  <div class="store-context-title">
+                    <strong>${activeStore.displayName}</strong>
+                    <code class="store-key-chip">${activeStore.storeKey}</code>
+                    <uui-tag look="secondary">${activeStore.storeCurrencyCode} (${activeStore.storeCurrencySymbol})</uui-tag>
+                    <uui-tag look="secondary">${formatStoreModeLabel(activeStore.storeMode)}</uui-tag>
+                    ${activeStore.isDefault
+                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      : nothing}
+                  </div>
+                </div>
+              </div>
+              <div class="store-context-actions">
+                ${this.#storeController.canSwitchStores
+                  ? html`
+                      <uui-select
+                        class="inline-store-select"
+                        label="Switch store to configure"
+                        .options=${switchOptions}
+                        @change=${(e: Event) =>
+                          void this._handleInlineStoreSwitch((e.target as HTMLSelectElement).value)}>
+                      </uui-select>
+                    `
+                  : nothing}
+                <uui-button look="outline" compact label="Manage Stores" href=${getStoresListHref()}>
+                  Manage Stores
+                </uui-button>
+              </div>
+            </div>
+          `
+        : nothing}
       ${this._renderErrorBanner()}
+      ${this._isDirty
+        ? html`
+            <div class="unsaved-banner" role="status">
+              <uui-icon name="icon-edit"></uui-icon>
+              <span>You have unsaved configuration changes.</span>
+            </div>
+          `
+        : nothing}
 
       <uui-tab-group class="tabs">
         <uui-tab label="Store" ?active=${this._activeTab === "store"} @click=${() => (this._activeTab = "store")}>Store</uui-tab>
@@ -1750,6 +2558,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label="AI &amp; MCP" ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
           AI &amp; MCP
+        </uui-tab>
+        <uui-tab label="Order Statuses" ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
+          Order Statuses
+        </uui-tab>
+        <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
+          Document Templates
+        </uui-tab>
+        <uui-tab label="Search Providers" ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
+          Search Providers
+        </uui-tab>
+        <uui-tab label="Config Sync" ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
+          Config Sync
         </uui-tab>
       </uui-tab-group>
 
@@ -1841,6 +2661,288 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       min-height: 2rem;
     }
 
+    .store-context-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-4);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-left: 4px solid var(--uui-color-interactive, #3544b1);
+      color: var(--uui-color-text);
+    }
+
+    .store-context-left {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      min-width: 0;
+    }
+
+    .store-context-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--uui-color-interactive, #3544b1) 10%, transparent);
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .store-context-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .store-context-kicker {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-context-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      font-size: 0.95rem;
+    }
+
+    .store-key-chip {
+      font-size: 0.78rem;
+      padding: 1px 6px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-context-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .inline-store-select {
+      min-width: 210px;
+    }
+
+    .all-stores-intro {
+      margin: 0 0 var(--uui-size-space-4);
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .store-picker-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: var(--uui-size-space-3);
+    }
+
+    .store-picker-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+    }
+
+    .store-picker-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .store-picker-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .store-picker-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .developer-scope-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .developer-scope-callout uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .developer-scope-callout strong {
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .developer-scope-callout p {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+    }
+
+    .checkout-theme-preview {
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      overflow: hidden;
+      max-width: 720px;
+    }
+
+    .checkout-preview-header {
+      display: flex;
+      align-items: center;
+      padding: 14px 20px;
+    }
+
+    .checkout-preview-brand {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .checkout-preview-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 16px;
+      padding: 18px 20px;
+    }
+
+    @media (max-width: 640px) {
+      .checkout-preview-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .checkout-preview-main {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .checkout-preview-heading {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .checkout-preview-input {
+      padding: 8px 10px;
+      border: 1px solid;
+      border-radius: 4px;
+      font-size: 0.82rem;
+      opacity: 0.85;
+    }
+
+    .checkout-preview-error {
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
+
+    .checkout-preview-terms {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+    }
+
+    .checkout-preview-checkbox {
+      width: 14px;
+      height: 14px;
+      border: 2px solid;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    .checkout-preview-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 4px;
+    }
+
+    .checkout-preview-cta {
+      display: inline-block;
+      padding: 8px 18px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .checkout-preview-link {
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-decoration: underline;
+    }
+
+    .checkout-preview-summary {
+      padding: 14px;
+      border: 1px solid;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.82rem;
+      align-self: start;
+    }
+
+    .checkout-preview-summary-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .checkout-preview-summary-total {
+      padding-top: 8px;
+      border-top: 1px solid currentColor;
+      font-weight: 700;
+    }
+
+    .unsaved-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border-emphasis);
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+    }
+
     .store-mode-row {
       display: flex;
       align-items: center;
@@ -1873,6 +2975,134 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     umb-property-layout uui-select {
       width: 100%;
+    }
+
+    .locked-field-value {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      min-height: var(--uui-size-11, 33px);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-default-size);
+      box-sizing: border-box;
+    }
+
+    .locked-field-value uui-icon {
+      color: var(--uui-color-text-alt);
+      flex-shrink: 0;
+    }
+
+    .locked-field-value uui-tag {
+      margin-left: auto;
+    }
+
+    .box-hint {
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-surface-alt);
+      border-radius: var(--uui-border-radius);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .box-hint a {
+      color: var(--uui-color-interactive);
+      font-weight: 600;
+    }
+
+    .smtp-status-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+    }
+
+    .smtp-status-message {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
+    .email-theme-preview {
+      padding: var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-border);
+      max-width: 520px;
+    }
+
+    .preview-header {
+      padding: 16px;
+      color: #ffffff;
+      font-size: 1.125rem;
+      font-weight: 700;
+      text-align: center;
+      border-radius: 4px 4px 0 0;
+    }
+
+    .preview-body {
+      padding: 20px;
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    .preview-button {
+      display: inline-block;
+      padding: 8px 18px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.875rem;
+    }
+
+    .preview-footer {
+      padding: 12px 16px;
+      text-align: center;
+      font-size: 0.75rem;
+    }
+
+    .vat-preview-box {
+      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .vat-preview-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .vat-preview-inputs {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+    }
+
+    .vat-preview-inputs label {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .vat-preview-inputs uui-input {
+      width: 90px;
+    }
+
+    .vat-preview-results {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-4);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
     }
   `;
 }

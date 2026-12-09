@@ -12,6 +12,8 @@ public class EmailConfigurationDbMapping : IEntityTypeConfiguration<EmailConfigu
         builder.ToTable("merchelloEmailConfigurations");
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.Name)
             .IsRequired()
@@ -37,6 +39,9 @@ public class EmailConfigurationDbMapping : IEntityTypeConfiguration<EmailConfigu
 
         builder.Property(x => x.FromExpression)
             .HasMaxLength(500);
+
+        builder.Property(x => x.ReplyToExpression)
+            .HasMaxLength(1000);
 
         builder.Property(x => x.SubjectExpression)
             .IsRequired()

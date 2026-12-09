@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Settings.Models;
 
 namespace Merchello.Core.Accounting.Services.Parameters;
 
@@ -45,4 +46,49 @@ public class CalculateLineItemsParameters
     /// When true, the customer or invoice is tax-exempt so all product and shipping taxes are zeroed.
     /// </summary>
     public bool IsTaxExempt { get; init; }
+
+    /// <summary>
+    /// Controls order/line tax rounding mode (Default preserves legacy 2.x rounding).
+    /// </summary>
+    public OrderRoundingMode RoundingMode { get; init; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Optional explicit payment method fee amount in calculation currency (overrides LineItemType.PaymentFee sum when set).
+    /// </summary>
+    public decimal? PaymentFeeAmount { get; init; }
+
+    /// <summary>
+    /// Whether the explicit payment fee is taxable.
+    /// </summary>
+    public bool IsPaymentFeeTaxable { get; init; }
+
+    /// <summary>
+    /// Tax rate percentage applied to the explicit payment fee when taxable.
+    /// </summary>
+    public decimal PaymentFeeTaxRate { get; init; }
+
+    /// <summary>
+    /// When true, product/addon prices already include tax (gross pricing, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true, shipping amounts already include tax (P4.1).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true alongside <see cref="PricesIncludeTax"/>, strips embedded home-country VAT and applies destination VAT.
+    /// </summary>
+    public bool EnableCrossBorderDynamicVat { get; init; }
+
+    /// <summary>
+    /// Optional home-country embedded tax rate percentage fallback for gross-pricing B2B tax-exempt or cross-border VAT stripping.
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Optional per-tax-group home tax rates for accurate multi-rate VAT stripping under gross pricing.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
 }

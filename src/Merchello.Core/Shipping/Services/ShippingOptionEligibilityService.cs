@@ -1,5 +1,6 @@
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Services.Interfaces;
 
 namespace Merchello.Core.Shipping.Services;
@@ -8,8 +9,10 @@ namespace Merchello.Core.Shipping.Services;
 /// Single source of truth for shipping option destination eligibility checks.
 /// </summary>
 public class ShippingOptionEligibilityService(
-    IShippingCostResolver shippingCostResolver) : IShippingOptionEligibilityService
+    IShippingCostResolver shippingCostResolver,
+    IPostcodeMatcher? postcodeMatcher = null) : IShippingOptionEligibilityService
 {
+    private readonly IPostcodeMatcher _postcodeMatcher = postcodeMatcher ?? new PostcodeMatcher();
     public IReadOnlyList<EligibleShippingOption> GetEligibleOptions(
         IEnumerable<ShippingOption> shippingOptions,
         string countryCode,
@@ -51,13 +54,43 @@ public class ShippingOptionEligibilityService(
                 continue;
             }
 
+            // Evaluate postcode block rules BEFORE provisional tier eligibility so blocked postcodes
+            // can never slip through when PriceTiers or QuantityTiers exist (H24).
+            if (!string.IsNullOrWhiteSpace(postalCode) && option.PostcodeRules.Count > 0)
+            {
+                var ruleSnapshots = option.PostcodeRules
+                    .Select(r => new ShippingPostcodeRuleSnapshot
+                    {
+                        CountryCode = r.CountryCode,
+                        Pattern = r.Pattern,
+                        MatchType = r.MatchType,
+                        Action = r.Action,
+                        Surcharge = r.Surcharge
+                    })
+                    .ToList();
+
+                var postcodeResult = _postcodeMatcher.EvaluateRules(postalCode, countryCode, ruleSnapshots);
+                if (postcodeResult.IsBlocked)
+                {
+                    continue;
+                }
+            }
+
             var usesLiveRates = usesLiveRatesLookup?.GetValueOrDefault(option.ProviderKey, false) ?? false;
             var cost = shippingCostResolver.GetTotalShippingCost(option, countryCode, regionCode, postalCode: postalCode);
 
-            // Local-rate options require a resolved destination cost.
+            // Local-rate options require a resolved destination cost OR a price/quantity tier covering this destination.
             if (!usesLiveRates && !cost.HasValue)
             {
-                continue;
+                if (HasTierMatchingDestination(option, countryCode, regionCode))
+                {
+                    // Provisional eligibility — exact tier rate is evaluated once group subtotal/quantity are known.
+                    cost = 0m;
+                }
+                else
+                {
+                    continue;
+                }
             }
 
             eligible.Add(new EligibleShippingOption
@@ -69,5 +102,32 @@ public class ShippingOptionEligibilityService(
         }
 
         return eligible;
+    }
+
+    private static bool HasTierMatchingDestination(ShippingOption option, string countryCode, string? regionCode)
+    {
+        return option.PriceTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, countryCode, regionCode)) ||
+               option.QuantityTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, countryCode, regionCode));
+    }
+
+    private static bool MatchesLocation(string tierCountry, string? tierRegion, string countryCode, string? regionCode)
+    {
+        if (tierCountry == "*")
+        {
+            return true;
+        }
+
+        if (!string.Equals(tierCountry, countryCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(tierRegion))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(regionCode) &&
+               string.Equals(tierRegion, regionCode, StringComparison.OrdinalIgnoreCase);
     }
 }

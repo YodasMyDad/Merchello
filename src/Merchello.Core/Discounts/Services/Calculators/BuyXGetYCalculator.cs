@@ -120,7 +120,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             maxDiscountableQuantity,
             discount,
             config,
-            context.CurrencyCode);
+            context);
 
         result.DiscountedLineItems = discountedItems;
         result.ProductDiscountAmount = discountedItems.Sum(i => i.TotalDiscount);
@@ -331,8 +331,10 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         int maxDiscountableQuantity,
         Discount discount,
         DiscountBuyXGetYConfig config,
-        string currencyCode)
+        DiscountContext context)
     {
+        var currencyCode = context.CurrencyCode;
+        var resolvedFixedAmount = ResolveFixedRewardAmount(discount, config, context);
         List<DiscountedLineItem> discountedItems = [];
         var remainingQuantityToDiscount = maxDiscountableQuantity;
 
@@ -356,26 +358,31 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             decimal totalDiscount;
             if (discount.ApplyAfterTax)
             {
-                var taxMultiplier = item.IsTaxable && item.TaxRate > 0
+                var skipTaxAdjustment = context.PricesIncludeTax || context.IsTaxExempt;
+                var taxMultiplier = !skipTaxAdjustment && item.IsTaxable && item.TaxRate > 0
                     ? 1m + (item.TaxRate / 100m)
                     : 1m;
-                var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, currencyCode);
+                var unitPriceIncludingTax = skipTaxAdjustment
+                    ? item.UnitPrice
+                    : currencyService.Round(item.UnitPrice * taxMultiplier, currencyCode);
 
                 var discountPerUnitIncludingTax = config.GetValueType switch
                 {
                     DiscountValueType.Percentage =>
                         currencyService.Round(unitPriceIncludingTax * (config.GetValue / 100m), currencyCode),
                     DiscountValueType.FixedAmount =>
-                        Math.Min(config.GetValue, unitPriceIncludingTax),
+                        Math.Min(resolvedFixedAmount, unitPriceIncludingTax),
                     _ => unitPriceIncludingTax
                 };
 
                 var totalDiscountIncludingTax = discountPerUnitIncludingTax * quantityToDiscount;
                 var lineCap = currencyService.Round(item.UnitPrice * quantityToDiscount, currencyCode);
-                totalDiscount = Math.Clamp(
-                    currencyService.Round(totalDiscountIncludingTax / taxMultiplier, currencyCode),
-                    0m,
-                    lineCap);
+                totalDiscount = skipTaxAdjustment
+                    ? Math.Clamp(currencyService.Round(totalDiscountIncludingTax, currencyCode), 0m, lineCap)
+                    : Math.Clamp(
+                        currencyService.Round(totalDiscountIncludingTax / taxMultiplier, currencyCode),
+                        0m,
+                        lineCap);
                 discountPerUnit = quantityToDiscount > 0
                     ? Math.Clamp(currencyService.Round(totalDiscount / quantityToDiscount, currencyCode), 0m, item.UnitPrice)
                     : 0m;
@@ -391,7 +398,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             else if (config.GetValueType == DiscountValueType.FixedAmount)
             {
                 // Fixed amount cannot exceed item price
-                discountPerUnit = Math.Clamp(config.GetValue, 0m, item.UnitPrice);
+                discountPerUnit = Math.Clamp(resolvedFixedAmount, 0m, item.UnitPrice);
                 totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
             else // Free
@@ -413,5 +420,43 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         }
 
         return discountedItems;
+    }
+
+    private decimal ResolveFixedRewardAmount(Discount discount, DiscountBuyXGetYConfig config, DiscountContext context)
+    {
+        if (config.GetValueType != DiscountValueType.FixedAmount)
+        {
+            return config.GetValue;
+        }
+
+        var currencyValues = discount.CurrencyValues;
+        if (currencyValues.Count > 0)
+        {
+            if (!string.IsNullOrWhiteSpace(context.PresentmentCurrencyCode))
+            {
+                var presentmentMatch = currencyValues.FirstOrDefault(kvp =>
+                    string.Equals(kvp.Key, context.PresentmentCurrencyCode, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(presentmentMatch.Key))
+                {
+                    return !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
+                           !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                           context.PresentmentToStoreRate > 0m
+                        ? currencyService.Round(presentmentMatch.Value * context.PresentmentToStoreRate, context.CurrencyCode)
+                        : presentmentMatch.Value;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(context.CurrencyCode))
+            {
+                var storeMatch = currencyValues.FirstOrDefault(kvp =>
+                    string.Equals(kvp.Key, context.CurrencyCode, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(storeMatch.Key))
+                {
+                    return storeMatch.Value;
+                }
+            }
+        }
+
+        return config.GetValue;
     }
 }

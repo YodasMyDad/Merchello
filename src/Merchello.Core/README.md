@@ -1,12 +1,12 @@
 # Umbraco.Community.Merchello.Core
 
-Core commerce domain library for **Merchello** on Umbraco 17 LTS (`v2.x`) and Umbraco 18 (`v3.x`).
+Core commerce domain library for **Merchello** on Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`).
 
 ## What's Included
 
-- **Domain Models & Services** for products, variants, add-ons, digital downloads, multi-warehouse inventory, baskets, checkout orchestration, orders, invoices, discounts, upsells, customers, segments, multi-currency, email, webhooks, reporting, product feeds, and UCP.
-- **Provider Abstractions & Built-in Providers** (`IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider`, `IOrderGroupingStrategy`, `ICommerceProtocolAdapter`, and more). Reference this package from class libraries when building custom Merchello providers or notification handlers.
-- **EF Core DbContext & Domain Factories** shared across SQLite (`Umbraco.Community.Merchello.Core.Sqlite`) and SQL Server (`Umbraco.Community.Merchello.Core.SqlServer`).
+- **Commerce Domain & Services:** Multi-Store & Multi-Language commerce, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, Products/Variants/Add-Ons/Bundles/Digital Downloads, Multi-Gateway Subscriptions, Gift Cards, Draft Orders & B2B Quotes, Custom Order Sub-Statuses & Print/Export Documents, Composable Discounts & Price Adjusters, Upsells, Abandoned Checkout Recovery, Pluggable Search, Customer Lifecycle & GDPR (Merge, DSAR, Erasure), Granular RBAC & Refund Caps, Unified DataSync, Zero-PII Config Sync, Product Feeds (Google & OpenAI), MJML Emails, Webhooks, Reporting, UCP, and built-in MCP server infrastructure.
+- **17 Auto-Discovered Plugin Abstractions (`ExtensionManager`):** `IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider`, `IOrderGroupingStrategy`, `IEmailAttachment`, `IProductFeedValueResolver`, `IHealthCheck`, `IMerchelloAction`, `ICommerceProtocolAdapter`, `IImportSourceAdapter`, `IDiscountRuleProvider`, `IPriceAdjuster`, `IAmountAdjuster`, and `ISearchProvider` — plus all built-in providers.
+- **Shared EF Core DbContext & Domain Factories** used by `Umbraco.Community.Merchello.Core.Sqlite` and `Umbraco.Community.Merchello.Core.SqlServer`.
 
 ## Version Compatibility
 
@@ -17,14 +17,14 @@ Core commerce domain library for **Merchello** on Umbraco 17 LTS (`v2.x`) and Um
 
 ## Installation
 
-For an Umbraco web application, install the umbrella package **`Umbraco.Community.Merchello`** (which includes `Core`, EF migrations, checkout views, APIs, and the backoffice UI). Reference `Umbraco.Community.Merchello.Core` directly when authoring custom provider/extension class libraries:
+For an Umbraco website, install **`Umbraco.Community.Merchello`** (includes `Core`, EF migrations, Backoffice UI, Checkout, Drop-In Widgets, and APIs). Reference `Umbraco.Community.Merchello.Core` directly when authoring custom provider or extension class libraries:
 
 ```bash
-# Umbraco 17 LTS (Merchello v2)
-dotnet add package Umbraco.Community.Merchello.Core --version 2.0.0
+# Umbraco 17 LTS (Merchello 2.x)
+dotnet add package Umbraco.Community.Merchello.Core --version 2.*
 
-# Umbraco 18 (Merchello v3)
-dotnet add package Umbraco.Community.Merchello.Core --version 3.0.0
+# Umbraco 18 (Merchello 3.x)
+dotnet add package Umbraco.Community.Merchello.Core --version 3.*
 ```
 
 Full developer documentation: [https://YodasMyDad.github.io/Merchello/](https://YodasMyDad.github.io/Merchello/).

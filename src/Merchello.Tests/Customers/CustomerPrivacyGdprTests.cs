@@ -766,4 +766,82 @@ public class CustomerPrivacyGdprTests : IClassFixture<ServiceTestFixture>
         });
         allowedWithOverride.Success.ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task EraseCustomerAsync_UsesExactEmailMatchingAndWipesAbandonedCheckoutExtendedDataAndDeliveries()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var ann = builder.CreateCustomer("ann@example.com", "Ann", "Lee");
+        var joann = builder.CreateCustomer("joann@example.com", "Joann", "Smith");
+        var annBasket = builder.CreateBasket(ann.Id, "USD", "$");
+        _fixture.DbContext.Baskets.Add(annBasket);
+
+        var annAbandoned = new AbandonedCheckout
+        {
+            Id = Guid.NewGuid(),
+            BasketId = annBasket.Id,
+            CustomerId = ann.Id,
+            Email = "ann@example.com",
+            CustomerName = "Ann Lee",
+            Status = AbandonedCheckoutStatus.Abandoned,
+            DateAbandoned = DateTime.UtcNow.AddHours(-2),
+            ExtendedData = new Dictionary<string, object>
+            {
+                ["BillingAddressJson"] = "{\"addressOne\":\"1 Ann Way\"}",
+                ["LineItemsSnapshotJson"] = "[{\"name\":\"Widget\"}]"
+            }
+        };
+        _fixture.DbContext.AbandonedCheckouts.Add(annAbandoned);
+
+        var annAbandonedDelivery = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            Status = OutboundDeliveryStatus.Succeeded,
+            Topic = "checkout.abandoned.first",
+            EntityType = "AbandonedCheckout",
+            EntityId = annAbandoned.Id,
+            EmailRecipients = "ann@example.com",
+            EmailSubject = "Come back Ann",
+            EmailBody = "<html>Ann cart</html>",
+            ExtendedData = new Dictionary<string, object> { ["replyTo"] = "support@store.com" }
+        };
+        var joannDelivery = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            Status = OutboundDeliveryStatus.Succeeded,
+            Topic = "order.created",
+            EntityType = "Customer",
+            EntityId = joann.Id,
+            EmailRecipients = "joann@example.com",
+            EmailSubject = "Joann order",
+            EmailBody = "<html>Joann untouched</html>"
+        };
+        _fixture.DbContext.OutboundDeliveries.AddRange(annAbandonedDelivery, joannDelivery);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var privacyService = _fixture.GetService<ICustomerPrivacyService>();
+        var result = await privacyService.EraseCustomerAsync(new EraseCustomerParameters
+        {
+            CustomerId = ann.Id,
+            Reason = "Exact email match test",
+            ConfirmationEmail = "ann@example.com"
+        });
+        result.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var dbAnnAbandoned = await _fixture.DbContext.AbandonedCheckouts.AsNoTracking().FirstAsync(a => a.Id == annAbandoned.Id);
+        dbAnnAbandoned.ExtendedData.ShouldBeEmpty();
+
+        var dbAnnDelivery = await _fixture.DbContext.OutboundDeliveries.AsNoTracking().FirstAsync(d => d.Id == annAbandonedDelivery.Id);
+        dbAnnDelivery.EmailRecipients.ShouldBe("[Redacted]");
+        dbAnnDelivery.EmailBody.ShouldBeNull();
+
+        // Joann's email contains "ann@example.com" as a substring — must NOT be scrubbed!
+        var dbJoannDelivery = await _fixture.DbContext.OutboundDeliveries.AsNoTracking().FirstAsync(d => d.Id == joannDelivery.Id);
+        dbJoannDelivery.EmailRecipients.ShouldBe("joann@example.com");
+        dbJoannDelivery.EmailBody.ShouldBe("<html>Joann untouched</html>");
+    }
 }

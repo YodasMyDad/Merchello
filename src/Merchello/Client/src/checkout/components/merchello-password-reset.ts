@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkoutApi } from "../api/checkout-api.js";
+import { checkoutApi, resolveCheckoutBaseUrl } from "../api/checkout-api.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 @customElement("merchello-password-reset")
@@ -36,10 +36,16 @@ export class MerchelloPasswordResetElement extends LightDomElement {
   private _error = "";
 
   private _debounceTimer: number | null = null;
+  private _validateAbort: AbortController | null = null;
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
-    if (this._debounceTimer !== null) window.clearTimeout(this._debounceTimer);
+    if (this._debounceTimer !== null) {
+      window.clearTimeout(this._debounceTimer);
+      this._debounceTimer = null;
+    }
+    this._validateAbort?.abort();
+    this._validateAbort = null;
   }
 
   private get _confirmError(): string {
@@ -63,29 +69,53 @@ export class MerchelloPasswordResetElement extends LightDomElement {
     this._error = "";
     if (this._debounceTimer !== null) {
       window.clearTimeout(this._debounceTimer);
+      this._debounceTimer = null;
     }
+    this._validateAbort?.abort();
+    this._validateAbort = null;
     if (!value) {
       this._passwordErrors = [];
       this._isPasswordValid = false;
       this._isValidating = false;
       return;
     }
+    this._isPasswordValid = false;
     this._debounceTimer = window.setTimeout(() => {
+      this._debounceTimer = null;
       void this._validatePassword(value);
     }, 350);
   }
 
   private async _validatePassword(password: string): Promise<void> {
+    this._validateAbort?.abort();
+    const controller = new AbortController();
+    this._validateAbort = controller;
     this._isValidating = true;
     try {
-      const result = await checkoutApi.validatePassword(password);
+      const result = await checkoutApi.validatePassword(password, controller.signal);
+      if (controller.signal.aborted || password !== this._newPassword) {
+        return;
+      }
+      if (result.success === false || typeof result.isValid !== "boolean") {
+        this._passwordErrors = [
+          result.errorMessage || result.message || "Unable to validate password requirements.",
+        ];
+        this._isPasswordValid = false;
+        return;
+      }
       this._passwordErrors = result.errors ?? [];
       this._isPasswordValid = result.isValid;
     } catch {
+      if (controller.signal.aborted || password !== this._newPassword) {
+        return;
+      }
       this._passwordErrors = ["Unable to validate password requirements."];
       this._isPasswordValid = false;
     } finally {
-      this._isValidating = false;
+      if (this._validateAbort === controller) {
+        this._validateAbort = null;
+        this._isValidating = false;
+      }
     }
   }
 
@@ -134,7 +164,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
             </div>
           </div>
           <div class="text-center">
-            <a href="/checkout" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
+            <a href="${resolveCheckoutBaseUrl()}" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
               Return to checkout
             </a>
           </div>
@@ -164,6 +194,8 @@ export class MerchelloPasswordResetElement extends LightDomElement {
             autocomplete="new-password"
             .value=${this._newPassword}
             @input=${(e: Event) => this._onPasswordInput((e.target as HTMLInputElement).value)}
+            aria-invalid=${this._passwordErrors.length > 0 ? "true" : "false"}
+            aria-describedby=${this._passwordErrors.length > 0 ? "newPassword-error" : nothing}
             class="checkout-input-compact ${this._passwordErrors.length > 0
               ? "checkout-input-error"
               : this._isPasswordValid && this._newPassword
@@ -173,7 +205,13 @@ export class MerchelloPasswordResetElement extends LightDomElement {
           ${this._isValidating
             ? html`<p class="text-xs text-gray-500 mt-1">Checking password requirements...</p>`
             : nothing}
-          ${this._passwordErrors.map((err) => html`<p class="text-xs text-red-600 mt-1">${err}</p>`)}
+          ${this._passwordErrors.length > 0
+            ? html`
+                <div id="newPassword-error" role="alert" class="mt-1 space-y-0.5">
+                  ${this._passwordErrors.map((err) => html`<p class="text-xs text-red-600">${err}</p>`)}
+                </div>
+              `
+            : nothing}
           ${!this._isValidating && this._isPasswordValid && this._newPassword
             ? html`<p class="text-xs text-green-600 mt-1 font-medium">Password meets all requirements</p>`
             : nothing}
@@ -193,13 +231,17 @@ export class MerchelloPasswordResetElement extends LightDomElement {
             @input=${(e: Event) => {
               this._confirmPassword = (e.target as HTMLInputElement).value;
             }}
+            aria-invalid=${this._confirmError ? "true" : "false"}
+            aria-describedby=${this._confirmError ? "confirmPassword-error" : nothing}
             class="checkout-input-compact ${this._confirmError
               ? "checkout-input-error"
               : !this._confirmError && this._confirmPassword && this._confirmPassword === this._newPassword
                 ? "border-green-500"
                 : ""}"
           />
-          ${this._confirmError ? html`<p role="alert" class="text-xs text-red-600 mt-1">${this._confirmError}</p>` : nothing}
+          ${this._confirmError
+            ? html`<p id="confirmPassword-error" role="alert" class="text-xs text-red-600 mt-1">${this._confirmError}</p>`
+            : nothing}
         </div>
 
         <button
@@ -211,7 +253,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
         </button>
 
         <p class="text-center">
-          <a href="/checkout" class="text-sm text-accent hover:underline">Back to checkout</a>
+          <a href="${resolveCheckoutBaseUrl()}" class="text-sm text-accent hover:underline">Back to checkout</a>
         </p>
       </form>
     `;

@@ -137,7 +137,7 @@ public class OpenAiProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
         first.GetProperty("item_weight_unit").GetString().ShouldBe("kg");
         first.GetProperty("dimensions").GetProperty("length").GetDecimal().ShouldBe(35m);
         first.GetProperty("dimensions").GetProperty("unit").GetString().ShouldBe("cm");
-        first.GetProperty("shipping").GetString().ShouldContain("US:-:Standard Ground:7.50 USD");
+        first.GetProperty("shipping").GetString().ShouldNotBeNull().ShouldContain("US:-:Standard Ground:7.50 USD");
         first.GetProperty("shipping_price").GetString().ShouldBe("7.50 USD");
 
         // Seller & return policies

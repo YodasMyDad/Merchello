@@ -72,17 +72,13 @@ public abstract class FulfilmentProviderBase : IFulfilmentProvider
 
     /// <inheritdoc />
     /// <remarks>
-    /// Default implementation returns true (no validation).
-    /// Override to implement webhook signature validation.
+    /// Default implementation fails closed by returning <c>false</c>.
+    /// Providers with <see cref="FulfilmentProviderMetadata.SupportsWebhooks"/> enabled MUST override
+    /// this method to verify webhook signatures.
     /// </remarks>
     public virtual Task<bool> ValidateWebhookAsync(HttpRequest request, CancellationToken cancellationToken = default)
     {
-        if (!Metadata.SupportsWebhooks)
-        {
-            return Task.FromResult(false);
-        }
-
-        return Task.FromResult(true);
+        return Task.FromResult(false);
     }
 
     /// <inheritdoc />

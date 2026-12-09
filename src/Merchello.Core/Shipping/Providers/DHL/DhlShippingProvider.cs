@@ -71,13 +71,14 @@ public class DhlShippingProvider(
             ### 3. Configure Settings
 
             - **Environment**: Start with **Sandbox (Testing)** before switching to **Production (Live)**
-            - **Customs Declarable**: Enable if your shipments generally contain dutiable goods requiring customs clearance
-            - **Planned Shipping Days Offset**: Days ahead of the quote timestamp to schedule collection (default `+1 day`)
+            - **Customs Declarable**: Enable for international dutiable/non-document shipments (automatically set to `false` on domestic routes)
+            - **Planned Shipping Days Offset**: Days ahead of the quote timestamp to schedule collection (default `+1 day`, with `nextBusinessDay` rollover enabled)
 
             ### 4. Notes on Dimensions & Rates
 
-            - MyDHL API requires package dimensions; packages without dimensions default to `10 x 10 x 10 cm`
-            - Returned rates are tax-exclusive (net) and converted automatically to your store currency when needed
+            - MyDHL API v3.1+ requires package dimensions; packages without dimensions default to `10 x 10 x 10 cm`
+            - When MyDHL returns a `totalPriceBreakdown` containing tax (`STTXA`), tax is automatically stripped so returned rates remain tax-exclusive (net) and never double-tax at checkout
+            - Returned rates are converted automatically to your store currency when needed
             """,
         ConfigCapabilities = new ProviderConfigCapabilities
         {
@@ -97,7 +98,15 @@ public class DhlShippingProvider(
         new ShippingServiceType { Code = "T", DisplayName = "DHL Express 12:00", ProviderKey = "dhl" },
         new ShippingServiceType { Code = "Y", DisplayName = "DHL Express 12:00 Non-Doc", ProviderKey = "dhl" },
         new ShippingServiceType { Code = "D", DisplayName = "DHL Express Worldwide (Doc)", ProviderKey = "dhl" },
-        new ShippingServiceType { Code = "W", DisplayName = "DHL Economy Select", ProviderKey = "dhl" }
+        new ShippingServiceType { Code = "W", DisplayName = "DHL Economy Select", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "1", DisplayName = "DHL Express Domestic 12:00", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "O", DisplayName = "DHL Express Domestic 10:30", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "I", DisplayName = "DHL Express Domestic 9:00", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "H", DisplayName = "DHL Economy Select (EU)", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "E", DisplayName = "DHL Express 9:00 (Non-Doc)", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "Q", DisplayName = "DHL Medical Express", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "7", DisplayName = "DHL Express Worldwide (B2C)", ProviderKey = "dhl" },
+        new ShippingServiceType { Code = "8", DisplayName = "DHL Express Easy", ProviderKey = "dhl" }
     ];
 
     private static readonly Dictionary<string, ShippingServiceType> ServiceTypeLookup =
@@ -118,7 +127,7 @@ public class DhlShippingProvider(
         [
             new ProviderConfigurationField
             {
-                Key = "apiKey",
+                Key = Constants.ShippingProviders.ConfigKeys.ApiKey,
                 Label = "API Key",
                 Description = "Your DHL Express MyDHL API Key",
                 FieldType = ConfigurationFieldType.Password,
@@ -128,7 +137,7 @@ public class DhlShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "apiSecret",
+                Key = Constants.ShippingProviders.ConfigKeys.ApiSecret,
                 Label = "API Secret",
                 Description = "Your DHL Express MyDHL API Secret",
                 FieldType = ConfigurationFieldType.Password,
@@ -160,7 +169,7 @@ public class DhlShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "isCustomsDeclarable",
+                Key = Constants.ShippingProviders.ConfigKeys.IsCustomsDeclarable,
                 Label = "Customs Declarable",
                 Description = "Enable when shipments generally contain dutiable/non-document goods requiring customs declaration",
                 FieldType = ConfigurationFieldType.Checkbox,
@@ -169,7 +178,7 @@ public class DhlShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "plannedShippingDaysOffset",
+                Key = Constants.ShippingProviders.ConfigKeys.PlannedShippingDaysOffset,
                 Label = "Planned Shipping Days Offset",
                 Description = "Number of days ahead of today to use as the planned shipping date",
                 FieldType = ConfigurationFieldType.Select,
@@ -229,16 +238,16 @@ public class DhlShippingProvider(
                 var settings = ParseSettings(configuration.SettingsJson);
                 if (settings != null)
                 {
-                    var apiKey = settings.GetValueOrDefault("apiKey")?.Trim();
-                    var apiSecret = settings.GetValueOrDefault("apiSecret");
+                    var apiKey = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ApiKey)?.Trim();
+                    var apiSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ApiSecret);
                     var accountNumber = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.AccountNumber)?.Trim();
                     var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment)?.Trim()
                         ?? Constants.ShippingProviders.Environments.Sandbox;
-                    var isCustomsDeclarable = settings.GetValueOrDefault("isCustomsDeclarable")
+                    var isCustomsDeclarable = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.IsCustomsDeclarable)
                         ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
 
                     var plannedDaysOffset = 1;
-                    if (settings.TryGetValue("plannedShippingDaysOffset", out var offsetStr) &&
+                    if (settings.TryGetValue(Constants.ShippingProviders.ConfigKeys.PlannedShippingDaysOffset, out var offsetStr) &&
                         int.TryParse(offsetStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedOffset))
                     {
                         plannedDaysOffset = Math.Clamp(parsedOffset, 0, 3);
@@ -334,7 +343,12 @@ public class DhlShippingProvider(
             var receiver = BuildReceiverAddress(request.DestinationAddress, request);
             var packages = BuildPackages(request);
 
-            var rateRequest = apiClient.BuildRateRequest(shipper, receiver, packages);
+            var rateRequest = apiClient.BuildRateRequest(
+                shipper,
+                receiver,
+                packages,
+                declaredValue: request.ItemsSubtotal,
+                currencyCode: requestCurrency);
             var response = await apiClient.GetRatesAsync(rateRequest, cancellationToken);
 
             if (response.Errors.Count > 0)
@@ -349,7 +363,7 @@ public class DhlShippingProvider(
                 };
             }
 
-            List<ShippingServiceLevel> serviceLevels = [];
+            Dictionary<string, ShippingServiceLevel> serviceLevelsByCode = new(StringComparer.OrdinalIgnoreCase);
 
             if (response.Products != null)
             {
@@ -370,7 +384,7 @@ public class DhlShippingProvider(
                     }
 
                     var serviceCode = product.ProductCode.Trim();
-                    var totalCost = selectedPrice.Price;
+                    var totalCost = ResolveTaxExclusivePrice(product, selectedPrice);
                     var carrierCurrency = !string.IsNullOrWhiteSpace(selectedPrice.PriceCurrency)
                         ? selectedPrice.PriceCurrency.Trim().ToUpperInvariant()
                         : requestCurrency;
@@ -399,6 +413,10 @@ public class DhlShippingProvider(
 
                         totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
+                    else
+                    {
+                        totalCost = _currencyService.Round(totalCost, requestCurrency);
+                    }
 
                     TimeSpan? transitTime = null;
                     if (product.DeliveryCapabilities?.TotalTransitDays is > 0)
@@ -425,7 +443,7 @@ public class DhlShippingProvider(
                     var serviceName = serviceType?.DisplayName
                         ?? (!string.IsNullOrWhiteSpace(product.ProductName) ? product.ProductName.Trim() : serviceCode);
 
-                    serviceLevels.Add(new ShippingServiceLevel
+                    var candidate = new ShippingServiceLevel
                     {
                         ServiceCode = serviceCode,
                         ServiceName = serviceName,
@@ -444,11 +462,20 @@ public class DhlShippingProvider(
                         {
                             ["trackingUrlTemplate"] = TrackingUrlTemplate
                         }
-                    });
+                    };
+
+                    if (!serviceLevelsByCode.TryGetValue(serviceCode, out var existing) ||
+                        candidate.TotalCost < existing.TotalCost)
+                    {
+                        serviceLevelsByCode[serviceCode] = candidate;
+                    }
                 }
             }
 
-            serviceLevels = serviceLevels.OrderBy(s => s.TotalCost).ToList();
+            var serviceLevels = serviceLevelsByCode.Values
+                .OrderBy(s => s.TotalCost)
+                .ThenBy(s => s.ServiceCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             return new ShippingRateQuote
             {
@@ -664,8 +691,40 @@ public class DhlShippingProvider(
                ?? positivePrices[0];
     }
 
+    private static decimal ResolveTaxExclusivePrice(DhlProduct product, DhlTotalPrice selectedPrice)
+    {
+        if (product.TotalPriceBreakdown is not { Count: > 0 })
+        {
+            return selectedPrice.Price;
+        }
+
+        var matchingBreakdown = product.TotalPriceBreakdown.FirstOrDefault(b =>
+                string.Equals(b.CurrencyType, selectedPrice.CurrencyType, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(b.PriceCurrency, selectedPrice.PriceCurrency, StringComparison.OrdinalIgnoreCase))
+            ?? product.TotalPriceBreakdown.FirstOrDefault(b =>
+                string.Equals(b.PriceCurrency, selectedPrice.PriceCurrency, StringComparison.OrdinalIgnoreCase));
+
+        if (matchingBreakdown?.PriceBreakdown is not { Count: > 0 })
+        {
+            return selectedPrice.Price;
+        }
+
+        var taxAmount = matchingBreakdown.PriceBreakdown
+            .Where(item => string.Equals(item.TypeCode, "STTXA", StringComparison.OrdinalIgnoreCase) && item.Price > 0m)
+            .Sum(item => item.Price);
+
+        if (taxAmount > 0m && selectedPrice.Price > taxAmount)
+        {
+            return selectedPrice.Price - taxAmount;
+        }
+
+        return selectedPrice.Price;
+    }
+
     private static DhlCustomerAddress BuildShipperAddress(Address? origin)
     {
+        var provinceCode = origin?.CountyState?.RegionCode;
+
         return new DhlCustomerAddress
         {
             PostalCode = origin?.PostalCode?.Trim() ?? string.Empty,
@@ -673,7 +732,9 @@ public class DhlShippingProvider(
             CountryCode = !string.IsNullOrWhiteSpace(origin?.CountryCode)
                 ? origin.CountryCode.Trim().ToUpperInvariant()
                 : "US",
-            AddressLine1 = !string.IsNullOrWhiteSpace(origin?.AddressOne) ? origin.AddressOne.Trim() : null
+            ProvinceCode = !string.IsNullOrWhiteSpace(provinceCode) ? provinceCode.Trim() : null,
+            AddressLine1 = !string.IsNullOrWhiteSpace(origin?.AddressOne) ? origin.AddressOne.Trim() : null,
+            AddressLine2 = !string.IsNullOrWhiteSpace(origin?.AddressTwo) ? origin.AddressTwo.Trim() : null
         };
     }
 
@@ -682,13 +743,18 @@ public class DhlShippingProvider(
         var countryCode = !string.IsNullOrWhiteSpace(destination?.CountryCode)
             ? destination.CountryCode
             : request.CountryCode;
+        var provinceCode = !string.IsNullOrWhiteSpace(destination?.CountyState?.RegionCode)
+            ? destination.CountyState.RegionCode
+            : request.RegionCode;
 
         return new DhlCustomerAddress
         {
             PostalCode = (destination?.PostalCode ?? request.PostalCode)?.Trim() ?? string.Empty,
             CityName = (destination?.TownCity ?? request.City)?.Trim() ?? string.Empty,
             CountryCode = countryCode?.Trim().ToUpperInvariant() ?? string.Empty,
-            AddressLine1 = !string.IsNullOrWhiteSpace(destination?.AddressOne) ? destination.AddressOne.Trim() : null
+            ProvinceCode = !string.IsNullOrWhiteSpace(provinceCode) ? provinceCode.Trim() : null,
+            AddressLine1 = !string.IsNullOrWhiteSpace(destination?.AddressOne) ? destination.AddressOne.Trim() : null,
+            AddressLine2 = !string.IsNullOrWhiteSpace(destination?.AddressTwo) ? destination.AddressTwo.Trim() : null
         };
     }
 

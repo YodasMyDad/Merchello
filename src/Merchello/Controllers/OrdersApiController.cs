@@ -19,6 +19,8 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Dtos;
@@ -56,7 +58,12 @@ public class OrdersApiController(
     IAddressLookupService addressLookupService,
     IOrdersDtoMapper ordersDtoMapper,
     IOrdersRequestMapper ordersRequestMapper,
-    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
+    IOrderDocumentRenderer? orderDocumentRenderer = null,
+    IOrderExportRenderer? orderExportRenderer = null,
+    Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -73,6 +80,27 @@ public class OrdersApiController(
 
         // Map to DTOs
         var items = result.Items.Select(ordersDtoMapper.MapToListItem).ToList();
+
+        // Populate store badges when multiple stores exist so All Stores views clearly identify each order's store
+        if (multiStoreService != null && items.Count > 0)
+        {
+            var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (stores.Count > 1)
+            {
+                var storeById = stores.ToDictionary(s => s.Id);
+                var defaultStore = stores.FirstOrDefault(s => s.IsDefault) ?? stores[0];
+                foreach (var item in items)
+                {
+                    var owner = item.StoreId.HasValue && storeById.TryGetValue(item.StoreId.Value, out var matched)
+                        ? matched
+                        : defaultStore;
+                    item.StoreKey = owner.StoreKey;
+                    item.StoreName = !string.IsNullOrWhiteSpace(owner.DisplayName)
+                        ? owner.DisplayName
+                        : (!string.IsNullOrWhiteSpace(owner.StoreName) ? owner.StoreName : owner.StoreKey);
+                }
+            }
+        }
 
         // Batch-check credit limits for account customers
         var customerIds = result.Items
@@ -174,7 +202,7 @@ public class OrdersApiController(
     {
         var invoice = await invoiceService.GetInvoiceAsync(id, ct);
 
-        if (invoice == null)
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
             return NotFound();
         }
@@ -251,6 +279,11 @@ public class OrdersApiController(
             return BadRequest("Cancellation reason is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
 
         var result = await invoiceService.CancelInvoiceAsync(new CancelInvoiceParameters
@@ -313,6 +346,11 @@ public class OrdersApiController(
             return BadRequest("Note text is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         // Get current backoffice user if available
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
@@ -349,6 +387,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateBillingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var address = ordersDtoMapper.MapDtoToAddress(request);
         var result = await invoiceService.UpdateBillingAddressAsync(invoiceId, address, ct);
 
@@ -369,6 +412,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShippingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var address = ordersDtoMapper.MapDtoToAddress(request);
         var result = await invoiceService.UpdateShippingAddressAsync(invoiceId, address, ct);
 
@@ -381,6 +429,43 @@ public class OrdersApiController(
     }
 
     /// <summary>
+    /// Update a non-protected extended data property on an invoice/order.
+    /// </summary>
+    [HttpPut("orders/{invoiceId:guid}/extended-data")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<Dictionary<string, object>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateOrderExtendedDataProperty(
+        Guid invoiceId,
+        [FromBody] UpdateOrderExtendedDataDto request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Alias))
+        {
+            return BadRequest("Property alias is required.");
+        }
+
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var result = await invoiceService.UpdateExtendedDataPropertyAsync(invoiceId, request.Alias, request.Value, ct);
+        if (!result.Success)
+        {
+            var errorMessage = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+            if (errorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return NotFound(errorMessage);
+            }
+            return BadRequest(errorMessage ?? "Unable to update order property.");
+        }
+
+        return Ok(result.ResultObject ?? new Dictionary<string, object>());
+    }
+
+    /// <summary>
     /// Update purchase order number for an invoice
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/purchase-order")]
@@ -389,6 +474,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdatePurchaseOrder(Guid invoiceId, [FromBody] UpdatePurchaseOrderDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await invoiceService.UpdatePurchaseOrderAsync(invoiceId, request.PurchaseOrder, ct);
 
         if (result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Error))
@@ -412,6 +502,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetInvoiceForEdit(Guid invoiceId, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var invoiceData = await invoiceEditService.GetInvoiceForEditAsync(invoiceId, ct);
 
         if (invoiceData == null)
@@ -434,6 +529,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> PreviewEditInvoice(Guid invoiceId, [FromBody] EditInvoiceDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await invoiceEditService.PreviewInvoiceEditAsync(invoiceId, request, ct);
 
         if (result == null)
@@ -467,6 +567,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> EditInvoice(Guid invoiceId, [FromBody] EditInvoiceDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
@@ -504,6 +609,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFulfillmentSummary(Guid invoiceId, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var summary = await shipmentService.GetFulfillmentSummaryAsync(invoiceId, ct);
 
         if (summary == null)
@@ -524,6 +634,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ReleaseOrderFulfillment(Guid orderId, CancellationToken ct)
     {
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await fulfilmentSubmissionService.SubmitOrderAsync(
             new SubmitFulfilmentOrderParameters
             {
@@ -576,6 +691,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RetryOrderFulfillment(Guid orderId, CancellationToken ct)
     {
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
 
         if (CrudError(result) is { } error)
@@ -626,6 +746,11 @@ public class OrdersApiController(
             return BadRequest("At least one line item is required");
         }
 
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapCreateShipmentParameters(orderId, request);
 
         var result = await shipmentService.CreateShipmentAsync(parameters, ct);
@@ -646,6 +771,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShipment(Guid shipmentId, [FromBody] UpdateShipmentDto request, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapUpdateShipmentParameters(shipmentId, request);
 
         var result = await shipmentService.UpdateShipmentAsync(parameters, ct);
@@ -667,6 +797,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShipmentStatus(Guid shipmentId, [FromBody] UpdateShipmentStatusDto request, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapUpdateShipmentStatusParameters(shipmentId, request);
 
         var result = await shipmentService.UpdateShipmentStatusAsync(parameters, ct);
@@ -687,6 +822,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteShipment(Guid shipmentId, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var success = await shipmentService.DeleteShipmentAsync(shipmentId, ct);
 
         if (!success)
@@ -957,6 +1097,11 @@ public class OrdersApiController(
             return BadRequest("Discount ID is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
 
         var result = await invoiceService.ApplyPromotionalDiscountAsync(new ApplyPromotionalDiscountParameters
@@ -1059,6 +1204,22 @@ public class OrdersApiController(
         }
 
         var parameters = ordersRequestMapper.MapBatchMarkAsPaidParameters(dto);
+        if (IsStoreScoped)
+        {
+            var scopedInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(parameters.InvoiceIds, ct);
+            if (scopedInvoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+
+            parameters = new BatchMarkAsPaidParameters
+            {
+                InvoiceIds = scopedInvoiceIds,
+                PaymentMethod = parameters.PaymentMethod,
+                Reference = parameters.Reference,
+                DateReceived = parameters.DateReceived
+            };
+        }
 
         var result = await paymentService.BatchMarkAsPaidAsync(parameters, ct);
 
@@ -1075,5 +1236,280 @@ public class OrdersApiController(
         }
 
         return Ok(response);
+    }
+
+    /// <summary>
+    /// Download a printable PDF invoice for a single order/invoice.
+    /// </summary>
+    [HttpGet("orders/{invoiceId:guid}/invoice-pdf")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetInvoicePdf(
+        Guid invoiceId,
+        [FromQuery] string? templateAlias = null,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias, ct);
+        if (rendered == null)
+        {
+            return NotFound("Invoice not found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Download a printable PDF packing slip for a specific fulfillment order.
+    /// </summary>
+    [HttpGet("orders/{orderId:guid}/packing-slip-pdf")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetPackingSlipPdf(
+        Guid orderId,
+        [FromQuery] bool hidePrices = true,
+        [FromQuery] string? templateAlias = null,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var rendered = await orderDocumentRenderer.RenderPackingSlipPdfAsync(orderId, hidePrices, templateAlias, ct);
+        if (rendered == null)
+        {
+            return NotFound("Order not found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Batch-print one or more invoices/orders using a selected print template (Invoice PDF, Packing Slip PDF, Pick List PDF, or custom print view).
+    /// </summary>
+    [HttpPost("orders/batch-print")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchPrintOrders(
+        [FromBody] BatchPrintOrdersDto dto,
+        CancellationToken ct = default)
+    {
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        if (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0)
+        {
+            return BadRequest("At least one invoice ID is required.");
+        }
+
+        var invoiceIds = dto.InvoiceIds;
+        if (IsStoreScoped)
+        {
+            invoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            if (invoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+        }
+
+        var rendered = await orderDocumentRenderer.RenderBatchPrintAsync(new RenderOrderDocumentParameters
+        {
+            InvoiceIds = invoiceIds,
+            TemplateId = dto.TemplateId,
+            TemplateAlias = dto.TemplateAlias,
+            HidePrices = dto.HidePrices
+        }, ct);
+
+        if (rendered == null)
+        {
+            return NotFound("No matching invoices found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Batch-export one or more orders/invoices using a selected export template (CSV, XML, JSON, or custom export view).
+    /// </summary>
+    [HttpPost("orders/batch-export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersExport)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchExportOrders(
+        [FromBody] BatchExportOrdersDto dto,
+        CancellationToken ct = default)
+    {
+        if (orderExportRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order export renderer is not registered.");
+        }
+
+        if (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0)
+        {
+            return BadRequest("At least one invoice ID is required.");
+        }
+
+        var exportInvoiceIds = dto.InvoiceIds;
+        if (IsStoreScoped)
+        {
+            exportInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            if (exportInvoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+        }
+
+        var rendered = await orderExportRenderer.RenderExportAsync(new RenderOrderExportParameters
+        {
+            InvoiceIds = exportInvoiceIds,
+            TemplateId = dto.TemplateId,
+            TemplateAlias = dto.TemplateAlias,
+            FormatOverride = dto.FormatOverride
+        }, ct);
+
+        if (rendered == null)
+        {
+            return NotFound("No matching invoices found.");
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+    }
+
+    /// <summary>
+    /// Downloads a customer-uploaded personalization file referenced by an opaque token on an order line item (P5.3).
+    /// Requires OrdersRead permission; files are never served from public wwwroot paths.
+    /// </summary>
+    [HttpGet("orders/custom-uploads/{token}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DownloadCustomLineItemUpload(
+        string token,
+        CancellationToken ct = default)
+    {
+        if (customLineItemFileService == null)
+        {
+            return NotFound("Custom file upload service is not registered.");
+        }
+
+        if (!customLineItemFileService.IsValidToken(token) ||
+            !await invoiceService.IsCustomUploadTokenInActiveStoreAsync(token, ct))
+        {
+            return NotFound("Custom upload not found.");
+        }
+
+        var file = await customLineItemFileService.ReadUploadAsync(token, ct);
+        if (file == null)
+        {
+            return NotFound("Custom upload not found.");
+        }
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(file.Value.Content, file.Value.ContentType, file.Value.FileName);
+    }
+
+    private bool IsStoreScoped =>
+        storeContext != null && !storeContext.GetScopeFilter().IsUnrestrictedAllStores;
+
+    private async Task<IActionResult?> EnsureInvoiceInStoreScopeAsync(Guid invoiceId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Invoice not found");
+        }
+
+        return null;
+    }
+
+    private async Task<IActionResult?> EnsureOrderInStoreScopeAsync(Guid orderId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var order = await invoiceService.GetOrderWithDetailsAsync(orderId, ct);
+        if (order == null)
+        {
+            return NotFound("Order not found");
+        }
+
+        var invoice = order.Invoice;
+        if (invoice == null && order.InvoiceId != Guid.Empty)
+        {
+            invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+        }
+
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Order not found");
+        }
+
+        return null;
+    }
+
+    private async Task<IActionResult?> EnsureShipmentInStoreScopeAsync(Guid shipmentId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var invoiceId = await invoiceService.GetInvoiceIdForShipmentAsync(shipmentId, ct);
+        if (!invoiceId.HasValue)
+        {
+            return NotFound("Shipment not found");
+        }
+
+        return await EnsureInvoiceInStoreScopeAsync(invoiceId.Value, ct);
+    }
+
+    private async Task<List<Guid>> FilterInvoiceIdsInStoreScopeAsync(IEnumerable<Guid> invoiceIds, CancellationToken ct)
+    {
+        var distinctIds = invoiceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (!IsStoreScoped)
+        {
+            return distinctIds;
+        }
+
+        var allowed = new List<Guid>(distinctIds.Count);
+        foreach (var invoiceId in distinctIds)
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+            if (invoice != null && invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                allowed.Add(invoiceId);
+            }
+        }
+
+        return allowed;
     }
 }

@@ -10,7 +10,9 @@ public class SortDropdownViewModel
     [
         (ProductOrderBy.PriceAsc, "Price: Low to High"),
         (ProductOrderBy.PriceDesc, "Price: High to Low"),
+        (ProductOrderBy.Popularity, "Most Popular"),
         (ProductOrderBy.DateCreated, "Newest"),
-        (ProductOrderBy.Popularity, "Popularity")
+        (ProductOrderBy.ProductRoot, "Name: A–Z"),
+        (ProductOrderBy.ProductRootDesc, "Name: Z–A")
     ];
 }

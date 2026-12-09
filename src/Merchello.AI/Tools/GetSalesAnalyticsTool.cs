@@ -45,6 +45,11 @@ public sealed class GetSalesAnalyticsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Reports.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var todayUtc = DateTime.UtcNow.Date;
         DateTime endDate;
         DateTime startDate;

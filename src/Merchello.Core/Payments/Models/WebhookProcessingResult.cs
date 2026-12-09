@@ -1,3 +1,5 @@
+using Merchello.Core.Subscriptions.Models;
+
 namespace Merchello.Core.Payments.Models;
 
 /// <summary>
@@ -106,11 +108,56 @@ public class WebhookProcessingResult
     public bool AlreadyProcessed { get; init; }
 
     /// <summary>
+    /// Normalized subscription lifecycle payload for Subscription* webhook events (P5.1).
+    /// </summary>
+    public SubscriptionWebhookData? SubscriptionData { get; init; }
+
+    /// <summary>
     /// Creates a successful result.
     /// </summary>
     public static WebhookProcessingResult Successful(
         WebhookEventType eventType,
         string transactionId,
+        Guid? invoiceId = null,
+        decimal? amount = null,
+        string? settlementCurrency = null,
+        decimal? settlementExchangeRate = null,
+        decimal? settlementAmount = null,
+        decimal? riskScore = null,
+        string? riskScoreSource = null,
+        string? eventId = null,
+        string? currencyCode = null,
+        string? originalTransactionId = null,
+        string? reason = null,
+        string? disputeOutcome = null,
+        bool isAuthorizedOnly = false,
+        bool isCumulativeRefundAmount = false) =>
+        Successful(
+            eventType,
+            transactionId,
+            subscriptionData: null,
+            invoiceId: invoiceId,
+            amount: amount,
+            settlementCurrency: settlementCurrency,
+            settlementExchangeRate: settlementExchangeRate,
+            settlementAmount: settlementAmount,
+            riskScore: riskScore,
+            riskScoreSource: riskScoreSource,
+            eventId: eventId,
+            currencyCode: currencyCode,
+            originalTransactionId: originalTransactionId,
+            reason: reason,
+            disputeOutcome: disputeOutcome,
+            isAuthorizedOnly: isAuthorizedOnly,
+            isCumulativeRefundAmount: isCumulativeRefundAmount);
+
+    /// <summary>
+    /// Creates a successful result including subscription webhook lifecycle data.
+    /// </summary>
+    public static WebhookProcessingResult Successful(
+        WebhookEventType eventType,
+        string transactionId,
+        SubscriptionWebhookData? subscriptionData,
         Guid? invoiceId = null,
         decimal? amount = null,
         string? settlementCurrency = null,
@@ -142,7 +189,8 @@ public class WebhookProcessingResult
         Reason = reason,
         DisputeOutcome = disputeOutcome,
         IsAuthorizedOnly = isAuthorizedOnly,
-        IsCumulativeRefundAmount = isCumulativeRefundAmount
+        IsCumulativeRefundAmount = isCumulativeRefundAmount,
+        SubscriptionData = subscriptionData
     };
 
     /// <summary>

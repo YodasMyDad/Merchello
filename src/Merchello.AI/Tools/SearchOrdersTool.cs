@@ -41,6 +41,11 @@ public sealed class SearchOrdersTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         InvoicePaymentStatusFilter? paymentFilter = null;
         if (!string.IsNullOrWhiteSpace(args.PaymentStatus))
         {

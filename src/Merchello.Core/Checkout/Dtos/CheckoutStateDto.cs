@@ -1,4 +1,5 @@
 using Merchello.Core.AddressLookup.Dtos;
+using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Payments.Dtos;
 
@@ -126,6 +127,16 @@ public class CheckoutStateDto
     public IReadOnlyCollection<PaymentMethodDto> PaymentMethods { get; set; } = [];
 
     /// <summary>
+    /// Currently selected payment provider alias in the checkout session (if any).
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Currently selected payment method alias in the checkout session (if any).
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
     /// Vaulted saved payment methods for the authenticated customer.
     /// </summary>
     public List<StorefrontSavedMethodDto> SavedPaymentMethods { get; set; } = [];
@@ -149,4 +160,44 @@ public class CheckoutStateDto
     /// Checkout upsell suggestions grouped by display mode.
     /// </summary>
     public CheckoutUpsellsDto Upsells { get; set; } = new();
+
+    /// <summary>
+    /// Optional banner message shown after restoring a cart from an abandoned checkout recovery link.
+    /// </summary>
+    public string? RecoveryNotice { get; set; }
+
+    /// <summary>
+    /// Optional warnings surfaced during cart recovery (e.g., updated prices or unavailable items).
+    /// </summary>
+    public List<string> RecoveryWarnings { get; set; } = [];
+
+    /// <summary>
+    /// Gift cards applied to the active checkout session.
+    /// </summary>
+    public List<AppliedGiftCardDto> AppliedGiftCards { get; set; } = [];
+
+    /// <summary>
+    /// Total gift card credit applied in display currency.
+    /// </summary>
+    public decimal GiftCardTotal { get; set; }
+
+    /// <summary>
+    /// Formatted total gift card credit applied in display currency.
+    /// </summary>
+    public string FormattedGiftCardTotal { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Remaining balance due after applied gift cards (in display currency).
+    /// </summary>
+    public decimal RemainingBalanceDue { get; set; }
+
+    /// <summary>
+    /// Formatted remaining balance due after applied gift cards.
+    /// </summary>
+    public string FormattedRemainingBalanceDue { get; set; } = string.Empty;
+
+    /// <summary>
+    /// True when applied gift cards cover 100% of the basket total (remaining due == 0).
+    /// </summary>
+    public bool IsFullyCoveredByGiftCards { get; set; }
 }

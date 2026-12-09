@@ -1,3 +1,7 @@
+using Merchello.Core.AddressLookup.Dtos;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Payments.Dtos;
+
 namespace Merchello.Services;
 
 /// <summary>
@@ -29,4 +33,29 @@ public class GetCheckoutStateParameters
     /// Whether to include checkout upsell suggestions.
     /// </summary>
     public bool IncludeUpsells { get; set; } = true;
+
+    /// <summary>
+    /// Optional precomputed shipping groups from page initialization to avoid duplicate carrier quotes on SSR.
+    /// </summary>
+    public List<ShippingGroupDto>? PrecomputedShippingGroups { get; set; }
+
+    /// <summary>
+    /// Optional precomputed express checkout config from page initialization.
+    /// </summary>
+    public ExpressCheckoutConfigDto? PrecomputedExpressConfig { get; set; }
+
+    /// <summary>
+    /// Optional precomputed digital-products check from page initialization.
+    /// </summary>
+    public bool? PrecomputedHasDigitalProducts { get; set; }
+
+    /// <summary>
+    /// Optional precomputed active code discounts flag from page initialization.
+    /// </summary>
+    public bool? PrecomputedHasActiveCodeDiscounts { get; set; }
+
+    /// <summary>
+    /// Optional precomputed address lookup client config from page initialization.
+    /// </summary>
+    public AddressLookupClientConfigDto? PrecomputedAddressLookupConfig { get; set; }
 }

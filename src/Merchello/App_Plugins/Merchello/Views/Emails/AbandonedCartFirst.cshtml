@@ -1,0 +1,60 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.CheckoutNotifications
+@using Merchello.Email.Extensions
+@model EmailModel<CheckoutAbandonedFirstNotification>
+@{
+    var n = Model.Notification;
+    var greeting = !string.IsNullOrWhiteSpace(n.CustomerName)
+        ? $"Hi {n.CustomerName},"
+        : "Hi there,";
+    var itemLabel = n.ItemCount == 1 ? "1 item" : $"{n.ItemCount} items";
+}
+
+@Html.Mjml().EmailStart(
+    "You left something behind!",
+    $"Your cart with {itemLabel} is waiting for you")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("You left something behind!")
+    @Html.Mjml().Text(greeting)
+    <mj-text>
+      We noticed you didn't finish checking out. No worries — your cart is saved so you can pick up right where you left off.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().AbandonedCartItems(n.LineItems)
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="8px" padding="20px">
+    <mj-text align="center" font-size="15px" color="#666666">
+      <strong>Cart Total (@itemLabel)</strong>
+    </mj-text>
+    <mj-text align="center" font-size="26px" font-weight="bold">
+      @n.FormattedTotal
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.RecoveryLink))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Complete Your Order", n.RecoveryLink)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#777777">
+      Availability and pricing are confirmed when you return to checkout. If you have any questions or need assistance, we're here to help@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store, n.UnsubscribeLink)
+@Html.Mjml().EmailEnd()

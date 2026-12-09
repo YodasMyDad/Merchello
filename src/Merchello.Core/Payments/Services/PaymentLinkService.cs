@@ -6,10 +6,12 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Payments.Services;
@@ -21,7 +23,10 @@ public class PaymentLinkService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPaymentProviderManager providerManager,
     IPaymentService paymentService,
-    ILogger<PaymentLinkService> logger) : IPaymentLinkService
+    ILogger<PaymentLinkService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IOptions<MerchelloSettings>? merchelloSettings = null) : IPaymentLinkService
 {
     // ExtendedData keys for payment link storage
     private const string KeyPaymentLinkUrl = "PaymentLink:Url";
@@ -104,7 +109,16 @@ public class PaymentLinkService(
             ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias)
             : null;
 
-        // Build the payment link request
+        // Build the payment link request including store-scoped webhook & return URLs when WebsiteUrl is configured
+        var websiteUrl = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.Store.WebsiteUrl
+            : merchelloSettings?.Value.Store.WebsiteUrl;
+        var activeStoreKey = storeContext != null && !storeContext.IsDefaultStore
+            ? storeContext.CurrentStoreKey
+            : null;
+        var webhookUrl = BuildPublicUrl(websiteUrl, registeredProvider.Metadata.WebhookPath, activeStoreKey);
+        var returnUrl = BuildPublicUrl(websiteUrl, $"/checkout/return?invoiceId={invoiceId}&provider={Uri.EscapeDataString(providerAlias)}", storeKey: null);
+
         var linkAmount = paymentDetails.BalanceDue;
         var request = new PaymentLinkRequest
         {
@@ -114,8 +128,11 @@ public class PaymentLinkService(
             CustomerEmail = invoice.BillingAddress.Email,
             CustomerName = invoice.BillingAddress.Name,
             Description = $"Invoice {invoice.InvoiceNumber} - Balance due",
+            WebhookUrl = webhookUrl,
+            ReturnUrl = returnUrl,
             Metadata = new Dictionary<string, string>
             {
+                ["invoiceId"] = invoiceId.ToString(),
                 ["invoiceNumber"] = invoice.InvoiceNumber,
                 ["customerId"] = invoice.CustomerId.ToString()
             }
@@ -421,5 +438,28 @@ public class PaymentLinkService(
         }
 
         return rawValue.UnwrapJsonElement() as string;
+    }
+
+    private static string? BuildPublicUrl(string? websiteUrl, string path, string? storeKey)
+    {
+        if (string.IsNullOrWhiteSpace(websiteUrl) || string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var trimmedBase = websiteUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(trimmedBase, UriKind.Absolute, out var baseUri) ||
+            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
+        {
+            return null;
+        }
+
+        var normalizedPath = path.StartsWith('/') ? path : $"/{path}";
+        if (!string.IsNullOrWhiteSpace(storeKey))
+        {
+            normalizedPath = $"{normalizedPath.TrimEnd('/')}/{Uri.EscapeDataString(storeKey)}";
+        }
+
+        return $"{trimmedBase}{normalizedPath}";
     }
 }

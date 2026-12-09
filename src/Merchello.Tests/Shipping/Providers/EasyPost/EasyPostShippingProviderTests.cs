@@ -100,6 +100,10 @@ public class EasyPostShippingProviderTests
         var carrierAccounts = fields.Single(f => f.Key == "carrierAccountIds");
         carrierAccounts.FieldType.ShouldBe(ConfigurationFieldType.Text);
         carrierAccounts.IsRequired.ShouldBeFalse();
+
+        var residential = fields.Single(f => f.Key == "residentialDelivery");
+        residential.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
+        residential.DefaultValue.ShouldBe("false");
     }
 
     #endregion
@@ -230,7 +234,7 @@ public class EasyPostShippingProviderTests
             .ShouldBe(Convert.ToBase64String(Encoding.UTF8.GetBytes("EZTK_test_key_123:")));
         httpClient.DefaultRequestHeaders.Authorization.ShouldBeNull();
 
-        // Verify JSON payload: oz & inches + carrier_accounts
+        // Verify JSON payload: oz & inches + carrier_accounts (string array per EasyPost API v2 /v2/shipments) + options.currency
         using var doc = JsonDocument.Parse(capturedBody!);
         var shipment = doc.RootElement.GetProperty("shipment");
         var parcel = shipment.GetProperty("parcel");
@@ -238,11 +242,12 @@ public class EasyPostShippingProviderTests
         parcel.GetProperty("length").GetDecimal().ShouldBe(10.0m);
         parcel.GetProperty("width").GetDecimal().ShouldBe(5.0m);
         parcel.GetProperty("height").GetDecimal().ShouldBe(2.0m);
+        shipment.GetProperty("options").GetProperty("currency").GetString().ShouldBe("USD");
 
         var accounts = shipment.GetProperty("carrier_accounts");
         accounts.GetArrayLength().ShouldBe(2);
-        accounts[0].GetProperty("id").GetString().ShouldBe("ca_111");
-        accounts[1].GetProperty("id").GetString().ShouldBe("ca_222");
+        accounts[0].GetString().ShouldBe("ca_111");
+        accounts[1].GetString().ShouldBe("ca_222");
 
         // Verify parsed rates sorted ascending
         quote.ShouldNotBeNull();
@@ -262,11 +267,13 @@ public class EasyPostShippingProviderTests
         levels[0].ExtendedProperties.ShouldNotBeNull();
         levels[0].ExtendedProperties!["rateId"].ShouldBe("rate_usps_1");
         levels[0].ExtendedProperties!["carrier"].ShouldBe("USPS");
+        levels[0].ExtendedProperties!["trackingUrlTemplate"].ShouldContain("usps.com");
 
         levels[1].ServiceCode.ShouldBe("UPS:NextDayAir");
-        levels[1].ServiceName.ShouldBe("UPS NextDayAir");
+        levels[1].ServiceName.ShouldBe("UPS Next Day Air");
         levels[1].TotalCost.ShouldBe(34.25m);
         levels[1].TransitTime.ShouldBe(TimeSpan.FromDays(1)); // Falls back to est_delivery_days
+        levels[1].ExtendedProperties!["trackingUrlTemplate"].ShouldContain("ups.com");
 
         // Verify SelectionKey round-trip with colon inside ServiceCode!
         var selectionKey = SelectionKeyExtensions.ForDynamicProvider(quote.ProviderKey, levels[0].ServiceCode);
@@ -410,6 +417,131 @@ public class EasyPostShippingProviderTests
         var parcel = doc.RootElement.GetProperty("shipment").GetProperty("parcel");
         parcel.GetProperty("weight").GetDecimal().ShouldBe(17.64m); // Fallback 0.5kg -> 17.64oz
         parcel.TryGetProperty("length", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GetRatesAsync_DeduplicatesDuplicateCarrierServicesKeepsCheapestAndSetsResidentialFlag()
+    {
+        string? capturedBody = null;
+        const string duplicateRatesJson = """
+            {
+              "id": "shp_dup",
+              "rates": [
+                {
+                  "id": "rate_expensive",
+                  "carrier": "USPS",
+                  "carrier_account_id": "ca_retail",
+                  "service": "Priority",
+                  "rate": "12.50",
+                  "currency": "USD",
+                  "delivery_date_guaranteed": false
+                },
+                {
+                  "id": "rate_cheaper",
+                  "carrier": "USPS",
+                  "carrier_account_id": "ca_negotiated",
+                  "service": "Priority",
+                  "rate": "8.40",
+                  "currency": "USD",
+                  "delivery_date_guaranteed": true
+                }
+              ]
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(duplicateRatesJson, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(new ShippingProviderConfiguration
+        {
+            ProviderKey = "easypost",
+            IsEnabled = true,
+            SettingsJson = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["apiKey"] = "EZTK_test_key_123",
+                ["residentialDelivery"] = "true"
+            })
+        });
+
+        var quote = await provider.GetRatesAsync(CreateValidRequest());
+
+        using var doc = JsonDocument.Parse(capturedBody!);
+        doc.RootElement.GetProperty("shipment").GetProperty("to_address").GetProperty("residential").GetBoolean().ShouldBeTrue();
+
+        quote.ShouldNotBeNull();
+        quote.ServiceLevels.Count.ShouldBe(1);
+        var level = quote.ServiceLevels.Single();
+        level.TotalCost.ShouldBe(8.40m);
+        level.ExtendedProperties!["rateId"].ShouldBe("rate_cheaper");
+        level.ExtendedProperties!["carrierAccountId"].ShouldBe("ca_negotiated");
+        level.ExtendedProperties!["deliveryDateGuaranteed"].ShouldBe("true");
+    }
+
+    [Fact]
+    public async Task GetRatesAsync_MultiParcelOrderWithNoRates_SurfacesNestedShipmentMessages()
+    {
+        const string orderWithNestedMessagesJson = """
+            {
+              "id": "order_123",
+              "rates": [],
+              "messages": [],
+              "shipments": [
+                {
+                  "id": "shp_1",
+                  "messages": [
+                    { "carrier": "UPS", "type": "rate_error", "message": "Invalid destination postal code" }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(orderWithNestedMessagesJson, Encoding.UTF8, "application/json")
+        }));
+
+        using var provider = CreateProvider(handler);
+        await ConfigureValidAsync(provider);
+
+        var request = new ShippingQuoteRequest
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            City = "New York",
+            CurrencyCode = "USD",
+            OriginAddress = new Address
+            {
+                AddressOne = "417 Montgomery St",
+                TownCity = "San Francisco",
+                CountyState = new CountyState { RegionCode = "CA" },
+                PostalCode = "94104",
+                CountryCode = "US"
+            },
+            DestinationAddress = new Address
+            {
+                AddressOne = "350 5th Ave",
+                TownCity = "New York",
+                CountyState = new CountyState { RegionCode = "NY" },
+                PostalCode = "10001",
+                CountryCode = "US"
+            },
+            Packages = [new ShipmentPackage(1m), new ShipmentPackage(2m)]
+        };
+
+        var quote = await provider.GetRatesAsync(request);
+
+        quote.ShouldNotBeNull();
+        quote.ServiceLevels.ShouldBeEmpty();
+        quote.Errors.ShouldContain("UPS: Invalid destination postal code");
     }
 
     #endregion

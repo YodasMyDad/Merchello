@@ -8,6 +8,8 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -22,7 +24,8 @@ public class InvoiceReminderService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPaymentService paymentService,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<InvoiceReminderService> logger) : IInvoiceReminderService
+    ILogger<InvoiceReminderService> logger,
+    IStoreContext? storeContext = null) : IInvoiceReminderService
 {
     // ExtendedData keys for tracking sent reminders
     private const string LastReminderSentKey = "InvoiceReminder:LastSent";
@@ -43,7 +46,11 @@ public class InvoiceReminderService(
             invoicesNeedingAttention = await scope.ExecuteWithContextAsync(async db =>
                 await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Include(i => i.Payments)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .AsSplitQuery()
                     .Where(i => !i.IsDeleted && !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff)
                     .ToListAsync(cancellationToken));
             scope.Complete();

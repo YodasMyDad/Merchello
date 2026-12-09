@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Merchello.Core.Upsells.Models;
 
 namespace Merchello.Extensions;
 
@@ -8,6 +9,41 @@ namespace Merchello.Extensions;
 /// </summary>
 public static partial class CheckoutCssHelper
 {
+    private static readonly Dictionary<string, string> NamedColorRgbMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["black"] = "0 0 0",
+        ["white"] = "255 255 255",
+        ["red"] = "255 0 0",
+        ["green"] = "0 128 0",
+        ["blue"] = "0 0 255",
+        ["navy"] = "0 0 128",
+        ["gray"] = "128 128 128",
+        ["grey"] = "128 128 128",
+        ["silver"] = "192 192 192",
+        ["maroon"] = "128 0 0",
+        ["olive"] = "128 128 0",
+        ["lime"] = "0 255 0",
+        ["aqua"] = "0 255 255",
+        ["teal"] = "0 128 128",
+        ["purple"] = "128 0 128",
+        ["fuchsia"] = "255 0 255",
+        ["yellow"] = "255 255 0",
+        ["orange"] = "255 165 0",
+        ["indigo"] = "75 0 130",
+        ["crimson"] = "220 20 60",
+        ["coral"] = "255 127 80",
+        ["gold"] = "255 215 0",
+        ["slategray"] = "112 128 144",
+        ["slategrey"] = "112 128 144",
+        ["darkslategray"] = "47 79 79",
+        ["darkslategrey"] = "47 79 79"
+    };
+
+    private static readonly HashSet<string> AllowedBorderStyles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "none", "solid", "dashed", "dotted", "double"
+    };
+
     [GeneratedRegex(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")]
     private static partial Regex HexColorPattern();
 
@@ -61,6 +97,11 @@ public static partial class CheckoutCssHelper
         }
 
         var trimmed = hexColor.Trim();
+        if (NamedColorRgbMap.TryGetValue(trimmed, out var namedRgb))
+        {
+            return namedRgb;
+        }
+
         if (!HexColorPattern().IsMatch(trimmed))
         {
             return fallbackTriplet;
@@ -83,7 +124,68 @@ public static partial class CheckoutCssHelper
     }
 
     /// <summary>
-    /// Validates a CSS background image URL (allows relative / paths or https:// URLs without quotes/parens).
+    /// Computes an accessible contrasting text color for a given CSS background color
+    /// using WCAG 2.1 sRGB relative luminance. Returns <c>#FFFFFF</c> for dark backgrounds,
+    /// <c>#111827</c> when both background and fallback text are light, or the sanitized
+    /// <paramref name="fallbackTextColor"/> otherwise.
+    /// </summary>
+    public static string GetContrastingTextColor(string? backgroundColor, string fallbackTextColor)
+    {
+        if (!TryParseRgb(backgroundColor, out var r, out var g, out var b))
+        {
+            return fallbackTextColor;
+        }
+
+        var bgLuminance = ComputeRelativeLuminance(r, g, b);
+        if (bgLuminance < 0.35)
+        {
+            return "#FFFFFF";
+        }
+
+        if (TryParseRgb(fallbackTextColor, out var tr, out var tg, out var tb) &&
+            ComputeRelativeLuminance(tr, tg, tb) >= 0.5)
+        {
+            return "#111827";
+        }
+
+        return fallbackTextColor;
+    }
+
+    private static bool TryParseRgb(string? color, out byte r, out byte g, out byte b)
+    {
+        r = g = b = 0;
+        if (string.IsNullOrWhiteSpace(color))
+        {
+            return false;
+        }
+
+        var triplet = ToRgbTriplet(color, string.Empty);
+        if (string.IsNullOrEmpty(triplet))
+        {
+            return false;
+        }
+
+        var parts = triplet.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 3 &&
+               byte.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out r) &&
+               byte.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out g) &&
+               byte.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out b);
+    }
+
+    private static double ComputeRelativeLuminance(byte r, byte g, byte b)
+    {
+        static double Linearize(byte channel)
+        {
+            var s = channel / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Linearize(r) + 0.7152 * Linearize(g) + 0.0722 * Linearize(b);
+    }
+
+    /// <summary>
+    /// Validates a CSS background image URL (allows relative / paths or https:// URLs without quotes,
+    /// parens, backslashes, control characters, or CSS delimiters) (H32).
     /// </summary>
     public static string? SanitizeBackgroundUrl(string? url)
     {
@@ -93,9 +195,12 @@ public static partial class CheckoutCssHelper
         }
 
         var trimmed = url.Trim();
-        if (trimmed.Contains('\'') || trimmed.Contains('"') || trimmed.Contains('(') || trimmed.Contains(')') || trimmed.Contains('<') || trimmed.Contains('>'))
+        foreach (var ch in trimmed)
         {
-            return null;
+            if (char.IsControl(ch) || ch is '\'' or '"' or '(' or ')' or '<' or '>' or '\\' or ';' or '{' or '}')
+            {
+                return null;
+            }
         }
 
         if (trimmed.StartsWith('/') && !trimmed.StartsWith("//"))
@@ -107,6 +212,55 @@ public static partial class CheckoutCssHelper
             parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
         {
             return parsed.AbsoluteUri;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Builds a sanitized inline CSS string for an <see cref="UpsellElementStyle"/> (H32).
+    /// Rejects any invalid colors or border styles to prevent CSS injection in Razor views.
+    /// </summary>
+    public static string BuildSanitizedUpsellStyle(UpsellElementStyle? style)
+    {
+        if (style == null)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>();
+        var textColor = TrySanitizeOptionalColor(style.TextColor);
+        var backgroundColor = TrySanitizeOptionalColor(style.BackgroundColor);
+        var borderColor = TrySanitizeOptionalColor(style.BorderColor);
+        var borderStyle = !string.IsNullOrWhiteSpace(style.BorderStyle) &&
+                          AllowedBorderStyles.Contains(style.BorderStyle.Trim())
+            ? style.BorderStyle.Trim().ToLowerInvariant()
+            : null;
+
+        if (textColor != null) parts.Add($"color: {textColor}");
+        if (backgroundColor != null) parts.Add($"background-color: {backgroundColor}");
+        if (borderColor != null) parts.Add($"border-color: {borderColor}");
+        if (borderStyle != null) parts.Add($"border-style: {borderStyle}");
+        else if (borderColor != null || style.BorderWidth.HasValue) parts.Add("border-style: solid");
+        if (style.BorderWidth.HasValue) parts.Add($"border-width: {Math.Clamp(style.BorderWidth.Value, 0, 12)}px");
+        if (style.BorderRadius.HasValue) parts.Add($"border-radius: {Math.Clamp(style.BorderRadius.Value, 0, 64)}px");
+
+        return string.Join("; ", parts);
+    }
+
+    private static string? TrySanitizeOptionalColor(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (HexColorPattern().IsMatch(trimmed) ||
+            trimmed.Equals("transparent", StringComparison.OrdinalIgnoreCase) ||
+            NamedColorRgbMap.ContainsKey(trimmed))
+        {
+            return trimmed;
         }
 
         return null;

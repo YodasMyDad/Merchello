@@ -9,6 +9,7 @@ namespace Merchello.Core.Email.Models;
 public class EmailConfiguration
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// Display name for this email configuration.
@@ -51,6 +52,12 @@ public class EmailConfiguration
     /// If null/empty, uses default from settings.
     /// </summary>
     public string? FromExpression { get; set; }
+
+    /// <summary>
+    /// Expression for the Reply-To header. Supports {{token}} syntax or fixed email.
+    /// If null/empty, uses default reply-to settings.
+    /// </summary>
+    public string? ReplyToExpression { get; set; }
 
     /// <summary>
     /// Expression for the email subject. Supports {{token}} syntax

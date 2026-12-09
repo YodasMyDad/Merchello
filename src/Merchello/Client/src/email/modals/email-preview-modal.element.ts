@@ -7,6 +7,8 @@ import type { EmailPreviewDto } from "@email/types/email.types.js";
 import type { EmailPreviewModalData, EmailPreviewModalValue } from "@email/modals/email-preview-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 @customElement("merchello-email-preview-modal")
 export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
@@ -21,6 +23,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
   @state() private _viewport: "desktop" | "mobile" = "desktop";
 
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
 
   constructor() {
     super();
@@ -31,12 +34,12 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._loadPreview();
+    void this._loadPreview();
   }
 
   private async _loadPreview(): Promise<void> {
-    if (!this.data?.configurationId) {
-      this._errorMessage = "No configuration ID provided";
+    if (!this.data?.draft && !this.data?.configurationId) {
+      this._errorMessage = "No email configuration or draft provided for preview.";
       this._isLoading = false;
       return;
     }
@@ -44,7 +47,11 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     this._isLoading = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.previewEmail(this.data.configurationId);
+    const { data, error } = this.data.draft
+      ? await MerchelloApi.previewEmailDraft(this.data.draft)
+      : await MerchelloApi.previewEmail(this.data.configurationId!);
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -63,7 +70,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSendTest(): Promise<void> {
-    if (!this.data?.configurationId || !this._testRecipient.trim()) return;
+    if (!this.data?.configurationId || !this._testRecipient.trim() || this._isSendingTest) return;
 
     this._isSendingTest = true;
 
@@ -71,6 +78,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
       recipient: this._testRecipient.trim(),
     });
 
+    if (!this.isConnected) return;
     this._isSendingTest = false;
 
     if (error) {
@@ -108,7 +116,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
   private _renderErrorState(): unknown {
     return html`
-      <div class="error-banner">
+      <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
       </div>
@@ -137,6 +145,14 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
           <span class="header-label">From:</span>
           <span class="header-value">${this._preview.from || "—"}</span>
         </div>
+        ${this._preview.replyTo
+          ? html`
+              <div class="header-row">
+                <span class="header-label">Reply-To:</span>
+                <span class="header-value">${this._preview.replyTo}</span>
+              </div>
+            `
+          : nothing}
         <div class="header-row">
           <span class="header-label">To:</span>
           <span class="header-value">${this._preview.to || "—"}</span>
@@ -205,9 +221,24 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
   }
 
   private _renderTestSection(): unknown {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)) {
+      return nothing;
+    }
+
+    if (!this.data?.configurationId) {
+      return html`
+        <div class="test-section">
+          <span class="draft-hint">Save this email configuration first to send a live test email.</span>
+        </div>
+      `;
+    }
+
     return html`
       <div class="test-section">
         <h4>Send Test Email</h4>
+        ${this.data?.draft
+          ? html`<p class="draft-hint">Note: Test emails use the last saved configuration. Save your unsaved changes before sending a test.</p>`
+          : nothing}
         <div class="test-row">
           <uui-input
             type="email"
@@ -246,7 +277,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
   override render() {
     return html`
-      <umb-body-layout headline="Email Preview">
+      <umb-body-layout headline=${this.data?.draft ? "Email Draft Preview" : "Email Preview"}>
         <div id="main">
           ${this._renderContent()}
         </div>
@@ -325,7 +356,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
       }
 
       .header-label {
-        min-width: 60px;
+        min-width: 72px;
         font-weight: 600;
         color: var(--uui-color-text-alt);
       }
@@ -403,8 +434,14 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
       }
 
       .test-section h4 {
-        margin: 0 0 var(--uui-size-space-3) 0;
+        margin: 0 0 var(--uui-size-space-2) 0;
         font-size: var(--uui-type-default-size);
+      }
+
+      .draft-hint {
+        margin: 0 0 var(--uui-size-space-2) 0;
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
       }
 
       .test-row {
@@ -427,4 +464,3 @@ declare global {
     "merchello-email-preview-modal": MerchelloEmailPreviewModalElement;
   }
 }
-

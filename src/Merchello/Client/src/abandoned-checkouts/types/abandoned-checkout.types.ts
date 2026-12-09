@@ -17,7 +17,11 @@ export interface AbandonedCheckoutListItemDto {
   lastActivityUtc: string;
   dateAbandoned: string | null;
   recoveryEmailsSent: number;
+  maxRecoveryEmails: number;
   currencyCode: string | null;
+  acceptsMarketing: boolean;
+  isUnsubscribed: boolean;
+  dateUnsubscribedUtc: string | null;
 }
 
 export interface AbandonedCheckoutPageDto {
@@ -40,6 +44,9 @@ export interface AbandonedCheckoutStatsDto {
   formattedValueRecovered: string;
   currencyCode?: string | null;
   currencySymbol?: string | null;
+  maxRecoveryEmails: number;
+  isEnabled: boolean;
+  hasEnabledRecoveryEmails: boolean;
 }
 
 export interface AbandonedCheckoutQueryParams {
@@ -87,7 +94,11 @@ export interface AbandonedCheckoutDetailDto {
   recoveryLink: string | null;
   recoveryTokenExpiresUtc: string | null;
   recoveryEmailsSent: number;
+  maxRecoveryEmails: number;
   lastRecoveryEmailSentUtc: string | null;
+  acceptsMarketing: boolean;
+  isUnsubscribed: boolean;
+  dateUnsubscribedUtc: string | null;
   basketTotal: number;
   formattedTotal: string;
   itemCount: number;
@@ -100,14 +111,18 @@ export interface AbandonedCheckoutDetailDto {
 
 export interface AbandonedCheckoutDetailModalData {
   checkoutId: string;
+  maxRecoveryEmails?: number;
 }
 
 export interface AbandonedCheckoutDetailModalValue {
   resent?: boolean;
+  expired?: boolean;
+  regenerated?: boolean;
 }
 
 export interface RegenerateRecoveryLinkResultDto {
   recoveryLink: string;
+  expiresUtc?: string | null;
 }
 
 export interface ResendRecoveryEmailResultDto {

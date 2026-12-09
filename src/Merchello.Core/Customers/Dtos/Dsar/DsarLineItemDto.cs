@@ -18,4 +18,6 @@ public class DsarLineItemDto
     public decimal UnitAmount { get; set; }
 
     public decimal TaxRate { get; set; }
+
+    public Dictionary<string, string>? CustomProperties { get; set; }
 }

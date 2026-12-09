@@ -1,3 +1,5 @@
+using Merchello.Core.Settings.Models;
+
 namespace Merchello.Core.Settings.Dtos;
 
 /// <summary>
@@ -44,6 +46,56 @@ public class StoreSettingsDto
     /// Invoice number prefix, e.g., "INV-"
     /// </summary>
     public string InvoiceNumberPrefix { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional customizable invoice number template.
+    /// </summary>
+    public string? InvoiceNumberTemplate { get; set; }
+
+    /// <summary>
+    /// Measurement system for Backoffice weight/dimension display and inputs.
+    /// </summary>
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    /// <summary>
+    /// Order/line tax rounding mode.
+    /// </summary>
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Tax calculation source (Destination or Origin).
+    /// </summary>
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    /// <summary>
+    /// Whether catalog prices include tax (gross pricing, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Whether shipping rates include tax (gross shipping, P4.1).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Whether cross-border dynamic VAT adjustment is enabled under gross pricing.
+    /// </summary>
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    /// <summary>
+    /// Optional ISO-2 home tax country code used for gross pricing VAT extraction.
+    /// </summary>
+    public string? HomeTaxCountryCode { get; set; }
+
+    /// <summary>
+    /// Whether basket line-item price freezing is enabled.
+    /// </summary>
+    public bool FreezeBasketPrices { get; set; }
+
+    /// <summary>
+    /// Basket price freeze duration in minutes.
+    /// </summary>
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
 
     /// <summary>
     /// Stock threshold below which items are considered "low stock".

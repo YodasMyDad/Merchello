@@ -13,6 +13,9 @@ public class EasyPostRate
     [JsonPropertyName("carrier")]
     public string? Carrier { get; set; }
 
+    [JsonPropertyName("carrier_account_id")]
+    public string? CarrierAccountId { get; set; }
+
     [JsonPropertyName("service")]
     public string? Service { get; set; }
 

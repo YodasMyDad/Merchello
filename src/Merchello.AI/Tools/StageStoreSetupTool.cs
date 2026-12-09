@@ -47,6 +47,11 @@ public sealed class StageStoreSetupTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Write);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var proposalService = scope.ServiceProvider.GetRequiredService<IMcpProposalService>();
         var (userKey, userName) = authorizer.GetCurrentUser();
         var baseUrl = ResolveBaseUrl(scope.ServiceProvider);

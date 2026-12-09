@@ -49,6 +49,8 @@ export interface PaymentSubmitOptions {
   savePaymentMethod?: boolean;
   setAsDefaultMethod?: boolean;
   idempotencyKey?: string;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface PaymentCustomerContext {
@@ -61,6 +63,8 @@ export interface PaymentCustomerContext {
   isDigitalOnly: boolean;
   storeName: string;
   billingPhoneRequired: boolean;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface PaymentAdapterConfig {
@@ -165,6 +169,18 @@ export interface PaymentHostApi {
    * When omitted, relative "/api/merchello/..." paths are requested against the current origin.
    */
   apiBaseUrl?: string;
+  /**
+   * Active multi-store key propagated as the X-Merchello-Store header on checkout API requests.
+   */
+  storeKey?: string | null;
+  /**
+   * Store-scoped checkout base path (e.g. "/checkout" or "/uk/checkout").
+   */
+  checkoutBaseUrl?: string | null;
+  /**
+   * Store-scoped storefront home path (e.g. "/" or "/uk").
+   */
+  storeHomeUrl?: string | null;
   IntegrationType: {
     Redirect: number;
     HostedFields: number;
@@ -224,6 +240,14 @@ declare global {
       borderRadius: number;
     };
     merchelloCheckoutData?: Record<string, unknown>;
+    merchelloStore?: {
+      storeId?: string | null;
+      storeKey?: string | null;
+      pathPrefix?: string | null;
+      homeUrl?: string | null;
+      basketUrl?: string | null;
+      checkoutUrl?: string | null;
+    };
     __merchelloScriptPromises?: Map<string, Promise<void>>;
   }
 }

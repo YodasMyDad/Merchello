@@ -8,7 +8,7 @@
     <Product>Merchello AI</Product>
     <PackageId>Umbraco.Community.Merchello.AI</PackageId>
     <Title>Merchello AI</Title>
-    <Description>Native Umbraco.AI integration for Merchello ecommerce on Umbraco v17+. Provides backend entity adapters, permission-gated read-only commerce tools, tool scopes, and a Merchello commerce knowledge set for Prompts and Copilot.</Description>
+    <Description>Native Umbraco.AI integration for Merchello ecommerce on Umbraco v17+. Provides 6 entity adapters, 25 permission-gated commerce tools (22 read-only + 3 guarded Backoffice staging tools), 7 tool scopes, and a Merchello commerce knowledge set for Prompts and Copilot.</Description>
     <PackageTags>umbraco;umbraco-ai;umbraco-marketplace;ecommerce;commerce;merchello;ai;copilot</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>

@@ -46,5 +46,12 @@ public static class MerchelloAIConstants
         public const string StageStoreSetup = "merchello_stage_store_setup";
         public const string StageProductImport = "merchello_stage_product_import";
         public const string StageProviderHandoff = "merchello_stage_provider_handoff";
+        public const string GetGiftCard = "merchello_get_gift_card";
+        public const string SearchGiftCards = "merchello_search_gift_cards";
+        public const string GetDraftOrder = "merchello_get_draft_order";
+        public const string SearchDraftOrders = "merchello_search_draft_orders";
+        public const string ListStores = "merchello_list_stores";
+        public const string ListMarkets = "merchello_list_markets";
+        public const string SearchSubscriptions = "merchello_search_subscriptions";
     }
 }

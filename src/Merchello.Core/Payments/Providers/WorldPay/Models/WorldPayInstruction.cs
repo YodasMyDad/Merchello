@@ -15,4 +15,7 @@ internal class WorldPayInstruction
 
     [JsonPropertyName("customerAuthentication")]
     public WorldPayCustomerAuthentication? CustomerAuthentication { get; set; }
+
+    [JsonPropertyName("settlement")]
+    public WorldPaySettlement? Settlement { get; set; }
 }

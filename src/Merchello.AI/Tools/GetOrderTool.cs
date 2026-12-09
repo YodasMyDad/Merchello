@@ -37,6 +37,11 @@ public sealed class GetOrderTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         if (args.InvoiceId == Guid.Empty)
         {
             return MerchelloAIToolResults.InvalidArgument("invoiceId must be a valid non-empty GUID.");
@@ -47,6 +52,11 @@ public sealed class GetOrderTool(
 
         var invoice = await invoiceService.GetInvoiceAsync(args.InvoiceId, cancellationToken);
         if (invoice is null)
+        {
+            return MerchelloAIToolResults.NotFound($"Invoice '{args.InvoiceId}' was not found.");
+        }
+
+        if (!await MerchelloAIToolResults.HasEntityStoreAccessAsync(scope.ServiceProvider, authorizer, invoice.StoreId, cancellationToken))
         {
             return MerchelloAIToolResults.NotFound($"Invoice '{args.InvoiceId}' was not found.");
         }
@@ -80,6 +90,7 @@ public sealed class GetOrderTool(
                 subTotal = invoice.SubTotal,
                 discount = invoice.Discount,
                 adjustedSubTotal = invoice.AdjustedSubTotal,
+                paymentFee = invoice.PaymentFee,
                 tax = invoice.Tax,
                 total = invoice.Total,
                 totalInStoreCurrency = invoice.TotalInStoreCurrency
@@ -115,6 +126,8 @@ public sealed class GetOrderTool(
                 orderId = o.Id,
                 warehouseId = o.WarehouseId,
                 status = o.Status.ToString(),
+                customOrderStatusAlias = o.CustomOrderStatus?.Alias,
+                customOrderStatusName = o.CustomOrderStatus?.Name,
                 shippingProviderKey = o.ShippingProviderKey,
                 shippingServiceName = o.ShippingServiceName,
                 shippingCost = o.ShippingCost,

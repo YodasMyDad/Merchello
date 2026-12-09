@@ -8,7 +8,7 @@ import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-c
 import type { UmbPropertyEditorConfig } from "@umbraco-cms/backoffice/property-editor";
 import "@umbraco-cms/backoffice/imaging";
 import type { OptionEditorModalData, OptionEditorModalValue } from "@products/modals/option-editor-modal.token.js";
-import type { ProductOptionDto, ProductOptionValueDto } from "@products/types/product.types.js";
+import type { OptionInputType, ProductOptionDto, ProductOptionValueDto } from "@products/types/product.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 @customElement("merchello-option-editor-modal")
@@ -25,6 +25,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     isVariant: false,
     isMultiSelect: true,
     isRequired: false,
+    inputType: 0,
+    maxLength: null,
+    validationRegex: null,
+    allowedFileExtensions: null,
+    maxFileSizeBytes: null,
     values: [],
   };
   @state() private _isSaving = false;
@@ -80,6 +85,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
         isVariant: this.data.isDigitalProduct ? false : this.data.option.isVariant,
         isMultiSelect: this.data.option.isMultiSelect ?? !this.data.option.isVariant,
         isRequired: this.data.option.isVariant ? false : (this.data.option.isRequired ?? false),
+        inputType: this.data.option.isVariant ? 0 : (this.data.option.inputType ?? 0),
+        maxLength: this.data.option.maxLength ?? null,
+        validationRegex: this.data.option.validationRegex ?? null,
+        allowedFileExtensions: this.data.option.allowedFileExtensions ?? null,
+        maxFileSizeBytes: this.data.option.maxFileSizeBytes ?? null,
       };
       this._originalIsVariant = this.data.option.isVariant;
     } else if (this.data?.isDigitalProduct) {
@@ -229,6 +239,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
         isVariant: this._formData.isVariant || false,
         isMultiSelect: this._formData.isVariant ? false : this._formData.isMultiSelect ?? true,
         isRequired: this._formData.isVariant ? false : this._formData.isRequired ?? false,
+        inputType: this._formData.isVariant ? 0 : (this._formData.inputType ?? 0),
+        maxLength: this._formData.isVariant ? null : (this._formData.maxLength ?? null),
+        validationRegex: this._formData.isVariant ? null : (this._formData.validationRegex?.trim() || null),
+        allowedFileExtensions: this._formData.isVariant ? null : (this._formData.allowedFileExtensions ?? null),
+        maxFileSizeBytes: this._formData.isVariant ? null : (this._formData.maxFileSizeBytes ?? null),
         values: this._formData.values || [],
       },
     };
@@ -251,12 +266,13 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       this._errorMessage = "Option name is required";
       return false;
     }
-    if (!this._formData.values || this._formData.values.length === 0) {
+    const isFreeformInput = !this._formData.isVariant && (this._formData.inputType ?? 0) !== 0;
+    if (!isFreeformInput && (!this._formData.values || this._formData.values.length === 0)) {
       this._errorMessage = "At least one value is required";
       return false;
     }
 
-    const emptyValues = this._formData.values.filter((v) => !v.name?.trim());
+    const emptyValues = (this._formData.values ?? []).filter((v) => !v.name?.trim());
     if (emptyValues.length > 0) {
       this._errorMessage =
         emptyValues.length === 1
@@ -266,7 +282,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     const nameSet = new Set<string>();
-    for (const v of this._formData.values) {
+    for (const v of this._formData.values ?? []) {
       const normalized = v.name.trim().toLowerCase();
       if (nameSet.has(normalized)) {
         this._errorMessage = `Duplicate value name "${v.name.trim()}". Each value must have a unique name.`;
@@ -612,6 +628,104 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   `
                 : nothing}
             </umb-property-dataset>
+
+            ${!(this._formData.isVariant ?? false)
+              ? html`
+                  <div class="custom-input-config">
+                    <h4>Custom Input &amp; Personalization</h4>
+                    <div class="custom-input-grid">
+                      <label>
+                        Input Type
+                        <select
+                          class="native-select"
+                          .value=${String(this._formData.inputType ?? 0)}
+                          @change=${(e: Event) => {
+                            const nextType = Number((e.target as HTMLSelectElement).value) as OptionInputType;
+                            this._formData = { ...this._formData, inputType: nextType };
+                          }}
+                        >
+                          <option value="0">Select (Predefined choices)</option>
+                          <option value="10">Text (Single-line engraving / monogram)</option>
+                          <option value="20">TextArea (Multi-line gift note)</option>
+                          <option value="30">Date (Preferred date)</option>
+                          <option value="40">Number (Custom dimension / numeric value)</option>
+                          <option value="50">File Upload (Artwork / PDF / image)</option>
+                        </select>
+                      </label>
+
+                      ${(this._formData.inputType ?? 0) === 10 || (this._formData.inputType ?? 0) === 20
+                        ? html`
+                            <label>
+                              Max Length
+                              <uui-input
+                                type="number"
+                                min="1"
+                                label="Max Length"
+                                placeholder="e.g. 120"
+                                .value=${this._formData.maxLength != null ? String(this._formData.maxLength) : ""}
+                                @input=${(e: Event) => {
+                                  const raw = (e.target as HTMLInputElement).value.trim();
+                                  this._formData = { ...this._formData, maxLength: raw ? Number(raw) : null };
+                                }}
+                              ></uui-input>
+                            </label>
+                            <label>
+                              Validation Regex (optional)
+                              <uui-input
+                                label="Validation Regex"
+                                placeholder="^[A-Za-z0-9 ]+$"
+                                .value=${this._formData.validationRegex ?? ""}
+                                @input=${(e: Event) => {
+                                  this._formData = {
+                                    ...this._formData,
+                                    validationRegex: (e.target as HTMLInputElement).value || null,
+                                  };
+                                }}
+                              ></uui-input>
+                            </label>
+                          `
+                        : nothing}
+
+                      ${(this._formData.inputType ?? 0) === 50
+                        ? html`
+                            <label>
+                              Allowed File Extensions (comma-separated)
+                              <uui-input
+                                label="Allowed File Extensions"
+                                placeholder=".png, .jpg, .pdf"
+                                .value=${(this._formData.allowedFileExtensions ?? []).join(", ")}
+                                @input=${(e: Event) => {
+                                  const list = (e.target as HTMLInputElement).value
+                                    .split(/[,\s]+/)
+                                    .map((s) => s.trim())
+                                    .filter(Boolean);
+                                  this._formData = {
+                                    ...this._formData,
+                                    allowedFileExtensions: list.length > 0 ? list : null,
+                                  };
+                                }}
+                              ></uui-input>
+                            </label>
+                            <label>
+                              Max File Size (bytes)
+                              <uui-input
+                                type="number"
+                                min="1024"
+                                label="Max File Size (bytes)"
+                                placeholder="5242880 (5 MB)"
+                                .value=${this._formData.maxFileSizeBytes != null ? String(this._formData.maxFileSizeBytes) : ""}
+                                @input=${(e: Event) => {
+                                  const raw = (e.target as HTMLInputElement).value.trim();
+                                  this._formData = { ...this._formData, maxFileSizeBytes: raw ? Number(raw) : null };
+                                }}
+                              ></uui-input>
+                            </label>
+                          `
+                        : nothing}
+                    </div>
+                  </div>
+                `
+              : nothing}
           </uui-box>
 
           <uui-box>

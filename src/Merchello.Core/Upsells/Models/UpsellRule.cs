@@ -13,6 +13,7 @@ public class UpsellRule
     /// Unique identifier for the upsell rule.
     /// </summary>
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     // =====================================================
     // Basic Info

@@ -18,11 +18,12 @@ export interface EmailConfigurationDto {
   attachmentAliases: string[];
 }
 
-// Email configuration detail DTO (includes CC/BCC/From)
+// Email configuration detail DTO (includes CC/BCC/From/ReplyTo)
 export interface EmailConfigurationDetailDto extends EmailConfigurationDto {
   ccExpression: string | null;
   bccExpression: string | null;
   fromExpression: string | null;
+  replyToExpression: string | null;
 }
 
 // Create email configuration DTO
@@ -36,6 +37,7 @@ export interface CreateEmailConfigurationDto {
   ccExpression?: string | null;
   bccExpression?: string | null;
   fromExpression?: string | null;
+  replyToExpression?: string | null;
   description?: string | null;
   attachmentAliases?: string[];
 }
@@ -51,7 +53,21 @@ export interface UpdateEmailConfigurationDto {
   ccExpression?: string | null;
   bccExpression?: string | null;
   fromExpression?: string | null;
+  replyToExpression?: string | null;
   description?: string | null;
+  attachmentAliases?: string[];
+}
+
+// Preview unsaved email configuration draft DTO
+export interface PreviewEmailDraftDto {
+  topic: string;
+  templatePath: string;
+  toExpression?: string | null;
+  subjectExpression?: string | null;
+  ccExpression?: string | null;
+  bccExpression?: string | null;
+  fromExpression?: string | null;
+  replyToExpression?: string | null;
   attachmentAliases?: string[];
 }
 
@@ -63,8 +79,9 @@ export interface SendTestEmailDto {
 // Paginated response for email configurations
 export interface EmailConfigurationPageDto {
   items: EmailConfigurationDto[];
-  page: number;
-  pageSize: number;
+  page?: number;
+  pageIndex?: number;
+  pageSize?: number;
   totalItems: number;
   totalPages: number;
 }
@@ -110,6 +127,10 @@ export interface EmailTemplateDto {
   displayName: string;
   fullPath: string | null;
   lastModified: string;
+  source: "BuiltIn" | "SiteOverride" | "SiteCustom" | string;
+  isHostOverride: boolean;
+  modelTypeName: string | null;
+  compatibleTopics: string[];
 }
 
 // Email preview DTO
@@ -118,6 +139,7 @@ export interface EmailPreviewDto {
   cc: string | null;
   bcc: string | null;
   from: string;
+  replyTo?: string | null;
   subject: string;
   body: string;
   success: boolean;
@@ -140,4 +162,78 @@ export interface EmailAttachmentDto {
   description: string | null;
   iconSvg: string | null;
   topic: string;
+}
+
+// Email delivery list item DTO
+export interface EmailDeliveryDto {
+  id: string;
+  configurationId: string;
+  configurationName: string | null;
+  topic: string;
+  entityId: string | null;
+  entityType: string | null;
+  status: number;
+  statusDisplay: string;
+  statusCssClass: string;
+  emailRecipients: string | null;
+  emailSubject: string | null;
+  emailFrom: string | null;
+  errorMessage: string | null;
+  dateCreated: string;
+  dateSent: string | null;
+  dateCompleted: string | null;
+  nextRetryUtc: string | null;
+  durationMs: number;
+  attemptNumber: number;
+  attachmentCount: number;
+  canRetry: boolean;
+}
+
+// Email delivery detail DTO
+export interface EmailDeliveryDetailDto extends EmailDeliveryDto {
+  emailBody: string | null;
+  cc: string | null;
+  bcc: string | null;
+  replyTo: string | null;
+  attachmentNames: string[];
+  isBodyRedacted: boolean;
+}
+
+// Paginated email deliveries DTO
+export interface EmailDeliveryPageDto {
+  items: EmailDeliveryDto[];
+  pageIndex: number;
+  totalPages: number;
+  totalItems: number;
+}
+
+// Email delivery query params
+export interface EmailDeliveryQueryParams {
+  status?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+// SMTP diagnostic status DTO
+export interface EmailSmtpStatusDto {
+  isConfigured: boolean;
+  deliveryMethod: string | null;
+  host: string | null;
+  port: number | null;
+  fromAddress: string | null;
+  message: string;
+}
+
+// Starter email presets request DTO
+export interface CreateStarterEmailsRequestDto {
+  enableByDefault?: boolean;
+  topics?: string[];
+}
+
+// Starter email presets result DTO
+export interface CreateStarterEmailsResultDto {
+  createdCount: number;
+  skippedExistingCount: number;
+  createdConfigurations: EmailConfigurationDto[];
+  message: string;
 }

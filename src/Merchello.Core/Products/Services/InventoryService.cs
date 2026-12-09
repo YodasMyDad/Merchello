@@ -29,13 +29,425 @@ public class InventoryService(
     private static readonly SemaphoreSlim[] StockLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
+    private static int GetStockLockIndex(Guid productId, Guid warehouseId) =>
+        (HashCode.Combine(productId, warehouseId) & int.MaxValue) % StockLocks.Length;
+
     private static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
-        StockLocks[(HashCode.Combine(productId, warehouseId) & int.MaxValue) % StockLocks.Length];
-    public async Task<CrudResult<bool>> ReserveStockAsync(
+        StockLocks[GetStockLockIndex(productId, warehouseId)];
+
+    private static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
+        productIds
+            .Select(pid => GetStockLockIndex(pid, warehouseId))
+            .Distinct()
+            .OrderBy(idx => idx)
+            .Select(idx => StockLocks[idx])
+            .ToList();
+
+    private enum BundleStockAction
+    {
+        Reserve,
+        Release,
+        Allocate,
+        Reverse,
+        RestoreToReservation
+    }
+
+    private async Task<List<ProductBundleComponent>> TryGetExplodedBundleComponentsAsync(
+        Guid productId,
+        CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var comps = await scope.ExecuteWithContextAsync(async db =>
+            await ResolveExplodedBundleComponentsInDbAsync(db, productId, ct));
+        scope.Complete();
+        return comps ?? [];
+    }
+
+    private static async Task<List<ProductBundleComponent>> ResolveExplodedBundleComponentsInDbAsync(
+        MerchelloDbContext db,
+        Guid productId,
+        CancellationToken ct)
+    {
+        var root = await db.Products
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == productId, ct);
+
+        if (root is not { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents })
+        {
+            return [];
+        }
+
+        var leafTotals = new Dictionary<Guid, int>();
+        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
+        queue.Enqueue((productId, 1, [productId]));
+
+        const int maxNodes = 256;
+        var visitedCount = 0;
+
+        while (queue.Count > 0 && visitedCount < maxNodes)
+        {
+            var (currId, mult, path) = queue.Dequeue();
+            visitedCount++;
+
+            var children = await db.ProductBundleComponents
+                .AsNoTracking()
+                .Include(c => c.ComponentProduct)
+                .Where(c => c.BundleProductId == currId && !c.IsOptional && c.Quantity > 0)
+                .OrderBy(c => c.SortOrder)
+                .ToListAsync(ct);
+
+            foreach (var child in children)
+            {
+                var nextQty = Math.Max(1, child.Quantity) * mult;
+                if (child.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    !path.Contains(child.ComponentProductId))
+                {
+                    var nextPath = new HashSet<Guid>(path) { child.ComponentProductId };
+                    queue.Enqueue((child.ComponentProductId, nextQty, nextPath));
+                }
+                else
+                {
+                    leafTotals[child.ComponentProductId] = leafTotals.GetValueOrDefault(child.ComponentProductId) + nextQty;
+                }
+            }
+        }
+
+        return leafTotals
+            .OrderBy(kvp => kvp.Key)
+            .Select(kvp => new ProductBundleComponent
+            {
+                BundleProductId = productId,
+                ComponentProductId = kvp.Key,
+                Quantity = kvp.Value
+            })
+            .ToList();
+    }
+
+    private async Task<CrudResult<bool>> ExecuteAtomicBundleStockOperationAsync(
+        Guid bundleProductId,
+        List<ProductBundleComponent> components,
+        Guid warehouseId,
+        int bundleQuantity,
+        BundleStockAction action,
+        Guid? referenceLineItemId,
+        CancellationToken ct)
+    {
+        var result = new CrudResult<bool>();
+
+        // Publish cancelable "Before" notifications for each component before acquiring locks / opening DB transaction
+        foreach (var comp in components)
+        {
+            var reqQty = comp.Quantity * bundleQuantity;
+            switch (action)
+            {
+                case BundleStockAction.Reserve:
+                {
+                    var n = new StockReservingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock reservation was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+                case BundleStockAction.Release:
+                {
+                    var n = new StockReleasingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock release was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+                case BundleStockAction.Allocate:
+                {
+                    var n = new StockAllocatingNotification(comp.ComponentProductId, warehouseId, reqQty);
+                    if (await notificationPublisher.PublishCancelableAsync(n, ct))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = n.CancelReason ?? "Stock allocation was cancelled.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return result;
+                    }
+                    break;
+                }
+            }
+        }
+
+        var locks = GetSortedStockLocks(components.Select(c => c.ComponentProductId), warehouseId);
+        var acquired = 0;
+        List<(Guid ComponentProductId, int RequestedQty, int StockBefore, int StockAfter, int RemainingAvailable, int? ReorderPoint, string? ProductName)> mutatedComponents = [];
+
+        try
+        {
+            foreach (var sem in locks)
+            {
+                await sem.WaitAsync(ct);
+                acquired++;
+            }
+
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+            {
+                mutatedComponents.Clear();
+                try
+                {
+                    var committed = false;
+                    using (var scope = efCoreScopeProvider.CreateScope())
+                    {
+                        committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        {
+                            var compIds = components.Select(c => c.ComponentProductId).Distinct().ToList();
+                            var warehousesByProduct = await db.ProductWarehouses
+                                .Include(pw => pw.Product)
+                                .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
+                                .ToDictionaryAsync(pw => pw.ProductId, ct);
+
+                            // Pre-validate EVERY component before mutating ANY component (strict atomicity!)
+                            foreach (var comp in components)
+                            {
+                                var requiredQty = comp.Quantity * bundleQuantity;
+                                if (!warehousesByProduct.TryGetValue(comp.ComponentProductId, out var pw))
+                                {
+                                    result.Messages.Add(new ResultMessage
+                                    {
+                                        Message = $"Bundle component {comp.ComponentProductId} not found in warehouse {warehouseId}.",
+                                        ResultMessageType = ResultMessageType.Error
+                                    });
+                                    return false;
+                                }
+
+                                if (!pw.TrackStock) continue;
+
+                                if (action == BundleStockAction.Reserve)
+                                {
+                                    var available = pw.Stock - pw.ReservedStock;
+                                    if (available < requiredQty)
+                                    {
+                                        result.Messages.Add(new ResultMessage
+                                        {
+                                            Message = $"Insufficient bundle component stock for {comp.ComponentProductId}. Available: {available}, Requested: {requiredQty}.",
+                                            ResultMessageType = ResultMessageType.Error
+                                        });
+                                        return false;
+                                    }
+                                }
+                                else if (action == BundleStockAction.Allocate && pw.Stock < requiredQty)
+                                {
+                                    result.Messages.Add(new ResultMessage
+                                    {
+                                        Message = $"Insufficient bundle component stock to allocate {comp.ComponentProductId}. Stock: {pw.Stock}, Requested: {requiredQty}.",
+                                        ResultMessageType = ResultMessageType.Error
+                                    });
+                                    return false;
+                                }
+                            }
+
+                            var refId = referenceLineItemId ?? bundleProductId;
+                            foreach (var comp in components)
+                            {
+                                var pw = warehousesByProduct[comp.ComponentProductId];
+                                if (!pw.TrackStock) continue;
+
+                                var reqQty = comp.Quantity * bundleQuantity;
+                                var stockBefore = pw.Stock;
+                                var reservedBefore = pw.ReservedStock;
+                                InventoryMovementType movementType;
+                                string reason;
+
+                                switch (action)
+                                {
+                                    case BundleStockAction.Reserve:
+                                        pw.ReservedStock += reqQty;
+                                        movementType = InventoryMovementType.Reserved;
+                                        reason = $"Bundle ({bundleProductId}) component reservation";
+                                        break;
+                                    case BundleStockAction.Release:
+                                        pw.ReservedStock = Math.Max(0, pw.ReservedStock - reqQty);
+                                        movementType = InventoryMovementType.ReservationReleased;
+                                        reason = $"Bundle ({bundleProductId}) component release";
+                                        break;
+                                    case BundleStockAction.Allocate:
+                                        pw.Stock -= reqQty;
+                                        pw.ReservedStock = Math.Max(0, pw.ReservedStock - reqQty);
+                                        movementType = InventoryMovementType.Allocated;
+                                        reason = $"Bundle ({bundleProductId}) component shipment allocation";
+                                        break;
+                                    case BundleStockAction.Reverse:
+                                        pw.Stock += reqQty;
+                                        movementType = InventoryMovementType.AllocationReversed;
+                                        reason = $"Bundle ({bundleProductId}) component reversal";
+                                        break;
+                                    case BundleStockAction.RestoreToReservation:
+                                        pw.Stock += reqQty;
+                                        pw.ReservedStock += reqQty;
+                                        movementType = InventoryMovementType.AllocationRestoredToReservation;
+                                        reason = $"Bundle ({bundleProductId}) component restored to reservation";
+                                        break;
+                                    default:
+                                        return false;
+                                }
+
+                                mutatedComponents.Add((
+                                    comp.ComponentProductId,
+                                    reqQty,
+                                    stockBefore,
+                                    pw.Stock,
+                                    Math.Max(0, pw.Stock - pw.ReservedStock),
+                                    pw.ReorderPoint,
+                                    pw.Product?.Name));
+
+                                db.InventoryMovements.Add(_movementFactory.Create(
+                                    comp.ComponentProductId,
+                                    warehouseId,
+                                    movementType,
+                                    stockBefore: stockBefore,
+                                    stockAfter: pw.Stock,
+                                    reservedBefore: reservedBefore,
+                                    reservedAfter: pw.ReservedStock,
+                                    reason: reason,
+                                    referenceId: refId,
+                                    referenceType: "BundleLineItem",
+                                    actorName: "System"));
+                            }
+
+                            await db.SaveChangesAsync(ct);
+                            result.ResultObject = true;
+                            return true;
+                        });
+
+                        if (committed)
+                        {
+                            scope.Complete();
+                        }
+                    }
+
+                    break;
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    if (attempt < MaxRetryAttempts)
+                    {
+                        await Task.Delay(10 * attempt, ct);
+                        continue;
+                    }
+
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Stock was updated concurrently while updating bundle components. Please retry.",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    result.ResultObject = false;
+                    return result;
+                }
+            }
+        }
+        finally
+        {
+            for (var i = acquired - 1; i >= 0; i--)
+            {
+                locks[i].Release();
+            }
+        }
+
+        // Publish "After" notifications and ensure default variant availability outside stock locks & scope
+        if (result.ResultObject && mutatedComponents.Count > 0)
+        {
+            int? storeLowStockThreshold = null;
+            if (action == BundleStockAction.Allocate && storeSettingsService != null)
+            {
+                var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(ct))
+                    .Merchello.LowStockThreshold;
+                if (storeThreshold > 0)
+                {
+                    storeLowStockThreshold = storeThreshold;
+                }
+            }
+
+            foreach (var comp in mutatedComponents)
+            {
+                switch (action)
+                {
+                    case BundleStockAction.Reserve:
+                        await notificationPublisher.PublishAsync(
+                            new StockReservedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.RemainingAvailable),
+                            ct);
+                        break;
+                    case BundleStockAction.Release:
+                        await notificationPublisher.PublishAsync(
+                            new StockReleasedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty),
+                            ct);
+                        break;
+                    case BundleStockAction.Allocate:
+                        await notificationPublisher.PublishAsync(
+                            new StockAllocatedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.StockAfter),
+                            ct);
+
+                        var effectiveReorderPoint = comp.ReorderPoint ?? storeLowStockThreshold;
+                        if (effectiveReorderPoint.HasValue && comp.StockAfter <= effectiveReorderPoint.Value)
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new LowStockNotification(comp.ComponentProductId, warehouseId, comp.ProductName, comp.StockAfter, effectiveReorderPoint.Value),
+                                ct);
+                        }
+
+                        if (comp.StockAfter == 0)
+                        {
+                            var product = await GetProductByIdAsync(comp.ComponentProductId, ct);
+                            if (product?.Default == true)
+                            {
+                                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, ct);
+                            }
+                        }
+                        break;
+                    case BundleStockAction.Reverse:
+                        await notificationPublisher.PublishAsync(
+                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment reversal/return"),
+                            ct);
+                        break;
+                    case BundleStockAction.RestoreToReservation:
+                        await notificationPublisher.PublishAsync(
+                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment cancelled/deleted - returned to reserved stock"),
+                            ct);
+                        break;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public Task<CrudResult<bool>> ReserveStockWithReferenceAsync(
         Guid productId,
         Guid warehouseId,
         int quantity,
-        CancellationToken cancellationToken = default)
+        Guid? referenceLineItemId = null,
+        CancellationToken cancellationToken = default) =>
+        ReserveStockInternalAsync(productId, warehouseId, quantity, referenceLineItemId, cancellationToken);
+
+    public Task<CrudResult<bool>> ReserveStockAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        CancellationToken cancellationToken = default) =>
+        ReserveStockInternalAsync(productId, warehouseId, quantity, null, cancellationToken);
+
+    private async Task<CrudResult<bool>> ReserveStockInternalAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        Guid? referenceLineItemId,
+        CancellationToken cancellationToken)
     {
         var result = new CrudResult<bool>();
 
@@ -47,6 +459,14 @@ public class InventoryService(
                 ResultMessageType = ResultMessageType.Error
             });
             return result;
+        }
+
+        // P5.2: ExplodeComponents bundles reserve every component atomically
+        var bundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (bundleComponents.Count > 0)
+        {
+            return await ExecuteAtomicBundleStockOperationAsync(
+                productId, bundleComponents, warehouseId, quantity, BundleStockAction.Reserve, referenceLineItemId, cancellationToken);
         }
 
         // Publish "Before" notification - handlers can cancel
@@ -197,6 +617,13 @@ public class InventoryService(
             return result;
         }
 
+        var releaseBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (releaseBundleComponents.Count > 0)
+        {
+            return await ExecuteAtomicBundleStockOperationAsync(
+                productId, releaseBundleComponents, warehouseId, quantity, BundleStockAction.Release, null, cancellationToken);
+        }
+
         // Publish "Before" notification - handlers can cancel
         var releasingNotification = new StockReleasingNotification(productId, warehouseId, quantity);
         if (await notificationPublisher.PublishCancelableAsync(releasingNotification, cancellationToken))
@@ -325,6 +752,13 @@ public class InventoryService(
                 ResultMessageType = ResultMessageType.Error
             });
             return result;
+        }
+
+        var allocateBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (allocateBundleComponents.Count > 0)
+        {
+            return await ExecuteAtomicBundleStockOperationAsync(
+                productId, allocateBundleComponents, warehouseId, quantity, BundleStockAction.Allocate, null, cancellationToken);
         }
 
         // Publish "Before" notification - handlers can cancel
@@ -489,6 +923,34 @@ public class InventoryService(
         Guid warehouseId,
         CancellationToken cancellationToken = default)
     {
+        var bundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (bundleComponents.Count > 0)
+        {
+            using var bScope = efCoreScopeProvider.CreateScope();
+            var bundleAvail = await bScope.ExecuteWithContextAsync(async db =>
+            {
+                var compIds = bundleComponents.Select(c => c.ComponentProductId).Distinct().ToList();
+                var stockRows = await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
+                    .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
+
+                var floorMin = int.MaxValue;
+                foreach (var comp in bundleComponents)
+                {
+                    if (!stockRows.TryGetValue(comp.ComponentProductId, out var pw)) return 0;
+                    if (!pw.TrackStock) continue;
+                    var compAvail = Math.Max(0, pw.Stock - pw.ReservedStock);
+                    var kitsPossible = compAvail / Math.Max(1, comp.Quantity);
+                    if (kitsPossible < floorMin) floorMin = kitsPossible;
+                }
+
+                return floorMin;
+            });
+            bScope.Complete();
+            return bundleAvail;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -547,16 +1009,51 @@ public class InventoryService(
         {
             List<string> validationErrors = [];
 
-            var productWarehouses = await db.ProductWarehouses
-                .AsNoTracking()
-                .Where(pw => pw.WarehouseId == order.WarehouseId && productIds.Contains(pw.ProductId))
-                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
-
+            // Expand any ExplodeComponents bundle items into their leaf component demands so shared components
+            // across bundles and standalone items are validated accurately in aggregate.
+            var expandedDemands = new Dictionary<Guid, (string Name, int Quantity)>();
             foreach (var item in groupedItems)
             {
-                if (!productWarehouses.TryGetValue(item.ProductId, out var productWarehouse))
+                var bundleComps = await ResolveExplodedBundleComponentsInDbAsync(db, item.ProductId, cancellationToken);
+                if (bundleComps.Count > 0)
                 {
-                    validationErrors.Add($"Product {item.Name} not found in warehouse");
+                    foreach (var comp in bundleComps)
+                    {
+                        var compQty = comp.Quantity * item.Quantity;
+                        if (expandedDemands.TryGetValue(comp.ComponentProductId, out var existing))
+                        {
+                            expandedDemands[comp.ComponentProductId] = (existing.Name, existing.Quantity + compQty);
+                        }
+                        else
+                        {
+                            expandedDemands[comp.ComponentProductId] = ($"{item.Name} (component)", compQty);
+                        }
+                    }
+                }
+                else
+                {
+                    if (expandedDemands.TryGetValue(item.ProductId, out var existing))
+                    {
+                        expandedDemands[item.ProductId] = (existing.Name, existing.Quantity + item.Quantity);
+                    }
+                    else
+                    {
+                        expandedDemands[item.ProductId] = (item.Name ?? item.ProductId.ToString(), item.Quantity);
+                    }
+                }
+            }
+
+            var demandProductIds = expandedDemands.Keys.ToList();
+            var productWarehouses = await db.ProductWarehouses
+                .AsNoTracking()
+                .Where(pw => pw.WarehouseId == order.WarehouseId && demandProductIds.Contains(pw.ProductId))
+                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
+
+            foreach (var (demandProductId, demand) in expandedDemands)
+            {
+                if (!productWarehouses.TryGetValue(demandProductId, out var productWarehouse))
+                {
+                    validationErrors.Add($"Product {demand.Name} not found in warehouse");
                     continue;
                 }
 
@@ -565,9 +1062,9 @@ public class InventoryService(
                     continue;
 
                 var availableStock = Math.Max(0, productWarehouse.Stock - productWarehouse.ReservedStock);
-                if (availableStock < item.Quantity)
+                if (availableStock < demand.Quantity)
                 {
-                    validationErrors.Add($"Insufficient stock for {item.Name}. Available: {availableStock}, Required: {item.Quantity}");
+                    validationErrors.Add($"Insufficient stock for {demand.Name}. Available: {availableStock}, Required: {demand.Quantity}");
                 }
             }
 
@@ -600,6 +1097,15 @@ public class InventoryService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
+            var bundleComps = await ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken);
+            if (bundleComps.Count > 0)
+            {
+                var compIds = bundleComps.Select(c => c.ComponentProductId).Distinct().ToList();
+                return await db.ProductWarehouses
+                    .AsNoTracking()
+                    .AnyAsync(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId) && pw.TrackStock, cancellationToken);
+            }
+
             var productWarehouse = await db.ProductWarehouses
                 .AsNoTracking()
                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -626,6 +1132,13 @@ public class InventoryService(
                 ResultMessageType = ResultMessageType.Error
             });
             return result;
+        }
+
+        var reverseBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (reverseBundleComponents.Count > 0)
+        {
+            return await ExecuteAtomicBundleStockOperationAsync(
+                productId, reverseBundleComponents, warehouseId, quantity, BundleStockAction.Reverse, null, cancellationToken);
         }
 
         // Variables to capture for notification
@@ -753,6 +1266,13 @@ public class InventoryService(
             return result;
         }
 
+        var restoreBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
+        if (restoreBundleComponents.Count > 0)
+        {
+            return await ExecuteAtomicBundleStockOperationAsync(
+                productId, restoreBundleComponents, warehouseId, quantity, BundleStockAction.RestoreToReservation, null, cancellationToken);
+        }
+
         var previousStock = 0;
         var newStock = 0;
         var stockMutated = false;
@@ -869,8 +1389,26 @@ public class InventoryService(
         if (itemList.Count == 0)
             return new ValidateBasketStockResult(true, []);
 
-        // Aggregate quantities per product-warehouse combination (handles split quantities)
-        var aggregated = itemList
+        // Aggregate quantities per product-warehouse combination (handles split quantities),
+        // expanding ExplodeComponents bundles into their underlying component requirements (P5.2).
+        var expandedItems = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
+        foreach (var item in itemList)
+        {
+            var comps = await TryGetExplodedBundleComponentsAsync(item.ProductId, cancellationToken);
+            if (comps.Count > 0)
+            {
+                foreach (var comp in comps)
+                {
+                    expandedItems.Add((comp.ComponentProductId, item.WarehouseId, comp.Quantity * item.Quantity));
+                }
+            }
+            else
+            {
+                expandedItems.Add(item);
+            }
+        }
+
+        var aggregated = expandedItems
             .GroupBy(i => (i.ProductId, i.WarehouseId))
             .Select(g => (g.Key.ProductId, g.Key.WarehouseId, Quantity: g.Sum(x => x.Quantity)))
             .ToList();
