@@ -132,7 +132,7 @@ public class TaxJarTaxProviderTests
 
         var fields = (await provider.GetConfigurationFieldsAsync()).ToList();
 
-        fields.Count.ShouldBe(10);
+        fields.Count.ShouldBe(11);
         fields.ShouldAllBe(f => ModalSupportedFieldTypes.Contains(f.FieldType));
 
         var apiToken = fields.Single(f => f.Key == "apiToken");
@@ -169,10 +169,32 @@ public class TaxJarTaxProviderTests
         defaultTaxCode.FieldType.ShouldBe(ConfigurationFieldType.Text);
         defaultTaxCode.IsRequired.ShouldBeFalse();
 
+        var recordTransactions = fields.Single(f => f.Key == "recordTransactions");
+        recordTransactions.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
+        recordTransactions.IsRequired.ShouldBeFalse();
+        recordTransactions.DefaultValue.ShouldBe("false");
+
         var enableLogging = fields.Single(f => f.Key == "enableLogging");
         enableLogging.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
         enableLogging.IsRequired.ShouldBeFalse();
         enableLogging.DefaultValue.ShouldBe("false");
+    }
+
+    [Fact]
+    public async Task ConfigureAsync_WithInvalidFromCountryCode_RecordsValidationError()
+    {
+        using var harness = CreateHarness();
+
+        await harness.Provider.ConfigureAsync(new TaxProviderConfiguration(new Dictionary<string, string>
+        {
+            ["apiToken"] = "tj_token_123",
+            ["fromCountry"] = "USA"
+        }));
+
+        var validation = await harness.Provider.ValidateConfigurationAsync();
+        validation.IsValid.ShouldBeFalse();
+        validation.ErrorMessage.ShouldNotBeNull();
+        validation.ErrorMessage.ShouldContain("two-letter");
     }
 
     #endregion
@@ -241,16 +263,33 @@ public class TaxJarTaxProviderTests
     [Fact]
     public async Task ValidateConfigurationAsync_SandboxValid_CallsSandboxCategoriesWithRequiredHeaders()
     {
-        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
-            HttpStatusCode.OK,
-            """
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/nexus/regions", StringComparison.OrdinalIgnoreCase))
             {
-              "categories": [
-                { "name": "Clothing", "product_tax_code": "20010", "description": "Apparel" },
-                { "name": "Digital Goods", "product_tax_code": "31000", "description": "Digital downloads" }
-              ]
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """
+                    {
+                      "regions": [
+                        { "country_code": "US", "region_code": "CA" },
+                        { "country_code": "US", "region_code": "NY" }
+                      ]
+                    }
+                    """));
             }
-            """)));
+
+            return Task.FromResult(JsonResponse(
+                HttpStatusCode.OK,
+                """
+                {
+                  "categories": [
+                    { "name": "Clothing", "product_tax_code": "20010", "description": "Apparel" },
+                    { "name": "Digital Goods", "product_tax_code": "31000", "description": "Digital downloads" }
+                  ]
+                }
+                """));
+        });
 
         await harness.Provider.ConfigureAsync(CreateValidConfig(apiToken: "tj_sbx_999", environment: "sandbox", fromCountry: "us"));
 
@@ -261,14 +300,17 @@ public class TaxJarTaxProviderTests
         result.Details!["Environment"].ShouldBe("Sandbox");
         result.Details["CategoryCount"].ShouldBe("2");
         result.Details["OriginCountry"].ShouldBe("US");
+        result.Details["NexusRegionCount"].ShouldBe("2");
+        result.Details["NexusRegions"].ShouldBe("US-CA, US-NY");
 
-        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests.Count.ShouldBe(2);
         var captured = harness.Handler.Requests[0];
         captured.Method.ShouldBe(HttpMethod.Get);
         captured.Uri.ToString().ShouldBe("https://api.sandbox.taxjar.com/v2/categories");
         captured.AuthorizationHeader.ShouldBe("Bearer tj_sbx_999");
         captured.ApiVersionHeader.ShouldBe("2022-01-24");
         captured.AcceptHeader.ShouldContain("application/json");
+        harness.Handler.Requests[1].Uri.ToString().ShouldBe("https://api.sandbox.taxjar.com/v2/nexus/regions");
 
         // Shared HttpClient default headers must never be mutated.
         harness.HttpClient.DefaultRequestHeaders.Authorization.ShouldBeNull();
@@ -278,15 +320,23 @@ public class TaxJarTaxProviderTests
     [Fact]
     public async Task ValidateConfigurationAsync_ProductionValid_CallsProductionEndpoint()
     {
-        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
-            HttpStatusCode.OK,
-            """
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/nexus/regions", StringComparison.OrdinalIgnoreCase))
             {
-              "categories": [
-                { "name": "Clothing", "product_tax_code": "20010", "description": "Apparel" }
-              ]
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "regions": [] }"""));
             }
-            """)));
+
+            return Task.FromResult(JsonResponse(
+                HttpStatusCode.OK,
+                """
+                {
+                  "categories": [
+                    { "name": "Clothing", "product_tax_code": "20010", "description": "Apparel" }
+                  ]
+                }
+                """));
+        });
 
         await harness.Provider.ConfigureAsync(CreateValidConfig(apiToken: "tj_live_999", environment: "production", fromCountry: "US"));
 
@@ -296,9 +346,12 @@ public class TaxJarTaxProviderTests
         result.Details.ShouldNotBeNull();
         result.Details!["Environment"].ShouldBe("Production");
         result.Details["CategoryCount"].ShouldBe("1");
+        result.Details["NexusRegionCount"].ShouldBe("0");
+        result.Details["Warning"].ShouldContain("No nexus regions");
 
-        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests.Count.ShouldBe(2);
         harness.Handler.Requests[0].Uri.ToString().ShouldBe("https://api.taxjar.com/v2/categories");
+        harness.Handler.Requests[1].Uri.ToString().ShouldBe("https://api.taxjar.com/v2/nexus/regions");
     }
 
     [Fact]
@@ -899,6 +952,196 @@ public class TaxJarTaxProviderTests
         result.Success.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNull();
         result.ErrorMessage.ShouldContain("Invalid TaxJar response format");
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_WithOriginAddressAndCustomerId_OverridesOriginAndPassesCustomerId()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "tax": {
+                "order_total_amount": 100.00,
+                "shipping": 0.00,
+                "taxable_amount": 100.00,
+                "amount_to_collect": 13.00,
+                "rate": 0.13,
+                "has_nexus": true,
+                "freight_taxable": false,
+                "breakdown": {
+                  "taxable_amount": 100.00,
+                  "tax_collectable": 13.00,
+                  "line_items": [
+                    {
+                      "id": "0",
+                      "taxable_amount": 100.00,
+                      "gst_tax_rate": 0.05,
+                      "gst": 5.00,
+                      "pst_tax_rate": 0.08,
+                      "pst": 8.00
+                    }
+                  ]
+                }
+              }
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var customerId = Guid.NewGuid();
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("CA", "ON", "M5V 2H1", "Toronto"),
+            OriginAddress = CreateAddress("CA", "BC", "V6B 1A1", "Vancouver", "100 Pacific Way"),
+            CurrencyCode = "CAD",
+            CustomerId = customerId,
+            IsEstimate = true,
+            LineItems = [new TaxableLineItem { Sku = "CA-1", Name = "Canadian Item", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+        result.IsEstimated.ShouldBeFalse();
+        result.TotalTax.ShouldBe(13m);
+        result.LineResults.ShouldHaveSingleItem();
+        result.LineResults[0].TaxAmount.ShouldBe(13m);
+        result.LineResults[0].TaxRate.ShouldBe(13m);
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        var root = doc.RootElement;
+        root.GetProperty("from_country").GetString().ShouldBe("CA");
+        root.GetProperty("from_state").GetString().ShouldBe("BC");
+        root.GetProperty("from_zip").GetString().ShouldBe("V6B 1A1");
+        root.GetProperty("customer_id").GetString().ShouldBe(customerId.ToString());
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_WhenRateLimited429_FormatsRetryAfterGuidance()
+    {
+        using var harness = CreateHarness((_, _, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("""{ "error": "Too Many Requests", "detail": "Rate limit exceeded" }""", Encoding.UTF8, "application/json")
+            };
+            resp.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(12));
+            return Task.FromResult(resp);
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            LineItems = [new TaxableLineItem { Sku = "SKU-1", Name = "Item", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("429");
+        result.ErrorMessage.ShouldContain("12s");
+    }
+
+    [Fact]
+    public async Task LifecycleOperations_WhenRecordTransactionsEnabled_ReportsOrdersUpsertDeletesAndRefunds()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v2/transactions/orders")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.UnprocessableEntity,
+                    """{ "error": "Unprocessable Entity", "detail": "transaction_id already exists" }"""));
+            }
+
+            if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath == "/v2/transactions/orders/INV-2026-1")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """{ "order": { "transaction_id": "INV-2026-1" } }"""));
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v2/transactions/refunds")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.Created,
+                    """{ "refund": { "transaction_id": "INV-2026-1-ref" } }"""));
+            }
+
+            if (req.Method == HttpMethod.Delete && req.RequestUri!.AbsolutePath == "/v2/transactions/orders/INV-2026-1")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+
+            throw new InvalidOperationException($"Unexpected TaxJar request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["recordTransactions"] = "true"
+        }));
+
+        // Period in invoice number is replaced with '-' per TaxJar v2 transaction_id rules.
+        var commit = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV.2026.1",
+            CurrencyCode = "USD",
+            SubTotal = 100m,
+            ShippingAmount = 10m,
+            TotalTax = 9.08m,
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        commit.Success.ShouldBeTrue();
+        commit.Skipped.ShouldBeFalse();
+        commit.TransactionId.ShouldBe("INV-2026-1");
+
+        // Verify PUT upsert fallback happened with amount = subtotal + shipping (excluding tax)
+        harness.Handler.Requests.Count.ShouldBe(2);
+        using (var putDoc = JsonDocument.Parse(harness.Handler.Requests[1].Body!))
+        {
+            putDoc.RootElement.GetProperty("amount").GetDecimal().ShouldBe(110m);
+            putDoc.RootElement.GetProperty("shipping").GetDecimal().ShouldBe(10m);
+            putDoc.RootElement.GetProperty("sales_tax").GetDecimal().ShouldBe(9.08m);
+        }
+
+        // Refund sends negative values
+        var refund = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV.2026.1",
+            OriginalTransactionId = "INV-2026-1",
+            RefundReference = "INV.2026.1.ref",
+            CurrencyCode = "USD",
+            RefundAmount = 54.54m,
+            RefundTaxAmount = 4.54m,
+            RefundShippingAmount = 5m,
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        refund.Success.ShouldBeTrue();
+        refund.TransactionId.ShouldBe("INV-2026-1-ref");
+
+        using (var refundDoc = JsonDocument.Parse(harness.Handler.Requests[2].Body!))
+        {
+            refundDoc.RootElement.GetProperty("transaction_reference_id").GetString().ShouldBe("INV-2026-1");
+            refundDoc.RootElement.GetProperty("amount").GetDecimal().ShouldBe(-50m);
+            refundDoc.RootElement.GetProperty("shipping").GetDecimal().ShouldBe(-5m);
+            refundDoc.RootElement.GetProperty("sales_tax").GetDecimal().ShouldBe(-4.54m);
+        }
+
+        // Delete 404 is treated as idempotent success
+        var voided = await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV.2026.1",
+            TransactionId = "INV-2026-1"
+        });
+
+        voided.Success.ShouldBeTrue();
+        voided.Skipped.ShouldBeFalse();
     }
 
     #endregion

@@ -1259,6 +1259,48 @@ public class ManualTaxProviderTests
         taxResult.ShippingTax.ShouldBe(2m); // 10 * 20% = 2
     }
 
+    [Fact]
+    public async Task CalculateOrderTaxAsync_DuplicateTaxGroupsAndWhitespaceLocation_MemoizesLookupAndNormalizes()
+    {
+        var taxGroupId = Guid.NewGuid();
+        _taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(taxGroupId, "US", "CA", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(8.25m);
+
+        var request = new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress(" us ", " ca "),
+            CurrencyCode = "USD",
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "A", Name = "A", Amount = 100m, Quantity = 1, TaxGroupId = taxGroupId },
+                new TaxableLineItem { Sku = "B", Name = "B", Amount = 100m, Quantity = 1, TaxGroupId = taxGroupId },
+                new TaxableLineItem { Sku = "C", Name = "C", Amount = 100m, Quantity = 1, TaxGroupId = taxGroupId }
+            ]
+        };
+
+        var result = await _provider.CalculateOrderTaxAsync(request);
+
+        result.Success.ShouldBeTrue();
+        result.TotalTax.ShouldBe(24.75m);
+        result.LineResults.ShouldAllBe(r => r.TaxJurisdiction == "US-CA");
+        _taxServiceMock.Verify(
+            x => x.GetApplicableRateAsync(taxGroupId, "US", "CA", It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task GetShippingTaxConfigurationAsync_BlankCountryCode_ReturnsNotTaxedWithoutServiceCall()
+    {
+        var result = await _provider.GetShippingTaxConfigurationAsync("   ", "CA");
+
+        result.Mode.ShouldBe(ShippingTaxMode.NotTaxed);
+        result.Rate.ShouldBe(0m);
+        _taxServiceMock.Verify(
+            x => x.GetShippingTaxOverrideAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     #endregion
 
     private static Address CreateAddress(string countryCode, string? regionCode)

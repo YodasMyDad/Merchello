@@ -113,6 +113,10 @@ public static class Constants
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
+        public const string TaxProviderRecordedTransactionId = "TaxProviderRecordedTransactionId";
+        public const string TaxProviderCommittedAtUtc = "TaxProviderCommittedAtUtc";
+        public const string TaxProviderVoidedAtUtc = "TaxProviderVoidedAtUtc";
+        public const string TaxProviderRefundedPaymentIds = "TaxProviderRefundedPaymentIds";
         public const string TaxIsEstimated = "TaxIsEstimated";
         public const string TaxEstimationReason = "TaxEstimationReason";
 
