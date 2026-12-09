@@ -222,5 +222,14 @@ public interface IInvoiceService
         string token,
         CancellationToken cancellationToken = default)
         => Task.FromResult(true);
+
+    /// <summary>
+    /// Resolves the parent invoice ID for a shipment, or <c>null</c> if the shipment does not exist.
+    /// Used by backoffice controllers to enforce per-store access on shipment endpoints.
+    /// </summary>
+    Task<Guid?> GetInvoiceIdForShipmentAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<Guid?>(null);
 }
 

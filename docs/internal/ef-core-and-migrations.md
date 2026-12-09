@@ -60,5 +60,5 @@ scope.Complete();
 1. Override `ExecuteAsync` with `HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken)`.
 2. Gate startup with `WaitForSchedulingNodeAsync(...)` (or `WaitForRunLevelAsync(...)` for memory-only jobs), then wait an initial delay (e.g. 30s) for migrations.
 3. Loop with `PeriodicTimer`; check `ShouldExecuteTick(...)`, **skip DB work while `ISeedDataInstallationState.IsInstalling` is `true`**, and wrap each DB cycle in `ExecuteWithSqliteLockRetryAsync(...)`.
-4. Iterate active stores via `IStoreContext.BeginScope(storeId)` where store-scoped.
+4. Iterate active stores via `MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(...)` / `IStoreContext.BeginScope(storeId)` where store-scoped (`MultiStoreBackgroundJobHelper` wraps both store discovery and each per-store callback in `ExecuteWithSqliteLockRetryAsync` with a fresh DI/store scope per retry before fault-isolating final errors).
 5. Catch missing-table startup errors (`"no such table"` / `"Invalid object name"`) at `Debug` and skip cleanly; resolve scoped services via `IServiceScopeFactory.CreateScope()` per cycle.

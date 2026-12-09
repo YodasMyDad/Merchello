@@ -1,6 +1,8 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -13,7 +15,8 @@ namespace Merchello.Core.DraftOrders.Handlers;
 
 /// <summary>
 /// Completes a linked <see cref="Models.DraftOrder"/> (and revokes its payment link token)
-/// when payment settles in full for a checkout invoice initiated via <c>/checkout/draft/{token}</c>.
+/// when payment settles/authorizes in full or a Purchase Order invoice is confirmed for
+/// a checkout invoice initiated via <c>/checkout/draft/{token}</c>.
 /// </summary>
 [NotificationHandlerPriority(1500)]
 public class DraftOrderCheckoutCompletionHandler(
@@ -22,15 +25,23 @@ public class DraftOrderCheckoutCompletionHandler(
     ILogger<DraftOrderCheckoutCompletionHandler> logger,
     IPaymentService? paymentService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoiceSavedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
-        TryCompleteDraftOrderAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, cancellationToken);
+        TryCompleteDraftOrderAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, allowPurchaseOrderWithoutPayment: false, cancellationToken);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
-        TryCompleteDraftOrderAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, cancellationToken);
+        TryCompleteDraftOrderAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, allowPurchaseOrderWithoutPayment: false, cancellationToken);
 
-    private async Task TryCompleteDraftOrderAsync(Guid invoiceId, bool paymentSuccess, CancellationToken ct)
+    public Task HandleAsync(InvoiceSavedNotification notification, CancellationToken cancellationToken) =>
+        TryCompleteDraftOrderAsync(notification.Invoice.Id, paymentSuccess: true, allowPurchaseOrderWithoutPayment: true, cancellationToken);
+
+    private async Task TryCompleteDraftOrderAsync(
+        Guid invoiceId,
+        bool paymentSuccess,
+        bool allowPurchaseOrderWithoutPayment,
+        CancellationToken ct)
     {
         if (!paymentSuccess || invoiceId == Guid.Empty)
         {
@@ -40,13 +51,17 @@ public class DraftOrderCheckoutCompletionHandler(
         try
         {
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-            if (invoice == null)
+            if (invoice == null || invoice.IsCancelled || invoice.IsDeleted)
             {
                 return;
             }
 
-            // Only complete the draft order once the invoice is fully Paid (never on partial split-tender payments)
-            if (paymentService != null)
+            var isConfirmedPurchaseOrder = allowPurchaseOrderWithoutPayment &&
+                !string.IsNullOrWhiteSpace(invoice.PurchaseOrder);
+
+            // Complete the draft order when the invoice is fully Paid, fully Authorized (covered by auth + any partial payment),
+            // or confirmed as a Purchase Order (SkipPaymentRecording = true where InvoiceSavedNotification is published on confirm).
+            if (!isConfirmedPurchaseOrder && paymentService != null)
             {
                 var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
                 {
@@ -55,7 +70,9 @@ public class DraftOrderCheckoutCompletionHandler(
                     CurrencyCode = invoice.CurrencyCode,
                     StoreCurrencyCode = invoice.StoreCurrencyCode
                 });
-                if (status.Status != InvoicePaymentStatus.Paid)
+                var isCovered = status.Status == InvoicePaymentStatus.Paid ||
+                                (status.TotalAuthorized > 0m && status.TotalAuthorized >= status.BalanceDue);
+                if (!isCovered)
                 {
                     return;
                 }
@@ -87,7 +104,7 @@ public class DraftOrderCheckoutCompletionHandler(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error marking draft order completed for paid invoice {InvoiceId}", invoiceId);
+            logger.LogError(ex, "Error marking draft order completed for invoice {InvoiceId}", invoiceId);
         }
     }
 }

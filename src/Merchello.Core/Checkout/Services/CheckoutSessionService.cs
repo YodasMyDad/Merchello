@@ -500,7 +500,8 @@ public class CheckoutSessionService(
             MaskedCode = g.MaskedCode,
             CurrencyCode = g.CurrencyCode,
             AppliedAmount = g.AppliedAmount,
-            AvailableBalance = g.AvailableBalance
+            AvailableBalance = g.AvailableBalance,
+            MaxApplyAmount = g.MaxApplyAmount
         }).ToList(),
         InvoiceId = source.InvoiceId,
         CreatedAt = source.CreatedAt,

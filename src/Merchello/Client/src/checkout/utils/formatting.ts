@@ -16,16 +16,41 @@ export function formatCurrency(
   amount: number | null | undefined,
   symbol = "£",
   decimalPlaces = 2,
+  locale?: string | null,
 ): string {
   const safeAmount = typeof amount === "number" && Number.isFinite(amount) ? amount : 0;
   const fractionDigits = Number.isFinite(decimalPlaces) ? Math.max(0, Math.trunc(decimalPlaces)) : 2;
   const isNegative = safeAmount < 0;
-  const formattedNumber = new Intl.NumberFormat(undefined, {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  }).format(Math.abs(safeAmount));
+  let formattedNumber: string;
+  try {
+    formattedNumber = new Intl.NumberFormat(locale?.trim() || undefined, {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    }).format(Math.abs(safeAmount));
+  } catch {
+    formattedNumber = new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    }).format(Math.abs(safeAmount));
+  }
 
   return `${isNegative ? "-" : ""}${symbol}${formattedNumber}`;
+}
+
+export function formatCustomPropertyValue(value: string | null | undefined): string {
+  const raw = (value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+  const uploadPrefix = "merchello-upload:";
+  if (raw.toLowerCase().startsWith(uploadPrefix)) {
+    const rest = raw.slice(uploadPrefix.length);
+    const colonIdx = rest.indexOf(":");
+    const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
+    const filename = candidate.split(/[\\/]/).pop()?.trim();
+    return filename || "Uploaded file";
+  }
+  return raw;
 }
 
 export function formatFixedSdkAmount(
@@ -164,10 +189,17 @@ export function buildDeliveryDateConstraints(
   now: Date = new Date(),
 ): DeliveryDateConstraints {
   const minDays = Math.max(0, option.minDeliveryDays ?? 1);
-  const minDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + minDays);
+  const serverMinDate = option.minDeliveryDate ? option.minDeliveryDate.slice(0, 10) : null;
+  const minDate =
+    serverMinDate && /^\d{4}-\d{2}-\d{2}$/.test(serverMinDate)
+      ? serverMinDate
+      : formatIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + minDays));
 
   let maxDate: string | null = null;
-  if (typeof option.maxDeliveryDays === "number" && option.maxDeliveryDays >= minDays) {
+  const serverMaxDate = option.maxDeliveryDate ? option.maxDeliveryDate.slice(0, 10) : null;
+  if (serverMaxDate && /^\d{4}-\d{2}-\d{2}$/.test(serverMaxDate)) {
+    maxDate = serverMaxDate;
+  } else if (typeof option.maxDeliveryDays === "number" && option.maxDeliveryDays >= minDays) {
     const maxDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + option.maxDeliveryDays);
     maxDate = formatIsoDateLocal(maxDateObj);
   }
@@ -184,7 +216,7 @@ export function buildDeliveryDateConstraints(
   }
 
   return {
-    minDate: formatIsoDateLocal(minDateObj),
+    minDate,
     maxDate,
     allowedDaysOfWeek,
   };

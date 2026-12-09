@@ -17,6 +17,9 @@ Zero JavaScript or Razor changes are required:
 !!! note "Single-provider winner rule"
     When multiple enabled providers offer express methods, **only the provider with the lowest `SortOrder`** renders express wallet buttons so duplicate buttons never collide. Drag providers in **Merchello → Providers → Payments** to control priority.
 
+!!! info "Eligibility & Order Terms gating"
+    Express checkout is automatically hidden for **subscription carts** (recurring billing requires member authentication and a subscription payment provider) and **zero-balance / gift-card-covered orders**. When **Order Terms** (`CheckboxRequired`) is enabled in Checkout settings, shoppers must accept terms inline before express wallet buttons unlock.
+
 ### Supported Built-In Providers (`IsExpressCheckout = true`)
 
 | Provider | Express Methods | Integration & Setup |

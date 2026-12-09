@@ -124,16 +124,16 @@ public class FulfilmentProviderBaseTests
     }
 
     [Fact]
-    public async Task ValidateWebhookAsync_WhenWebhooksSupported_ReturnsTrue()
+    public async Task ValidateWebhookAsync_WhenWebhooksSupported_FailsClosedByDefault()
     {
-        // Arrange - TestProviderWithMinimalOverrides supports webhooks
+        // Arrange - TestProviderWithMinimalOverrides supports webhooks but does not override ValidateWebhookAsync
         var request = CreateMockHttpRequest();
 
         // Act
         var result = await _provider.ValidateWebhookAsync(request);
 
-        // Assert - Default implementation returns true when webhooks are supported
-        result.ShouldBeTrue();
+        // Assert - SEC-06: Default implementation fails closed to prevent accepting unsigned webhooks
+        result.ShouldBeFalse();
     }
 
     [Fact]

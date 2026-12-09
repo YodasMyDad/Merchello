@@ -279,6 +279,11 @@ public class OrdersApiController(
             return BadRequest("Cancellation reason is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
 
         var result = await invoiceService.CancelInvoiceAsync(new CancelInvoiceParameters
@@ -341,6 +346,11 @@ public class OrdersApiController(
             return BadRequest("Note text is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         // Get current backoffice user if available
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
@@ -377,6 +387,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateBillingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var address = ordersDtoMapper.MapDtoToAddress(request);
         var result = await invoiceService.UpdateBillingAddressAsync(invoiceId, address, ct);
 
@@ -397,6 +412,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShippingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var address = ordersDtoMapper.MapDtoToAddress(request);
         var result = await invoiceService.UpdateShippingAddressAsync(invoiceId, address, ct);
 
@@ -426,6 +446,11 @@ public class OrdersApiController(
             return BadRequest("Property alias is required.");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await invoiceService.UpdateExtendedDataPropertyAsync(invoiceId, request.Alias, request.Value, ct);
         if (!result.Success)
         {
@@ -449,6 +474,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdatePurchaseOrder(Guid invoiceId, [FromBody] UpdatePurchaseOrderDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await invoiceService.UpdatePurchaseOrderAsync(invoiceId, request.PurchaseOrder, ct);
 
         if (result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Error))
@@ -472,6 +502,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetInvoiceForEdit(Guid invoiceId, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var invoiceData = await invoiceEditService.GetInvoiceForEditAsync(invoiceId, ct);
 
         if (invoiceData == null)
@@ -494,6 +529,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> PreviewEditInvoice(Guid invoiceId, [FromBody] EditInvoiceDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await invoiceEditService.PreviewInvoiceEditAsync(invoiceId, request, ct);
 
         if (result == null)
@@ -527,6 +567,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> EditInvoice(Guid invoiceId, [FromBody] EditInvoiceDto request, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
@@ -564,6 +609,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFulfillmentSummary(Guid invoiceId, CancellationToken ct)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var summary = await shipmentService.GetFulfillmentSummaryAsync(invoiceId, ct);
 
         if (summary == null)
@@ -584,6 +634,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ReleaseOrderFulfillment(Guid orderId, CancellationToken ct)
     {
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await fulfilmentSubmissionService.SubmitOrderAsync(
             new SubmitFulfilmentOrderParameters
             {
@@ -636,6 +691,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RetryOrderFulfillment(Guid orderId, CancellationToken ct)
     {
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
 
         if (CrudError(result) is { } error)
@@ -686,6 +746,11 @@ public class OrdersApiController(
             return BadRequest("At least one line item is required");
         }
 
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapCreateShipmentParameters(orderId, request);
 
         var result = await shipmentService.CreateShipmentAsync(parameters, ct);
@@ -706,6 +771,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShipment(Guid shipmentId, [FromBody] UpdateShipmentDto request, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapUpdateShipmentParameters(shipmentId, request);
 
         var result = await shipmentService.UpdateShipmentAsync(parameters, ct);
@@ -727,6 +797,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShipmentStatus(Guid shipmentId, [FromBody] UpdateShipmentStatusDto request, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var parameters = ordersRequestMapper.MapUpdateShipmentStatusParameters(shipmentId, request);
 
         var result = await shipmentService.UpdateShipmentStatusAsync(parameters, ct);
@@ -747,6 +822,11 @@ public class OrdersApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteShipment(Guid shipmentId, CancellationToken ct)
     {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var success = await shipmentService.DeleteShipmentAsync(shipmentId, ct);
 
         if (!success)
@@ -1017,6 +1097,11 @@ public class OrdersApiController(
             return BadRequest("Discount ID is required");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
 
         var result = await invoiceService.ApplyPromotionalDiscountAsync(new ApplyPromotionalDiscountParameters
@@ -1119,6 +1204,22 @@ public class OrdersApiController(
         }
 
         var parameters = ordersRequestMapper.MapBatchMarkAsPaidParameters(dto);
+        if (IsStoreScoped)
+        {
+            var scopedInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(parameters.InvoiceIds, ct);
+            if (scopedInvoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+
+            parameters = new BatchMarkAsPaidParameters
+            {
+                InvoiceIds = scopedInvoiceIds,
+                PaymentMethod = parameters.PaymentMethod,
+                Reference = parameters.Reference,
+                DateReceived = parameters.DateReceived
+            };
+        }
 
         var result = await paymentService.BatchMarkAsPaidAsync(parameters, ct);
 
@@ -1154,6 +1255,11 @@ public class OrdersApiController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias, ct);
         if (rendered == null)
         {
@@ -1179,6 +1285,11 @@ public class OrdersApiController(
         if (orderDocumentRenderer == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
         }
 
         var rendered = await orderDocumentRenderer.RenderPackingSlipPdfAsync(orderId, hidePrices, templateAlias, ct);
@@ -1212,9 +1323,19 @@ public class OrdersApiController(
             return BadRequest("At least one invoice ID is required.");
         }
 
+        var invoiceIds = dto.InvoiceIds;
+        if (IsStoreScoped)
+        {
+            invoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            if (invoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+        }
+
         var rendered = await orderDocumentRenderer.RenderBatchPrintAsync(new RenderOrderDocumentParameters
         {
-            InvoiceIds = dto.InvoiceIds,
+            InvoiceIds = invoiceIds,
             TemplateId = dto.TemplateId,
             TemplateAlias = dto.TemplateAlias,
             HidePrices = dto.HidePrices
@@ -1250,9 +1371,19 @@ public class OrdersApiController(
             return BadRequest("At least one invoice ID is required.");
         }
 
+        var exportInvoiceIds = dto.InvoiceIds;
+        if (IsStoreScoped)
+        {
+            exportInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            if (exportInvoiceIds.Count == 0)
+            {
+                return NotFound("No matching invoices found.");
+            }
+        }
+
         var rendered = await orderExportRenderer.RenderExportAsync(new RenderOrderExportParameters
         {
-            InvoiceIds = dto.InvoiceIds,
+            InvoiceIds = exportInvoiceIds,
             TemplateId = dto.TemplateId,
             TemplateAlias = dto.TemplateAlias,
             FormatOverride = dto.FormatOverride
@@ -1297,5 +1428,88 @@ public class OrdersApiController(
 
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(file.Value.Content, file.Value.ContentType, file.Value.FileName);
+    }
+
+    private bool IsStoreScoped =>
+        storeContext != null && !storeContext.GetScopeFilter().IsUnrestrictedAllStores;
+
+    private async Task<IActionResult?> EnsureInvoiceInStoreScopeAsync(Guid invoiceId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Invoice not found");
+        }
+
+        return null;
+    }
+
+    private async Task<IActionResult?> EnsureOrderInStoreScopeAsync(Guid orderId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var order = await invoiceService.GetOrderWithDetailsAsync(orderId, ct);
+        if (order == null)
+        {
+            return NotFound("Order not found");
+        }
+
+        var invoice = order.Invoice;
+        if (invoice == null && order.InvoiceId != Guid.Empty)
+        {
+            invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+        }
+
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Order not found");
+        }
+
+        return null;
+    }
+
+    private async Task<IActionResult?> EnsureShipmentInStoreScopeAsync(Guid shipmentId, CancellationToken ct)
+    {
+        if (!IsStoreScoped)
+        {
+            return null;
+        }
+
+        var invoiceId = await invoiceService.GetInvoiceIdForShipmentAsync(shipmentId, ct);
+        if (!invoiceId.HasValue)
+        {
+            return NotFound("Shipment not found");
+        }
+
+        return await EnsureInvoiceInStoreScopeAsync(invoiceId.Value, ct);
+    }
+
+    private async Task<List<Guid>> FilterInvoiceIdsInStoreScopeAsync(IEnumerable<Guid> invoiceIds, CancellationToken ct)
+    {
+        var distinctIds = invoiceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (!IsStoreScoped)
+        {
+            return distinctIds;
+        }
+
+        var allowed = new List<Guid>(distinctIds.Count);
+        foreach (var invoiceId in distinctIds)
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+            if (invoice != null && invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                allowed.Add(invoiceId);
+            }
+        }
+
+        return allowed;
     }
 }

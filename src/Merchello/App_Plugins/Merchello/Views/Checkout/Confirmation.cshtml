@@ -1,5 +1,6 @@
 @model CheckoutViewModel
 @using System.Text.Json
+@using Merchello.Extensions
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
@@ -12,19 +13,8 @@
     var customerName = confirmation?.ShippingAddress?.Name ?? confirmation?.BillingAddress?.Name;
     var firstName = customerName?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
 
-    string BuildUpsellStyle(UpsellElementStyle? style)
-    {
-        if (style == null) return string.Empty;
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(style.TextColor)) parts.Add($"color: {style.TextColor}");
-        if (!string.IsNullOrWhiteSpace(style.BackgroundColor)) parts.Add($"background-color: {style.BackgroundColor}");
-        if (!string.IsNullOrWhiteSpace(style.BorderColor)) parts.Add($"border-color: {style.BorderColor}");
-        if (!string.IsNullOrWhiteSpace(style.BorderStyle)) parts.Add($"border-style: {style.BorderStyle}");
-        else if (!string.IsNullOrWhiteSpace(style.BorderColor) || style.BorderWidth.HasValue) parts.Add("border-style: solid");
-        if (style.BorderWidth.HasValue) parts.Add($"border-width: {Math.Clamp(style.BorderWidth.Value, 0, 12)}px");
-        if (style.BorderRadius.HasValue) parts.Add($"border-radius: {Math.Clamp(style.BorderRadius.Value, 0, 64)}px");
-        return string.Join("; ", parts);
-    }
+    string BuildUpsellStyle(UpsellElementStyle? style) =>
+        CheckoutCssHelper.BuildSanitizedUpsellStyle(style);
 
     bool IsSafeProductUrl(string? url)
     {

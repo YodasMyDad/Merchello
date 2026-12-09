@@ -35,6 +35,16 @@ public interface ICheckoutValidator
     Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request);
 
     /// <summary>
+    /// Asynchronously validates a checkout address request using async runtime store settings and locality region checks.
+    /// </summary>
+    /// <param name="request">The save addresses request to validate.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Dictionary of validation errors (field key -> error message). Empty if valid.</returns>
+    Task<Dictionary<string, string>> ValidateAddressRequestAsync(
+        SaveAddressesRequestDto request,
+        CancellationToken ct = default) => Task.FromResult(ValidateAddressRequest(request));
+
+    /// <summary>
     /// Validates a single address.
     /// </summary>
     /// <param name="address">The address to validate.</param>

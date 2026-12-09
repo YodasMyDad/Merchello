@@ -65,6 +65,7 @@ public class CheckoutBasketDto
     public AddressDto? ShippingAddress { get; set; }
     public List<AppliedDiscountDto> AppliedDiscounts { get; set; } = [];
     public List<BasketErrorDto> Errors { get; set; } = [];
+    public List<string> Warnings { get; set; } = [];
     public bool IsEmpty { get; set; }
 }
 

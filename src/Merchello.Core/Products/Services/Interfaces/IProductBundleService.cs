@@ -23,6 +23,14 @@ public interface IProductBundleService
         CancellationToken ct = default) =>
         CalculateBundleAvailableStockAsync(bundleProductId, warehouseId, ct);
 
+    Task<int> CalculateBundleAvailableStockAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations,
+        CancellationToken ct = default) =>
+        CalculateBundleAvailableStockAsync(bundleProductId, warehouseId, alreadyAllocatedComponentStock, ct);
+
     Task<decimal> CalculateBundleCogsAsync(Guid bundleProductId, CancellationToken ct = default);
 
     Task<List<BundleExplosionLine>> ExplodeBundleAsync(Guid bundleProductId, int bundleQuantity, CancellationToken ct = default);

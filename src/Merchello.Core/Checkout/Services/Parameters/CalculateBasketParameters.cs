@@ -48,4 +48,11 @@ public class CalculateBasketParameters
     /// Optional selected payment method alias for payment method fee / surcharge calculation.
     /// </summary>
     public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears any previously persisted selected payment provider/method
+    /// from protected basket metadata so stale payment fees are removed (e.g. null selection,
+    /// zero-total orders, or express checkout).
+    /// </summary>
+    public bool ClearPaymentMethodSelection { get; init; }
 }

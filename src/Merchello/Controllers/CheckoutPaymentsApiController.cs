@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Filters;
 using Merchello.Routing;
 using Merchello.Services;
@@ -26,8 +27,11 @@ namespace Merchello.Controllers;
 public class CheckoutPaymentsApiController(
     ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
+    private const int MaxPaymentRequestsPerMinute = 30;
+    private static readonly TimeSpan PaymentRateLimitWindow = TimeSpan.FromMinutes(1);
     [HttpGet("payment-methods")]
     [ProducesResponseType<IReadOnlyCollection<PaymentMethodDto>>(StatusCodes.Status200OK)]
     public Task<IReadOnlyCollection<PaymentMethodDto>> GetPaymentMethods(CancellationToken cancellationToken = default) =>
@@ -40,11 +44,18 @@ public class CheckoutPaymentsApiController(
     public async Task<IActionResult> CreatePaymentSession(
         Guid invoiceId,
         [FromBody] InitiatePaymentDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.CreatePaymentSessionAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("pay-invoice"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.CreatePaymentSessionAsync(
             invoiceId,
             request,
             cancellationToken));
+    }
 
     [HttpGet("return")]
     [ProducesResponseType<PaymentReturnResultDto>(StatusCodes.Status200OK)]
@@ -73,8 +84,15 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> InitiatePayment(
         [FromBody] InitiatePaymentDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.InitiatePaymentAsync(request, cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("pay"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.InitiatePaymentAsync(request, cancellationToken));
+    }
 
     [HttpPost("process-payment")]
     [ProducesResponseType<ProcessPaymentResultDto>(StatusCodes.Status200OK)]
@@ -82,8 +100,15 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ProcessPayment(
         [FromBody] ProcessPaymentDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.ProcessPaymentAsync(request, cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("process-payment"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessPaymentAsync(request, cancellationToken));
+    }
 
     [HttpPost("process-direct-payment")]
     [ProducesResponseType<ProcessPaymentResultDto>(StatusCodes.Status200OK)]
@@ -91,8 +116,15 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ProcessDirectPayment(
         [FromBody] ProcessDirectPaymentDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.ProcessDirectPaymentAsync(request, cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("process-direct"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessDirectPaymentAsync(request, cancellationToken));
+    }
 
     [HttpGet("express-methods")]
     [ProducesResponseType<IReadOnlyCollection<ExpressCheckoutMethodDto>>(StatusCodes.Status200OK)]
@@ -105,10 +137,17 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ProcessExpressCheckout(
         [FromBody] ExpressCheckoutRequestDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.ProcessExpressCheckoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("express"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessExpressCheckoutAsync(
             request,
             cancellationToken));
+    }
 
     [HttpGet("express-config")]
     [ProducesResponseType<ExpressCheckoutConfigDto>(StatusCodes.Status200OK)]
@@ -131,10 +170,17 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateExpressPaymentIntent(
         [FromBody] ExpressPaymentIntentRequestDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.CreateExpressPaymentIntentAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("express-intent"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.CreateExpressPaymentIntentAsync(
             request,
             cancellationToken));
+    }
 
     [HttpPost("{providerAlias}/create-order")]
     [ProducesResponseType<CreateWidgetOrderResultDto>(StatusCodes.Status200OK)]
@@ -142,11 +188,18 @@ public class CheckoutPaymentsApiController(
     public async Task<IActionResult> CreateWidgetOrder(
         string providerAlias,
         [FromBody] CreateWidgetOrderDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.CreateWidgetOrderAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("widget-create"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.CreateWidgetOrderAsync(
             providerAlias,
             request,
             cancellationToken));
+    }
 
     [HttpPost("{providerAlias}/capture-order")]
     [ProducesResponseType<CaptureWidgetOrderResultDto>(StatusCodes.Status200OK)]
@@ -154,11 +207,18 @@ public class CheckoutPaymentsApiController(
     public async Task<IActionResult> CaptureWidgetOrder(
         string providerAlias,
         [FromBody] CaptureWidgetOrderDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.CaptureWidgetOrderAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("widget-capture"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.CaptureWidgetOrderAsync(
             providerAlias,
             request,
             cancellationToken));
+    }
 
     [HttpPost("worldpay/apple-pay-validate")]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
@@ -244,20 +304,34 @@ public class CheckoutPaymentsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ProcessSavedPayment(
         [FromBody] ProcessSavedPaymentMethodDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.ProcessSavedPaymentAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("saved-pay"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessSavedPaymentAsync(
             request,
             cancellationToken));
+    }
 
     [HttpPost("complete-free-order")]
     [ProducesResponseType<ProcessPaymentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CompleteFreeOrder(
         [FromBody] CompleteZeroTotalCheckoutDto? request = null,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.CompleteZeroTotalCheckoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("free-order"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.CompleteZeroTotalCheckoutAsync(
             request,
             cancellationToken));
+    }
 
     [HttpPost("payment-method")]
     [ProducesResponseType<CheckoutBasketDto>(StatusCodes.Status200OK)]
@@ -268,6 +342,30 @@ public class CheckoutPaymentsApiController(
         ToActionResult(await checkoutPaymentsOrchestrationService.SelectPaymentMethodAsync(
             request,
             cancellationToken));
+
+    private bool TryAcquirePaymentRateLimit(string bucket)
+    {
+        if (rateLimiter == null)
+        {
+            return true;
+        }
+
+        var ip = HttpContext?.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(ip))
+        {
+            return true;
+        }
+
+        var result = rateLimiter.TryAcquire($"checkout-pay:{bucket}:{ip}", MaxPaymentRequestsPerMinute, PaymentRateLimitWindow);
+        return result.IsAllowed;
+    }
+
+    private IActionResult TooManyPaymentRequests() =>
+        StatusCode(StatusCodes.Status429TooManyRequests, new ProcessPaymentResultDto
+        {
+            Success = false,
+            ErrorMessage = "Too many payment attempts. Please wait a moment and try again."
+        });
 
     private IActionResult ToActionResult(CheckoutApiResult result)
     {

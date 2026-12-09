@@ -44,23 +44,51 @@ public class CheckoutDtoMapper(
         var displayDecimalPlaces = displayContext.DecimalPlaces;
         var exchangeRate = displayContext.ExchangeRate;
 
+        // Honor Market-level PricesIncludeTax override and B2B tax exemption across all line items, add-ons, and discounts
+        var protectedData = basket.GetProtectedExtendedData();
+        var parsedExempt = false;
+        var hasExplicitExempt = protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+                                bool.TryParse(rawExempt, out parsedExempt);
+        var isTaxExemptBasket = hasExplicitExempt
+            ? parsedExempt
+            : basket.IsTaxExempt || (basket.Tax == 0m &&
+                                     basket.AdjustedSubTotal > 0m &&
+                                     basket.LineItems.Any(li =>
+                                         li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                                         li.IsTaxable && li.TaxRate > 0m));
+        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
+            ? basket.PricesIncludeTax
+            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        var effectiveContext = displayContext with
+        {
+            CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,
+            DisplayPricesIncTax = isTaxExemptBasket && !effectiveCatalogPricesIncludeTax
+                ? false
+                : displayContext.DisplayPricesIncTax,
+            IsShippingTaxable = isTaxExemptBasket ? false : displayContext.IsShippingTaxable,
+            ShippingTaxRate = isTaxExemptBasket
+                ? 0m
+                : (displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate)
+        };
+
         var lineItems = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product
                       || li.LineItemType == LineItemType.Custom
-                      || li.LineItemType == LineItemType.Addon)
+                      || li.LineItemType == LineItemType.Addon
+                      || li.LineItemType == LineItemType.GiftCard)
             .Select(li =>
             {
                 var storeUnitPrice = li.Amount;
                 var storeLineTotal = li.Amount * li.Quantity;
-                var displayUnitPrice = li.GetDisplayLineItemUnitPrice(displayContext, currencyService);
-                var displayLineTotal = li.GetDisplayLineItemTotal(displayContext, currencyService);
+                var displayUnitPrice = li.GetDisplayLineItemUnitPrice(effectiveContext, currencyService);
+                var displayLineTotal = li.GetDisplayLineItemTotal(effectiveContext, currencyService);
                 var displayUnitPriceWithAddons = li.GetDisplayLineItemUnitPriceWithAddons(
                     basket.LineItems,
-                    displayContext,
+                    effectiveContext,
                     currencyService);
                 var displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(
                     basket.LineItems,
-                    displayContext,
+                    effectiveContext,
                     currencyService);
                 li.ExtendedData.TryGetValue("ImageUrl", out var imageUrlObj);
                 var autoAddRuleId = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var autoAddObj) &&
@@ -123,19 +151,17 @@ public class CheckoutDtoMapper(
             })
             .ToList();
 
-        // Use basket's effective shipping tax rate when context rate is null (proportional mode)
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
-
         var basketProductItems = basket.LineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .ToList();
         var totalProductAmount = basketProductItems.Sum(li => li.Amount * li.Quantity);
         var orderLevelEffectiveTaxRatePercent = totalProductAmount > 0m
             ? basketProductItems
-                .Where(li => li.IsTaxable && li.TaxRate > 0m)
+                .Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductAmount
+            : 0m;
+        var effectivePaymentFeeTaxRate = (basket.PaymentFee ?? 0m) > 0m && basket.PaymentFeeTax > 0m
+            ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
             : 0m;
 
         var appliedDiscounts = basket.LineItems
@@ -159,9 +185,15 @@ public class CheckoutDtoMapper(
                         ? effectiveContext.ShippingTaxRate
                         : null;
                 }
+                else if (li.IsPaymentFeeDiscount())
+                {
+                    applicableTaxRate = effectivePaymentFeeTaxRate > 0m ? effectivePaymentFeeTaxRate : null;
+                }
                 else if (linkedItem != null)
                 {
-                    applicableTaxRate = linkedItem is { IsTaxable: true, TaxRate: > 0m } ? linkedItem.TaxRate : null;
+                    applicableTaxRate = linkedItem is { IsTaxable: true, TaxRate: > 0m } && linkedItem.LineItemType != LineItemType.GiftCard
+                        ? linkedItem.TaxRate
+                        : null;
                 }
                 else
                 {
@@ -316,7 +348,7 @@ public class CheckoutDtoMapper(
             ShippingOptions = group.AvailableShippingOptions.Select(opt =>
             {
                 var displayCost = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
-                    opt.Cost, effectiveContext, currencyService);
+                    opt.Cost, effectiveContext, currencyService, opt.RatesIncludeTax);
                 return new CheckoutShippingOptionDto
                 {
                     Id = opt.ShippingOptionId,
@@ -336,6 +368,9 @@ public class CheckoutDtoMapper(
                     AllowsDeliveryDateSelection = opt.AllowsDeliveryDateSelection,
                     MinDeliveryDays = opt.MinDeliveryDays,
                     MaxDeliveryDays = opt.MaxDeliveryDays,
+                    MinDeliveryDate = opt.MinDeliveryDate,
+                    MaxDeliveryDate = opt.MaxDeliveryDate,
+                    NextDayCutOffTime = opt.NextDayCutOffTime?.ToString(@"hh\:mm"),
                     AllowedDaysOfWeek = opt.AllowedDaysOfWeek,
                     IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed
                 };
@@ -352,7 +387,12 @@ public class CheckoutDtoMapper(
 
     public AddressDto? MapAddressToDto(Address? address)
     {
-        if (address == null || string.IsNullOrWhiteSpace(address.Name))
+        if (address == null ||
+            (string.IsNullOrWhiteSpace(address.Name) &&
+             string.IsNullOrWhiteSpace(address.AddressOne) &&
+             string.IsNullOrWhiteSpace(address.TownCity) &&
+             string.IsNullOrWhiteSpace(address.PostalCode) &&
+             string.IsNullOrWhiteSpace(address.CountryCode)))
         {
             return null;
         }
@@ -396,22 +436,27 @@ public class CheckoutDtoMapper(
         confirmation.DisplayCurrencyCode = currency;
         confirmation.DisplayCurrencySymbol = symbol;
         confirmation.CurrencyDecimalPlaces = decimalPlaces;
-        confirmation.DisplayPricesIncTax = displayContext.DisplayPricesIncTax;
+        var effectiveDisplayPricesIncTax = confirmation.IsTaxExempt && !confirmation.PricesIncludeTax
+            ? false
+            : displayContext.DisplayPricesIncTax;
+        confirmation.DisplayPricesIncTax = effectiveDisplayPricesIncTax;
 
         // Ensure display amounts match the locked invoice amounts directly
         confirmation.DisplayTotal = confirmation.Total;
         confirmation.DisplaySubTotal = confirmation.SubTotal;
         confirmation.DisplayShipping = confirmation.Shipping;
+        confirmation.DisplayPaymentFee = confirmation.PaymentFee;
         confirmation.DisplayTax = confirmation.Tax;
         confirmation.DisplayDiscount = confirmation.Discount;
 
         confirmation.FormattedDisplayTotal = currencyService.FormatWithSymbol(confirmation.DisplayTotal, symbol, decimalPlaces);
         confirmation.FormattedDisplaySubTotal = currencyService.FormatWithSymbol(confirmation.DisplaySubTotal, symbol, decimalPlaces);
         confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(confirmation.DisplayShipping, symbol, decimalPlaces);
+        confirmation.FormattedDisplayPaymentFee = currencyService.FormatWithSymbol(confirmation.DisplayPaymentFee, symbol, decimalPlaces);
         confirmation.FormattedDisplayTax = currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, decimalPlaces);
         confirmation.FormattedDisplayDiscount = currencyService.FormatWithSymbol(confirmation.DisplayDiscount, symbol, decimalPlaces);
 
-        if (displayContext.DisplayPricesIncTax && confirmation.DisplayTax > 0)
+        if (effectiveDisplayPricesIncTax && confirmation.DisplayTax > 0)
         {
             confirmation.TaxIncludedMessage = $"Including {currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, decimalPlaces)} in taxes";
         }
@@ -434,9 +479,9 @@ public class CheckoutDtoMapper(
             li.FormattedDisplayLineTotalWithAddons = currencyService.FormatWithSymbol(displayLineTotalWithAddons, symbol, decimalPlaces);
         }
 
-        // Calculate tax-inclusive subtotal from line items (never double-tax when invoice prices already include tax)
-        var shouldAddTaxToItems = displayContext.DisplayPricesIncTax && !confirmation.PricesIncludeTax;
-        var shouldAddTaxToShipping = displayContext.DisplayPricesIncTax && !confirmation.ShippingPricesIncludeTax && !displayContext.ShippingPricesIncludeTax;
+        // Calculate tax-inclusive subtotal from line items (never double-tax when invoice prices already include tax or invoice is tax-exempt)
+        var shouldAddTaxToItems = effectiveDisplayPricesIncTax && !confirmation.PricesIncludeTax && !confirmation.IsTaxExempt;
+        var shouldAddTaxToShipping = effectiveDisplayPricesIncTax && !confirmation.ShippingPricesIncludeTax && !displayContext.ShippingPricesIncludeTax && !confirmation.IsTaxExempt;
 
         var (rawTaxInclusiveSubTotal, productItemCount) = confirmation.LineItems
             .GetRawTaxInclusiveSubTotal(shouldAddTaxToItems, currencyService, currency);
@@ -445,7 +490,7 @@ public class CheckoutDtoMapper(
         var taxInclusiveShipping = confirmation.DisplayShipping;
         var taxInclusiveDiscount = confirmation.DisplayDiscount;
 
-        if (displayContext.DisplayPricesIncTax)
+        if (effectiveDisplayPricesIncTax && !confirmation.IsTaxExempt)
         {
             // Prefer the invoice's own locked EffectiveShippingTaxRate over the visitor's live storefront cookie location
             var shippingTaxRate = confirmation.EffectiveShippingTaxRate
@@ -473,13 +518,14 @@ public class CheckoutDtoMapper(
             }
         }
 
-        // Use centralized reconciliation method
+        // Use centralized reconciliation method (excluding payment fee from subtotal reconciliation)
         var taxInclusiveSubTotal = DisplayCurrencyExtensions.ReconcileTaxInclusiveSubTotal(
             rawTaxInclusiveSubTotal,
             productItemCount,
             confirmation.DisplayTotal,
             taxInclusiveShipping,
-            taxInclusiveDiscount);
+            taxInclusiveDiscount,
+            confirmation.DisplayPaymentFee);
 
         confirmation.TaxInclusiveDisplaySubTotal = taxInclusiveSubTotal;
         confirmation.FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(taxInclusiveSubTotal, symbol, decimalPlaces);

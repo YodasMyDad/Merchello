@@ -40,6 +40,9 @@ public class ShippingQuoteService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null) : IShippingQuoteService
 {
+    internal const int MaxExpandedPackagesPerLineItem = 200;
+    internal const int MaxPackagesPerShipment = 500;
+
     private static readonly TimeSpan _quoteCacheTtl = TimeSpan.FromMinutes(10);
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
@@ -62,34 +65,83 @@ public class ShippingQuoteService(
         string? regionCode = null,
         CancellationToken cancellationToken = default)
     {
-        (ShippingQuoteRequest request, List<BasketError> requestErrors) = await BuildRequestAsync(basket, countryCode, regionCode, cancellationToken);
+        var missingProductReferences = basket.LineItems
+            .Where(item => item.LineItemType == LineItemType.Product && !item.ProductId.HasValue)
+            .ToList();
 
-        foreach (var error in requestErrors)
+        foreach (var missing in missingProductReferences)
         {
-            basket.Errors.Add(error);
+            basket.Errors.Add(new BasketError
+            {
+                Message = "Unable to find related product (Missing line item product id), so unable to calculate shipping.",
+                RelatedLineItemId = missing.Id,
+                IsShippingError = true
+            });
         }
 
-        if (!request.Items.Any())
+        var shippableLineItems = basket.LineItems
+            .Where(item => item.LineItemType == LineItemType.Product && item.ProductId.HasValue && !IsDigitalLineItem(item))
+            .ToList();
+
+        if (shippableLineItems.Count == 0)
         {
             return [];
         }
 
-        // Build cache key from basket contents and destination (store-partitioned + includes subtotal/discount for price-tier sensitivity)
-        var effectiveCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-            ? request.CurrencyCode
-            : await GetStoreCurrencyCodeAsync(cancellationToken);
-        var cacheKey = BuildCacheKey(basket, countryCode, regionCode, effectiveCurrency);
+        // Build cache key from in-memory basket contents, pricing/tax flags, and destination BEFORE running
+        // expensive provider instantiation and multi-include EF Core product queries.
+        var effectiveCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
+        var cacheKey = BuildCacheKey(basket, shippableLineItems, countryCode, regionCode, effectiveCurrency);
         var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
         var cacheTags = storeId != Guid.Empty
             ? new[] { Constants.CacheTags.ShippingQuotes, StoreCacheKeyHelper.BuildStoreTag(storeId) }
             : new[] { Constants.CacheTags.ShippingQuotes };
 
-        var quotes = await cacheService.GetOrCreateAsync(
+        List<BasketError>? unresolvedProductErrors = null;
+
+        var quotes = await cacheService.GetOrCreateAsync<List<ShippingRateQuote>>(
             cacheKey,
-            async ct => await FetchQuotesFromProvidersAsync(request, ct),
+            async ct =>
+            {
+                var (request, requestErrors, enabledProviders) = await BuildRequestAsync(
+                    basket,
+                    shippableLineItems,
+                    countryCode,
+                    regionCode,
+                    effectiveCurrency,
+                    ct);
+
+                if (requestErrors.Count > 0)
+                {
+                    unresolvedProductErrors = requestErrors;
+                }
+
+                if (request.Items.Count == 0)
+                {
+                    return [];
+                }
+
+                return await FetchQuotesFromProvidersAsync(request, enabledProviders, ct);
+            },
             _quoteCacheTtl,
             cacheTags,
             cancellationToken);
+
+        if (unresolvedProductErrors is { Count: > 0 })
+        {
+            foreach (var error in unresolvedProductErrors)
+            {
+                basket.Errors.Add(error);
+            }
+
+            // Do not retain a quote result built while one or more products failed to resolve
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        }
+        else if (quotes.Any(q => q.Errors.Count > 0 && q.ServiceLevels.Count == 0))
+        {
+            // Do not cache transient carrier errors that returned no usable rates (M9)
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        }
 
         return quotes;
     }
@@ -119,7 +171,7 @@ public class ShippingQuoteService(
             ? new[] { Constants.CacheTags.ShippingQuotes, StoreCacheKeyHelper.BuildStoreTag(storeId) }
             : new[] { Constants.CacheTags.ShippingQuotes };
 
-        var quotes = await cacheService.GetOrCreateAsync(
+        var quotes = await cacheService.GetOrCreateAsync<List<ShippingRateQuote>>(
             cacheKey,
             async ct => await FetchQuotesForWarehouseAsync(
                 parameters.WarehouseId,
@@ -135,6 +187,12 @@ public class ShippingQuoteService(
             _quoteCacheTtl,
             cacheTags,
             cancellationToken);
+
+        if (quotes.Any(q => q.Errors.Count > 0 && q.ServiceLevels.Count == 0))
+        {
+            // Do not cache transient carrier errors that returned no usable rates (M9)
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        }
 
         return quotes;
     }
@@ -279,23 +337,36 @@ public class ShippingQuoteService(
             : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";
     }
 
-    private string BuildCacheKey(Basket basket, string countryCode, string? regionCode, string? currencyCode)
+    private string BuildCacheKey(
+        Basket basket,
+        IReadOnlyList<LineItem> shippableLineItems,
+        string countryCode,
+        string? regionCode,
+        string? currencyCode)
     {
-        // Create a deterministic key based on basket contents, pricing/discounts, and destination
-        var productIds = string.Join("-", basket.LineItems
-            .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue)
+        // Create a deterministic key based on basket contents, pricing/discounts, tax flags, and destination
+        var productItems = string.Join("-", shippableLineItems
             .OrderBy(li => li.ProductId)
-            .Select(li => $"{li.ProductId}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}"));
+            .ThenBy(li => li.Sku, StringComparer.Ordinal)
+            .ThenBy(li => li.Id)
+            .Select(li =>
+                $"{li.ProductId}:{li.Sku}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}:{li.IsTaxable}:{li.TaxRate.ToString(CultureInfo.InvariantCulture)}"));
 
         // Include add-on line items in cache key (they affect weight and price-tier totals)
-        var addonIds = string.Join("-", basket.LineItems
+        var addonItems = string.Join("-", basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Addon)
-            .OrderBy(li => li.Sku)
-            .Select(li => $"{li.Sku}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}"));
+            .OrderBy(li => li.Sku, StringComparer.Ordinal)
+            .ThenBy(li => li.GetParentLineItemId())
+            .ThenBy(li => li.DependantLineItemSku, StringComparer.Ordinal)
+            .ThenBy(li => li.Id)
+            .Select(li =>
+                $"{li.Sku}:{li.GetParentLineItemId()}:{li.DependantLineItemSku}:{li.Quantity}:{li.Amount.ToString(CultureInfo.InvariantCulture)}:{GetDecimalFromExtendedData(li.ExtendedData, Constants.ExtendedDataKeys.WeightKg).ToString(CultureInfo.InvariantCulture)}"));
 
-        var destination = string.IsNullOrEmpty(regionCode)
-            ? countryCode
-            : $"{countryCode}-{regionCode}";
+        var normalizedCountry = countryCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        var normalizedRegion = regionCode?.Trim().ToUpperInvariant();
+        var destination = string.IsNullOrEmpty(normalizedRegion)
+            ? normalizedCountry
+            : $"{normalizedCountry}-{normalizedRegion}";
 
         var postalCode = basket.ShippingAddress?.PostalCode?.Trim().ToUpperInvariant();
         if (!string.IsNullOrEmpty(postalCode))
@@ -303,12 +374,19 @@ public class ShippingQuoteService(
             destination = $"{destination}-{postalCode}";
         }
 
-        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
+        var city = basket.ShippingAddress?.TownCity?.Trim().ToUpperInvariant();
+        if (!string.IsNullOrEmpty(city))
+        {
+            destination = $"{destination}-{city}";
+        }
 
-        // Include subtotal/discount in content hash so order-value shipping tiers never serve stale cached quotes
-        var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}";
+        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
+        var isTaxExemptBasket = IsTaxExemptBasket(basket);
+
+        // Include subtotal/discount/tax/currency flags in content hash so order-value shipping tiers never serve stale cached quotes
+        var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}|{isTaxExemptBasket}|{basket.Currency}";
         var contentHash = Convert.ToHexString(
-            SHA256.HashData(Encoding.UTF8.GetBytes($"{productIds}|{addonIds}|{totalsPart}")))[..16];
+            SHA256.HashData(Encoding.UTF8.GetBytes($"{productItems}|{addonItems}|{totalsPart}")))[..16];
 
         var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
         var suffix = $"{basket.Id}:{destination}:{currency}:{contentHash}";
@@ -319,9 +397,9 @@ public class ShippingQuoteService(
 
     private async Task<List<ShippingRateQuote>> FetchQuotesFromProvidersAsync(
         ShippingQuoteRequest request,
+        IReadOnlyCollection<RegisteredShippingProvider> providers,
         CancellationToken cancellationToken)
     {
-        IReadOnlyCollection<RegisteredShippingProvider> providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
         List<ShippingRateQuote> quotes = [];
 
         // Collect all unique shipping options from all items in the request
@@ -497,47 +575,15 @@ public class ShippingQuoteService(
         return quote with { ServiceLevels = filteredLevels };
     }
 
-    private async Task<(ShippingQuoteRequest Request, List<BasketError> Errors)> BuildRequestAsync(
+    private async Task<(ShippingQuoteRequest Request, List<BasketError> Errors, IReadOnlyCollection<RegisteredShippingProvider> Providers)> BuildRequestAsync(
         Basket basket,
+        IReadOnlyList<LineItem> lineItems,
         string countryCode,
         string? regionCode,
+        string storeCurrencyCode,
         CancellationToken cancellationToken)
     {
         List<BasketError> errors = [];
-
-        var missingProductReferences = basket.LineItems
-            .Where(item => item.LineItemType == LineItemType.Product && !item.ProductId.HasValue)
-            .ToList();
-
-        foreach (var missing in missingProductReferences)
-        {
-            errors.Add(new BasketError
-            {
-                Message = "Unable to find related product (Missing line item product id), so unable to calculate shipping.",
-                RelatedLineItemId = missing.Id,
-                IsShippingError = true
-            });
-        }
-
-        var lineItems = basket.LineItems
-            .Where(item => item.LineItemType == LineItemType.Product && item.ProductId.HasValue && !IsDigitalLineItem(item))
-            .ToList();
-
-        if (!lineItems.Any())
-        {
-            return (new ShippingQuoteRequest
-            {
-                BasketId = basket.Id,
-                CountryCode = countryCode,
-                RegionCode = regionCode,
-                PostalCode = basket.ShippingAddress?.PostalCode,
-                City = basket.ShippingAddress?.TownCity,
-                DestinationAddress = basket.ShippingAddress,
-                CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
-                Items = Array.Empty<ShippingQuoteItem>(),
-                Packages = Array.Empty<ShipmentPackage>()
-            }, errors);
-        }
 
         // Build lookup of provider capabilities (UsesLiveRates) by provider key - only enabled providers
         var providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
@@ -577,6 +623,8 @@ public class ShippingQuoteService(
 
         foreach (var lineItem in lineItems)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
             {
                 errors.Add(new BasketError
@@ -594,7 +642,7 @@ public class ShippingQuoteService(
             var productPackages = GetEffectivePackages(product);
             var addonWeightPerUnit = basket.LineItems
                 .Where(li => li.IsAddonLinkedToParent(lineItem))
-                .Select(li => GetDecimalFromExtendedData(li.ExtendedData, "WeightKg"))
+                .Select(li => GetDecimalFromExtendedData(li.ExtendedData, Constants.ExtendedDataKeys.WeightKg))
                 .Where(weight => weight > 0m)
                 .Sum();
             var quantity = Math.Max(lineItem.Quantity, 1);
@@ -613,16 +661,19 @@ public class ShippingQuoteService(
 
             // Add-on weight is merged into the first physical package for each unit,
             // so carrier requests don't include synthetic extra packages.
-            AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit);
+            AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit, cancellationToken);
         }
 
-        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
-        var subtotal = lineItems.Sum(item => item.Amount * item.Quantity);
-        var isTaxExemptBasket = basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-                                bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
+        var linkedAddons = basket.LineItems
+            .Where(addon => addon.LineItemType == LineItemType.Addon &&
+                            lineItems.Any(parent => addon.IsAddonLinkedToParent(parent)))
+            .ToList();
+        var subtotal = lineItems.Sum(item => item.Amount * item.Quantity) +
+                       linkedAddons.Sum(addon => addon.Amount * addon.Quantity);
+        var isTaxExemptBasket = IsTaxExemptBasket(basket);
         var itemsTax = basket.PricesIncludeTax || isTaxExemptBasket
             ? 0m
-            : lineItems
+            : lineItems.Concat(linkedAddons)
                 .Where(item => item.IsTaxable && item.TaxRate > 0m)
                 .Sum(item => _currencyService.Round(item.Amount * item.Quantity * (item.TaxRate / 100m), storeCurrencyCode));
 
@@ -641,44 +692,126 @@ public class ShippingQuoteService(
             Packages = packages
         };
 
-        return (request, errors);
+        return (request, errors, providers);
     }
 
-    private static void AddPackagesForLineItem(
+    private static bool IsTaxExemptBasket(Basket basket) =>
+        basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
+        bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
+
+    internal static void AddPackagesForLineItem(
         List<ShipmentPackage> packages,
         List<ProductPackage> productPackages,
         int quantity,
-        decimal addonWeightPerUnit)
+        decimal addonWeightPerUnit,
+        CancellationToken cancellationToken = default)
     {
-        for (var qty = 0; qty < quantity; qty++)
-        {
-            var unitPackages = productPackages
-                .Select(pkg => new ShipmentPackage(
-                    pkg.Weight,
-                    pkg.LengthCm,
-                    pkg.WidthCm,
-                    pkg.HeightCm))
-                .ToList();
+        cancellationToken.ThrowIfCancellationRequested();
 
-            if (addonWeightPerUnit > 0m)
+        if (quantity <= 0)
+        {
+            return;
+        }
+
+        if (productPackages.Count == 0)
+        {
+            if (addonWeightPerUnit <= 0m)
             {
-                if (unitPackages.Count > 0)
+                return;
+            }
+
+            if (quantity <= MaxExpandedPackagesPerLineItem &&
+                (long)packages.Count + quantity <= MaxPackagesPerShipment)
+            {
+                for (var qty = 0; qty < quantity; qty++)
                 {
-                    var firstPackage = unitPackages[0];
-                    unitPackages[0] = new ShipmentPackage(
-                        firstPackage.WeightKg + addonWeightPerUnit,
-                        firstPackage.LengthCm,
-                        firstPackage.WidthCm,
-                        firstPackage.HeightCm);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    packages.Add(new ShipmentPackage(addonWeightPerUnit));
                 }
-                else
+            }
+            else
+            {
+                AddConsolidatedWeightPackage(packages, addonWeightPerUnit * quantity, lengthCm: null, widthCm: null, heightCm: null);
+            }
+
+            return;
+        }
+
+        var expandedCount = (long)quantity * productPackages.Count;
+        var canExpandPerUnit = expandedCount <= MaxExpandedPackagesPerLineItem &&
+                               (long)packages.Count + expandedCount <= MaxPackagesPerShipment;
+
+        if (canExpandPerUnit)
+        {
+            for (var qty = 0; qty < quantity; qty++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                for (var i = 0; i < productPackages.Count; i++)
                 {
-                    unitPackages.Add(new ShipmentPackage(addonWeightPerUnit));
+                    var pkg = productPackages[i];
+                    var unitWeight = i == 0 && addonWeightPerUnit > 0m
+                        ? pkg.Weight + addonWeightPerUnit
+                        : pkg.Weight;
+
+                    packages.Add(new ShipmentPackage(
+                        unitWeight,
+                        pkg.LengthCm,
+                        pkg.WidthCm,
+                        pkg.HeightCm));
                 }
             }
 
-            packages.AddRange(unitPackages);
+            return;
         }
+
+        // Consolidate per-template weights so allocations stay bounded while preserving exact total weight.
+        if ((long)packages.Count + productPackages.Count <= MaxPackagesPerShipment)
+        {
+            for (var i = 0; i < productPackages.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var pkg = productPackages[i];
+                var unitWeight = i == 0 && addonWeightPerUnit > 0m
+                    ? pkg.Weight + addonWeightPerUnit
+                    : pkg.Weight;
+
+                packages.Add(new ShipmentPackage(
+                    unitWeight * quantity,
+                    pkg.LengthCm,
+                    pkg.WidthCm,
+                    pkg.HeightCm));
+            }
+        }
+        else
+        {
+            var totalLineWeight = (productPackages.Sum(p => p.Weight) + (addonWeightPerUnit > 0m ? addonWeightPerUnit : 0m)) * quantity;
+            var firstPkg = productPackages[0];
+            AddConsolidatedWeightPackage(packages, totalLineWeight, firstPkg.LengthCm, firstPkg.WidthCm, firstPkg.HeightCm);
+        }
+    }
+
+    private static void AddConsolidatedWeightPackage(
+        List<ShipmentPackage> packages,
+        decimal weightKg,
+        decimal? lengthCm,
+        decimal? widthCm,
+        decimal? heightCm)
+    {
+        if (packages.Count < MaxPackagesPerShipment)
+        {
+            packages.Add(new ShipmentPackage(weightKg, lengthCm, widthCm, heightCm));
+            return;
+        }
+
+        // Shipment already at package cap: fold remaining weight into the last package so total weight remains exact.
+        var lastIndex = packages.Count - 1;
+        var last = packages[lastIndex];
+        packages[lastIndex] = new ShipmentPackage(
+            last.WeightKg + weightKg,
+            last.LengthCm ?? lengthCm,
+            last.WidthCm ?? widthCm,
+            last.HeightCm ?? heightCm);
     }
 
     private static ShippingProductSnapshot BuildProductSnapshot(

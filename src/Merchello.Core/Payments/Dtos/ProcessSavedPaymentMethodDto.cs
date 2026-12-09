@@ -30,4 +30,9 @@ public class ProcessSavedPaymentMethodDto
     /// Whether the customer authorized recurring billing (enforced server-side when order contains subscriptions).
     /// </summary>
     public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// Optional provider payment intent/transaction ID confirmed on-session after a 3DS / SCA RequiresAction challenge.
+    /// </summary>
+    public string? ConfirmedPaymentIntentId { get; set; }
 }

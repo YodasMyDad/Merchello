@@ -3,9 +3,9 @@ import {
   CheckoutApiClient,
   checkoutApi,
   resolveCheckoutBaseUrl,
-  resolveStoreHomeUrl,
 } from "../api/checkout-api.js";
 import type {
+  CheckoutPaymentOptionsDto,
   AddressDto,
   CheckoutBasketDto,
   CheckoutEngineState,
@@ -149,7 +149,10 @@ function createInitialLookupState(): CheckoutEngineState["shippingLookup"] {
 function extractShippingSelections(groups: ShippingGroupDto[], existing: Record<string, string>): Record<string, string> {
   const selections: Record<string, string> = {};
   for (const group of groups) {
-    if (group.selectedShippingOptionId) {
+    if (
+      group.selectedShippingOptionId &&
+      group.shippingOptions.some((o) => o.selectionKey === group.selectedShippingOptionId)
+    ) {
       selections[group.groupId] = group.selectedShippingOptionId;
     } else if (existing[group.groupId] && group.shippingOptions.some((o) => o.selectionKey === existing[group.groupId])) {
       selections[group.groupId] = existing[group.groupId];
@@ -160,15 +163,40 @@ function extractShippingSelections(groups: ShippingGroupDto[], existing: Record<
   return selections;
 }
 
-function extractDeliveryDates(groups: ShippingGroupDto[], existing: Record<string, string>): Record<string, string> {
+function extractDeliveryDates(
+  groups: ShippingGroupDto[],
+  existing: Record<string, string>,
+  selections?: Record<string, string>,
+): Record<string, string> {
   const dates: Record<string, string> = {};
   for (const group of groups) {
+    const selectedKey = selections?.[group.groupId] ?? group.selectedShippingOptionId;
+    const selectedOption = selectedKey
+      ? group.shippingOptions.find((o) => o.selectionKey === selectedKey)
+      : undefined;
+    if (selectedOption && !selectedOption.allowsDeliveryDateSelection) {
+      continue;
+    }
     const raw = group.selectedDeliveryDate || existing[group.groupId];
     if (raw) {
       dates[group.groupId] = raw.includes("T") ? raw.slice(0, 10) : raw;
     }
   }
   return dates;
+}
+
+function resolveSavedMethodAlias(saved: StorefrontSavedMethodDto): string | null {
+  const raw = typeof saved.methodType === "number" ? saved.methodType : String(saved.methodType ?? "").trim().toLowerCase();
+  if (raw === 0 || raw === "0" || raw === "card" || raw === "cards") {
+    return "cards";
+  }
+  if (raw === 1 || raw === "1" || raw === "paypal") {
+    return "paypal";
+  }
+  if (raw === 2 || raw === "2" || raw === "bankaccount" || raw === "bank_account") {
+    return "bank_account";
+  }
+  return null;
 }
 
 export class CheckoutEngine extends EventTarget {
@@ -209,7 +237,10 @@ export class CheckoutEngine extends EventTarget {
   private _lastUpsellCurrency = "";
   private _expressError: string | null = null;
   private _isExpressProcessing = false;
+  private _isExpressRequestInFlight = false;
   private _isDisposed = false;
+  private readonly _defaultCountry: string;
+  private readonly _defaultRegion: string;
 
   constructor(
     initial: CheckoutInitialPayload,
@@ -232,6 +263,9 @@ export class CheckoutEngine extends EventTarget {
     const dto = initial.state;
     const defaultCountry = (dto.defaultCountryCode || initial.shippingCountries[0]?.code || "US").toUpperCase();
     const defaultRegion = dto.defaultRegionCode ?? "";
+    this._defaultCountry = defaultCountry;
+    this._defaultRegion = defaultRegion;
+    const requiresShipping = dto.isDigitalOnly ? false : dto.requiresShipping !== false;
 
     // Delivery-first hydration: shippingAddress is primary; fallback to billingAddress when mirrored.
     const rawShipping = dto.shippingAddress?.addressOne || dto.shippingAddress?.countryCode
@@ -248,7 +282,7 @@ export class CheckoutEngine extends EventTarget {
     const shippingAddress = mergeAddressDto(rawShipping, defaultCountry, defaultRegion);
     const billingAddress = mergeAddressDto(rawBilling, defaultCountry, defaultRegion);
     const shippingSelections = extractShippingSelections(dto.shippingGroups, dto.selectedShippingOptions);
-    const deliveryDates = extractDeliveryDates(dto.shippingGroups, dto.selectedDeliveryDates);
+    const deliveryDates = extractDeliveryDates(dto.shippingGroups, dto.selectedDeliveryDates, shippingSelections);
 
     const standardMethods = (dto.paymentMethods ?? []).filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
     const savedMethods = dto.savedPaymentMethods ?? [];
@@ -274,16 +308,16 @@ export class CheckoutEngine extends EventTarget {
       isShippingLoading: false,
       showSlowShippingMessage: false,
       shippingError: null,
-      hasCalculatedShipping: (dto.shippingGroups ?? []).length > 0 || dto.isDigitalOnly,
+      hasCalculatedShipping: (dto.shippingGroups ?? []).length > 0 || !requiresShipping,
       email: dto.memberEmail || dto.email || "",
       acceptsMarketing: dto.acceptsMarketing ?? false,
       shippingAddress,
       billingAddress,
-      billingSameAsShipping: dto.isDigitalOnly ? false : dto.shippingSameAsBilling !== false,
+      billingSameAsShipping: !requiresShipping ? false : dto.shippingSameAsBilling !== false,
       isLoggedIn: dto.isLoggedIn,
       memberEmail: dto.memberEmail ?? null,
       hasDigitalProducts: dto.hasDigitalProducts,
-      requiresShipping: dto.requiresShipping,
+      requiresShipping,
       isDigitalOnly: dto.isDigitalOnly,
       hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
       isBillingPhoneRequired: dto.billingPhoneRequired,
@@ -409,6 +443,14 @@ export class CheckoutEngine extends EventTarget {
     return typeof value === "string" && value.trim().length > 0 ? value : fallback;
   }
 
+  public formatPayButtonLabel(totalLabel: string): string {
+    const template = this.t("checkout.payNow", "Pay {amount}");
+    if (template.includes("{amount}")) {
+      return template.replace("{amount}", totalLabel);
+    }
+    return `${template} ${totalLabel}`;
+  }
+
   public get paymentHost(): PaymentHost {
     return this._paymentHost;
   }
@@ -439,14 +481,14 @@ export class CheckoutEngine extends EventTarget {
     if (this.hasStockErrors) {
       return false;
     }
-    if (this._state.isDigitalOnly) {
+    if (!this._state.requiresShipping) {
       return true;
     }
     return !this._state.basket.errors.some((e) => e.isShippingError);
   }
 
   public get allShippingSelected(): boolean {
-    if (this._state.isDigitalOnly) {
+    if (!this._state.requiresShipping) {
       return true;
     }
     if (this._state.shippingGroups.length === 0) {
@@ -465,6 +507,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public get isZeroTotalOrder(): boolean {
+    if (this.hasSubscriptionItems) {
+      return false;
+    }
     return !this._state.basket.isEmpty && (this._state.basket.total <= 0 || this._state.isFullyCoveredByGiftCards);
   }
 
@@ -481,13 +526,13 @@ export class CheckoutEngine extends EventTarget {
       s.phase === "redirecting" ||
       s.isShippingLoading ||
       s.isPaymentLoading ||
-      this._isExpressProcessing
+      this._isExpressBusy()
     );
   }
 
   public get hasRequiredAddressForPayment(): boolean {
     const s = this._state;
-    if (s.isDigitalOnly) {
+    if (!s.requiresShipping) {
       return hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired);
     }
     const needShippingPhone = s.billingSameAsShipping && s.isBillingPhoneRequired;
@@ -533,7 +578,7 @@ export class CheckoutEngine extends EventTarget {
       s.phase === "redirecting" ||
       s.isShippingLoading ||
       s.isPaymentLoading ||
-      this._isExpressProcessing
+      this._isExpressBusy()
     ) {
       return false;
     }
@@ -545,7 +590,7 @@ export class CheckoutEngine extends EventTarget {
         return false;
       }
     }
-    if (!s.isDigitalOnly) {
+    if (s.requiresShipping) {
       if (!this.allItemsShippable || !this.allShippingSelected) {
         return false;
       }
@@ -585,10 +630,10 @@ export class CheckoutEngine extends EventTarget {
     this._emitBeginAnalytics();
 
     const regionLoads: Promise<void>[] = [];
-    if (!this._state.isDigitalOnly && this._state.shippingAddress.countryCode) {
+    if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
       regionLoads.push(this.loadRegions("shipping", this._state.shippingAddress.countryCode));
     }
-    if ((this._state.isDigitalOnly || !this._state.billingSameAsShipping) && this._state.billingAddress.countryCode) {
+    if ((!this._state.requiresShipping || !this._state.billingSameAsShipping) && this._state.billingAddress.countryCode) {
       regionLoads.push(this.loadRegions("billing", this._state.billingAddress.countryCode));
     }
 
@@ -640,6 +685,9 @@ export class CheckoutEngine extends EventTarget {
     }
     if (this._lookupDebounceTimers.shipping !== null) window.clearTimeout(this._lookupDebounceTimers.shipping);
     if (this._lookupDebounceTimers.billing !== null) window.clearTimeout(this._lookupDebounceTimers.billing);
+    if (typeof document !== "undefined") {
+      document.body.style.overflow = "";
+    }
     void this._paymentHost.teardownCurrentAdapter(true);
   }
 
@@ -699,7 +747,14 @@ export class CheckoutEngine extends EventTarget {
     try {
       const res = await this._api.captureEmail(email);
       if (res.success) {
+        const isFirstCapture = !this._lastCapturedEmail;
         this._lastCapturedEmail = email;
+        if (isFirstCapture) {
+          emitCheckoutEvent("checkout:add_contact_info", {
+            currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
+            value: this._state.basket.displayTotal,
+          });
+        }
       }
     } catch (error) {
       console.debug("[CheckoutEngine] Email capture skipped:", error);
@@ -766,6 +821,9 @@ export class CheckoutEngine extends EventTarget {
 
       await this.refreshStateFromServer();
       void this.loadSavedAddresses();
+      if (this.selectedPaymentMethod?.methodAlias?.toLowerCase() === "purchaseorder") {
+        await this._checkPurchaseOrderCreditStatus();
+      }
       this.announce("Signed in successfully.");
     } catch {
       this._patch({
@@ -778,7 +836,16 @@ export class CheckoutEngine extends EventTarget {
   public async signOut(): Promise<void> {
     try {
       await this._api.signOut();
+      await this._paymentHost.teardownCurrentAdapter(true);
+      this._lastCapturedEmail = "";
+      this._lastCapturedAddressHash = "";
+      const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
+      const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._patch({
+        email: "",
+        acceptsMarketing: false,
+        shippingAddress: blankShipping,
+        billingAddress: blankBilling,
         isLoggedIn: false,
         memberEmail: null,
         savedAddresses: [],
@@ -786,6 +853,9 @@ export class CheckoutEngine extends EventTarget {
         selectedSavedMethodId: null,
         savePaymentMethod: false,
         setAsDefaultMethod: false,
+        paymentSession: null,
+        invoiceId: null,
+        paymentError: null,
         isCreditLimitExceeded: false,
         createAccount: this._state.hasDigitalProducts || this.hasSubscriptionItems,
       });
@@ -836,7 +906,15 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ isValidatingPassword: true });
     try {
       const result = await this._api.validatePassword(password, controller.signal);
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || password !== this._state.newAccountPassword) {
+        return false;
+      }
+      if (result.success === false || typeof result.isValid !== "boolean") {
+        this._patch({
+          isValidatingPassword: false,
+          isPasswordValid: false,
+          passwordErrors: [result.errorMessage || result.message || "Unable to validate password requirements."],
+        });
         return false;
       }
       this._patch({
@@ -846,7 +924,7 @@ export class CheckoutEngine extends EventTarget {
       });
       return result.isValid;
     } catch (error) {
-      if (isAbortError(error)) {
+      if (isAbortError(error) || password !== this._state.newAccountPassword) {
         return false;
       }
       this._patch({
@@ -924,9 +1002,18 @@ export class CheckoutEngine extends EventTarget {
     if (field === "countryCode") {
       this._clearError(`${addressType}.regionCode`);
       this._clearError(`${addressType}.postalCode`);
-    }
-
-    if (addressType === "shipping") {
+      const lookupKey = addressType === "shipping" ? "shippingLookup" : "billingLookup";
+      this._lookupAbort[addressType]?.abort();
+      const existingTimer = this._lookupDebounceTimers[addressType];
+      if (existingTimer !== null) {
+        window.clearTimeout(existingTimer);
+        this._lookupDebounceTimers[addressType] = null;
+      }
+      this._patch({
+        ...(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated }),
+        [lookupKey]: createInitialLookupState(),
+      });
+    } else if (addressType === "shipping") {
       this._patch({ shippingAddress: updated });
     } else {
       this._patch({ billingAddress: updated });
@@ -934,19 +1021,22 @@ export class CheckoutEngine extends EventTarget {
 
     if (field === "countryCode" && value) {
       void this.loadRegions(addressType, value);
-      if (addressType === "shipping" && !this._state.isDigitalOnly) {
+      if (addressType === "shipping" && this._state.requiresShipping) {
         void this.recalculateShipping();
       }
-    } else if (field === "regionCode" && addressType === "shipping" && !this._state.isDigitalOnly) {
+    } else if (field === "regionCode" && addressType === "shipping" && this._state.requiresShipping) {
       void this.recalculateShipping();
-    } else if (field === "postalCode" && addressType === "shipping" && !this._state.isDigitalOnly) {
+    } else if (field === "postalCode" && addressType === "shipping" && this._state.requiresShipping) {
       this._schedulePostalShippingRecalc();
     }
   }
 
   public setBillingSameAsShipping(same: boolean): void {
-    if (this._state.isDigitalOnly) {
+    if (!this._state.requiresShipping) {
       return;
+    }
+    if (same) {
+      this._clearAddressErrors("billing");
     }
     this._patch({ billingSameAsShipping: same });
     if (!same && this._state.billingAddress.countryCode && this._state.billingRegions.length === 0) {
@@ -1063,10 +1153,16 @@ export class CheckoutEngine extends EventTarget {
   public moveAddressLookupSelection(addressType: "shipping" | "billing", delta: number): void {
     const key = addressType === "shipping" ? "shippingLookup" : "billingLookup";
     const lookup = this._state[key];
-    if (!lookup.isOpen || lookup.suggestions.length === 0) {
+    const len = lookup.suggestions.length;
+    if (!lookup.isOpen || len === 0) {
       return;
     }
-    const nextIndex = (lookup.activeIndex + delta + lookup.suggestions.length) % lookup.suggestions.length;
+    const nextIndex =
+      lookup.activeIndex < 0
+        ? delta >= 0
+          ? 0
+          : len - 1
+        : (lookup.activeIndex + delta + len) % len;
     this._patch({ [key]: { ...lookup, activeIndex: nextIndex } });
   }
 
@@ -1114,6 +1210,7 @@ export class CheckoutEngine extends EventTarget {
         countryCode: nextCountry,
       };
 
+      this._clearAddressErrors(addressType);
       this._patch({
         ...(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated }),
         [key]: {
@@ -1126,7 +1223,7 @@ export class CheckoutEngine extends EventTarget {
         await this.loadRegions(addressType, nextCountry);
       }
 
-      if (addressType === "shipping" && !this._state.isDigitalOnly) {
+      if (addressType === "shipping" && this._state.requiresShipping) {
         await this.recalculateShipping();
       }
       void this.captureCurrentAddresses();
@@ -1143,7 +1240,7 @@ export class CheckoutEngine extends EventTarget {
 
   public async captureCurrentAddresses(): Promise<void> {
     const payload = this._buildSaveAddressesPayload(null);
-    const primary = this._state.isDigitalOnly ? payload.billingAddress : payload.shippingAddress;
+    const primary = !this._state.requiresShipping ? payload.billingAddress : payload.shippingAddress;
     if (!primary.countryCode || (!primary.addressOne && !primary.postalCode && !primary.name)) {
       return;
     }
@@ -1178,7 +1275,7 @@ export class CheckoutEngine extends EventTarget {
   // =========================================================
 
   public async recalculateShipping(): Promise<void> {
-    if (this._state.isDigitalOnly) {
+    if (!this._state.requiresShipping) {
       return;
     }
     const addr = this._state.shippingAddress;
@@ -1256,7 +1353,7 @@ export class CheckoutEngine extends EventTarget {
 
       const groups = response.shippingGroups ?? [];
       const selections = extractShippingSelections(groups, this._state.shippingSelections);
-      const deliveryDates = extractDeliveryDates(groups, this._state.deliveryDates);
+      const deliveryDates = extractDeliveryDates(groups, this._state.deliveryDates, selections);
       const previousTotal = this._state.basket.displayTotal;
       const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
 
@@ -1338,6 +1435,7 @@ export class CheckoutEngine extends EventTarget {
       shipping_cost: option.cost,
       currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
       value: this._state.basket.displayTotal,
+      items: this._buildAnalyticsItems(),
     };
     emitCheckoutEvent("checkout:shipping_selected", shippingEventPayload);
     emitCheckoutEvent("checkout:add_shipping_info", shippingEventPayload);
@@ -1530,11 +1628,12 @@ export class CheckoutEngine extends EventTarget {
       phone: saved.phone ?? current.phone,
     };
 
+    this._clearAddressErrors(addressType);
     this._patch(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated });
     if (countryChanged && nextCountry) {
       await this.loadRegions(addressType, nextCountry);
     }
-    if (addressType === "shipping" && !this._state.isDigitalOnly) {
+    if (addressType === "shipping" && this._state.requiresShipping) {
       await this.recalculateShipping();
     }
     void this.captureCurrentAddresses();
@@ -1669,8 +1768,20 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ isPaymentLoading: true, paymentError: null });
     try {
       const options = await this._api.getPaymentOptions();
-      const standardMethods = (options.providers ?? []).filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
-      const savedMethods = options.savedPaymentMethods ?? [];
+      const maybeError = options as CheckoutPaymentOptionsDto & Partial<ApiResultBase>;
+      if (maybeError?.success === false || !Array.isArray(options?.providers)) {
+        this._patch({
+          isPaymentLoading: false,
+          paymentError:
+            maybeError?.errorMessage ||
+            maybeError?.message ||
+            "Unable to load payment methods. Please refresh the page.",
+        });
+        return;
+      }
+
+      const standardMethods = options.providers.filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
+      const savedMethods = Array.isArray(options.savedPaymentMethods) ? options.savedPaymentMethods : [];
 
       let selectedSavedId = this._state.selectedSavedMethodId;
       let selectedKey = this._state.selectedPaymentMethodKey;
@@ -1721,7 +1832,13 @@ export class CheckoutEngine extends EventTarget {
       isCreditLimitExceeded: false,
     });
 
-    await this._syncSelectedPaymentMethodFee(saved.providerAlias, null);
+    await this._syncSelectedPaymentMethodFee(saved.providerAlias, resolveSavedMethodAlias(saved));
+    emitCheckoutEvent("checkout:add_payment_info", {
+      payment_type: saved.displayLabel || saved.providerAlias,
+      currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
+      value: this._state.basket.displayTotal,
+      items: this._buildAnalyticsItems(),
+    });
   }
 
   public async selectPaymentMethod(method: PaymentMethodDto): Promise<void> {
@@ -1742,6 +1859,12 @@ export class CheckoutEngine extends EventTarget {
     });
 
     await this._syncSelectedPaymentMethodFee(method.providerAlias, method.methodAlias);
+    emitCheckoutEvent("checkout:add_payment_info", {
+      payment_type: method.displayName || method.methodAlias || method.providerAlias,
+      currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
+      value: this._state.basket.displayTotal,
+      items: this._buildAnalyticsItems(),
+    });
 
     await this.onPaymentMethodActivated(method);
   }
@@ -1759,7 +1882,13 @@ export class CheckoutEngine extends EventTarget {
         methodAlias: methodAlias ?? null,
       });
       if (updatedBasket && typeof updatedBasket.total === "number") {
-        this._patch({ basket: updatedBasket });
+        const warnings = (updatedBasket.warnings ?? []).filter(
+          (w): w is string => typeof w === "string" && w.trim().length > 0,
+        );
+        this._patch({
+          basket: updatedBasket,
+          ...(warnings.length > 0 ? { discountWarnings: warnings } : {}),
+        });
         await this.refreshAppliedGiftCards();
         this._syncExpressConfigAmounts();
       }
@@ -1768,15 +1897,23 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  private async _checkPurchaseOrderCreditStatus(): Promise<void> {
+    if (!this._state.isLoggedIn || !isValidEmail(this._state.email)) {
+      this._patch({ isCreditLimitExceeded: false });
+      return;
+    }
+    try {
+      const credit = await this._api.checkCreditStatus(this._state.email.trim());
+      this._patch({ isCreditLimitExceeded: credit.creditLimitExceeded === true });
+    } catch {
+      this._patch({ isCreditLimitExceeded: false });
+    }
+  }
+
   public async onPaymentMethodActivated(method: PaymentMethodDto): Promise<void> {
     // Check credit limit when Purchase Order is selected (exact alias match)
-    if (method.methodAlias?.toLowerCase() === "purchaseorder" && this._state.isLoggedIn && isValidEmail(this._state.email)) {
-      try {
-        const credit = await this._api.checkCreditStatus(this._state.email.trim());
-        this._patch({ isCreditLimitExceeded: credit.creditLimitExceeded === true });
-      } catch {
-        this._patch({ isCreditLimitExceeded: false });
-      }
+    if (method.methodAlias?.toLowerCase() === "purchaseorder") {
+      await this._checkPurchaseOrderCreditStatus();
     }
 
     if (
@@ -1809,7 +1946,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async initializeSelectedPaymentForm(): Promise<PaymentSessionResultDto | null> {
-    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
       return null;
     }
 
@@ -2120,14 +2257,22 @@ export class CheckoutEngine extends EventTarget {
         });
       }
 
-      if (!this._state.isDigitalOnly && this._state.shippingAddress.countryCode) {
+      const removeWarnings = (result.warnings ?? []).filter(
+        (w): w is string => typeof w === "string" && w.trim().length > 0,
+      );
+
+      if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
 
+      if (removeWarnings.length > 0) {
+        const merged = Array.from(new Set([...this._state.discountWarnings, ...removeWarnings]));
+        this._patch({ discountWarnings: merged });
+      }
+
       if (this._state.basket.isEmpty || this._state.basket.lineItems.length === 0) {
         this._patch({ removingLineItemId: null });
-        window.location.href = resolveStoreHomeUrl();
         return;
       }
 
@@ -2185,10 +2330,18 @@ export class CheckoutEngine extends EventTarget {
 
       this._patch({ addedUpsellRootIds: addedRoots });
 
-      if (!this._state.isDigitalOnly && this._state.shippingAddress.countryCode) {
+      const addWarnings = (addResult.warnings ?? []).filter(
+        (w): w is string => typeof w === "string" && w.trim().length > 0,
+      );
+
+      if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
+      if (addWarnings.length > 0) {
+        const merged = Array.from(new Set([...this._state.discountWarnings, ...addWarnings]));
+        this._patch({ discountWarnings: merged });
+      }
       this._invalidatePaymentSessionAndScheduleReinit();
 
       this._patch({ addingUpsellProductId: null });
@@ -2225,7 +2378,7 @@ export class CheckoutEngine extends EventTarget {
       errors.password = s.passwordErrors[0] || "Please enter a password that meets all requirements.";
     }
 
-    if (!s.isDigitalOnly) {
+    if (s.requiresShipping) {
       Object.assign(
         errors,
         validateAddressFields("shipping", s.shippingAddress, {
@@ -2289,7 +2442,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async submitOrder(): Promise<void> {
-    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
       return;
     }
 
@@ -2340,17 +2493,26 @@ export class CheckoutEngine extends EventTarget {
       }
       if (!addressResult.success) {
         if (addressResult.errors) {
-          this._patch({ errors: { ...this._state.errors, ...addressResult.errors } });
+          const mappedErrors: Record<string, string> = {};
+          const mirrorBillingToShipping = this._state.requiresShipping && this._state.billingSameAsShipping;
+          for (const [errKey, errVal] of Object.entries(addressResult.errors)) {
+            if (mirrorBillingToShipping && errKey.startsWith("billing.")) {
+              mappedErrors[`shipping.${errKey.slice("billing.".length)}`] = errVal;
+            } else {
+              mappedErrors[errKey] = errVal;
+            }
+          }
+          this._patch({ errors: { ...this._state.errors, ...mappedErrors } });
         }
         throw new Error(extractDetailedError(addressResult, "Unable to save addresses."));
       }
 
       // 2. Persist shipping selections & delivery dates (for physical orders)
-      if (!this._state.isDigitalOnly && this._state.shippingGroups.length > 0) {
+      if (this._state.requiresShipping && this._state.shippingGroups.length > 0) {
         const shippingResult = await this._api.saveShipping({
           selections: this._state.shippingSelections,
           quotedCosts: this._buildQuotedCosts(),
-          deliveryDates: Object.keys(this._state.deliveryDates).length > 0 ? this._state.deliveryDates : undefined,
+          deliveryDates: this._state.deliveryDates,
         });
         if (shippingResult.warnings && shippingResult.warnings.length > 0) {
           this._patch({ discountWarnings: shippingResult.warnings });
@@ -2387,7 +2549,7 @@ export class CheckoutEngine extends EventTarget {
       const savedMethod = this.selectedSavedMethod;
       if (savedMethod) {
         const idempotencyKey = createIdempotencyKey("saved");
-        const savedResult = await this._api.processSavedPayment({
+        let savedResult = await this._api.processSavedPayment({
           invoiceId: this._state.invoiceId ?? undefined,
           savedPaymentMethodId: savedMethod.id,
           idempotencyKey,
@@ -2397,6 +2559,37 @@ export class CheckoutEngine extends EventTarget {
 
         if (savedResult.invoiceId) {
           this._patch({ invoiceId: savedResult.invoiceId });
+        }
+
+        // Handle off-session 3DS / Strong Customer Authentication challenge (H20)
+        if (
+          savedResult.status?.toLowerCase() === "requiresaction" &&
+          savedResult.actionRequired
+        ) {
+          if (savedResult.actionRequired.redirectUrl) {
+            this._patch({ phase: "redirecting" });
+            safeRedirect(savedResult.actionRequired.redirectUrl, { allowExternal: true });
+            return;
+          }
+
+          if (savedResult.actionRequired.clientSecret) {
+            const confirmedIntentId = await this._completeSavedCard3dsChallenge(
+              savedResult.actionRequired.clientSecret,
+              savedResult.actionRequired.publishableKey ??
+                (savedResult.actionRequired.challengeData?.publishableKey as string | undefined),
+            );
+            savedResult = await this._api.processSavedPayment({
+              invoiceId: savedResult.invoiceId || this._state.invoiceId || undefined,
+              savedPaymentMethodId: savedMethod.id,
+              idempotencyKey: createIdempotencyKey("saved-3ds"),
+              confirmedPaymentIntentId: confirmedIntentId,
+              acceptedTerms: this._state.acceptedTerms,
+              acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+            });
+            if (savedResult.invoiceId) {
+              this._patch({ invoiceId: savedResult.invoiceId });
+            }
+          }
         }
 
         if (!savedResult.success) {
@@ -2485,6 +2678,10 @@ export class CheckoutEngine extends EventTarget {
         generalError: inPaymentStage ? "" : message,
         paymentError: inPaymentStage ? message : null,
       });
+      emitCheckoutEvent("checkout:error", {
+        stage: inPaymentStage ? "payment" : "checkout",
+        message,
+      });
       this.announce(message);
     }
   }
@@ -2497,7 +2694,7 @@ export class CheckoutEngine extends EventTarget {
     const engine = this;
     return {
       get isProcessing(): boolean {
-        return engine._isExpressProcessing;
+        return engine._isExpressBusy();
       },
       set isProcessing(value: boolean) {
         engine._isExpressProcessing = value;
@@ -2507,12 +2704,7 @@ export class CheckoutEngine extends EventTarget {
         return engine._expressError;
       },
       set error(value: string | null) {
-        engine._expressError = value;
-        if (value) {
-          engine._patch({ generalError: value });
-        } else {
-          engine._notify();
-        }
+        engine._setExpressError(value);
       },
       get basketId(): string {
         return engine._state.basket.id;
@@ -2533,23 +2725,46 @@ export class CheckoutEngine extends EventTarget {
         engine._processExpressCheckout(providerAlias, methodAlias, paymentToken, customerData, providerData, options),
       getFormAddressFallback: () => ({
         email: engine._state.email,
-        shippingAddress: engine._state.isDigitalOnly ? null : engine._state.shippingAddress,
-        billingAddress: engine._state.billingSameAsShipping ? engine._state.shippingAddress : engine._state.billingAddress,
+        shippingAddress: !engine._state.requiresShipping ? null : engine._state.shippingAddress,
+        billingAddress:
+          engine._state.requiresShipping && engine._state.billingSameAsShipping
+            ? engine._state.shippingAddress
+            : engine._state.billingAddress,
       }),
       setError: (message: string | null) => {
-        engine._expressError = message;
-        if (message) {
-          engine._patch({ generalError: message });
-        } else {
-          engine._notify();
-        }
+        engine._setExpressError(message);
       },
     };
+  }
+
+  public async recoverFromBfcache(): Promise<void> {
+    if (this._isDisposed) {
+      return;
+    }
+
+    this._cancelBackgroundWorkForSubmission();
+    await this._paymentHost.teardownCurrentAdapter(true);
+    this._expressRequestId++;
+    this._isExpressProcessing = false;
+    this._isExpressRequestInFlight = false;
+    this._patch({
+      phase: "idle",
+      isShippingLoading: false,
+      isPaymentLoading: false,
+      isPaymentFormInitializing: false,
+      showSlowShippingMessage: false,
+      paymentSession: null,
+      invoiceId: null,
+      paymentError: null,
+    });
+
+    await this.refreshStateFromServer();
   }
 
   public async refreshStateFromServer(): Promise<void> {
     const previousTotal = this._state.basket.displayTotal;
     const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
+    const previousRequiresShipping = this._state.requiresShipping;
     const previousIsDigitalOnly = this._state.isDigitalOnly;
     const previousHasDigitalProducts = this._state.hasDigitalProducts;
 
@@ -2562,11 +2777,16 @@ export class CheckoutEngine extends EventTarget {
         includeUpsells: true,
       });
 
+      if (!dto || !dto.basket) {
+        return;
+      }
+
+      const requiresShipping = dto.isDigitalOnly ? false : dto.requiresShipping !== false;
       const standardMethods = (dto.paymentMethods ?? []).filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
       const savedMethods = dto.savedPaymentMethods ?? [];
       const shippingGroups = dto.shippingGroups ?? [];
       const shippingSelections = extractShippingSelections(shippingGroups, dto.selectedShippingOptions);
-      const deliveryDates = extractDeliveryDates(shippingGroups, dto.selectedDeliveryDates);
+      const deliveryDates = extractDeliveryDates(shippingGroups, dto.selectedDeliveryDates, shippingSelections);
 
       let selectedSavedMethodId = this._state.selectedSavedMethodId;
       let selectedPaymentMethodKey = this._state.selectedPaymentMethodKey;
@@ -2587,6 +2807,7 @@ export class CheckoutEngine extends EventTarget {
         }
       }
 
+      const hasDtoGiftCards = Array.isArray(dto.appliedGiftCards);
       this._patch({
         stateVersion: dto.stateVersion,
         basket: dto.basket,
@@ -2597,7 +2818,7 @@ export class CheckoutEngine extends EventTarget {
         isLoggedIn: dto.isLoggedIn,
         memberEmail: dto.memberEmail ?? null,
         hasDigitalProducts: dto.hasDigitalProducts,
-        requiresShipping: dto.requiresShipping,
+        requiresShipping,
         isDigitalOnly: dto.isDigitalOnly,
         hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
         isBillingPhoneRequired: dto.billingPhoneRequired,
@@ -2610,27 +2831,40 @@ export class CheckoutEngine extends EventTarget {
         selectedPaymentMethodKey,
         expressConfig: dto.expressConfig ?? this._state.expressConfig,
         upsells: dto.upsells ?? this._state.upsells,
+        ...(hasDtoGiftCards
+          ? {
+              appliedGiftCards: dto.appliedGiftCards ?? [],
+              giftCardTotal: dto.giftCardTotal ?? 0,
+              formattedGiftCardTotal: dto.formattedGiftCardTotal ?? "",
+              remainingBalanceDue: dto.remainingBalanceDue ?? dto.basket.displayTotal,
+              formattedRemainingBalanceDue: dto.formattedRemainingBalanceDue ?? dto.basket.formattedDisplayTotal,
+              isFullyCoveredByGiftCards: Boolean(dto.isFullyCoveredByGiftCards),
+            }
+          : {}),
         createAccount:
           (dto.hasDigitalProducts || dto.basket.lineItems.some((li) => Boolean(li.isSubscription))) && !dto.isLoggedIn
             ? true
             : this._state.createAccount,
       });
 
+      if (!hasDtoGiftCards) {
+        await this.refreshAppliedGiftCards();
+      }
       this._syncExpressConfigAmounts();
-      await this.refreshAppliedGiftCards();
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
       if (
         dto.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
+        requiresShipping !== previousRequiresShipping ||
         dto.isDigitalOnly !== previousIsDigitalOnly ||
         dto.hasDigitalProducts !== previousHasDigitalProducts
       ) {
         this._invalidatePaymentSessionAndScheduleReinit();
       }
 
-      // If a digital-only basket just became physical (e.g., via upsell), populate shipping regions & options
-      if (previousIsDigitalOnly && !dto.isDigitalOnly && this._state.shippingAddress.countryCode) {
+      // If a non-shipping basket just became shippable (e.g., via upsell), populate shipping regions & options
+      if (!previousRequiresShipping && requiresShipping && this._state.shippingAddress.countryCode) {
         void this.loadRegions("shipping", this._state.shippingAddress.countryCode);
         if (shippingGroups.length === 0) {
           void this.recalculateShipping();
@@ -2643,15 +2877,15 @@ export class CheckoutEngine extends EventTarget {
 
   public getPaymentCustomerContext(): PaymentCustomerContext {
     const s = this._state;
-    const effectiveBilling = s.isDigitalOnly || !s.billingSameAsShipping ? s.billingAddress : s.shippingAddress;
+    const effectiveBilling = !s.requiresShipping || !s.billingSameAsShipping ? s.billingAddress : s.shippingAddress;
     return {
       email: s.email.trim(),
       billingAddress: toPaymentAddressContext(effectiveBilling),
-      shippingAddress: s.isDigitalOnly ? null : toPaymentAddressContext(s.shippingAddress),
+      shippingAddress: !s.requiresShipping ? null : toPaymentAddressContext(s.shippingAddress),
       currency: s.basket.displayCurrencyCode || s.basket.currency || "USD",
       amount: s.appliedGiftCards.length > 0 ? s.remainingBalanceDue : (s.basket.displayTotal ?? s.basket.total ?? 0),
       invoiceId: s.invoiceId,
-      isDigitalOnly: s.isDigitalOnly,
+      isDigitalOnly: !s.requiresShipping,
       storeName: s.storeName,
       billingPhoneRequired: s.isBillingPhoneRequired,
       acceptedTerms: s.acceptedTerms,
@@ -2683,6 +2917,22 @@ export class CheckoutEngine extends EventTarget {
     return this._state.phase === "submitting" || this._state.phase === "redirecting";
   }
 
+  private _isExpressBusy(): boolean {
+    return this._isExpressProcessing || this._isExpressRequestInFlight;
+  }
+
+  private _setExpressError(value: string | null): void {
+    const previousError = this._expressError;
+    this._expressError = value;
+    if (value) {
+      this._patch({ generalError: value });
+    } else if (previousError && this._state.generalError === previousError) {
+      this._patch({ generalError: "" });
+    } else {
+      this._notify();
+    }
+  }
+
   private _cancelBackgroundWorkForSubmission(): void {
     this._paymentInitRequestId++;
     this._shippingRequestId++;
@@ -2710,12 +2960,13 @@ export class CheckoutEngine extends EventTarget {
     providerData?: Record<string, unknown>,
     options?: { deferRedirect?: boolean },
   ): Promise<ExpressProcessResult> {
-    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+    if (this._isSubmittingOrRedirecting() || this._isExpressRequestInFlight) {
       return { success: false, stale: true };
     }
 
     this._cancelBackgroundWorkForSubmission();
     const requestId = ++this._expressRequestId;
+    this._isExpressRequestInFlight = true;
     this._isExpressProcessing = true;
     this._expressError = null;
     this._patch({
@@ -2745,11 +2996,16 @@ export class CheckoutEngine extends EventTarget {
           result.redirectUrl,
           getConfirmationUrl(result.invoiceId || ""),
         );
+        this._patch({ phase: "redirecting" });
         if (!options?.deferRedirect) {
-          this._patch({ phase: "redirecting" });
           safeRedirect(redirectUrl, { allowExternal: true });
         }
-        return { success: true, redirectUrl, invoiceId: result.invoiceId };
+        return {
+          success: true,
+          redirectUrl,
+          invoiceId: result.invoiceId,
+          hasPostPurchaseOffers: result.hasPostPurchaseOffers,
+        };
       }
 
       const errorMessage = result.errorMessage || result.message || "Express payment failed. Please try again.";
@@ -2766,6 +3022,7 @@ export class CheckoutEngine extends EventTarget {
       return { success: false, errorMessage };
     } finally {
       if (requestId === this._expressRequestId) {
+        this._isExpressRequestInFlight = false;
         this._isExpressProcessing = false;
         this._notify();
       }
@@ -2782,7 +3039,7 @@ export class CheckoutEngine extends EventTarget {
       const response = await this._api.saveShipping({
         selections,
         quotedCosts: this._buildQuotedCosts(),
-        deliveryDates: Object.keys(deliveryDates).length > 0 ? deliveryDates : undefined,
+        deliveryDates,
       });
 
       if (!response.success) {
@@ -2866,7 +3123,7 @@ export class CheckoutEngine extends EventTarget {
   private _buildSaveAddressesPayload(password: string | null) {
     const s = this._state;
     const email = s.email.trim();
-    if (s.isDigitalOnly) {
+    if (!s.requiresShipping) {
       const billing = { ...s.billingAddress, email };
       return {
         email,
@@ -2904,7 +3161,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private _schedulePostalShippingRecalc(): void {
-    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
       return;
     }
     if (this._postalDebounceTimer !== null) {
@@ -2912,7 +3169,7 @@ export class CheckoutEngine extends EventTarget {
     }
     this._postalDebounceTimer = window.setTimeout(() => {
       this._postalDebounceTimer = null;
-      if (this._isDisposed || this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+      if (this._isDisposed || this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
         return;
       }
       void this.recalculateShipping();
@@ -3051,7 +3308,9 @@ export class CheckoutEngine extends EventTarget {
     document.dispatchEvent(
       new CustomEvent("merchello:basket-updated", {
         detail: {
-          total: basket.displayTotal,
+          total: amount,
+          basketTotal: basket.displayTotal,
+          remainingBalanceDue: amount,
           subTotal: basket.displaySubTotal,
           shipping: basket.displayShipping,
           tax: basket.displayTax,
@@ -3060,6 +3319,75 @@ export class CheckoutEngine extends EventTarget {
         },
       }),
     );
+  }
+
+  private async _completeSavedCard3dsChallenge(
+    clientSecret: string,
+    publishableKey?: string | null,
+  ): Promise<string> {
+    if (!publishableKey) {
+      throw new Error("Additional card authentication is required, but payment authentication is unavailable.");
+    }
+    interface StripeInstance {
+      confirmCardPayment?: (secret: string) => Promise<{
+        error?: { message?: string };
+        paymentIntent?: { id?: string; status?: string };
+      }>;
+      handleNextAction?: (opts: { clientSecret: string }) => Promise<{
+        error?: { message?: string };
+        paymentIntent?: { id?: string; status?: string };
+      }>;
+    }
+    const win = window as unknown as { Stripe?: (key: string) => StripeInstance };
+    if (typeof win.Stripe !== "function") {
+      await this._paymentHost.loadScript("https://js.stripe.com/v3/");
+    }
+    if (typeof win.Stripe !== "function") {
+      throw new Error("Unable to load payment authentication library.");
+    }
+    const stripe = win.Stripe(publishableKey);
+    const challengeResult =
+      typeof stripe.confirmCardPayment === "function"
+        ? await stripe.confirmCardPayment(clientSecret)
+        : typeof stripe.handleNextAction === "function"
+          ? await stripe.handleNextAction({ clientSecret })
+          : null;
+    if (!challengeResult) {
+      throw new Error("Payment authentication is not supported by this browser.");
+    }
+    if (challengeResult.error) {
+      throw new Error(challengeResult.error.message || "Card authentication failed.");
+    }
+    const confirmedId = challengeResult.paymentIntent?.id;
+    if (!confirmedId) {
+      throw new Error("Card authentication did not return a confirmed payment.");
+    }
+    return confirmedId;
+  }
+
+  private _buildAnalyticsItems(): Array<{ item_id: string; item_name: string; price: number; quantity: number }> {
+    return this._state.basket.lineItems.map((li) => ({
+      item_id: li.sku || li.id,
+      item_name: li.productRootName || li.name,
+      price: li.displayUnitPrice,
+      quantity: li.quantity,
+    }));
+  }
+
+  private _clearAddressErrors(addressType: "shipping" | "billing"): void {
+    const prefix = `${addressType}.`;
+    const next: Record<string, string> = {};
+    let changed = false;
+    for (const [k, v] of Object.entries(this._state.errors)) {
+      if (k.startsWith(prefix)) {
+        changed = true;
+      } else {
+        next[k] = v;
+      }
+    }
+    if (changed) {
+      this._patch({ errors: next });
+    }
   }
 
   private async _applyDefaultCheckedOrderBumps(): Promise<void> {
@@ -3122,6 +3450,13 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private _notify(): void {
-    this.dispatchEvent(new CustomEvent("state-changed", { detail: this._state }));
+    if (this._isDisposed || typeof CustomEvent === "undefined") {
+      return;
+    }
+    try {
+      this.dispatchEvent(new CustomEvent("state-changed", { detail: this._state }));
+    } catch {
+      // Ignore dispatch errors if host DOM/jsdom realm was torn down before a deferred timer fired
+    }
   }
 }

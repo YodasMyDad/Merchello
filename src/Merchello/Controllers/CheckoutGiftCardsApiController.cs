@@ -1,4 +1,6 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Extensions;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.GiftCards.Dtos;
@@ -55,7 +57,7 @@ public class CheckoutGiftCardsApiController(
             await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, matchingCurrencyCards, ct);
         }
 
-        return Ok(BuildCheckoutResult(basket.Total, displayCtx, matchingCurrencyCards));
+        return Ok(BuildCheckoutResult(basket, displayCtx, matchingCurrencyCards));
     }
 
     [HttpPost("check-balance")]
@@ -63,7 +65,7 @@ public class CheckoutGiftCardsApiController(
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> CheckBalance([FromBody] CheckGiftCardBalanceDto dto, CancellationToken ct = default)
     {
-        if (!TryAcquireRateLimit("check"))
+        if (!TryAcquireRateLimit())
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many gift card requests. Please wait a minute and try again." });
         }
@@ -86,7 +88,7 @@ public class CheckoutGiftCardsApiController(
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ApplyGiftCard([FromBody] ApplyGiftCardDto dto, CancellationToken ct = default)
     {
-        if (!TryAcquireRateLimit("apply"))
+        if (!TryAcquireRateLimit())
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many gift card attempts. Please wait a minute and try again." });
         }
@@ -128,14 +130,14 @@ public class CheckoutGiftCardsApiController(
             });
         }
 
-        var displayTotal = currencyService.Round(basket.Total * displayCtx.ExchangeRate, presentmentCurrency);
+        var displayTotal = basket.GetDisplayAmounts(displayCtx, currencyService).Total;
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
         var appliedList = session.AppliedGiftCards
             .Where(g => g.GiftCardId != check.GiftCardId.Value &&
                         string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        var alreadyApplied = CheckoutGiftCardHelper.SumAppliedAmount(appliedList);
+        var alreadyApplied = CheckoutGiftCardHelper.SumEffectiveCap(appliedList);
         var remainingBeforeThisCard = Math.Max(0m, currencyService.Round(displayTotal - alreadyApplied, presentmentCurrency));
         if (remainingBeforeThisCard <= 0m)
         {
@@ -146,8 +148,11 @@ public class CheckoutGiftCardsApiController(
             });
         }
 
-        var requestedAmount = dto.Amount.HasValue && dto.Amount.Value > 0m
-            ? Math.Min(dto.Amount.Value, check.CurrentBalance)
+        var explicitCap = dto.Amount.HasValue && dto.Amount.Value > 0m
+            ? currencyService.Round(dto.Amount.Value, presentmentCurrency)
+            : (decimal?)null;
+        var requestedAmount = explicitCap.HasValue
+            ? Math.Min(explicitCap.Value, check.CurrentBalance)
             : check.CurrentBalance;
         var appliedAmount = currencyService.Round(Math.Min(requestedAmount, remainingBeforeThisCard), presentmentCurrency);
 
@@ -159,11 +164,12 @@ public class CheckoutGiftCardsApiController(
             MaskedCode = check.MaskedCode ?? giftCardService.MaskCode(dto.Code),
             CurrencyCode = check.CurrencyCode ?? presentmentCurrency,
             AppliedAmount = appliedAmount,
-            AvailableBalance = check.CurrentBalance
+            AvailableBalance = check.CurrentBalance,
+            MaxApplyAmount = explicitCap
         });
 
         await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, appliedList, ct);
-        return Ok(BuildCheckoutResult(basket.Total, displayCtx, appliedList));
+        return Ok(BuildCheckoutResult(basket, displayCtx, appliedList));
     }
 
     [HttpDelete("{giftCardId:guid}")]
@@ -182,16 +188,16 @@ public class CheckoutGiftCardsApiController(
         await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, updated, ct);
 
         var displayCtx = await storefrontContextService.GetDisplayContextAsync(ct);
-        return Ok(BuildCheckoutResult(basket.Total, displayCtx, updated));
+        return Ok(BuildCheckoutResult(basket, displayCtx, updated));
     }
 
     private GiftCardCheckoutResultDto BuildCheckoutResult(
-        decimal basketStoreTotal,
+        Basket basket,
         Core.Storefront.Models.StorefrontDisplayContext displayCtx,
         List<AppliedGiftCardSessionItem> applied)
     {
         var presentmentCurrency = displayCtx.CurrencyCode;
-        var displayTotal = currencyService.Round(basketStoreTotal * displayCtx.ExchangeRate, presentmentCurrency);
+        var displayTotal = basket.GetDisplayAmounts(displayCtx, currencyService).Total;
         var mapped = new List<AppliedGiftCardDto>(applied.Count);
         decimal displayGcTotal = 0m;
         var remainingDisplay = Math.Max(0m, displayTotal);
@@ -203,8 +209,12 @@ public class CheckoutGiftCardsApiController(
                 continue;
             }
 
-            // AppliedAmount and AvailableBalance are already denominated in the gift card's presentment currency
-            var effective = currencyService.Round(Math.Min(item.AppliedAmount, remainingDisplay), presentmentCurrency);
+            // AppliedAmount and AvailableBalance are already denominated in the gift card's presentment currency.
+            // Uncapped cards (MaxApplyAmount == null) automatically scale up to AvailableBalance if the basket grows.
+            var cardCap = item.MaxApplyAmount is > 0m
+                ? Math.Min(item.MaxApplyAmount.Value, item.AvailableBalance > 0m ? item.AvailableBalance : item.MaxApplyAmount.Value)
+                : (item.AvailableBalance > 0m ? item.AvailableBalance : item.AppliedAmount);
+            var effective = currencyService.Round(Math.Min(Math.Max(0m, cardCap), remainingDisplay), presentmentCurrency);
             remainingDisplay = Math.Max(0m, currencyService.Round(remainingDisplay - effective, presentmentCurrency));
             displayGcTotal = currencyService.Round(displayGcTotal + effective, presentmentCurrency);
 
@@ -235,10 +245,10 @@ public class CheckoutGiftCardsApiController(
         };
     }
 
-    private bool TryAcquireRateLimit(string bucket)
+    private bool TryAcquireRateLimit()
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var res = rateLimiter.TryAcquire($"giftcard:{bucket}:{ip}", MaxAttemptsPerMinute, RateLimitWindow);
+        var res = rateLimiter.TryAcquire($"giftcard:{ip}", MaxAttemptsPerMinute, RateLimitWindow);
         return res.IsAllowed;
     }
 }

@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
+import { buildMerchelloApiHeaders } from "../utils/store-headers.js";
 
 interface InvoiceData {
   invoiceNumber: string;
@@ -68,12 +69,12 @@ export class MerchelloInvoicePanelElement extends UmbElementMixin(LitElement) {
     this._error = null;
 
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      let token: string | undefined;
       if (this.#tokenFn) {
-        const token = await this.#tokenFn();
+        token = await this.#tokenFn();
         if (!this.isConnected || requestId !== this.#requestId) return;
-        if (token) headers["Authorization"] = `Bearer ${token}`;
       }
+      const headers = buildMerchelloApiHeaders(token);
       const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/orders/${encodeURIComponent(this.invoiceId)}`, {
         credentials: "same-origin",
         headers,

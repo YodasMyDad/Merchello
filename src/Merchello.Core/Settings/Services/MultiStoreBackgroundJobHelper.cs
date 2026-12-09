@@ -1,5 +1,6 @@
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -21,12 +22,18 @@ public static class MultiStoreBackgroundJobHelper
         List<MerchelloStore> activeStores = [];
         try
         {
-            using var discoveryScope = serviceScopeFactory.CreateScope();
-            var multiStoreService = discoveryScope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
-            if (multiStoreService != null)
-            {
-                activeStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
-            }
+            activeStores = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync<List<MerchelloStore>>(
+                async () =>
+                {
+                    using var discoveryScope = serviceScopeFactory.CreateScope();
+                    var multiStoreService = discoveryScope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+                    return multiStoreService != null
+                        ? await multiStoreService.GetAllStoresAsync(includeInactive: false, ct)
+                        : new List<MerchelloStore>();
+                },
+                logger,
+                $"{jobName} store discovery",
+                ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -46,10 +53,17 @@ public static class MultiStoreBackgroundJobHelper
 
             try
             {
-                using var scope = serviceScopeFactory.CreateScope();
-                var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
-                using var storeScope = storeContext?.BeginScope(store.Id, store.StoreKey, store.IsDefault);
-                await action(scope.ServiceProvider, store, ct);
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    async () =>
+                    {
+                        using var scope = serviceScopeFactory.CreateScope();
+                        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+                        using var storeScope = storeContext?.BeginScope(store.Id, store.StoreKey, store.IsDefault);
+                        await action(scope.ServiceProvider, store, ct);
+                    },
+                    logger,
+                    $"{jobName} (store {store.StoreKey})",
+                    ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

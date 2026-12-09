@@ -236,7 +236,7 @@ public static class LineItemTaxCalculationExtensions
             foreach (var discount in afterTaxDiscounts)
             {
                 var afterTaxAmount = ResolveAfterTaxDiscountAmount(
-                    discount, productItems, taxableItems, subTotal, beforeTaxTotalSigned, currencyService, currencyCode);
+                    discount, productItems, taxableItems, subTotal, beforeTaxTotalSigned, currencyService, currencyCode, pricesIncludeTax);
                 if (afterTaxAmount <= 0m)
                 {
                     continue;
@@ -355,7 +355,8 @@ public static class LineItemTaxCalculationExtensions
         decimal subTotal,
         decimal beforeTaxDiscountTotal,
         ICurrencyService currencyService,
-        string currencyCode)
+        string currencyCode,
+        bool pricesIncludeTax)
     {
         var (discountType, discountValue) = ExtractDiscountData(discount);
         if (discountType == nameof(DiscountValueType.FixedAmount))
@@ -365,13 +366,14 @@ public static class LineItemTaxCalculationExtensions
 
         if (discountType == nameof(DiscountValueType.Percentage))
         {
-            if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+            if (!string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue)
             {
                 var linked = FindLinkedItem(discount, productItems);
                 if (linked != null)
                 {
+                    var multiplier = !pricesIncludeTax && linked.IsTaxable ? 1m + (linked.TaxRate / 100m) : 1m;
                     var linkedAfterTax = currencyService.Round(
-                        linked.Amount * linked.Quantity * (1m + (linked.IsTaxable ? linked.TaxRate / 100m : 0m)),
+                        linked.Amount * linked.Quantity * multiplier,
                         currencyCode);
                     return currencyService.Round(linkedAfterTax * (discountValue / 100m), currencyCode);
                 }
@@ -381,7 +383,8 @@ public static class LineItemTaxCalculationExtensions
                 var remainingRatio = subTotal > 0m ? Math.Max(0m, (subTotal + beforeTaxDiscountTotal) / subTotal) : 0m;
                 var totalAfterTax = productItems.Sum(li =>
                 {
-                    var itemAfterTax = li.Amount * li.Quantity * (1m + (li.IsTaxable ? li.TaxRate / 100m : 0m));
+                    var multiplier = !pricesIncludeTax && li.IsTaxable ? 1m + (li.TaxRate / 100m) : 1m;
+                    var itemAfterTax = li.Amount * li.Quantity * multiplier;
                     return currencyService.Round(itemAfterTax * remainingRatio, currencyCode);
                 });
                 return currencyService.Round(totalAfterTax * (discountValue / 100m), currencyCode);

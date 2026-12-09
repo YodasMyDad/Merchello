@@ -164,6 +164,7 @@ export interface CheckoutBasketDto {
   shippingAddress?: Partial<AddressDto> | null;
   appliedDiscounts: AppliedDiscountDto[];
   errors: BasketErrorDto[];
+  warnings?: string[];
   isEmpty: boolean;
 }
 
@@ -195,6 +196,9 @@ export interface CheckoutShippingOptionDto {
   allowsDeliveryDateSelection: boolean;
   minDeliveryDays?: number | null;
   maxDeliveryDays?: number | null;
+  minDeliveryDate?: string | null;
+  maxDeliveryDate?: string | null;
+  nextDayCutOffTime?: string | null;
   allowedDaysOfWeek?: string | null;
   isDeliveryDateGuaranteed: boolean;
 }
@@ -313,6 +317,8 @@ export interface ProcessPaymentResultDto {
     challengeUrl?: string | null;
     challengeData?: Record<string, unknown>;
     clientSecret?: string | null;
+    publishableKey?: string | null;
+    paymentIntentId?: string | null;
   } | null;
 }
 

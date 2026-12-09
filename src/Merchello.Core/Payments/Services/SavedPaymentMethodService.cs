@@ -268,9 +268,16 @@ public class SavedPaymentMethodService(
             scope.Complete();
         }
 
-        // Publish created notification
-        await notificationPublisher.PublishAsync(
-            new SavedPaymentMethodCreatedNotification(savedMethod), cancellationToken);
+        // Publish created notification with CancellationToken.None and fault isolation
+        try
+        {
+            await notificationPublisher.PublishAsync(
+                new SavedPaymentMethodCreatedNotification(savedMethod), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error publishing SavedPaymentMethodCreatedNotification for {Id}.", savedMethod.Id);
+        }
 
         result.ResultObject = savedMethod;
         return result;
@@ -389,9 +396,16 @@ public class SavedPaymentMethodService(
             scope.Complete();
         }
 
-        // Publish deleted notification
-        await notificationPublisher.PublishAsync(
-            new SavedPaymentMethodDeletedNotification(savedMethod), cancellationToken);
+        // Publish deleted notification with CancellationToken.None and fault isolation
+        try
+        {
+            await notificationPublisher.PublishAsync(
+                new SavedPaymentMethodDeletedNotification(savedMethod), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error publishing SavedPaymentMethodDeletedNotification for {Id}.", savedMethod.Id);
+        }
 
         result.ResultObject = true;
         return result;
@@ -547,7 +561,8 @@ public class SavedPaymentMethodService(
                 Amount = amount,
                 CurrencyCode = invoice.CurrencyCode,
                 Description = parameters.Description,
-                IdempotencyKey = parameters.IdempotencyKey
+                IdempotencyKey = parameters.IdempotencyKey,
+                ConfirmedPaymentIntentId = parameters.ConfirmedPaymentIntentId
             };
 
             var paymentResult = await registeredProvider.Provider.ChargeVaultedMethodAsync(
@@ -557,12 +572,66 @@ public class SavedPaymentMethodService(
 
             if (paymentResult.Success && paymentResult.Status == PaymentResultStatus.Completed)
             {
-                // Completed vaulted charge will be durably recorded by caller via RecordPaymentAsync,
-                // which clears/caches the processing marker. Keep marker active until that write completes.
+                // Completed vaulted charge has moved funds at the provider: never let caller disconnect
+                // abort metadata updates or payment persistence, and keep the idempotency processing marker
+                // active until RecordPaymentAsync durably commits (or clears it via CachePaymentResult).
                 hasProcessingMarker = false;
+                var postChargeCt = CancellationToken.None;
 
-                // Update last used date
-                await UpdateLastUsedAsync(savedMethod.Id, cancellationToken);
+                // Update last used date (best-effort; UpdateLastUsedAsync handles its own errors)
+                await UpdateLastUsedAsync(savedMethod.Id, postChargeCt);
+
+                // When requested, record the payment BEFORE releasing the per-invoice lock so concurrent
+                // payment attempts on the same invoice cannot race between provider charge and DB write.
+                if (parameters.RecordPaymentInsideLock && paymentService != null)
+                {
+                    var transactionId = !string.IsNullOrWhiteSpace(paymentResult.TransactionId)
+                        ? paymentResult.TransactionId
+                        : !string.IsNullOrWhiteSpace(parameters.FallbackTransactionId)
+                            ? parameters.FallbackTransactionId
+                            : $"saved_{Guid.NewGuid():N}";
+                    var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
+                        ? paymentResult.Amount.Value
+                        : amount;
+                    var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
+                                            paymentResult.SettlementExchangeRate.HasValue ||
+                                            paymentResult.SettlementAmount.HasValue;
+
+                    CrudResult<Payment> recordResult;
+                    try
+                    {
+                        recordResult = await paymentService.RecordPaymentAsync(
+                            new RecordPaymentParameters
+                            {
+                                InvoiceId = parameters.InvoiceId,
+                                ProviderAlias = savedMethod.ProviderAlias,
+                                MethodDisplayName = savedMethod.DisplayLabel,
+                                TransactionId = transactionId,
+                                IdempotencyKey = parameters.IdempotencyKey,
+                                Amount = recordedAmount,
+                                Description = parameters.PaymentRecordDescription ?? parameters.Description,
+                                SettlementCurrencyCode = paymentResult.SettlementCurrency,
+                                SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+                                SettlementAmount = paymentResult.SettlementAmount,
+                                SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+                                RiskScore = paymentResult.RiskScore,
+                                RiskScoreSource = paymentResult.RiskScoreSource
+                            },
+                            postChargeCt);
+                    }
+                    catch (Exception recordEx)
+                    {
+                        logger.LogError(
+                            recordEx,
+                            "Saved payment charge succeeded for invoice {InvoiceId} (TransactionId={TransactionId}) but RecordPaymentAsync threw an exception.",
+                            parameters.InvoiceId,
+                            transactionId);
+                        recordResult = new CrudResult<Payment>();
+                        recordResult.AddErrorMessage($"Failed to record payment: {recordEx.Message}");
+                    }
+
+                    parameters.OnPaymentRecorded?.Invoke(recordResult);
+                }
             }
             else if (!paymentResult.Success)
             {
@@ -667,6 +736,13 @@ public class SavedPaymentMethodService(
                 (state.Total > 0m || state.Payments.Count > 0))
             {
                 return "This invoice has already been paid.";
+            }
+
+            if (statusDetails.TotalAuthorized > 0m &&
+                state.Total > 0m &&
+                statusDetails.TotalAuthorized >= statusDetails.BalanceDue)
+            {
+                return "This invoice already has an authorized payment awaiting capture.";
             }
 
             return null;

@@ -28,6 +28,21 @@ public interface ICheckoutPaymentGuardService
     string? ValidateInvoicePayable(Invoice invoice);
 
     /// <summary>
+    /// Validates whether an invoice belongs to the active storefront store context.
+    /// </summary>
+    bool IsInvoiceInActiveStore(Invoice invoice) => true;
+
+    /// <summary>
+    /// Returns true if the registered payment provider supports recurring subscriptions (implements
+    /// <see cref="Merchello.Core.Subscriptions.Providers.Interfaces.ISubscriptionPaymentProvider"/>
+    /// with vaulting supported and enabled).
+    /// </summary>
+    bool ProviderSupportsSubscriptions(RegisteredPaymentProvider provider) =>
+        provider.Provider is Merchello.Core.Subscriptions.Providers.Interfaces.ISubscriptionPaymentProvider &&
+        provider.Metadata.SupportsVaultedPayments &&
+        provider.Setting?.IsVaultingEnabled == true;
+
+    /// <summary>
     /// Validates that the active checkout session, basket, or authenticated customer owns the invoice.
     /// </summary>
     Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(

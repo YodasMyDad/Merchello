@@ -344,6 +344,7 @@ public class AbandonedCheckoutService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.AbandonedCheckouts
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
                 .FirstOrDefaultAsync(ac => ac.RecoveryToken == token, ct));
         scope.Complete();
         return result;
@@ -504,6 +505,7 @@ public class AbandonedCheckoutService(
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var openRecords = await db.AbandonedCheckouts
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
                     .Where(ac =>
                         (ac.Status == AbandonedCheckoutStatus.Active ||
                          ac.Status == AbandonedCheckoutStatus.Abandoned ||
@@ -816,6 +818,7 @@ public class AbandonedCheckoutService(
             basket = await scope.ExecuteWithContextAsync(async db =>
             {
                 var abandoned = await db.AbandonedCheckouts
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
                     .FirstOrDefaultAsync(ac => ac.RecoveryToken == token, ct);
 
                 if (abandoned == null)
@@ -1308,6 +1311,7 @@ public class AbandonedCheckoutService(
 
                         var invoices = await db.Invoices
                             .AsNoTracking()
+                            .ApplyStoreScope(storeContext, i => i.StoreId)
                             .Include(i => i.Payments)
                             .Where(i => !i.IsDeleted &&
                                         !i.IsCancelled &&
@@ -1964,10 +1968,13 @@ public class AbandonedCheckoutService(
         var symbol = !string.IsNullOrWhiteSpace(currencySymbol) ? currencySymbol : fallbackSymbol;
 
         return basket.LineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard)
             .Select(li =>
             {
-                var rawUnit = conversionRate == 1m ? li.Amount : li.Amount * conversionRate;
+                var hasMatchingOverride = Checkout.Extensions.DisplayCurrencyExtensions.HasMatchingPresentmentOverride(li, code);
+                var rawUnit = hasMatchingOverride
+                    ? li.PresentmentUnitPriceOverride!.Value
+                    : (conversionRate == 1m ? li.Amount : li.Amount * conversionRate);
                 var unitPrice = currencyService != null
                     ? currencyService.Round(rawUnit, code)
                     : Math.Round(rawUnit, 2, MidpointRounding.AwayFromZero);

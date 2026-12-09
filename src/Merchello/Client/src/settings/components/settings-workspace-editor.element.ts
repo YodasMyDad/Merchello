@@ -16,11 +16,13 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:settings-save-state", this.#onSaveStateChange as EventListener);
+    window.addEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:settings-save-state", this.#onSaveStateChange as EventListener);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
   #onSaveStateChange = (e: CustomEvent<{ isSaving: boolean; canSave: boolean }>): void => {
@@ -28,7 +30,15 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
     this._canSave = e.detail.canSave;
   };
 
+  #onStoreChanged = (): void => {
+    this._canSave = false;
+    this._isSaving = false;
+  };
+
   #handleSaveClick(): void {
+    if (this._isSaving || !this._canSave) {
+      return;
+    }
     window.dispatchEvent(new CustomEvent("merchello:trigger-settings-save"));
   }
 

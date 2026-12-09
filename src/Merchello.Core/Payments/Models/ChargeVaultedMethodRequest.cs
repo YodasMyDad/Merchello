@@ -49,4 +49,9 @@ public class ChargeVaultedMethodRequest
     /// Additional metadata to pass to the provider.
     /// </summary>
     public Dictionary<string, string>? Metadata { get; init; }
+
+    /// <summary>
+    /// Optional provider payment intent/transaction ID confirmed on-session after a 3DS / SCA RequiresAction challenge.
+    /// </summary>
+    public string? ConfirmedPaymentIntentId { get; init; }
 }

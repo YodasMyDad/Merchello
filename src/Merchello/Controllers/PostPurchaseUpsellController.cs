@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
@@ -34,6 +35,8 @@ public class PostPurchaseUpsellController(
     ICustomerService customerService,
     IMemberManager memberManager,
     ILogger<PostPurchaseUpsellController> logger,
+    ICheckoutPaymentGuardService? guardService = null,
+    IMediaUrlResolver? mediaUrlResolver = null,
     IStoreContext? storeContext = null) : ControllerBase
 {
     /// <summary>
@@ -137,9 +140,17 @@ public class PostPurchaseUpsellController(
             return false;
         }
 
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+        if (invoice != null && guardService != null && !guardService.IsInvoiceInActiveStore(invoice))
+        {
+            logger.LogWarning(
+                "Cross-store post-purchase API access blocked for invoice {InvoiceId}.",
+                invoiceId);
+            return false;
+        }
+
         if (currentMember != null)
         {
-            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
             if (invoice != null && invoice.CustomerId != Guid.Empty)
             {
                 var customer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
@@ -169,6 +180,15 @@ public class PostPurchaseUpsellController(
     {
         if (string.IsNullOrWhiteSpace(image)) return null;
         if (image.StartsWith('/') || image.StartsWith("http")) return image;
+
+        if (mediaUrlResolver != null)
+        {
+            var resolved = mediaUrlResolver.ResolveMediaUrl(image);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
 
         if (Guid.TryParse(image, out var mediaKey))
         {

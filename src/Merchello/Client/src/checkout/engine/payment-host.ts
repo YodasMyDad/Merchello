@@ -15,6 +15,7 @@ import type {
 } from "../types/payment-adapter.types.js";
 import { loadScript } from "../utils/script-loader.js";
 import { escapeHtml, isValidRedirectUrl, safeRedirect, sanitizeCssColor, sanitizeIconHtml } from "../utils/security.js";
+import { isValidEmail } from "../utils/validation.js";
 
 export const IntegrationType = {
   Redirect: 0,
@@ -235,7 +236,18 @@ export class PaymentHost implements PaymentHostApi {
         inputEl = textarea;
       } else {
         const input = document.createElement("input");
-        input.type = normalizedType === "date" || normalizedType === "number" || normalizedType === "email" ? normalizedType : "text";
+        if (normalizedType === "phone" || normalizedType === "tel") {
+          input.type = "tel";
+          input.inputMode = "tel";
+        } else if (
+          normalizedType === "date" ||
+          normalizedType === "number" ||
+          normalizedType === "email"
+        ) {
+          input.type = normalizedType;
+        } else {
+          input.type = "text";
+        }
         input.className = "checkout-input-compact";
         input.value = field.defaultValue ?? "";
         if (field.placeholder) {
@@ -252,6 +264,7 @@ export class PaymentHost implements PaymentHostApi {
       inputEl.addEventListener("input", () => {
         inputEl.classList.remove("checkout-input-error");
         inputEl.removeAttribute("aria-invalid");
+        inputEl.removeAttribute("aria-describedby");
         const existingError = wrapper.querySelector(".field-error");
         existingError?.remove();
       });
@@ -271,14 +284,33 @@ export class PaymentHost implements PaymentHostApi {
     return fragment;
   }
 
+  private _findFormFieldElement(
+    key: string,
+  ): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null {
+    const scope =
+      document.getElementById("direct-form-container") ??
+      document.getElementById("payment-form-container");
+    if (scope) {
+      const candidates = scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        "input, select, textarea",
+      );
+      for (const el of candidates) {
+        if (el.id === key || el.name === key) {
+          return el;
+        }
+      }
+    }
+    return document.getElementById(key) as
+      | HTMLInputElement
+      | HTMLSelectElement
+      | HTMLTextAreaElement
+      | null;
+  }
+
   public collectFormData(fields: PaymentFormFieldDto[]): Record<string, string> {
     const data: Record<string, string> = {};
     for (const field of fields) {
-      const element = document.getElementById(field.key) as
-        | HTMLInputElement
-        | HTMLSelectElement
-        | HTMLTextAreaElement
-        | null;
+      const element = this._findFormFieldElement(field.key);
       if (element) {
         data[field.key] = element.value;
       }
@@ -294,11 +326,7 @@ export class PaymentHost implements PaymentHostApi {
     let isValid = true;
 
     for (const field of fields) {
-      const element = document.getElementById(field.key) as
-        | HTMLInputElement
-        | HTMLSelectElement
-        | HTMLTextAreaElement
-        | null;
+      const element = this._findFormFieldElement(field.key);
       if (!element) {
         continue;
       }
@@ -306,6 +334,12 @@ export class PaymentHost implements PaymentHostApi {
       const value = element.value.trim();
       if (field.isRequired && !value) {
         errors[field.key] = field.validationMessage || `${field.label} is required.`;
+        isValid = false;
+        continue;
+      }
+
+      if (value && (field.fieldType || "").toLowerCase() === "email" && !isValidEmail(value)) {
+        errors[field.key] = field.validationMessage || `Please enter a valid ${field.label.toLowerCase()}.`;
         isValid = false;
         continue;
       }
@@ -329,13 +363,16 @@ export class PaymentHost implements PaymentHostApi {
   public displayErrors(errors: Record<string, string>): void {
     this.clearErrors();
     for (const [key, message] of Object.entries(errors)) {
-      const element = document.getElementById(key);
+      const element = this._findFormFieldElement(key);
       if (!element || !element.parentElement) {
         continue;
       }
+      const errorId = `${key}-error`;
       element.classList.add("checkout-input-error");
       element.setAttribute("aria-invalid", "true");
+      element.setAttribute("aria-describedby", errorId);
       const errorEl = document.createElement("p");
+      errorEl.id = errorId;
       errorEl.className = "field-error checkout-error text-xs mt-1";
       errorEl.setAttribute("role", "alert");
       errorEl.textContent = message;
@@ -352,6 +389,7 @@ export class PaymentHost implements PaymentHostApi {
     scope.querySelectorAll(".checkout-input-error").forEach((el) => {
       el.classList.remove("checkout-input-error");
       el.removeAttribute("aria-invalid");
+      el.removeAttribute("aria-describedby");
     });
   }
 

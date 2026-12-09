@@ -1,0 +1,351 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StoreConfigurationDto } from "@settings/types/store-configuration.types.js";
+
+const apiMocks = vi.hoisted(() => ({
+  getStoreConfiguration: vi.fn(),
+  saveStoreConfiguration: vi.fn(),
+  getDescriptionEditorSettings: vi.fn(),
+  getCountries: vi.fn(),
+  getCurrencies: vi.fn(),
+  getEmailSmtpStatus: vi.fn(),
+  switchStoreMode: vi.fn(),
+  getMcpProposal: vi.fn(),
+}));
+
+const activeStoreMocks = vi.hoisted(() => ({
+  activeStoreId: "store-a" as string | undefined,
+}));
+
+vi.mock("@umbraco-cms/backoffice/external/lit", () => {
+  interface ControllerLike {
+    hostConnected?: () => void;
+    hostDisconnected?: () => void;
+  }
+
+  class TestLitElement extends HTMLElement {
+    #controllers: ControllerLike[] = [];
+
+    addController(controller: ControllerLike): void {
+      this.#controllers.push(controller);
+    }
+
+    connectedCallback(): void {
+      for (const controller of this.#controllers) {
+        controller.hostConnected?.();
+      }
+    }
+
+    disconnectedCallback(): void {
+      for (const controller of this.#controllers) {
+        controller.hostDisconnected?.();
+      }
+    }
+
+    get updateComplete(): Promise<boolean> {
+      return Promise.resolve(true);
+    }
+
+    requestUpdate(): void {}
+  }
+
+  return {
+    LitElement: TestLitElement,
+    html: (..._args: unknown[]) => "",
+    css: (..._args: unknown[]) => "",
+    nothing: null,
+    customElement: (tagName: string) => (target: CustomElementConstructor) => {
+      if (!customElements.get(tagName)) {
+        customElements.define(tagName, target);
+      }
+      return target;
+    },
+    state: () => (_proto: unknown, _key: string) => {},
+    query: () => (_proto: unknown, _key: string) => {},
+  };
+});
+
+vi.mock("@umbraco-cms/backoffice/element-api", () => ({
+  UmbElementMixin: (base: typeof HTMLElement) =>
+    class extends base {
+      consumeContext(): void {}
+      observe(): void {}
+    },
+}));
+
+vi.mock("@umbraco-cms/backoffice/notification", () => ({
+  UMB_NOTIFICATION_CONTEXT: Symbol("UMB_NOTIFICATION_CONTEXT"),
+}));
+
+vi.mock("@umbraco-cms/backoffice/modal", () => ({
+  UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
+  UMB_DISCARD_CHANGES_MODAL: Symbol("UMB_DISCARD_CHANGES_MODAL"),
+  UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  umbOpenModal: vi.fn(),
+}));
+
+vi.mock("@umbraco-cms/backoffice/data-type", () => ({
+  UmbDataTypeDetailRepository: class {
+    requestByUnique = vi.fn(async () => ({ error: null }));
+    byUnique = vi.fn(async () => null);
+  },
+}));
+
+vi.mock("@umbraco-cms/backoffice/property-editor", () => ({
+  UmbPropertyEditorConfigCollection: class {
+    constructor(_values?: unknown) {}
+  },
+}));
+
+vi.mock("@umbraco-cms/backoffice/tiptap", () => ({}));
+vi.mock("@settings/components/ucp-flow-tester.element.js", () => ({}));
+vi.mock("@settings/components/custom-order-statuses-tab.element.js", () => ({}));
+vi.mock("@settings/components/document-templates-tab.element.js", () => ({}));
+vi.mock("@settings/components/search-providers-tab.element.js", () => ({}));
+vi.mock("@settings/components/config-sync-tab.element.js", () => ({}));
+vi.mock("@mcp/components/mcp-settings-tab.element.js", () => ({}));
+vi.mock("@mcp/modals/mcp-proposal-review-modal.token.js", () => ({
+  MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL: Symbol("MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL"),
+}));
+vi.mock("@mcp/modals/mcp-provider-handoff-modal.token.js", () => ({
+  MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL: Symbol("MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL"),
+}));
+
+vi.mock("@api/merchello-api.js", () => ({
+  MerchelloApi: apiMocks,
+}));
+
+vi.mock("@stores/services/active-store.store.js", () => ({
+  ALL_STORES_TOKEN: "all",
+  getActiveStoreId: () => activeStoreMocks.activeStoreId,
+  getActiveStoreState: () => ({
+    loaded: true,
+    isMultiStore: true,
+    canSwitchStores: true,
+    canViewAllStores: true,
+    defaultStoreId: "store-a",
+    activeStoreId: activeStoreMocks.activeStoreId,
+    activeStore: null,
+    stores: [],
+  }),
+  areAccessibleStoresLoaded: () => true,
+  getAccessibleStores: vi.fn(async () => ({
+    loaded: true,
+    isMultiStore: true,
+    canSwitchStores: true,
+    canViewAllStores: true,
+    defaultStoreId: "store-a",
+    activeStoreId: activeStoreMocks.activeStoreId,
+    activeStore: null,
+    stores: [],
+  })),
+  setActiveStore: vi.fn(),
+  subscribeActiveStore: () => () => {},
+}));
+
+vi.mock("@permissions/controllers/permissions.controller.js", () => ({
+  MerchelloPermissionsController: class {
+    has(): boolean {
+      return true;
+    }
+  },
+}));
+
+vi.mock("@shared/utils/navigation.js", () => ({
+  getEmailsListHref: () => "#/emails",
+}));
+
+vi.mock("@shared/utils/formatting.js", () => ({
+  formatCurrency: (amount: number) => `£${amount}`,
+}));
+
+vi.mock("@markets/types/market.types.js", () => ({
+  calculateGrossVatPreview: () => ({ net: 0, tax: 0, gross: 0 }),
+}));
+
+import { MerchelloStoreConfigurationTabsElement } from "@settings/components/store-configuration-tabs.element.js";
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function createConfig(storeKey: string, name: string): StoreConfigurationDto {
+  return {
+    storeKey,
+    store: {
+      name,
+      storeCurrencyCode: "GBP",
+      invoiceNumberPrefix: "INV-",
+    },
+    invoiceReminders: {},
+    policies: {},
+    checkout: {},
+    abandonedCheckout: {},
+    email: { theme: {} },
+    ucp: {},
+  } as unknown as StoreConfigurationDto;
+}
+
+interface TestableTabsElement extends HTMLElement {
+  _isLoading: boolean;
+  _isSaving: boolean;
+  _isDirty: boolean;
+  _configuration: StoreConfigurationDto | null;
+  _handleSave: () => Promise<void>;
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe("store-configuration-tabs element (FE-03)", () => {
+  let element: TestableTabsElement | null = null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    activeStoreMocks.activeStoreId = "store-a";
+    apiMocks.getDescriptionEditorSettings.mockResolvedValue({ data: null });
+    apiMocks.getCountries.mockResolvedValue({ data: [] });
+    apiMocks.getCurrencies.mockResolvedValue({ data: [] });
+    apiMocks.getEmailSmtpStatus.mockResolvedValue({ data: null });
+  });
+
+  afterEach(() => {
+    element?.remove();
+    element = null;
+  });
+
+  it("blocks save while loading via both external trigger and Ctrl+S shortcut", async () => {
+    const loadDeferred = createDeferred<{ data: StoreConfigurationDto }>();
+    apiMocks.getStoreConfiguration.mockReturnValue(loadDeferred.promise);
+
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean }> = [];
+    const onSaveState = (e: Event): void => {
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean }>).detail);
+    };
+    window.addEventListener("merchello:settings-save-state", onSaveState);
+
+    try {
+      element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+      document.body.appendChild(element);
+
+      // Simulate stale configuration still present while a store reload is in flight
+      element._configuration = createConfig("store-a", "Store A");
+      expect(element._isLoading).toBe(true);
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false });
+
+      // Attempt save via workspace button event and Ctrl+S while loading
+      window.dispatchEvent(new CustomEvent("merchello:trigger-settings-save"));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+      await flushMicrotasks();
+
+      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+
+      // Finish loading -> canSave becomes true
+      loadDeferred.resolve({ data: createConfig("store-a", "Store A Fresh") });
+      await flushMicrotasks();
+
+      expect(element._isLoading).toBe(false);
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: true });
+    } finally {
+      window.removeEventListener("merchello:settings-save-state", onSaveState);
+    }
+  });
+
+  it("discards out-of-order load responses so slow Store A response cannot clobber Store B", async () => {
+    const storeALoad = createDeferred<{ data: StoreConfigurationDto }>();
+    const storeBLoad = createDeferred<{ data: StoreConfigurationDto }>();
+
+    apiMocks.getStoreConfiguration
+      .mockReturnValueOnce(storeALoad.promise)
+      .mockReturnValueOnce(storeBLoad.promise);
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+
+    // Switch to Store B before Store A's load finishes
+    activeStoreMocks.activeStoreId = "store-b";
+    window.dispatchEvent(new CustomEvent("merchello:store-changed"));
+
+    // Store B resolves first
+    storeBLoad.resolve({ data: createConfig("store-b", "Store B") });
+    await flushMicrotasks();
+
+    expect(element._configuration?.storeKey).toBe("store-b");
+    expect(element._configuration?.store.name).toBe("Store B");
+    expect(element._isLoading).toBe(false);
+
+    // Slow Store A response resolves afterwards -> must be ignored
+    storeALoad.resolve({ data: createConfig("store-a", "Store A Stale") });
+    await flushMicrotasks();
+
+    expect(element._configuration?.storeKey).toBe("store-b");
+    expect(element._configuration?.store.name).toBe("Store B");
+  });
+
+  it("discards slow Store A save response after switching to Store B", async () => {
+    const storeAConfig = createConfig("store-a", "Store A");
+    const storeBConfig = createConfig("store-b", "Store B");
+    const saveADeferred = createDeferred<{ data: StoreConfigurationDto }>();
+
+    apiMocks.getStoreConfiguration
+      .mockResolvedValueOnce({ data: storeAConfig })
+      .mockResolvedValueOnce({ data: storeBConfig });
+    apiMocks.saveStoreConfiguration.mockReturnValue(saveADeferred.promise);
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(element._configuration?.storeKey).toBe("store-a");
+
+    // Start saving Store A (slow response)
+    const savePromise = element._handleSave();
+    expect(element._isSaving).toBe(true);
+
+    // User switches to Store B while Store A save is in flight
+    activeStoreMocks.activeStoreId = "store-b";
+    window.dispatchEvent(new CustomEvent("merchello:store-changed"));
+    await flushMicrotasks();
+
+    expect(element._configuration?.storeKey).toBe("store-b");
+    expect(element._configuration?.store.name).toBe("Store B");
+    expect(element._isSaving).toBe(false);
+
+    // Store A's slow save finally resolves -> must NOT overwrite Store B's configuration
+    saveADeferred.resolve({ data: createConfig("store-a", "Store A Saved") });
+    await savePromise;
+    await flushMicrotasks();
+
+    expect(element._configuration?.storeKey).toBe("store-b");
+    expect(element._configuration?.store.name).toBe("Store B");
+  });
+
+  it("wires isDirty to MerchelloSaveShortcutController so store switches warn on unsaved edits", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    element._isDirty = true;
+    const beforeSwitchEvent = new CustomEvent<{ isDirty?: boolean }>("merchello:before-store-change", {
+      cancelable: true,
+      detail: {},
+    });
+    window.dispatchEvent(beforeSwitchEvent);
+
+    expect(beforeSwitchEvent.defaultPrevented).toBe(true);
+    expect(beforeSwitchEvent.detail.isDirty).toBe(true);
+  });
+});

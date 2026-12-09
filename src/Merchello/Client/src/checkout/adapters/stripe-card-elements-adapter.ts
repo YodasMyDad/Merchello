@@ -8,12 +8,15 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
+  type StripePaymentIntentLike,
   type StripeSdkClient,
   type StripeSdkElement,
   type StripeSdkElements,
+  buildStripePendingReturnResult,
   fetchWithTimeout,
   getCustomerContext,
   getVaultSettings,
+  isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   renderAdapterError,
 } from "./_shared.js";
@@ -238,6 +241,15 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
       );
 
       if (error) {
+        const recoveredIntent = error.payment_intent;
+        if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+          return {
+            success: true,
+            nonce: recoveredIntent.id,
+            paymentIntentId: recoveredIntent.id,
+            status: recoveredIntent.status,
+          };
+        }
         const msg = error.message || "Card validation failed.";
         setError(msg);
         return { success: false, error: msg, errorMessage: msg, errorCode: error.code };
@@ -246,6 +258,15 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
       if (paymentIntent?.status === "requires_action") {
         const actionResult = await stripeInstance.confirmCardPayment(clientSecret);
         if (actionResult.error) {
+          const recoveredActionIntent = actionResult.error.payment_intent;
+          if (recoveredActionIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredActionIntent.status)) {
+            return {
+              success: true,
+              nonce: recoveredActionIntent.id,
+              paymentIntentId: recoveredActionIntent.id,
+              status: recoveredActionIntent.status,
+            };
+          }
           const msg = actionResult.error.message || "3D Secure authentication failed.";
           setError(msg);
           return { success: false, error: msg, errorMessage: msg, errorCode: actionResult.error.code };
@@ -318,30 +339,49 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
         return_url: buildReturnUrl(invoiceId, options),
       });
 
+      let resolvedPaymentIntent: StripePaymentIntentLike | undefined = paymentIntent;
       if (error) {
-        const msg = error.message || "Payment failed.";
-        setError(msg);
-        return { success: false, error: msg, errorMessage: msg };
+        const recoveredIntent = error.payment_intent;
+        if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+          resolvedPaymentIntent = recoveredIntent;
+        } else {
+          const msg = error.message || "Payment failed.";
+          setError(msg);
+          return { success: false, error: msg, errorMessage: msg };
+        }
       }
 
-      if (paymentIntent) {
+      if (resolvedPaymentIntent) {
+        const providerAlias = currentSession?.providerAlias || "stripe";
+        const isConfirmedIntent = isConfirmedStripePaymentIntentStatus(resolvedPaymentIntent.status);
         const vault = getVaultSettings();
-        const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            invoiceId,
-            providerAlias: currentSession?.providerAlias || "stripe",
-            methodAlias: currentSession?.methodAlias || "cards-hosted",
-            paymentMethodToken: paymentIntent.id,
-            transactionId: paymentIntent.id,
-            idempotencyKey: options.idempotencyKey,
-            savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
-            setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
-            acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
-            acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
-          }),
-        });
+
+        let response: Response;
+        try {
+          response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              invoiceId,
+              providerAlias,
+              methodAlias: currentSession?.methodAlias || "cards-hosted",
+              paymentMethodToken: resolvedPaymentIntent.id,
+              transactionId: resolvedPaymentIntent.id,
+              idempotencyKey: options.idempotencyKey,
+              savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
+              setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+              acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
+              acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
+            }),
+          });
+        } catch (fetchError) {
+          if (isConfirmedIntent) {
+            return buildStripePendingReturnResult(invoiceId, providerAlias);
+          }
+          const msg = fetchError instanceof Error ? fetchError.message : "Payment failed. Please try again.";
+          setError(msg);
+          return { success: false, error: msg, errorMessage: msg };
+        }
 
         const parsed = await parseJsonResponse<ProcessPaymentResultDto>(
           response,
@@ -349,13 +389,13 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
         );
 
         if (!parsed.ok || !parsed.data) {
-          if (paymentIntent.status === "processing") {
-            return {
-              success: true,
-              status: "pending",
-              invoiceId,
-              redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
-            };
+          const isTransientOrServerError =
+            parsed.status >= 500 || parsed.status === 408 || parsed.status === 429 || !parsed.data;
+          if (
+            resolvedPaymentIntent.status === "processing" ||
+            (isConfirmedIntent && isTransientOrServerError)
+          ) {
+            return buildStripePendingReturnResult(invoiceId, providerAlias);
           }
           const msg = parsed.errorMessage || "Payment confirmation failed.";
           setError(msg);
@@ -363,13 +403,8 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
         }
 
         const result = parsed.data;
-        if (!result.success && paymentIntent.status === "processing") {
-          return {
-            success: true,
-            status: "pending",
-            invoiceId,
-            redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
-          };
+        if (!result.success && resolvedPaymentIntent.status === "processing") {
+          return buildStripePendingReturnResult(invoiceId, providerAlias);
         }
         return result;
       }

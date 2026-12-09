@@ -207,6 +207,7 @@ public class WarehouseService(
                     product.Id,
                     warehouse.Id,
                     parameters.AlreadyAllocatedStock,
+                    parameters.ReleasableReservations,
                     cancellationToken);
 
                 if (bundleFloorStock == int.MaxValue)
@@ -222,11 +223,7 @@ public class WarehouseService(
                     parameters.AlreadyAllocatedStock.TryGetValue((product.Id, warehouse.Id), out var bAlloc)
                     ? Math.Max(0, bAlloc)
                     : 0;
-                var bundleReleasable = parameters.ReleasableReservations != null &&
-                    parameters.ReleasableReservations.TryGetValue((product.Id, warehouse.Id), out var bRel)
-                    ? Math.Max(0, bRel)
-                    : 0;
-                var effectiveBundleAvail = Math.Max(0, bundleFloorStock + bundleReleasable - bundleAlreadyAllocated);
+                var effectiveBundleAvail = Math.Max(0, bundleFloorStock - bundleAlreadyAllocated);
 
                 if (effectiveBundleAvail > 0)
                 {

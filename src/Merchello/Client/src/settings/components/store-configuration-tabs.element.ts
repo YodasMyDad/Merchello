@@ -46,7 +46,7 @@ import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortc
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
-import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
+import { ALL_STORES_TOKEN, getActiveStoreId } from "@stores/services/active-store.store.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -131,17 +131,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
-  #loadGeneration = 0;
+  #loadRequestId = 0;
   #loadedDataTypeKey: string | null = null;
 
   constructor() {
     super();
     new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
-      canSave: () =>
-        Boolean(this._configuration) &&
-        !this._isSaving &&
-        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+      canSave: () => this.#canSaveConfiguration(),
+      isDirty: () => this._isDirty,
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
@@ -156,7 +154,19 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     });
   }
 
+  #canSaveConfiguration(): boolean {
+    return (
+      Boolean(this._configuration) &&
+      !this._isLoading &&
+      !this._isSaving &&
+      this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+    );
+  }
+
   #onStoreChanged = (): void => {
+    this._isDirty = false;
+    this._configuration = null;
+    this._isSaving = false;
     void this._loadConfiguration();
   };
 
@@ -250,9 +260,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _loadConfiguration(): Promise<void> {
-    const generation = ++this.#loadGeneration;
+    const requestId = ++this.#loadRequestId;
+    const loadStoreId = getActiveStoreId();
     this._isLoading = true;
     this._errorMessage = null;
+    this.#dispatchSaveState();
 
     const [configurationResult, editorSettingsResult, countriesResult, currenciesResult, smtpResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
@@ -261,7 +273,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getCurrencies(),
       MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected || generation !== this.#loadGeneration) return;
+    if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+      return;
+    }
 
     if (smtpResult.data) {
       this._smtpStatus = smtpResult.data;
@@ -286,20 +300,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = configurationResult.data;
     this._isDirty = false;
-    this.#dispatchSaveState();
 
     const dataTypeKey = editorSettingsResult.data?.dataTypeKey ?? null;
     if (dataTypeKey) {
       if (this.#loadedDataTypeKey !== dataTypeKey || !this._descriptionEditorConfig) {
         this.#loadedDataTypeKey = dataTypeKey;
         await this._loadDataTypeConfig(dataTypeKey);
-        if (!this.isConnected || generation !== this.#loadGeneration) return;
+        if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+          return;
+        }
       }
     } else if (!this._descriptionEditorConfig) {
       this._setFallbackEditorConfig();
     }
 
     this._isLoading = false;
+    this.#dispatchSaveState();
   }
 
   private async _loadDataTypeConfig(dataTypeKey: string): Promise<void> {
@@ -362,14 +378,30 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSave(): Promise<void> {
-    if (!this._configuration || this._isSaving) {
+    if (!this._configuration || this._isLoading || this._isSaving) {
       return;
     }
 
+    const saveLoadRequestId = this.#loadRequestId;
+    const saveActiveStoreId = getActiveStoreId();
+    const saveStoreKey = this._configuration.storeKey;
+    const payload = this._configuration;
+
     this._isSaving = true;
     this.#dispatchSaveState();
-    const { data, error } = await MerchelloApi.saveStoreConfiguration(this._configuration);
+    const { data, error } = await MerchelloApi.saveStoreConfiguration(payload);
     if (!this.isConnected) return;
+
+    // Discard stale responses if the active store switched or a newer load started while saving.
+    const isStaleSave =
+      saveLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== saveActiveStoreId ||
+      (Boolean(data?.storeKey) &&
+        Boolean(saveStoreKey) &&
+        data!.storeKey.toLowerCase() !== saveStoreKey.toLowerCase());
+    if (isStaleSave) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -403,7 +435,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #dispatchSaveState(): void {
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
-        detail: { isSaving: this._isSaving, canSave: !!this._configuration },
+        detail: {
+          isSaving: this._isSaving,
+          canSave: Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+        },
       }),
     );
   }
@@ -1117,7 +1152,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
-    if (!this._configuration || this._isSwitchingMode) return;
+    if (!this._configuration || this._isLoading || this._isSwitchingMode) return;
+
+    const switchLoadRequestId = this.#loadRequestId;
+    const switchActiveStoreId = getActiveStoreId();
 
     const isUpgrading = targetMode === "advanced";
     const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
@@ -1137,12 +1175,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    if (!this.isConnected) return;
+    if (!this.isConnected || switchLoadRequestId !== this.#loadRequestId || getActiveStoreId() !== switchActiveStoreId) {
+      return;
+    }
     this._isSwitchingMode = true;
 
     const { data, error } = await MerchelloApi.switchStoreMode(targetMode);
     if (!this.isConnected) return;
     this._isSwitchingMode = false;
+
+    if (
+      switchLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== switchActiveStoreId ||
+      !this._configuration
+    ) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {

@@ -50,9 +50,12 @@ var created = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParame
 ### Storefront Checkout Gift Card Endpoints
 
 - `GET /api/merchello/checkout/gift-cards` — returns applied gift cards and recalculated remaining balance due for the active checkout session
-- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session
+- `POST /api/merchello/checkout/gift-cards/apply` — validates and applies a gift card code (and optional PIN) to the active checkout session (shares a per-IP rate-limit bucket with `check-balance` and enforces a per-card lockout after 5 failed PIN attempts per 15 minutes)
 - `DELETE /api/merchello/checkout/gift-cards/{giftCardId}` — removes an applied gift card from the session
-- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (rate-limited)
+- `POST /api/merchello/checkout/gift-cards/check-balance` — anonymous, non-enumerating balance check (shares the per-IP rate-limit bucket and per-card PIN lockout)
+
+!!! tip "Split-Tender Safety &amp; Abandoned Redirect Reversal"
+    If a primary payment method is declined after a gift card was redeemed for split-tender checkout, Merchello voids the captured gift card payment and immediately credits the balance back (leaving the invoice `Unpaid` and retryable). If a shopper abandons a hosted redirect or 3DS challenge after applying a gift card, `UnpaidInvoiceExpirationJob` automatically refunds the gift card balance and releases reserved inventory once the invoice expires.
 
 ### AI &amp; Automation Integration
 

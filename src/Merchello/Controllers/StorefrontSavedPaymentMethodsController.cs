@@ -4,6 +4,9 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Security;
@@ -22,8 +25,12 @@ public class StorefrontSavedPaymentMethodsController(
     ISavedPaymentMethodService savedPaymentMethodService,
     ICustomerService customerService,
     IPaymentProviderManager paymentProviderManager,
-    IMemberManager memberManager) : ControllerBase
+    IMemberManager memberManager,
+    IRateLimiter? rateLimiter = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
 {
+    private const int MaxVaultMutationAttemptsPerMinute = 15;
+    private static readonly TimeSpan VaultRateLimitWindow = TimeSpan.FromMinutes(1);
     /// <summary>
     /// Get all saved payment methods for the current customer.
     /// </summary>
@@ -60,6 +67,33 @@ public class StorefrontSavedPaymentMethodsController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Please sign in to add a payment method." });
+        }
+
+        if (!TryAcquireVaultRateLimit("setup", customer.Id))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new VaultSetupResponseDto
+            {
+                Success = false,
+                ErrorMessage = "Too many attempts. Please wait a moment and try again."
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ReturnUrl) && !await IsSafeVaultRedirectUrlAsync(request.ReturnUrl, ct))
+        {
+            return BadRequest(new VaultSetupResponseDto
+            {
+                Success = false,
+                ErrorMessage = "ReturnUrl must be a valid relative path or same-origin HTTP(S) URL."
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.CancelUrl) && !await IsSafeVaultRedirectUrlAsync(request.CancelUrl, ct))
+        {
+            return BadRequest(new VaultSetupResponseDto
+            {
+                Success = false,
+                ErrorMessage = "CancelUrl must be a valid relative path or same-origin HTTP(S) URL."
+            });
         }
 
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -111,6 +145,15 @@ public class StorefrontSavedPaymentMethodsController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Please sign in to save a payment method." });
+        }
+
+        if (!TryAcquireVaultRateLimit("confirm", customer.Id))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                success = false,
+                error = "Too many attempts. Please wait a moment and try again."
+            });
         }
 
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -278,6 +321,72 @@ public class StorefrontSavedPaymentMethodsController(
             IsDefault = method.IsDefault,
             IconHtml = iconHtml
         };
+    }
+
+    private bool TryAcquireVaultRateLimit(string bucket, Guid customerId)
+    {
+        if (rateLimiter == null)
+        {
+            return true;
+        }
+
+        var ip = HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var byCustomer = rateLimiter.TryAcquire($"vault:{bucket}:cust:{customerId}", MaxVaultMutationAttemptsPerMinute, VaultRateLimitWindow);
+        var byIp = rateLimiter.TryAcquire($"vault:{bucket}:ip:{ip}", MaxVaultMutationAttemptsPerMinute * 2, VaultRateLimitWindow);
+        return byCustomer.IsAllowed && byIp.IsAllowed;
+    }
+
+    private async Task<bool> IsSafeVaultRedirectUrlAsync(string candidate, CancellationToken ct)
+    {
+        var trimmed = candidate.Trim();
+        if (trimmed.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith('/'))
+        {
+            return !trimmed.StartsWith("//", StringComparison.Ordinal) &&
+                   !trimmed.StartsWith("/\\", StringComparison.Ordinal);
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        if (HttpContext?.Request.Host.HasValue != true)
+        {
+            return true;
+        }
+
+        var scheme = string.IsNullOrWhiteSpace(HttpContext.Request.Scheme) ? Uri.UriSchemeHttps : HttpContext.Request.Scheme;
+        if (Uri.TryCreate($"{scheme}://{HttpContext.Request.Host}", UriKind.Absolute, out var requestOrigin) &&
+            string.Equals(uri.Scheme, requestOrigin.Scheme, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(uri.Host, requestOrigin.Host, StringComparison.OrdinalIgnoreCase) &&
+            uri.Port == requestOrigin.Port)
+        {
+            return true;
+        }
+
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            var websiteUrl = runtime?.Merchello?.Store?.WebsiteUrl;
+            if (!string.IsNullOrWhiteSpace(websiteUrl) &&
+                Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var storeOrigin) &&
+                string.Equals(uri.Scheme, storeOrigin.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(uri.Host, storeOrigin.Host, StringComparison.OrdinalIgnoreCase) &&
+                uri.Port == storeOrigin.Port)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string? FormatExpiry(int? month, int? year)

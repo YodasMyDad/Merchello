@@ -82,6 +82,26 @@ public class ShippingOptionInfo
     public bool IsDeliveryDateGuaranteed { get; set; }
 
     /// <summary>
+    /// Daily UTC cut-off time after which next-day / earliest delivery shifts forward by one day.
+    /// </summary>
+    public TimeSpan? NextDayCutOffTime { get; set; }
+
+    /// <summary>
+    /// Server-computed earliest selectable delivery date (UTC date, honoring NextDayCutOffTime).
+    /// </summary>
+    public DateTime? MinDeliveryDate { get; set; }
+
+    /// <summary>
+    /// Server-computed latest selectable delivery date (UTC date).
+    /// </summary>
+    public DateTime? MaxDeliveryDate { get; set; }
+
+    /// <summary>
+    /// True when the shipping provider's returned rates already include tax.
+    /// </summary>
+    public bool RatesIncludeTax { get; set; }
+
+    /// <summary>
     /// Unified selection identifier using prefixed format:
     /// - "so:{guid}" for flat-rate ShippingOption
     /// - "dyn:{provider}:{serviceCode}" for dynamic providers
@@ -102,6 +122,72 @@ public class ShippingOptionInfo
         if (isNextDay) return "Next Day Delivery";
         if (daysFrom <= 0 && daysTo <= 0) return string.Empty;
         return daysFrom == daysTo ? $"{daysFrom} days" : $"{daysFrom}-{daysTo} days";
+    }
+
+    /// <summary>
+    /// Computes authoritative UTC delivery date bounds, honoring <see cref="NextDayCutOffTime"/>.
+    /// </summary>
+    public static (DateTime MinDateUtc, DateTime? MaxDateUtc) ComputeDeliveryDateBoundsUtc(
+        ShippingOptionInfo option,
+        DateTime utcNow)
+    {
+        var utc = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
+        var effectiveMinDays = Math.Max(0, option.MinDeliveryDays ?? (option.IsNextDay ? 1 : 0));
+        if (option.NextDayCutOffTime.HasValue &&
+            utc.TimeOfDay >= option.NextDayCutOffTime.Value &&
+            (option.IsNextDay || effectiveMinDays <= 1))
+        {
+            effectiveMinDays += 1;
+        }
+
+        var minDate = utc.Date.AddDays(effectiveMinDays);
+        DateTime? maxDate = option.MaxDeliveryDays.HasValue && option.MaxDeliveryDays.Value >= effectiveMinDays
+            ? utc.Date.AddDays(option.MaxDeliveryDays.Value)
+            : null;
+        return (minDate, maxDate);
+    }
+
+    /// <summary>
+    /// Validates a requested delivery date against this shipping option's constraints using UTC time.
+    /// Returns null when valid, or a shopper-facing error message when invalid.
+    /// </summary>
+    public static string? ValidateDeliveryDate(
+        ShippingOptionInfo option,
+        DateTime requestedDate,
+        DateTime utcNow)
+    {
+        if (!option.AllowsDeliveryDateSelection)
+        {
+            return "Selected shipping option does not support delivery date selection.";
+        }
+
+        var date = requestedDate.Date;
+        var (minDate, maxDate) = ComputeDeliveryDateBoundsUtc(option, utcNow);
+        if (date < minDate)
+        {
+            return $"Please choose a delivery date on or after {minDate:yyyy-MM-dd}.";
+        }
+
+        if (maxDate.HasValue && date > maxDate.Value)
+        {
+            return $"Please choose a delivery date on or before {maxDate.Value:yyyy-MM-dd}.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(option.AllowedDaysOfWeek))
+        {
+            var allowedDays = option.AllowedDaysOfWeek
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(p => int.TryParse(p, out var d) ? d : -1)
+                .Where(d => d is >= 0 and <= 6)
+                .ToHashSet();
+
+            if (allowedDays.Count > 0 && !allowedDays.Contains((int)date.DayOfWeek))
+            {
+                return "Delivery is not available on the selected day of the week.";
+            }
+        }
+
+        return null;
     }
 }
 

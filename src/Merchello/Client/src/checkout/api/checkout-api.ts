@@ -27,6 +27,7 @@ export interface ApiResultBase {
   message?: string;
   errorMessage?: string;
   errors?: Record<string, string>;
+  warnings?: string[];
 }
 
 export interface InitializeCheckoutPayload {
@@ -82,8 +83,11 @@ export interface DiscountResponse extends ApiResultBase {
 }
 
 export interface ValidatePasswordResponse {
+  success?: boolean;
   isValid: boolean;
   errors: string[];
+  message?: string;
+  errorMessage?: string;
 }
 
 export interface SignInResponse {
@@ -558,7 +562,14 @@ export class CheckoutApiClient {
   }
 
   public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
-    return fetchJson<CheckoutPaymentOptionsDto>(`${CHECKOUT_BASE_URL}/payment-options`, { signal });
+    const result = await fetchJson<CheckoutPaymentOptionsDto & Partial<ApiResultBase>>(
+      `${CHECKOUT_BASE_URL}/payment-options`,
+      { signal },
+    );
+    if (result.success === false || !Array.isArray(result.providers)) {
+      throw new Error(result.errorMessage || result.message || "Unable to load payment methods.");
+    }
+    return result;
   }
 
   public async selectPaymentMethod(
@@ -612,6 +623,7 @@ export class CheckoutApiClient {
       invoiceId?: string | null;
       savedPaymentMethodId: string;
       idempotencyKey: string;
+      confirmedPaymentIntentId?: string | null;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
     },

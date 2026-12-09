@@ -136,6 +136,7 @@ async function createExpressOrder(
   method: ExpressCheckoutMethodDto,
   config: ExpressCheckoutConfigDto,
 ): Promise<string> {
+  const consentCtx = getCustomerContext();
   const response = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -144,6 +145,8 @@ async function createExpressOrder(
       methodAlias: method.methodAlias,
       amount: config.amount,
       currency: config.currency,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     }),
   });
 
@@ -449,7 +452,33 @@ async function renderExpressButton(
         }
         selectedShippingKey = quote.selectedSelectionKey ?? undefined;
         if (actions.order?.patch) {
-          await actions.order.patch([buildPayPalAmountPatch(quote)]);
+          const amountPatch = buildPayPalAmountPatch(quote);
+          const ppDecimals = getPayPalDecimalPlaces(quote.currencyCode, quote.decimalPlaces);
+          const patches: Record<string, unknown>[] = [amountPatch];
+          if (quote.shippingOptions.length > 0) {
+            const shippingOptionsValue = quote.shippingOptions.map((opt) => ({
+              id: opt.selectionKey,
+              label: opt.name,
+              type: "SHIPPING",
+              selected: opt.selectionKey === selectedShippingKey || opt.isSelected,
+              amount: {
+                currency_code: quote.currencyCode,
+                value: formatFixedSdkAmount(opt.amount, ppDecimals),
+              },
+            }));
+            patches.push({
+              op: "replace",
+              path: "/purchase_units/@reference_id=='default'/shipping/options",
+              value: shippingOptionsValue,
+            });
+          }
+
+          try {
+            await actions.order.patch(patches);
+          } catch {
+            // Fallback to amount-only patch if PayPal rejects shipping options replacement on this order
+            await actions.order.patch([amountPatch]);
+          }
         }
       },
       onShippingOptionsChange: async (
@@ -496,7 +525,7 @@ async function renderExpressButton(
           const customerData = extractPayPalCustomerData(payer, shipping);
 
           if (checkout) {
-            await checkout.processExpressCheckout(
+            const result = await checkout.processExpressCheckout(
               "paypal",
               method.methodAlias,
               data.orderID ?? "",
@@ -507,6 +536,10 @@ async function renderExpressButton(
                 selectedShippingKey: selectedShippingKey ?? "",
               },
             );
+            if (!result?.success) {
+              checkout.error = result?.errorMessage || "PayPal checkout failed. Please try again.";
+              checkout.isProcessing = false;
+            }
           }
         } catch (error) {
           if (checkout) {

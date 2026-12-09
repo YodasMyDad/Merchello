@@ -358,10 +358,11 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             decimal totalDiscount;
             if (discount.ApplyAfterTax)
             {
-                var taxMultiplier = !context.PricesIncludeTax && item.IsTaxable && item.TaxRate > 0
+                var skipTaxAdjustment = context.PricesIncludeTax || context.IsTaxExempt;
+                var taxMultiplier = !skipTaxAdjustment && item.IsTaxable && item.TaxRate > 0
                     ? 1m + (item.TaxRate / 100m)
                     : 1m;
-                var unitPriceIncludingTax = context.PricesIncludeTax
+                var unitPriceIncludingTax = skipTaxAdjustment
                     ? item.UnitPrice
                     : currencyService.Round(item.UnitPrice * taxMultiplier, currencyCode);
 
@@ -376,7 +377,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
 
                 var totalDiscountIncludingTax = discountPerUnitIncludingTax * quantityToDiscount;
                 var lineCap = currencyService.Round(item.UnitPrice * quantityToDiscount, currencyCode);
-                totalDiscount = context.PricesIncludeTax
+                totalDiscount = skipTaxAdjustment
                     ? Math.Clamp(currencyService.Round(totalDiscountIncludingTax, currencyCode), 0m, lineCap)
                     : Math.Clamp(
                         currencyService.Round(totalDiscountIncludingTax / taxMultiplier, currencyCode),

@@ -14,18 +14,21 @@ import {
   type StripeSdkElements,
   fetchWithTimeout,
   getCurrencyDecimalPlaces,
+  getCustomerContext,
+  getStripeThemeVariables,
+  isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   requestExpressQuote,
   toStripeMinorUnits,
 } from "./_shared.js";
 
+// Only enable non-redirect wallets inside Stripe Express Checkout Element because no invoice exists
+// until /api/merchello/checkout/express executes after wallet confirmation (redirect wallets like
+// PayPal/Klarna/Amazon Pay would navigate away to /checkout/return without an invoiceId).
 const ALIAS_TO_PM_KEY: Record<string, string> = {
   applepay: "applePay",
   googlepay: "googlePay",
   link: "link",
-  amazonpay: "amazonPay",
-  paypal: "paypal",
-  klarna: "klarna",
 };
 
 const EXPRESS_TYPE_TO_ALIAS: Record<string, string> = {
@@ -184,12 +187,16 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         currency: effectiveCurrency.toLowerCase(),
         appearance: {
           theme: "stripe",
-          variables: { borderRadius: "8px" },
+          variables: getStripeThemeVariables(),
         },
       });
 
       const paymentMethodsConfig = buildPaymentMethodsConfig(config.methods ?? []);
       const enabledCount = Object.values(paymentMethodsConfig).filter((v) => v !== "never").length;
+      if (enabledCount === 0) {
+        container.style.display = "none";
+        return;
+      }
       const globalStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
 
       const elementContainer = document.createElement("div");
@@ -316,6 +323,8 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         checkout.isProcessing = true;
         checkout.error = null;
 
+        let paymentConfirmed = false;
+        let confirmedPaymentIntentId = "";
         try {
           const expressType = String(event.expressPaymentType ?? "");
           const resolvedAlias = EXPRESS_TYPE_TO_ALIAS[expressType] || method.methodAlias;
@@ -354,6 +363,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           }
 
           const shippingAddr = customerData.shippingAddress;
+          const consentCtx = getCustomerContext();
           const intentResponse = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -366,6 +376,8 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
               countryCode: shippingAddr?.countryCode || lastShippingAddress?.country || config.country || null,
               regionCode: shippingAddr?.region || lastShippingAddress?.state || null,
               postalCode: shippingAddr?.postalCode || lastShippingAddress?.postal_code || null,
+              acceptedTerms: consentCtx?.acceptedTerms,
+              acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
             }),
           });
 
@@ -392,27 +404,45 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             confirmParams: {
               return_url: `${window.location.origin}/checkout/return?provider=stripe`,
             },
-            redirect: "if_required",
+            redirect: "never",
           });
 
+          let resolvedIntentId = confirmResult.paymentIntent?.id || paymentIntentId;
           if (confirmResult.error) {
-            checkout.error = confirmResult.error.message || "Payment authorization failed.";
-            checkout.isProcessing = false;
-            return;
+            const recoveredIntent = confirmResult.error.payment_intent;
+            if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+              resolvedIntentId = recoveredIntent.id;
+            } else {
+              checkout.error = confirmResult.error.message || "Payment authorization failed.";
+              checkout.isProcessing = false;
+              return;
+            }
           }
 
-          await checkout.processExpressCheckout(
+          confirmedPaymentIntentId = resolvedIntentId;
+          paymentConfirmed = true;
+
+          const processResult = await checkout.processExpressCheckout(
             "stripe",
             resolvedAlias,
-            paymentIntentId,
+            confirmedPaymentIntentId,
             customerData,
             {
-              paymentIntentId,
+              paymentIntentId: confirmedPaymentIntentId,
               selectedShippingKey: latestSelectedShippingKey ?? "",
             },
           );
+
+          if (!processResult?.success) {
+            const detail = processResult?.errorMessage ? `${processResult.errorMessage} ` : "";
+            checkout.error = `${detail}Your payment may have been authorized or charged (reference: ${confirmedPaymentIntentId}). Please contact support before trying again.`;
+            checkout.isProcessing = false;
+          }
         } catch (error) {
-          checkout.error = error instanceof Error ? error.message : "Payment failed. Please try again.";
+          const baseMessage = error instanceof Error ? error.message : "Payment failed. Please try again.";
+          checkout.error = paymentConfirmed
+            ? `${baseMessage} Your payment may have been authorized or charged (reference: ${confirmedPaymentIntentId}). Please contact support before trying again.`
+            : baseMessage;
           checkout.isProcessing = false;
         }
       });

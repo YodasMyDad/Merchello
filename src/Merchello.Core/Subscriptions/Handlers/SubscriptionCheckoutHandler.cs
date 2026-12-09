@@ -6,6 +6,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -28,7 +29,8 @@ public class SubscriptionCheckoutHandler(
     ISubscriptionService subscriptionService,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<SubscriptionCheckoutHandler> logger,
-    ISavedPaymentMethodService? savedPaymentMethodService = null)
+    ISavedPaymentMethodService? savedPaymentMethodService = null,
+    ICurrencyService? currencyService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
@@ -96,36 +98,50 @@ public class SubscriptionCheckoutHandler(
                 ? rawProviderAlias
                 : Constants.PaymentProviders.Aliases.Manual;
 
-            // Resolve customer's saved payment method for this provider if vaulted during or prior to checkout
+            // Prefer the newly vaulted payment method from this checkout payment (if present)
+            // so a new card entered at checkout is never overridden by an older default saved card.
             Guid? savedMethodId = null;
             string? providerCustomerId = null;
             string? providerPaymentMethodId = null;
-            if (savedPaymentMethodService != null)
-            {
-                var methods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(invoice.CustomerId, ct);
-                var matchingMethod = methods
-                    .Where(m => string.Equals(m.ProviderAlias, effectiveProviderAlias, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(m => m.IsDefault)
-                    .ThenByDescending(m => m.DateCreated)
-                    .FirstOrDefault();
-
-                if (matchingMethod != null)
-                {
-                    savedMethodId = matchingMethod.Id;
-                    providerCustomerId = matchingMethod.ProviderCustomerId;
-                    providerPaymentMethodId = matchingMethod.ProviderMethodId;
-                }
-            }
-
-            // Fallback: when a new card was vaulted during this checkout request, SaveFromCheckoutAsync runs
-            // immediately after ProcessPaymentAsync returns, so read VaultedMethodDetails directly off payment.PaymentResult.
-            if (string.IsNullOrWhiteSpace(providerPaymentMethodId) &&
-                payment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultedDetails &&
+            if (payment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultedDetails &&
                 !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
             {
                 providerPaymentMethodId = vaultedDetails.ProviderMethodId;
-                providerCustomerId ??= vaultedDetails.ProviderCustomerId;
+                providerCustomerId = vaultedDetails.ProviderCustomerId;
             }
+
+            if (savedPaymentMethodService != null)
+            {
+                var methods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(invoice.CustomerId, ct);
+                if (!string.IsNullOrWhiteSpace(providerPaymentMethodId))
+                {
+                    var newlyVaultedMatch = methods.FirstOrDefault(m =>
+                        string.Equals(m.ProviderAlias, effectiveProviderAlias, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(m.ProviderMethodId, providerPaymentMethodId, StringComparison.OrdinalIgnoreCase));
+                    if (newlyVaultedMatch != null)
+                    {
+                        savedMethodId = newlyVaultedMatch.Id;
+                        providerCustomerId ??= newlyVaultedMatch.ProviderCustomerId;
+                    }
+                }
+                else
+                {
+                    var matchingMethod = methods
+                        .Where(m => string.Equals(m.ProviderAlias, effectiveProviderAlias, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(m => m.IsDefault)
+                        .ThenByDescending(m => m.DateCreated)
+                        .FirstOrDefault();
+
+                    if (matchingMethod != null)
+                    {
+                        savedMethodId = matchingMethod.Id;
+                        providerCustomerId = matchingMethod.ProviderCustomerId;
+                        providerPaymentMethodId = matchingMethod.ProviderMethodId;
+                    }
+                }
+            }
+
+            var isTaxExempt = IsInvoiceTaxExempt(invoice);
 
             foreach (var line in subscriptionLines)
             {
@@ -166,6 +182,33 @@ public class SubscriptionCheckoutHandler(
                         : nextPeriod;
                 }
 
+                var recurringUnitAmount = line.Amount;
+                var taxIncludedInRenewalAmount = false;
+                if (line.IsTaxable && line.TaxRate > 0m && line.Amount > 0m)
+                {
+                    if (!isTaxExempt)
+                    {
+                        if (invoice.PricesIncludeTax)
+                        {
+                            // Gross-priced store: catalog unit price already embeds VAT
+                            taxIncludedInRenewalAmount = true;
+                        }
+                        else
+                        {
+                            // Net-priced store: provision net + destination tax so recurring charges collect VAT/sales tax
+                            var grossUnitAmount = line.Amount * (1m + (line.TaxRate / 100m));
+                            recurringUnitAmount = RoundCurrency(grossUnitAmount, invoice.CurrencyCode);
+                            taxIncludedInRenewalAmount = true;
+                        }
+                    }
+                    else if (invoice.PricesIncludeTax)
+                    {
+                        // Gross-priced store + tax-exempt buyer: strip embedded VAT so renewals bill true net
+                        var netUnitAmount = line.Amount / (1m + (line.TaxRate / 100m));
+                        recurringUnitAmount = RoundCurrency(netUnitAmount, invoice.CurrencyCode);
+                    }
+                }
+
                 var created = await subscriptionService.CreateSubscriptionAsync(new CreateSubscriptionParameters
                 {
                     CustomerId = invoice.CustomerId,
@@ -173,7 +216,7 @@ public class SubscriptionCheckoutHandler(
                     PlanName = line.Name,
                     PaymentProviderAlias = effectiveProviderAlias,
                     CurrencyCode = invoice.CurrencyCode,
-                    UnitAmount = line.Amount,
+                    UnitAmount = recurringUnitAmount,
                     Quantity = Math.Max(1, line.Quantity),
                     BillingInterval = interval,
                     BillingIntervalCount = intervalCount,
@@ -183,7 +226,8 @@ public class SubscriptionCheckoutHandler(
                     FirstBillingDateUtc = firstBillingDateUtc,
                     SavedPaymentMethodId = savedMethodId,
                     ProviderCustomerId = providerCustomerId,
-                    ProviderPaymentMethodId = providerPaymentMethodId
+                    ProviderPaymentMethodId = providerPaymentMethodId,
+                    TaxIncludedInRenewalAmount = taxIncludedInRenewalAmount
                 }, ct);
 
                 if (!created.Success)
@@ -200,6 +244,28 @@ public class SubscriptionCheckoutHandler(
         {
             logger.LogError(ex, "Error provisioning subscriptions for paid invoice {InvoiceId}", invoiceId);
         }
+    }
+
+    private decimal RoundCurrency(decimal amount, string currencyCode) =>
+        currencyService != null
+            ? currencyService.Round(amount, currencyCode)
+            : Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+
+    private static bool IsInvoiceTaxExempt(Invoice invoice)
+    {
+        if (invoice.ExtendedData == null ||
+            !invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
     }
 
     private static bool IsSubscriptionLineItem(LineItem lineItem)

@@ -97,8 +97,8 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
   3. Embedded RCL view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
   Overriding `_Layout.cshtml`, `SinglePage.cshtml`, `_OrderSummary.cshtml`, or `Confirmation.cshtml` never collides with `/Views/Shared/_Layout.cshtml`.
 
-!!! warning "Preserve `--color-*-rgb` CSS variables when overriding `_Layout.cshtml`"
-    Merchello's `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplets: `--color-primary-rgb`, `--color-accent-rgb`, and `--color-error-rgb` (generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g. `0 102 255`). Omitting them alongside `--color-primary`, `--color-accent`, and `--color-error` breaks button hovers, focus rings, and alert backgrounds.
+!!! warning "Preserve `--color-*-rgb` and `--checkout-*` CSS variables when overriding `_Layout.cshtml`"
+    Merchello's `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplets (`--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb`, generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g. `0 102 255`) plus semantic theme tokens (`--checkout-bg`, `--checkout-surface`, `--checkout-surface-subtle`, `--checkout-text`, `--checkout-text-muted`, `--checkout-border`). Stripe Elements adapters also read these custom properties so embedded payment iframes match custom themes automatically. Omitting them breaks button hovers, focus rings, alert backgrounds, and custom/dark theme contrast.
 
 !!! warning "Display & Multi-Currency Invariant"
     Render pre-calculated `Display*` and `TaxInclusive*` properties on `CheckoutViewModel` directly; never calculate totals, tax, or FX in Razor or JS ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).

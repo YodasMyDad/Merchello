@@ -22,6 +22,10 @@ public static class AccountingExtensions
         {
             list.Add("Quantity is less than or equal to zero");
         }
+        else if (newLineItem.Quantity > Constants.Basket.MaxLineItemQuantity)
+        {
+            list.Add($"Quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}");
+        }
 
         return list;
     }

@@ -40,6 +40,7 @@ interface BraintreeGooglePayInstance extends BraintreeTeardownable {
 interface BraintreePayPalCheckoutInstance extends BraintreeTeardownable {
   loadPayPalSDK(options: Record<string, unknown>): Promise<void>;
   createPayment(options: Record<string, unknown>): Promise<string>;
+  updatePayment?(options: Record<string, unknown>): Promise<void>;
   tokenizePayment(data: unknown): Promise<{ nonce: string; type?: string; details?: Record<string, unknown> }>;
 }
 
@@ -358,6 +359,8 @@ async function renderPayPal(
   container.appendChild(buttonContainer);
 
   const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
+  const ppDecimals = getCurrencyDecimalPlaces(config.currency, config.decimalPlaces);
+  let selectedPayPalShippingKey: string | undefined;
   const buttons = window.paypal.Buttons({
     fundingSource: window.paypal.FUNDING?.PAYPAL,
     style: {
@@ -370,15 +373,56 @@ async function renderPayPal(
     createOrder: () =>
       ppInstance.createPayment({
         flow: "checkout",
-        amount: formatFixedSdkAmount(
-          config.amount,
-          getCurrencyDecimalPlaces(config.currency, config.decimalPlaces),
-        ),
+        amount: formatFixedSdkAmount(config.amount, ppDecimals),
         currency: config.currency,
         intent: "capture",
         enableShippingAddress: config.isDigitalOnly !== true,
-        shippingAddressEditable: true,
+        shippingAddressEditable: config.isDigitalOnly !== true,
       }),
+    onShippingChange: async (
+      data: {
+        paymentId?: string;
+        orderID?: string;
+        shipping_address?: { country_code?: string; state?: string; postal_code?: string; city?: string };
+        selected_shipping_option?: { id?: string };
+      },
+      actions: { reject(): Promise<void> },
+    ) => {
+      const addr = data.shipping_address;
+      if (!addr?.country_code) {
+        return;
+      }
+
+      const quote = await requestExpressQuote(
+        {
+          countryCode: addr.country_code,
+          regionCode: addr.state ?? null,
+          postalCode: addr.postal_code ?? null,
+          townCity: addr.city ?? null,
+          selectedSelectionKey: data.selected_shipping_option?.id ?? selectedPayPalShippingKey ?? null,
+          providerAlias: "braintree",
+        },
+        checkout,
+      );
+
+      if (!quote.success || !quote.isShippable) {
+        await actions.reject();
+        return;
+      }
+
+      selectedPayPalShippingKey = quote.selectedSelectionKey ?? selectedPayPalShippingKey;
+      if (typeof ppInstance.updatePayment === "function") {
+        const quoteDecimals = getCurrencyDecimalPlaces(quote.currencyCode || config.currency, quote.decimalPlaces);
+        await ppInstance.updatePayment({
+          paymentId: data.paymentId || data.orderID,
+          amount: formatFixedSdkAmount(quote.total, quoteDecimals),
+          currency: quote.currencyCode || config.currency,
+        });
+      } else if (Math.abs(quote.total - config.amount) > 0.005) {
+        // Reject unupdatable amount drift so PayPal popup never displays a stale total
+        await actions.reject();
+      }
+    },
     onApprove: async (data: unknown) => {
       if (!checkout || checkout.isProcessing) return;
       checkout.isProcessing = true;
@@ -386,10 +430,15 @@ async function renderPayPal(
       try {
         const payload = await ppInstance.tokenizePayment(data);
         const customerData = extractPayPalCustomerData(payload);
-        await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+        const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: payload.type ?? "",
+          selectedShippingKey: selectedPayPalShippingKey ?? "",
         });
+        if (!result?.success) {
+          checkout.error = result?.errorMessage || "PayPal checkout failed. Please try again.";
+          checkout.isProcessing = false;
+        }
       } catch (error) {
         checkout.error = error instanceof Error ? error.message : "PayPal checkout failed.";
         checkout.isProcessing = false;
@@ -565,11 +614,13 @@ async function renderApplePay(
           { deferRedirect: true },
         );
 
-        if (result.success) {
+        if (result?.success) {
           session.completePayment(ApplePayCtor.STATUS_SUCCESS);
           safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`);
         } else {
           session.completePayment(ApplePayCtor.STATUS_FAILURE);
+          checkout.error = result?.errorMessage || "Apple Pay failed. Please try again.";
+          checkout.isProcessing = false;
         }
       } catch (error) {
         session.completePayment(ApplePayCtor.STATUS_FAILURE);
@@ -731,11 +782,15 @@ async function renderGooglePay(
         const payload = await googlePayInstance.parseResponse(paymentData);
         const customerData = extractGooglePayCustomerData(paymentData);
 
-        await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+        const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: "AndroidPayCard",
           selectedShippingKey: selectedShippingKey ?? "",
         });
+        if (!result?.success) {
+          checkout.error = result?.errorMessage || "Google Pay failed. Please try again.";
+          checkout.isProcessing = false;
+        }
       } catch (error) {
         const status = (error as { statusCode?: string })?.statusCode;
         if (status === "CANCELED") {
@@ -799,11 +854,15 @@ async function renderVenmo(
       checkout.error = null;
       const payload = await venmoInstance.tokenize();
       const customerData = extractVenmoCustomerData(payload, checkout);
-      await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
+      const result = await checkout.processExpressCheckout("braintree", method.methodAlias, payload.nonce, customerData, {
         deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
         type: "VenmoAccount",
         details: payload.details ? JSON.stringify(payload.details) : "",
       });
+      if (!result?.success) {
+        checkout.error = result?.errorMessage || "Venmo payment failed. Please try again.";
+        checkout.isProcessing = false;
+      }
     } catch (error) {
       if ((error as { code?: string })?.code === "VENMO_CANCELED") {
         checkout.isProcessing = false;

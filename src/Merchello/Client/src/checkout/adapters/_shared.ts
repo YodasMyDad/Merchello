@@ -1,6 +1,7 @@
 import type {
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
+  ProcessPaymentResultDto,
 } from "../types/checkout.types.js";
 import type {
   ExpressCustomerAddress,
@@ -41,20 +42,77 @@ export interface StripeSdkElements {
   update?(options: Record<string, unknown>): void;
 }
 
+export interface StripePaymentIntentLike {
+  id: string;
+  status: string;
+}
+
+export interface StripeConfirmError {
+  message?: string;
+  code?: string;
+  payment_intent?: StripePaymentIntentLike;
+}
+
 export interface StripeSdkClient {
   elements(options?: Record<string, unknown>): StripeSdkElements;
   confirmPayment?(options: Record<string, unknown>): Promise<{
-    error?: { message?: string; code?: string };
-    paymentIntent?: { id: string; status: string };
+    error?: StripeConfirmError;
+    paymentIntent?: StripePaymentIntentLike;
   }>;
   confirmCardPayment?(
     clientSecret: string,
     data?: Record<string, unknown>,
     options?: Record<string, unknown>,
   ): Promise<{
-    error?: { message?: string; code?: string };
-    paymentIntent?: { id: string; status: string };
+    error?: StripeConfirmError;
+    paymentIntent?: StripePaymentIntentLike;
   }>;
+}
+
+const CONFIRMED_STRIPE_INTENT_STATUSES = new Set(["succeeded", "requires_capture", "processing"]);
+
+export function isConfirmedStripePaymentIntentStatus(status: string | undefined | null): boolean {
+  return typeof status === "string" && CONFIRMED_STRIPE_INTENT_STATUSES.has(status);
+}
+
+export function buildStripePendingReturnResult(
+  invoiceId: string,
+  providerAlias = "stripe",
+): ProcessPaymentResultDto {
+  return {
+    success: true,
+    status: "pending",
+    invoiceId,
+    redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
+  };
+}
+
+export function getStripeThemeVariables(): Record<string, string> {
+  const variables: Record<string, string> = {
+    borderRadius: "8px",
+    fontFamily: "system-ui, -apple-system, sans-serif",
+  };
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return variables;
+  }
+  try {
+    const styles = window.getComputedStyle(document.documentElement);
+    const readVar = (name: string): string => styles.getPropertyValue(name).trim();
+    const colorPrimary = readVar("--color-accent") || readVar("--color-primary");
+    const colorBackground = readVar("--checkout-surface") || readVar("--checkout-bg");
+    const colorText = readVar("--checkout-text");
+    const colorDanger = readVar("--color-error");
+    const fontFamily = readVar("--font-body");
+
+    if (colorPrimary) variables.colorPrimary = colorPrimary;
+    if (colorBackground) variables.colorBackground = colorBackground;
+    if (colorText) variables.colorText = colorText;
+    if (colorDanger) variables.colorDanger = colorDanger;
+    if (fontFamily) variables.fontFamily = fontFamily;
+  } catch {
+    // Fallback to safe defaults
+  }
+  return variables;
 }
 
 declare global {

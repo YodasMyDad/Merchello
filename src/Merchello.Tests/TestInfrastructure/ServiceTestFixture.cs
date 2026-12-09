@@ -119,6 +119,7 @@ using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -210,6 +211,9 @@ public class ServiceTestFixture : IDisposable
     // Cache service mock used by services that rely on tagged invalidation.
     private Mock<ICacheService> _cacheServiceMock = null!;
 
+    // Configurable shipping quote service mock for basket shipping quote testing.
+    private Mock<IShippingQuoteService> _shippingQuoteServiceMock = null!;
+
     public MerchelloDbContext DbContext { get; private set; } = null!;
     public IServiceProvider ServiceProvider => _serviceProvider;
 
@@ -240,6 +244,11 @@ public class ServiceTestFixture : IDisposable
     /// Gets the cache service mock for cache-invalidation assertions.
     /// </summary>
     public Mock<ICacheService> CacheServiceMock => _cacheServiceMock;
+
+    /// <summary>
+    /// Gets the shipping quote service mock for configuring basket shipping quote responses.
+    /// </summary>
+    public Mock<IShippingQuoteService> ShippingQuoteServiceMock => _shippingQuoteServiceMock;
 
     public ServiceTestFixture()
     {
@@ -731,11 +740,9 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton(localityCatalogMock.Object);
 
         // Mock shipping quote service
-        var shippingQuoteServiceMock = new Mock<IShippingQuoteService>();
-        shippingQuoteServiceMock.Setup(x => x.GetQuotesAsync(
-                It.IsAny<Basket>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<ShippingRateQuote>());
-        services.AddSingleton(shippingQuoteServiceMock.Object);
+        _shippingQuoteServiceMock = new Mock<IShippingQuoteService>();
+        SetupDefaultShippingQuoteService();
+        services.AddSingleton(_shippingQuoteServiceMock.Object);
 
         // Use the real shipping cost resolver for integration realism.
 
@@ -2046,6 +2053,9 @@ public class ServiceTestFixture : IDisposable
         _cacheServiceMock.Reset();
         SetupDefaultCacheService();
 
+        _shippingQuoteServiceMock.Reset();
+        SetupDefaultShippingQuoteService();
+
         // Reset HTTP message handler (clear accumulated requests)
         var mockHandler = _serviceProvider.GetService<MockHttpMessageHandler>();
         mockHandler?.Reset();
@@ -2139,11 +2149,35 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<PriceList>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<CatalogCollectionDto>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<CatalogCollectionDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<CatalogProductTypeDto>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<CatalogProductTypeDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _cacheServiceMock
             .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
+    }
+
+    private void SetupDefaultShippingQuoteService()
+    {
+        _shippingQuoteServiceMock
+            .Setup(x => x.GetQuotesAsync(
+                It.IsAny<Basket>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<ShippingRateQuote>());
     }
 
     public void Dispose()

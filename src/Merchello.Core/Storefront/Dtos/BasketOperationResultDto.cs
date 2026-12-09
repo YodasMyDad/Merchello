@@ -14,4 +14,5 @@ public class BasketOperationResultDto
     public string? FormattedDisplayTotal { get; set; }
     public string? DisplayCurrencyCode { get; set; }
     public string? DisplayCurrencySymbol { get; set; }
+    public List<string> Warnings { get; set; } = [];
 }

@@ -146,6 +146,21 @@ function formatMoney(amount: number, currencyCode: string): string {
   }
 }
 
+export function getSafeTrackingUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Invalid URL
+  }
+  return null;
+}
+
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
 @customElement("merchello-account-portal")
@@ -170,6 +185,8 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _unauthenticated = false;
   @state() private _statusMessage = "";
   @state() private _errorMessage = "";
+  @state() private _busyAction: string | null = null;
+  @state() private _confirmCancelSubscriptionId: string | null = null;
   @state() private _profile: PortalProfile | null = null;
   @state() private _orders: PortalOrderItem[] = [];
   @state() private _selectedOrder: PortalOrderDetail | null = null;
@@ -300,23 +317,33 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _handleReorder(invoiceId: string): Promise<void> {
+    if (!invoiceId || this._busyAction) return;
+    this._busyAction = `reorder:${invoiceId}`;
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(
-      this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`),
-      this._buildRequestInit({ method: "POST" }),
-    );
-    const data = (await res.json().catch(() => ({}))) as {
-      success?: boolean;
-      addedItemCount?: number;
-      message?: string;
-    };
-    if (!res.ok || !data.success) {
-      this._errorMessage = data.message ?? "Unable to reorder items.";
-      return;
+    try {
+      const res = await fetch(
+        this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`),
+        this._buildRequestInit({ method: "POST" }),
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        addedItemCount?: number;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        this._errorMessage = data.message ?? data.error ?? "Unable to reorder items.";
+        return;
+      }
+      this._statusMessage = data.message ?? `Added ${data.addedItemCount ?? 0} item(s) to your cart.`;
+      window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+    } catch {
+      this._statusMessage = "";
+      this._errorMessage = "Network error reordering items.";
+    } finally {
+      this._busyAction = null;
     }
-    this._statusMessage = data.message ?? `Added ${data.addedItemCount ?? 0} item(s) to your cart.`;
-    window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
   }
 
   private async _loadAddresses(): Promise<void> {
@@ -355,72 +382,108 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private async _subscriptionAction(id: string, action: "pause" | "resume" | "cancel"): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `subscription:${action}:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(
-      this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`),
-      this._buildRequestInit({
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
-      }),
-    );
-    if (!res.ok) {
-      this._errorMessage = `Unable to ${action} subscription.`;
-      return;
+    if (action !== "cancel") {
+      this._confirmCancelSubscriptionId = null;
     }
-    this._statusMessage =
-      action === "pause"
-        ? "Subscription paused."
-        : action === "resume"
-          ? "Subscription resumed."
-          : "Subscription scheduled to cancel at end of billing period.";
-    await this._loadSubscriptions();
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/${action}`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
+        }),
+      );
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage = errData.error ?? errData.message ?? `Unable to ${action} subscription.`;
+        return;
+      }
+      if (action === "cancel") {
+        this._confirmCancelSubscriptionId = null;
+      }
+      this._statusMessage =
+        action === "pause"
+          ? "Subscription paused."
+          : action === "resume"
+            ? "Subscription resumed."
+            : "Subscription scheduled to cancel at end of billing period.";
+      await this._loadSubscriptions();
+    } catch {
+      this._statusMessage = "";
+      this._errorMessage = `Network error trying to ${action} subscription.`;
+    } finally {
+      this._busyAction = null;
+    }
   }
 
   private async _openBillingPortal(id: string): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `billing-portal:${id}`;
+    this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(
-      this._url(`/subscriptions/${encodeURIComponent(id)}/portal`),
-      this._buildRequestInit({
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ returnUrl: window.location.href }),
-      }),
-    );
-    if (!res.ok) {
-      this._errorMessage = "Billing portal is not available for this payment provider.";
-      return;
-    }
-    const data = (await res.json()) as { url?: string; portalUrl?: string };
-    const portalUrl = data.url ?? data.portalUrl;
-    if (portalUrl) {
-      window.location.assign(portalUrl);
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/portal`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ returnUrl: window.location.href }),
+        }),
+      );
+      if (!res.ok) {
+        this._errorMessage = "Billing portal is not available for this payment provider.";
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { url?: string; portalUrl?: string };
+      const safePortalUrl = getSafeTrackingUrl(data.url ?? data.portalUrl);
+      if (!safePortalUrl) {
+        this._errorMessage = "Billing portal link is unavailable.";
+        return;
+      }
+      window.location.assign(safePortalUrl);
+    } catch {
+      this._errorMessage = "Network error opening billing portal.";
+    } finally {
+      this._busyAction = null;
     }
   }
 
   private async _saveProfile(e: Event): Promise<void> {
     e.preventDefault();
+    if (this._busyAction) return;
+    this._busyAction = "save-profile";
     this._statusMessage = "";
     this._errorMessage = "";
-    const res = await fetch(
-      this._url("/profile"),
-      this._buildRequestInit({
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          firstName: this._firstName.trim(),
-          lastName: this._lastName.trim(),
-          acceptsMarketing: this._acceptsMarketing,
+    try {
+      const res = await fetch(
+        this._url("/profile"),
+        this._buildRequestInit({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            firstName: this._firstName.trim(),
+            lastName: this._lastName.trim(),
+            acceptsMarketing: this._acceptsMarketing,
+          }),
         }),
-      }),
-    );
-    if (!res.ok) {
-      this._errorMessage = "Unable to update profile.";
-      return;
+      );
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage = errData.error ?? errData.message ?? "Unable to update profile.";
+        return;
+      }
+      this._profile = (await res.json()) as PortalProfile;
+      this._statusMessage = "Profile updated.";
+    } catch {
+      this._errorMessage = "Network error updating profile.";
+    } finally {
+      this._busyAction = null;
     }
-    this._profile = (await res.json()) as PortalProfile;
-    this._statusMessage = "Profile updated.";
   }
 
   private _startEditAddress(addr: PortalAddress): void {
@@ -450,13 +513,15 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private async _saveAddress(e: Event): Promise<void> {
     e.preventDefault();
+    if (this._busyAction) return;
+    const isEdit = Boolean(this._editingAddressId);
+    this._busyAction = isEdit ? `save-address:${this._editingAddressId}` : "save-address";
     this._statusMessage = "";
     this._errorMessage = "";
     const countryCode = this._addrCountry.trim().toUpperCase() || "US";
     const country = this._addrCountryName.trim() || countryCode;
-    const payload = {
+    const basePayload = {
       label: this._addrLabel.trim() || "Home",
-      addressType: 3, // AddressType.Both
       isDefault: this._addrDefault,
       name: this._addrName.trim(),
       addressOne: this._addrLine1.trim(),
@@ -465,26 +530,38 @@ export class MerchelloAccountPortalElement extends LitElement {
       country,
       countryCode,
     };
-    const isEdit = Boolean(this._editingAddressId);
-    const res = await fetch(
-      isEdit ? this._url(`/addresses/${encodeURIComponent(this._editingAddressId!)}`) : this._url("/addresses"),
-      this._buildRequestInit({
-        method: isEdit ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }),
-    );
-    if (!res.ok) {
-      this._errorMessage = isEdit ? "Unable to update address." : "Unable to save address.";
-      return;
+    // Omit addressType on edit so the server partial-update preserves the existing Billing/Shipping/Both type.
+    const payload = isEdit ? basePayload : { ...basePayload, addressType: 3 };
+    try {
+      const res = await fetch(
+        isEdit ? this._url(`/addresses/${encodeURIComponent(this._editingAddressId!)}`) : this._url("/addresses"),
+        this._buildRequestInit({
+          method: isEdit ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      );
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? (isEdit ? "Unable to update address." : "Unable to save address.");
+        return;
+      }
+      this._showAddAddress = false;
+      this._resetAddressForm();
+      this._statusMessage = isEdit ? "Address updated." : "Address saved.";
+      await this._loadAddresses();
+    } catch {
+      this._statusMessage = "";
+      this._errorMessage = isEdit ? "Network error updating address." : "Network error saving address.";
+    } finally {
+      this._busyAction = null;
     }
-    this._showAddAddress = false;
-    this._resetAddressForm();
-    this._statusMessage = isEdit ? "Address updated." : "Address saved.";
-    await this._loadAddresses();
   }
 
   private async _deleteAddress(id: string): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `delete-address:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
     try {
@@ -499,11 +576,16 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._statusMessage = "Address deleted.";
       await this._loadAddresses();
     } catch {
+      this._statusMessage = "";
       this._errorMessage = "Network error deleting address.";
+    } finally {
+      this._busyAction = null;
     }
   }
 
   private async _setDefaultAddress(id: string): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `default-address:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
     try {
@@ -518,7 +600,10 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._statusMessage = "Default address updated.";
       await this._loadAddresses();
     } catch {
+      this._statusMessage = "";
       this._errorMessage = "Network error updating default address.";
+    } finally {
+      this._busyAction = null;
     }
   }
 
@@ -560,7 +645,10 @@ export class MerchelloAccountPortalElement extends LitElement {
                 <button
                   type="button"
                   class="tab ${this._activeTab === id ? "active" : ""}"
-                  @click=${() => (this._activeTab = id)}
+                  @click=${() => {
+                    this._activeTab = id;
+                    this._confirmCancelSubscriptionId = null;
+                  }}
                 >
                   ${label}
                 </button>
@@ -586,6 +674,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _renderOrders() {
+    const isBusy = Boolean(this._busyAction);
     if (this._selectedOrder) {
       const o = this._selectedOrder;
       return html`
@@ -605,11 +694,12 @@ export class MerchelloAccountPortalElement extends LitElement {
                   ${o.shipments.map(
                     (s) => {
                       const shipped = s.dateShipped ?? s.shippedDate;
+                      const safeTrackingUrl = getSafeTrackingUrl(s.trackingUrl);
                       return html`
                         <li>
                           <span>${s.carrier || "Carrier"} — ${s.status}${shipped ? ` (${new Date(shipped).toLocaleDateString()})` : ""}</span>
-                          ${s.trackingUrl
-                            ? html`<a href=${s.trackingUrl} target="_blank" rel="noopener">${s.trackingNumber || "Track"}</a>`
+                          ${safeTrackingUrl
+                            ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer">${s.trackingNumber || "Track"}</a>`
                             : html`<span>${s.trackingNumber || ""}</span>`}
                         </li>
                       `;
@@ -619,7 +709,12 @@ export class MerchelloAccountPortalElement extends LitElement {
               `
             : nothing}
           <div class="actions">
-            <button type="button" class="btn primary" @click=${() => void this._handleReorder(o.id ?? o.invoiceId ?? "")}>
+            <button
+              type="button"
+              class="btn primary"
+              ?disabled=${isBusy}
+              @click=${() => void this._handleReorder(o.id ?? o.invoiceId ?? "")}
+            >
               Reorder Items
             </button>
             <a class="btn" href=${this._resolveCheckoutUrl()}>Go to Checkout</a>
@@ -646,7 +741,14 @@ export class MerchelloAccountPortalElement extends LitElement {
                 <p class="muted">${new Date(o.dateCreated).toLocaleDateString()} • ${o.itemCount} item(s) • ${o.paymentStatus}</p>
                 <div class="actions">
                   <button type="button" class="btn" @click=${() => void this._loadOrderDetail(orderId)}>View Details</button>
-                  <button type="button" class="btn primary" @click=${() => void this._handleReorder(orderId)}>Reorder</button>
+                  <button
+                    type="button"
+                    class="btn primary"
+                    ?disabled=${isBusy}
+                    @click=${() => void this._handleReorder(orderId)}
+                  >
+                    Reorder
+                  </button>
                 </div>
               </article>
             `;
@@ -657,12 +759,14 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _renderAddresses() {
+    const isBusy = Boolean(this._busyAction);
     return html`
       <div>
         <div class="actions" style="margin-bottom: 12px;">
           <button
             type="button"
             class="btn primary"
+            ?disabled=${isBusy}
             @click=${() => {
               if (this._showAddAddress) {
                 this._showAddAddress = false;
@@ -688,7 +792,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                 <input required placeholder="Country Name (e.g. United States)" .value=${this._addrCountryName} @input=${(e: Event) => (this._addrCountryName = (e.target as HTMLInputElement).value)} />
                 <input required placeholder="Country Code (US, GB)" .value=${this._addrCountry} @input=${(e: Event) => (this._addrCountry = (e.target as HTMLInputElement).value)} />
                 <label><input type="checkbox" .checked=${this._addrDefault} @change=${(e: Event) => (this._addrDefault = (e.target as HTMLInputElement).checked)} /> Set as default</label>
-                <button type="submit" class="btn primary">${this._editingAddressId ? "Update Address" : "Save Address"}</button>
+                <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._editingAddressId ? "Update Address" : "Save Address"}</button>
               </form>
             `
           : nothing}
@@ -706,11 +810,11 @@ export class MerchelloAccountPortalElement extends LitElement {
                       </div>
                       <p class="muted">${[a.addressOne, a.townCity, a.postalCode, a.country || a.countryCode].filter(Boolean).join(", ")}</p>
                       <div class="actions">
-                        <button type="button" class="btn" @click=${() => this._startEditAddress(a)}>Edit</button>
+                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => this._startEditAddress(a)}>Edit</button>
                         ${!a.isDefault
-                          ? html`<button type="button" class="btn" @click=${() => void this._setDefaultAddress(a.id)}>Make Default</button>`
+                          ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._setDefaultAddress(a.id)}>Make Default</button>`
                           : nothing}
-                        <button type="button" class="btn danger" @click=${() => void this._deleteAddress(a.id)}>Delete</button>
+                        <button type="button" class="btn danger" ?disabled=${isBusy} @click=${() => void this._deleteAddress(a.id)}>Delete</button>
                       </div>
                     </article>
                   `,
@@ -722,12 +826,13 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _renderProfile() {
+    const isBusy = Boolean(this._busyAction);
     return html`
       <form class="form" @submit=${(e: Event) => void this._saveProfile(e)}>
         <label>First Name <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
         <label>Last Name <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
         <label><input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} /> Receive promotional emails</label>
-        <button type="submit" class="btn primary">Save Profile</button>
+        <button type="submit" class="btn primary" ?disabled=${isBusy}>Save Profile</button>
       </form>
     `;
   }
@@ -795,11 +900,13 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (this._subscriptions.length === 0) {
       return html`<p class="muted">You do not have any active subscriptions.</p>`;
     }
+    const isBusy = Boolean(this._busyAction);
     return html`
       <div class="cards">
         ${this._subscriptions.map(
           (sub) => {
             const statusName = normalizeSubscriptionStatus(sub.status);
+            const isConfirmingCancel = this._confirmCancelSubscriptionId === sub.id;
             return html`
               <article class="card">
                 <div class="card-row">
@@ -813,15 +920,44 @@ export class MerchelloAccountPortalElement extends LitElement {
                 </p>
                 <div class="actions">
                   ${statusName === "Active"
-                    ? html`<button type="button" class="btn" @click=${() => void this._subscriptionAction(sub.id, "pause")}>Pause</button>`
+                    ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "pause")}>Pause</button>`
                     : nothing}
                   ${statusName === "Paused"
-                    ? html`<button type="button" class="btn primary" @click=${() => void this._subscriptionAction(sub.id, "resume")}>Resume</button>`
+                    ? html`<button type="button" class="btn primary" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "resume")}>Resume</button>`
                     : nothing}
                   ${statusName !== "Cancelled" && statusName !== "Ended"
                     ? html`
-                        <button type="button" class="btn" @click=${() => void this._openBillingPortal(sub.id)}>Manage Billing</button>
-                        <button type="button" class="btn danger" @click=${() => void this._subscriptionAction(sub.id, "cancel")}>Cancel</button>
+                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._openBillingPortal(sub.id)}>Manage Billing</button>
+                        ${isConfirmingCancel
+                          ? html`
+                              <span class="confirm-prompt" role="alert">Cancel at end of billing period?</span>
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => void this._subscriptionAction(sub.id, "cancel")}
+                              >
+                                Confirm cancel
+                              </button>
+                              <button
+                                type="button"
+                                class="btn"
+                                ?disabled=${isBusy}
+                                @click=${() => (this._confirmCancelSubscriptionId = null)}
+                              >
+                                Keep subscription
+                              </button>
+                            `
+                          : html`
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => (this._confirmCancelSubscriptionId = sub.id)}
+                              >
+                                Cancel
+                              </button>
+                            `}
                       `
                     : nothing}
                 </div>
@@ -895,6 +1031,8 @@ export class MerchelloAccountPortalElement extends LitElement {
       border-color: var(--merchello-accent, #111827);
     }
     .btn.danger { color: #b91c1c; border-color: #fecaca; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .confirm-prompt { align-self: center; font-size: 0.9rem; font-weight: 500; color: #991b1b; }
     .badge { background: #ecfdf5; color: #065f46; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
     .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 0.9rem; }
     .banner.error { background: #fef2f2; color: #991b1b; }

@@ -48,8 +48,13 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  #loadRequestId = 0;
+  #selectRequestId = 0;
+  #searchTimer: number | null = null;
   private readonly _onStoreChanged = () => {
+    this.#selectRequestId++;
     this._selected = null;
+    this._items = [];
     void this._loadDrafts();
   };
 
@@ -72,6 +77,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:store-changed", this._onStoreChanged);
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+    }
   }
 
   private get _canWrite(): boolean {
@@ -85,35 +94,61 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     );
   }
 
-  private async _loadDrafts(): Promise<void> {
-    this._isLoading = true;
-    const { data, error } = await MerchelloApi.getDraftOrders({
-      search: this._search.trim() || undefined,
-      status: this._statusFilter || undefined,
-      page: 1,
-      pageSize: 100,
-    });
-    if (!this.isConnected) return;
-    this._isLoading = false;
-    if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
-      return;
+  private _scheduleSearch(): void {
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
     }
-    this._items = data?.items ?? [];
+    this.#searchTimer = window.setTimeout(() => {
+      this.#searchTimer = null;
+      void this._loadDrafts();
+    }, 250);
+  }
+
+  private async _loadDrafts(): Promise<void> {
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+    }
+    const requestId = ++this.#loadRequestId;
+    this._isLoading = true;
+    try {
+      const { data, error } = await MerchelloApi.getDraftOrders({
+        search: this._search.trim() || undefined,
+        status: this._statusFilter || undefined,
+        page: 1,
+        pageSize: 100,
+      });
+      if (!this.isConnected || requestId !== this.#loadRequestId) return;
+      if (error) {
+        this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+        return;
+      }
+      this._items = data?.items ?? [];
+    } finally {
+      if (this.isConnected && requestId === this.#loadRequestId) {
+        this._isLoading = false;
+      }
+    }
   }
 
   private async _selectDraft(id: string): Promise<void> {
+    const requestId = ++this.#selectRequestId;
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.getDraftOrder(id);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error?.message ?? "Unable to load draft order." },
-      });
-      return;
+    try {
+      const { data, error } = await MerchelloApi.getDraftOrder(id);
+      if (!this.isConnected || requestId !== this.#selectRequestId) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Error", message: error?.message ?? "Unable to load draft order." },
+        });
+        return;
+      }
+      this._selected = data;
+    } finally {
+      if (this.isConnected && requestId === this.#selectRequestId) {
+        this._isBusy = false;
+      }
     }
-    this._selected = data;
   }
 
   private _openCreateForm(): void {
@@ -354,7 +389,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
               .value=${this._search}
               @input=${(e: Event) => {
                 this._search = (e.target as HTMLInputElement).value;
-                void this._loadDrafts();
+                this._scheduleSearch();
               }}
             ></uui-input>
             <select

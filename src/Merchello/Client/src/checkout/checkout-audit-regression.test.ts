@@ -144,10 +144,33 @@ describe("Audit regression: checkout consents, gift-card refresh & mixed-cart su
     guestEngine.setAcceptedRecurringBilling(true);
     expect(guestEngine.canSubmit).toBe(false);
 
-    // Logged-in member with both consents checked CAN submit zero-total subscription order
-    const memberPayload = createPayload({ isLoggedIn: true, memberEmail: "buyer@example.com" });
-    memberPayload.state.basket.total = 0;
-    memberPayload.state.basket.displayTotal = 0;
+    // Subscription baskets are never zero-total orders even at $0 (a payment method is required for recurring billing)
+    const memberNoMethodPayload = createPayload({ isLoggedIn: true, memberEmail: "buyer@example.com" });
+    memberNoMethodPayload.state.basket.total = 0;
+    memberNoMethodPayload.state.basket.displayTotal = 0;
+    const memberNoMethodEngine = new CheckoutEngine(memberNoMethodPayload, new CheckoutApiClient(), new PaymentHost());
+    memberNoMethodEngine.setAcceptedTerms(true);
+    memberNoMethodEngine.setAcceptedRecurringBilling(true);
+    expect(memberNoMethodEngine.isZeroTotalOrder).toBe(false);
+    expect(memberNoMethodEngine.canSubmit).toBe(false);
+
+    // Logged-in member with a payment method and both consents checked CAN submit subscription order
+    const memberPayload = createPayload({
+      isLoggedIn: true,
+      memberEmail: "buyer@example.com",
+      paymentMethods: [
+        {
+          providerAlias: "stripe",
+          methodAlias: "cards",
+          displayName: "Card",
+          integrationType: 0,
+          supportsVaulting: true,
+          isExpressCheckout: false,
+          showInCheckout: true,
+          sortOrder: 0,
+        },
+      ],
+    });
     const memberEngine = new CheckoutEngine(memberPayload, new CheckoutApiClient(), new PaymentHost());
     memberEngine.setAcceptedTerms(true);
     memberEngine.setAcceptedRecurringBilling(true);
@@ -164,6 +187,7 @@ describe("Audit regression: checkout consents, gift-card refresh & mixed-cart su
     });
 
     const payload = createPayload({ isLoggedIn: true, memberEmail: "buyer@example.com" });
+    payload.state.basket.lineItems[0].isSubscription = false;
     payload.state.basket.total = 0;
     payload.state.basket.displayTotal = 0;
 

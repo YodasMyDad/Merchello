@@ -543,18 +543,40 @@ public class PostPurchaseUpsellService(
         var totalDelta = currencyService.Round(Math.Max(0m, preview.Total - invoice.Total), invoice.CurrencyCode);
 
         var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
-        var unitPriceNet = parameters.Quantity > 0 ? subTotalDelta / parameters.Quantity : subTotalDelta;
-        var priceIncludesTax = effectiveSettings.DisplayPricesIncTax;
+        var priceIncludesTax = effectiveSettings.DisplayPricesIncTax || invoice.PricesIncludeTax;
+        var shippingIncludesTax = effectiveSettings.ShippingPricesIncludeTax;
 
-        var shippingTaxDelta = await EstimateShippingTaxDeltaAsync(invoice, shippingDelta, taxDelta, ct);
+        var shippingTaxDelta = await EstimateShippingTaxDeltaAsync(invoice, shippingDelta, taxDelta, shippingIncludesTax, ct);
         var productTaxDelta = currencyService.Round(Math.Max(0m, taxDelta - shippingTaxDelta), invoice.CurrencyCode);
 
-        var displaySubTotal = priceIncludesTax ? subTotalDelta + productTaxDelta : subTotalDelta;
-        var displayShippingDelta = priceIncludesTax ? shippingDelta + shippingTaxDelta : shippingDelta;
+        // Under gross pricing (invoice.PricesIncludeTax), subTotalDelta already includes VAT (never add productTaxDelta again).
+        // Under B2B tax-exempt gross pricing, reflect the net payable product delta rather than raw unstripped gross.
+        var isInvoiceTaxExempt = invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawEx) &&
+                                 bool.TryParse(rawEx.UnwrapJsonElement()?.ToString(), out var parsedEx) &&
+                                 parsedEx;
+        decimal displaySubTotal;
+        if (invoice.PricesIncludeTax)
+        {
+            displaySubTotal = isInvoiceTaxExempt
+                ? currencyService.Round(Math.Max(0m, totalDelta - shippingDelta + discountDelta), invoice.CurrencyCode)
+                : subTotalDelta;
+        }
+        else
+        {
+            displaySubTotal = effectiveSettings.DisplayPricesIncTax && !isInvoiceTaxExempt
+                ? subTotalDelta + productTaxDelta
+                : subTotalDelta;
+        }
+
+        var displayShippingDelta = effectiveSettings.DisplayPricesIncTax && !shippingIncludesTax && !isInvoiceTaxExempt
+            ? shippingDelta + shippingTaxDelta
+            : shippingDelta;
         var displayUnitPrice = parameters.Quantity > 0 ? displaySubTotal / parameters.Quantity : displaySubTotal;
 
-        var netProductBase = Math.Max(0m, subTotalDelta - discountDelta);
-        var taxRateBase = netProductBase > 0m ? netProductBase : subTotalDelta;
+        var netProductBase = invoice.PricesIncludeTax
+            ? Math.Max(0m, subTotalDelta - discountDelta - productTaxDelta)
+            : Math.Max(0m, subTotalDelta - discountDelta);
+        var taxRateBase = netProductBase > 0m ? netProductBase : Math.Max(0m, subTotalDelta - (invoice.PricesIncludeTax ? productTaxDelta : 0m));
         var taxRate = taxRateBase > 0m
             ? Math.Round((productTaxDelta / taxRateBase) * 100m, 2, effectiveSettings.DefaultRounding)
             : 0m;
@@ -573,7 +595,10 @@ public class PostPurchaseUpsellService(
             TaxAmount = taxDelta,
             ShippingDelta = currencyService.Round(displayShippingDelta, invoice.CurrencyCode),
             Total = totalDelta,
-            UnitPriceInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, unitPriceNet, effectiveSettings.StoreCurrencyCode),
+            UnitPriceInStoreCurrency = ConvertPresentmentToStoreCurrency(
+                invoice,
+                parameters.Quantity > 0 ? netProductBase / parameters.Quantity : netProductBase,
+                effectiveSettings.StoreCurrencyCode),
             SubTotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, subTotalDelta, effectiveSettings.StoreCurrencyCode),
             TotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, totalDelta, effectiveSettings.StoreCurrencyCode),
             FormattedUnitPrice = currencyService.FormatAmount(displayUnitPrice, invoice.CurrencyCode),
@@ -1296,6 +1321,7 @@ public class PostPurchaseUpsellService(
         Invoice invoice,
         decimal shippingDelta,
         decimal totalTaxDelta,
+        bool shippingPricesIncludeTax,
         CancellationToken ct)
     {
         if (shippingDelta <= 0m || totalTaxDelta <= 0m)
@@ -1316,7 +1342,9 @@ public class PostPurchaseUpsellService(
 
             if (shippingTaxConfig.Mode == ShippingTaxMode.FixedRate && shippingTaxConfig.Rate is > 0m)
             {
-                var fixedTax = currencyService.Round(shippingDelta * (shippingTaxConfig.Rate.Value / 100m), invoice.CurrencyCode);
+                var fixedTax = shippingPricesIncludeTax
+                    ? Math.Max(0m, shippingDelta - currencyService.Round(shippingDelta / (1m + (shippingTaxConfig.Rate.Value / 100m)), invoice.CurrencyCode))
+                    : currencyService.Round(shippingDelta * (shippingTaxConfig.Rate.Value / 100m), invoice.CurrencyCode);
                 return Math.Min(totalTaxDelta, fixedTax);
             }
 
@@ -1332,7 +1360,9 @@ public class PostPurchaseUpsellService(
                     var weightedRate = items
                         .Where(li => li.IsTaxable && li.TaxRate > 0m)
                         .Sum(li => li.Amount * li.Quantity * li.TaxRate / 100m) / totalBase;
-                    var propTax = currencyService.Round(shippingDelta * weightedRate, invoice.CurrencyCode);
+                    var propTax = shippingPricesIncludeTax && weightedRate > 0m
+                        ? Math.Max(0m, shippingDelta - currencyService.Round(shippingDelta / (1m + weightedRate), invoice.CurrencyCode))
+                        : currencyService.Round(shippingDelta * weightedRate, invoice.CurrencyCode);
                     return Math.Min(totalTaxDelta, propTax);
                 }
             }
@@ -1500,7 +1530,11 @@ public class PostPurchaseUpsellService(
             storeCurrencyCode,
             effectiveSettings.DisplayPricesIncTax,
             taxCountryCode,
-            invoice.ShippingAddress?.CountyState?.RegionCode);
+            invoice.ShippingAddress?.CountyState?.RegionCode)
+        {
+            CatalogPricesIncludeTax = invoice.PricesIncludeTax,
+            ShippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax
+        };
     }
 
     private async Task<(EditInvoiceDto? Request, Product? Product, string? UnavailableReason)> BuildEditRequestAsync(

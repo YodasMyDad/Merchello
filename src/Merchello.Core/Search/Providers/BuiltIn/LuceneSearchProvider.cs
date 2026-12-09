@@ -22,11 +22,17 @@ public partial class LuceneSearchProvider(
     public const string ProviderKey = "lucene";
 
     private readonly ReaderWriterLockSlim _lock = new();
+    private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly Dictionary<Guid, IndexedProductDoc> _documents = [];
     private readonly Dictionary<string, HashSet<Guid>> _invertedIndex = new(StringComparer.OrdinalIgnoreCase);
     private bool _initialized;
+    private int _disposed;
+    private int _rebuildCount;
     private DateTime? _lastRebuiltUtc;
     private DateTime? _lastUpdatedUtc;
+
+    internal int RebuildCount => Volatile.Read(ref _rebuildCount);
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public override SearchProviderMetadata Metadata { get; } = new(
         Key: ProviderKey,
@@ -296,6 +302,26 @@ public partial class LuceneSearchProvider(
 
     public override async Task RebuildIndexAsync(CancellationToken ct = default)
     {
+        await _initLock.WaitAsync(ct);
+        try
+        {
+            await RebuildIndexCoreAsync(ct);
+        }
+        finally
+        {
+            try
+            {
+                _initLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Provider was disposed while rebuild was completing.
+            }
+        }
+    }
+
+    private async Task RebuildIndexCoreAsync(CancellationToken ct)
+    {
         var nowUtc = DateTime.UtcNow;
         List<ProductRoot> roots;
         Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
@@ -346,7 +372,8 @@ public partial class LuceneSearchProvider(
                 }
             }
 
-            _initialized = true;
+            Volatile.Write(ref _initialized, true);
+            Interlocked.Increment(ref _rebuildCount);
             _lastRebuiltUtc = DateTime.UtcNow;
             _lastUpdatedUtc = _lastRebuiltUtc;
         }
@@ -380,12 +407,31 @@ public partial class LuceneSearchProvider(
 
     private async Task EnsureInitializedAsync(CancellationToken ct)
     {
-        _lock.EnterReadLock();
-        var isInit = _initialized;
-        _lock.ExitReadLock();
-        if (!isInit)
+        if (Volatile.Read(ref _initialized))
         {
-            await RebuildIndexAsync(ct);
+            return;
+        }
+
+        await _initLock.WaitAsync(ct);
+        try
+        {
+            if (Volatile.Read(ref _initialized))
+            {
+                return;
+            }
+
+            await RebuildIndexCoreAsync(ct);
+        }
+        finally
+        {
+            try
+            {
+                _initLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Provider was disposed while initialization was completing.
+            }
         }
     }
 
@@ -702,7 +748,33 @@ public partial class LuceneSearchProvider(
 
     public void Dispose()
     {
-        _lock.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _initLock.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed
+        }
+
+        try
+        {
+            _lock.Dispose();
+        }
+        catch (SynchronizationLockException)
+        {
+            // A concurrent reader/writer still holds the lock; GC will reclaim once released.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed
+        }
+
         GC.SuppressFinalize(this);
     }
 

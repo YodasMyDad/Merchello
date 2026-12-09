@@ -29,7 +29,20 @@ public class LineItemService(
 
         if (sameLineItem != null)
         {
-            newLineItem.Quantity += sameLineItem.Quantity;
+            var mergedQuantity = (long)sameLineItem.Quantity + newLineItem.Quantity;
+            if (mergedQuantity <= 0)
+            {
+                errors.Add("Quantity is less than or equal to zero");
+                return errors;
+            }
+
+            if (mergedQuantity > Constants.Basket.MaxLineItemQuantity)
+            {
+                errors.Add($"Quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}");
+                return errors;
+            }
+
+            newLineItem.Quantity = (int)mergedQuantity;
 
             // Preserve active frozen unit price when merging additional units onto an existing line item
             if (sameLineItem.FrozenUnitPrice.HasValue)
@@ -110,17 +123,20 @@ public class LineItemService(
     public CalculateLineItemsResult CalculateFromLineItems(CalculateLineItemsParameters parameters)
     {
         var lineItems = parameters.LineItems;
-        var shippingAmount = parameters.ShippingAmount;
         var currencyCode = parameters.CurrencyCode;
+        var shippingAmount = currencyService.Round(parameters.ShippingAmount, currencyCode);
         var isTaxExempt = parameters.IsTaxExempt;
         var isShippingTaxable = !isTaxExempt && parameters.IsShippingTaxable;
-        var shippingTaxRate = isTaxExempt ? 0m : parameters.ShippingTaxRate;
+        var shippingTaxRate = isTaxExempt
+            ? (parameters.ShippingPricesIncludeTax ? parameters.ShippingTaxRate : 0m)
+            : parameters.ShippingTaxRate;
 
-        // Separate product/custom items from discount items
+        // Separate sellable items (products, custom items, add-ons, and gift card purchases) from discount items
         var productItems = lineItems.Where(li =>
             li.LineItemType == LineItemType.Product ||
             li.LineItemType == LineItemType.Custom ||
-            li.LineItemType == LineItemType.Addon).ToList();
+            li.LineItemType == LineItemType.Addon ||
+            li.LineItemType == LineItemType.GiftCard).ToList();
 
         var discountItems = lineItems.Where(li => li.LineItemType == LineItemType.Discount).ToList();
 
@@ -132,12 +148,12 @@ public class LineItemService(
             .Where(d => !d.IsShippingDiscount() && !d.IsPaymentFeeDiscount())
             .ToList();
 
-        // Calculate subtotal from products/custom items
+        // Calculate subtotal from sellable items
         var subTotal = productItems.Sum(li =>
             currencyService.Round(li.Amount * li.Quantity, currencyCode));
 
-        // Get taxable items (needed for after-tax discount calculations)
-        var taxableItems = productItems.Where(li => li.IsTaxable).ToList();
+        // Get taxable items (needed for after-tax discount calculations); purchased gift cards are non-taxable at purchase
+        var taxableItems = productItems.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable).ToList();
 
         // Separate before-tax and after-tax product/order discounts
         var beforeTaxDiscounts = itemAndOrderDiscounts.Where(d => !IsAfterTaxDiscount(d)).ToList();
@@ -263,16 +279,17 @@ public class LineItemService(
                 itemHomeRate = mappedHomeRate;
             }
 
+            var isItemTaxable = lineItem.LineItemType != LineItemType.GiftCard && lineItem.IsTaxable;
             return new TaxableItemWithDiscounts
             {
                 Sku = lineItem.Sku,
                 ItemTotal = itemTotal,
-                TaxRate = lineItem.IsTaxable ? lineItem.TaxRate : 0m,
-                IsTaxable = lineItem.IsTaxable,
+                TaxRate = isItemTaxable ? lineItem.TaxRate : 0m,
+                IsTaxable = isItemTaxable,
                 LinkedDiscount = lineItemDiscount,
                 AfterTaxDiscountContribution = afterTaxContribution,
                 Quantity = Math.Max(1, lineItem.Quantity),
-                HomeTaxRate = itemHomeRate
+                HomeTaxRate = isItemTaxable ? itemHomeRate : null
             };
         }).ToList();
 
@@ -324,7 +341,7 @@ public class LineItemService(
 
         // Determine taxable shipping portion after any shipping discount (supports RatesIncludeTax providers)
         var taxableShippingBase = parameters.TaxableShippingAmount.HasValue
-            ? Math.Clamp(parameters.TaxableShippingAmount.Value, 0m, Math.Max(0m, shippingAmount))
+            ? Math.Clamp(currencyService.Round(parameters.TaxableShippingAmount.Value, currencyCode), 0m, Math.Max(0m, shippingAmount))
             : Math.Max(0m, shippingAmount);
         var netTaxableShippingAmount = shippingAmount > 0m && shippingDiscountApplied > 0m
             ? currencyService.Round(taxableShippingBase * (netShippingAmount / shippingAmount), currencyCode)
@@ -405,23 +422,23 @@ public class LineItemService(
         var discountAbsolute = currencyService.Round(productDiscountAbsolute + shippingDiscountApplied + paymentFeeDiscountApplied, currencyCode);
 
         // Calculate effective shipping tax rate for display purposes (proportional mode)
-        // Under gross pricing, weight by NET taxable item value so higher-VAT lines don't inflate the blended rate.
+        // Weight across all sellable items (non-taxable at 0%), using NET values under gross pricing.
         decimal? effectiveShippingTaxRate = null;
         if (!isTaxExempt && isShippingTaxable && !shippingTaxRate.HasValue && totalTaxableAmount > 0)
         {
-            var taxableList = taxableItemsInput.Where(i => i.IsTaxable).ToList();
-            var totalWeight = taxableList.Sum(i =>
-                parameters.PricesIncludeTax && i.TaxRate > 0m
-                    ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                    : i.ItemTotal);
+            var totalWeight = taxableItemsInput.Sum(i =>
+                parameters.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
+                    ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
+                    : Math.Max(0m, i.ItemTotal));
             if (totalWeight > 0m)
             {
-                var weightedSum = taxableList.Aggregate(0m, (sum, i) =>
+                var weightedSum = taxableItemsInput.Aggregate(0m, (sum, i) =>
                 {
-                    var weight = parameters.PricesIncludeTax && i.TaxRate > 0m
-                        ? i.ItemTotal / (1m + (i.TaxRate / 100m))
-                        : i.ItemTotal;
-                    return sum + (weight * i.TaxRate);
+                    var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
+                    var weight = parameters.PricesIncludeTax && rate > 0m
+                        ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                        : Math.Max(0m, i.ItemTotal);
+                    return sum + (weight * rate);
                 });
                 effectiveShippingTaxRate = weightedSum / totalWeight;
             }
@@ -437,7 +454,8 @@ public class LineItemService(
             Shipping = effectiveShippingForResult,
             ShippingDiscount = shippingDiscountApplied,
             EffectiveShippingTaxRate = effectiveShippingTaxRate,
-            PaymentFee = effectivePaymentFee
+            PaymentFee = effectivePaymentFee,
+            PaymentFeeDiscount = paymentFeeDiscountApplied
         };
     }
 

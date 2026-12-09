@@ -1,8 +1,14 @@
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Shipping.Services;
 
@@ -10,9 +16,15 @@ namespace Merchello.Core.Shipping.Services;
 /// Centralized shipping cost resolution with consistent priority matching.
 /// This is the single source of truth for shipping cost lookup logic.
 /// </summary>
-public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IShippingCostResolver
+public class ShippingCostResolver(
+    IPostcodeMatcher? postcodeMatcher = null,
+    ICurrencyService? currencyService = null,
+    IOptions<MerchelloSettings>? settings = null,
+    IHttpContextAccessor? httpContextAccessor = null) : IShippingCostResolver
 {
     private readonly IPostcodeMatcher _postcodeMatcher = postcodeMatcher ?? new PostcodeMatcher();
+    private readonly ICurrencyService _currencyService = currencyService ??
+        new CurrencyService(settings ?? Microsoft.Extensions.Options.Options.Create(new MerchelloSettings()));
     /// <inheritdoc />
     public decimal? ResolveBaseCost(
         IReadOnlyCollection<ShippingCost> costs,
@@ -209,7 +221,9 @@ public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IS
         return matchingTier.RateMode switch
         {
             ShippingPriceTierRateMode.PercentageOfSubtotal =>
-                Math.Round(Math.Max(0m, clampedSubTotal * (Math.Max(0m, matchingTier.Rate) / 100m)), 2, MidpointRounding.AwayFromZero),
+                _currencyService.Round(
+                    Math.Max(0m, clampedSubTotal * (Math.Max(0m, matchingTier.Rate) / 100m)),
+                    ResolveStoreCurrencyCode()),
             _ => Math.Max(0m, matchingTier.Rate)
         };
     }
@@ -482,6 +496,29 @@ public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IS
         }
 
         return 0;
+    }
+
+    private string ResolveStoreCurrencyCode()
+    {
+        if (httpContextAccessor?.HttpContext?.RequestServices?.GetService(typeof(IMerchelloStoreSettingsService))
+            is IMerchelloStoreSettingsService storeSettingsService)
+        {
+            try
+            {
+                var runtimeCurrency = storeSettingsService.GetRuntimeSettings().Merchello?.StoreCurrencyCode;
+                if (!string.IsNullOrWhiteSpace(runtimeCurrency))
+                {
+                    return runtimeCurrency;
+                }
+            }
+            catch
+            {
+                // Fall back to configured MerchelloSettings below.
+            }
+        }
+
+        var configured = settings?.Value?.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(configured) ? configured : "USD";
     }
 
     private static bool IsFlatRateProvider(string? providerKey)

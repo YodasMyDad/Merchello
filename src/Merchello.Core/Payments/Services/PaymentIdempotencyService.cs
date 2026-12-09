@@ -10,9 +10,11 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Payments.Services;
 
 /// <summary>
-/// Implementation of payment idempotency service using database-backed deduplication.
-/// Uses the Payment.IdempotencyKey column for reliable, distributed tracking that survives restarts.
-/// Prevents duplicate payment/refund processing on network retries.
+/// Implementation of payment idempotency service combining database-backed durable deduplication
+/// with process-local in-flight markers.
+/// Durable deduplication uses the unique <c>Payment.IdempotencyKey</c> database index across restarts
+/// and web nodes; in-flight markers (<see cref="_processingMarkers"/>) are process-local and guard
+/// concurrent duplicate requests on the same node before the <see cref="Payment"/> row is persisted.
 /// </summary>
 public class PaymentIdempotencyService(
     IEFCoreScopeProvider<MerchelloDbContext> scopeProvider,

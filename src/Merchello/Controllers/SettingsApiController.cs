@@ -10,6 +10,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -181,14 +182,47 @@ public class SettingsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SaveStoreConfiguration(
         [FromBody] StoreConfigurationDto configuration,
         CancellationToken ct)
     {
-        var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration, ct);
-        if (CrudErrors(result) is { } error)
+        if (storeContext != null &&
+            configuration != null &&
+            !string.IsNullOrWhiteSpace(configuration.StoreKey))
         {
-            return error;
+            var activeStoreKey = string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+                ? "default"
+                : storeContext.CurrentStoreKey.Trim().ToLowerInvariant();
+            var requestedStoreKey = configuration.StoreKey.Trim().ToLowerInvariant();
+            if (!string.Equals(requestedStoreKey, activeStoreKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(new
+                {
+                    errors = new[]
+                    {
+                        $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{activeStoreKey}'. Reload settings and try again."
+                    }
+                });
+            }
+        }
+
+        var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct);
+        if (!result.Success)
+        {
+            var errors = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Error)
+                .Select(m => m.Message)
+                .ToList();
+            if (errors.Any(e => e?.Contains("Store configuration conflict", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return Conflict(new { errors });
+            }
+
+            if (CrudErrors(result) is { } error)
+            {
+                return error;
+            }
         }
 
         return Ok(result.ResultObject);
