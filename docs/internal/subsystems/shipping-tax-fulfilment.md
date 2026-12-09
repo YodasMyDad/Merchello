@@ -76,7 +76,7 @@ External + CountryCode              → provider.CalculateOrderTaxAsync(IsEstima
 Never mix with shipping quoting. Provider resolution: `Warehouse.FulfilmentProviderConfigurationId` → `Supplier.DefaultFulfilmentProviderConfigurationId`. Feature flag `Merchello:Fulfilment:SupplierDirect:Enabled` (default `true`).
 
 - **Submission Policy & Handlers:**
-  - `FulfilmentOrderSubmissionHandler` (`1800`, `PaymentCreatedNotification` when `Paid`): submits all providers (`supplier-direct` only when `SubmissionTrigger == OnPaid`).
+  - `FulfilmentOrderSubmissionHandler` (`1800`, `PaymentCreatedNotification` / `PaymentCapturedNotification` when `Paid`): submits all providers (`supplier-direct` only when `SubmissionTrigger == OnPaid`).
   - `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`: `supplier-direct` only when `Paid` & `SubmissionTrigger == ExplicitRelease`.
   - `FulfilmentSubmissionService`: skips if `FulfilmentProviderReference` exists, blocks `Cancelled`/`OnHold`, publishes cancelable `FulfilmentSubmitting` → `Submitted` / `SubmissionAttemptFailed` / `SubmissionFailed`.
   - `FulfilmentService`: guards duplicate in-progress submission with a 15-minute `StaleSubmissionLease` so crashed/abandoned `Processing` claims without a provider reference or error can be atomically reclaimed (and retried by `FulfilmentRetryJob`), and retries post-provider outcome persistence up to 3x with `CancellationToken.None`; missing config = manual (non-fatal); **disabled provider returns error**. Error classification: `ConfigurationError`/`PermissionError` → immediate `FulfilmentFailed` (non-retryable); transient/unknown → retryable (`FulfilmentSettings`: `MaxRetryAttempts = 5`, `RetryDelaysMinutes = [5, 15, 30, 60, 120]`).
