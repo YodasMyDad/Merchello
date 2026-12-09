@@ -3,12 +3,14 @@ using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -51,7 +53,8 @@ public class CheckoutStateService(
     IUpsellContextBuilder? upsellContextBuilder = null,
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
-    IRichTextRenderer? richTextRenderer = null) : ICheckoutStateService
+    IRichTextRenderer? richTextRenderer = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -70,8 +73,10 @@ public class CheckoutStateService(
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
         var currentMember = await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
-        var hasActiveCodeDiscounts = await discountService.HasActiveCodeDiscountsAsync(ct);
-        var addressLookupConfig = await addressLookupService.GetClientConfigAsync(null, ct);
+        var hasActiveCodeDiscounts = parameters.PrecomputedHasActiveCodeDiscounts
+            ?? await discountService.HasActiveCodeDiscountsAsync(ct);
+        var addressLookupConfig = parameters.PrecomputedAddressLookupConfig
+            ?? await addressLookupService.GetClientConfigAsync(null, ct);
 
         if (basket == null || basket.LineItems.Count == 0)
         {
@@ -134,14 +139,19 @@ public class CheckoutStateService(
                 ? session.ShippingAddress.PostalCode
                 : basket.ShippingAddress.PostalCode;
 
-        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
-            new BasketHasDigitalProductsParameters { Basket = basket },
-            ct);
+        var hasDigitalProducts = parameters.PrecomputedHasDigitalProducts
+            ?? await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                ct);
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
         List<ShippingGroupDto> shippingGroups = [];
-        if (requiresShipping && !string.IsNullOrWhiteSpace(resolvedCountryCode))
+        if (parameters.PrecomputedShippingGroups != null)
+        {
+            shippingGroups = parameters.PrecomputedShippingGroups;
+        }
+        else if (requiresShipping && !string.IsNullOrWhiteSpace(resolvedCountryCode))
         {
             var effectiveSession = BuildReadOnlyGroupingSession(
                 basket,
@@ -190,9 +200,9 @@ public class CheckoutStateService(
 
         var basketDto = checkoutDtoMapper.MapBasketToDto(basket, displayContext);
         var billingAddress = checkoutDtoMapper.MapAddressToDto(
-            !string.IsNullOrWhiteSpace(session.BillingAddress.Name) ? session.BillingAddress : basket.BillingAddress);
+            HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress);
         var shippingAddress = checkoutDtoMapper.MapAddressToDto(
-            !string.IsNullOrWhiteSpace(session.ShippingAddress.Name) ? session.ShippingAddress : basket.ShippingAddress);
+            HasAnyAddressContent(session.ShippingAddress) ? session.ShippingAddress : basket.ShippingAddress);
 
         var resolvedEmail = !string.IsNullOrWhiteSpace(currentMember?.Email)
             ? currentMember.Email
@@ -211,17 +221,25 @@ public class CheckoutStateService(
             if (paymentOptionsResult.Payload is CheckoutPaymentOptionsDto paymentOptions)
             {
                 paymentMethods = paymentOptions.Providers;
+                PopulatePaymentMethodFeeLabels(paymentMethods, basket, displayContext);
                 savedPaymentMethods = paymentOptions.SavedPaymentMethods;
                 canSavePaymentMethods = paymentOptions.CanSavePaymentMethods;
             }
 
-            try
+            if (parameters.PrecomputedExpressConfig != null)
             {
-                expressConfig = await expressPaymentService.BuildExpressConfigFromBasketAsync(basket, ct);
+                expressConfig = parameters.PrecomputedExpressConfig;
             }
-            catch (Exception ex)
+            else
             {
-                logger.LogWarning(ex, "Failed to build express checkout config for checkout state on basket {BasketId}", basket.Id);
+                try
+                {
+                    expressConfig = await expressPaymentService.BuildExpressConfigFromBasketAsync(basket, ct);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to build express checkout config for checkout state on basket {BasketId}", basket.Id);
+                }
             }
         }
 
@@ -237,6 +255,43 @@ public class CheckoutStateService(
             resolvedRegionCode,
             resolvedPostalCode,
             isLoggedIn);
+
+        // Gift card session items store AppliedAmount and AvailableBalance in presentment currency (matching CurrencyCode).
+        // Filter to the active display currency, clamp in presentment currency against basketDto.DisplayTotal,
+        // and never multiply already-presentment gift card amounts by displayContext.ExchangeRate.
+        var appliedGiftCards = new List<AppliedGiftCardDto>();
+        decimal displayGiftCardTotal = 0m;
+        var presentmentCurrency = displayContext.CurrencyCode;
+        var remainingDisplay = Math.Max(0m, basketDto.DisplayTotal);
+        foreach (var gc in session.AppliedGiftCards)
+        {
+            if (!string.Equals(gc.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var uncapped = gc.MaxApplyAmount.HasValue && gc.MaxApplyAmount.Value > 0m
+                ? Math.Min(gc.MaxApplyAmount.Value, gc.AvailableBalance)
+                : (gc.AvailableBalance > 0m ? gc.AvailableBalance : gc.AppliedAmount);
+            var effectiveApply = currencyService.Round(Math.Min(Math.Max(0m, uncapped), remainingDisplay), presentmentCurrency);
+            remainingDisplay = Math.Max(0m, currencyService.Round(remainingDisplay - effectiveApply, presentmentCurrency));
+            displayGiftCardTotal = currencyService.Round(displayGiftCardTotal + effectiveApply, presentmentCurrency);
+
+            var displayAvailable = currencyService.Round(Math.Max(0m, gc.AvailableBalance), presentmentCurrency);
+            appliedGiftCards.Add(new AppliedGiftCardDto
+            {
+                GiftCardId = gc.GiftCardId,
+                MaskedCode = gc.MaskedCode,
+                CurrencyCode = gc.CurrencyCode,
+                AppliedAmount = effectiveApply,
+                FormattedAppliedAmount = currencyService.FormatWithSymbol(effectiveApply, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+                AvailableBalance = displayAvailable,
+                FormattedAvailableBalance = currencyService.FormatWithSymbol(displayAvailable, displayContext.CurrencySymbol, displayContext.DecimalPlaces)
+            });
+        }
+
+        var displayRemainingDue = Math.Max(0m, currencyService.Round(basketDto.DisplayTotal - displayGiftCardTotal, presentmentCurrency));
+        var isFullyCoveredByGiftCards = appliedGiftCards.Count > 0 && displayRemainingDue <= 0m;
 
         return new CheckoutStateDto
         {
@@ -263,12 +318,64 @@ public class CheckoutStateService(
             DefaultRegionCode = resolvedRegionCode,
             CurrencyDecimalPlaces = displayContext.DecimalPlaces,
             PaymentMethods = paymentMethods,
+            SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias,
+            SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias,
             SavedPaymentMethods = savedPaymentMethods,
             CanSavePaymentMethods = canSavePaymentMethods,
             ExpressConfig = expressConfig,
             AddressLookup = addressLookupConfig,
-            Upsells = upsells
+            Upsells = upsells,
+            AppliedGiftCards = appliedGiftCards,
+            GiftCardTotal = displayGiftCardTotal,
+            FormattedGiftCardTotal = currencyService.FormatWithSymbol(displayGiftCardTotal, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+            RemainingBalanceDue = displayRemainingDue,
+            FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemainingDue, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+            IsFullyCoveredByGiftCards = isFullyCoveredByGiftCards
         };
+    }
+
+    private void PopulatePaymentMethodFeeLabels(
+        IReadOnlyCollection<PaymentMethodDto> methods,
+        Basket basket,
+        StorefrontDisplayContext displayContext)
+    {
+        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m) - basket.PaymentFeeTax);
+        foreach (var method in methods)
+        {
+            if (method.FeeType == PaymentFeeType.None || !method.FeeAmount.HasValue || method.FeeAmount.Value <= 0m)
+            {
+                method.DisplayFeeAmount = null;
+                method.FormattedFeeLabel = null;
+                continue;
+            }
+
+            if (method.FeeType == PaymentFeeType.FixedAmount)
+            {
+                var displayFee = currencyService.Round(
+                    method.FeeAmount.Value * displayContext.ExchangeRate,
+                    displayContext.CurrencyCode);
+                method.DisplayFeeAmount = displayFee;
+                var formatted = currencyService.FormatWithSymbol(
+                    displayFee,
+                    displayContext.CurrencySymbol,
+                    displayContext.DecimalPlaces);
+                method.FormattedFeeLabel = $"+{formatted} fee";
+            }
+            else if (method.FeeType == PaymentFeeType.Percentage)
+            {
+                var estimatedStoreFee = baseStoreTotal > 0m
+                    ? baseStoreTotal * (method.FeeAmount.Value / 100m)
+                    : 0m;
+                var displayFee = currencyService.Round(
+                    estimatedStoreFee * displayContext.ExchangeRate,
+                    displayContext.CurrencyCode);
+                method.DisplayFeeAmount = displayFee;
+                var pct = method.FeeAmount.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                method.FormattedFeeLabel = displayFee > 0m
+                    ? $"+{currencyService.FormatWithSymbol(displayFee, displayContext.CurrencySymbol, displayContext.DecimalPlaces)} ({pct}% fee)"
+                    : $"+{pct}% fee";
+            }
+        }
     }
 
     private CheckoutSession BuildReadOnlyGroupingSession(
@@ -484,6 +591,15 @@ public class CheckoutStateService(
                 return image;
             }
 
+            if (mediaUrlResolver != null)
+            {
+                var resolved = mediaUrlResolver.ResolveMediaUrl(image);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    return resolved;
+                }
+            }
+
             if (mediaService != null && mediaUrlGenerators != null && Guid.TryParse(image, out var mediaKey))
             {
                 var media = mediaService.GetById(mediaKey);
@@ -497,6 +613,14 @@ public class CheckoutStateService(
 
         return null;
     }
+
+    private static bool HasAnyAddressContent(Core.Locality.Models.Address? address) =>
+        address != null && (
+            !string.IsNullOrWhiteSpace(address.Name) ||
+            !string.IsNullOrWhiteSpace(address.AddressOne) ||
+            !string.IsNullOrWhiteSpace(address.TownCity) ||
+            !string.IsNullOrWhiteSpace(address.PostalCode) ||
+            !string.IsNullOrWhiteSpace(address.CountryCode));
 
     private async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct)
     {
@@ -614,6 +738,12 @@ public class CheckoutStateService(
         foreach (var dt in session.SelectedDeliveryDates.OrderBy(kvp => kvp.Key))
         {
             sb.Append(dt.Key.ToString("N")).Append('=').Append(dt.Value.ToString("O", CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        sb.Append('|');
+        foreach (var gc in session.AppliedGiftCards.OrderBy(g => g.GiftCardId))
+        {
+            sb.Append(gc.GiftCardId.ToString("N")).Append('=').Append(gc.AppliedAmount.ToString(CultureInfo.InvariantCulture)).Append(';');
         }
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));

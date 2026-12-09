@@ -52,4 +52,25 @@ public class CreateProductRootDto
     /// Initial default variant configuration
     /// </summary>
     public CreateVariantDto DefaultVariant { get; set; } = new();
+
+    /// <summary>Optional initial publishing status (defaults to Active for backward compatibility) (P5.3).</summary>
+    public Merchello.Core.Products.Models.ProductStatus? Status { get; set; }
+
+    /// <summary>Optional scheduled UTC publish date (P5.3).</summary>
+    public DateTime? PublishAtUtc { get; set; }
+
+    /// <summary>Optional scheduled UTC unpublish date (P5.3).</summary>
+    public DateTime? UnpublishAtUtc { get; set; }
+
+    /// <summary>Whether this product is a recurring subscription product (P5.1).</summary>
+    public bool IsSubscriptionProduct { get; set; }
+
+    /// <summary>Subscription billing interval (P5.1).</summary>
+    public Merchello.Core.Subscriptions.Models.BillingInterval? SubscriptionBillingInterval { get; set; }
+
+    /// <summary>Subscription billing interval count (P5.1).</summary>
+    public int? SubscriptionBillingIntervalCount { get; set; }
+
+    /// <summary>Optional subscription free trial days (P5.1).</summary>
+    public int? SubscriptionTrialDays { get; set; }
 }

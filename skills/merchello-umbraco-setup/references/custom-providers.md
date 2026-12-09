@@ -1,22 +1,19 @@
 # Custom Provider Templates & Assembly Registration
 
-Merchello discovers 12 plugin interfaces automatically via `ExtensionManager`. If your custom providers live in a separate class library not yet loaded at startup, pass that assembly in `Program.cs`:
+Merchello auto-discovers 17 plugin interfaces via `ExtensionManager`. If custom plugins live in an external class library not yet loaded at startup, pass an `IEnumerable<Assembly>` in `Program.cs`:
 
 ```csharp
 builder.CreateUmbracoBuilder()
     .AddBackOffice()
     .AddWebsite()
     .AddComposers()
-    .AddMerchello(typeof(AcmePaymentProvider).Assembly)
+    .AddMerchello([typeof(AcmePaymentProvider).Assembly])
     .Build();
 ```
 
 ## Security Rule for Provider Configuration Fields
 
-Always set `IsSensitive = true` on API keys, client secrets, passwords, and webhook signing secrets returned by `GetConfigurationFieldsAsync()`. Merchello automatically:
-- Encrypts those values at rest via `IProviderSettingsProtector` (`dp::v1::`),
-- Masks them in Backoffice and MCP read responses, and
-- Forces them through the Backoffice-only **Secure Provider Handoff** modal when configured via AI/MCP.
+Always set `IsSensitive = true` on API keys, client secrets, passwords, and webhook signing secrets returned by `GetConfigurationFieldsAsync()`. Merchello automatically encrypts them at rest via `IProviderSettingsProtector` (`dp::v1::`), masks them in Backoffice/MCP reads, and routes them through the Backoffice-only **Secure Provider Handoff** modal.
 
 ## Custom Payment Provider (`PaymentProviderBase`)
 
@@ -40,30 +37,9 @@ public class AcmePaymentProvider : PaymentProviderBase
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>([
-            new()
-            {
-                Key = "publishableKey",
-                Label = "Publishable Key",
-                FieldType = ConfigurationFieldType.Text,
-                IsRequired = true,
-                IsSensitive = false
-            },
-            new()
-            {
-                Key = "secretKey",
-                Label = "Secret API Key",
-                FieldType = ConfigurationFieldType.Password,
-                IsRequired = true,
-                IsSensitive = true
-            },
-            new()
-            {
-                Key = "webhookSecret",
-                Label = "Webhook Signing Secret",
-                FieldType = ConfigurationFieldType.Password,
-                IsRequired = false,
-                IsSensitive = true
-            }
+            new() { Key = "publishableKey", Label = "Publishable Key", FieldType = ConfigurationFieldType.Text, IsRequired = true },
+            new() { Key = "secretKey", Label = "Secret API Key", FieldType = ConfigurationFieldType.Password, IsRequired = true, IsSensitive = true },
+            new() { Key = "webhookSecret", Label = "Webhook Signing Secret", FieldType = ConfigurationFieldType.Password, IsSensitive = true }
         ]);
 
     public override IReadOnlyList<PaymentMethodDefinition> GetAvailablePaymentMethods() =>
@@ -100,8 +76,12 @@ public class AcmePaymentProvider : PaymentProviderBase
 }
 ```
 
-## Other Provider Base Classes
+## Other Provider & Extension Interfaces
 
-- **Shipping (`IShippingProvider` / `ShippingProviderBase`):** Implement `GetRatesAsync` for live carrier quotes (`UsesLiveRates = true`) or flat-rate logic; honor `ProductRoot.AllowExternalCarrierShipping`.
+- **Shipping (`IShippingProvider` / `ShippingProviderBase`):** Implement `IsAvailableFor` and `GetRatesAsync` (`UsesLiveRates = true` for dynamic carriers); honor `ProductRoot.AllowExternalCarrierShipping`.
 - **Tax (`ITaxProvider` / `TaxProviderBase`):** Implement `CalculateOrderTaxAsync` and `GetShippingTaxConfigurationAsync` — never hardcode shipping tax rates.
-- **Fulfilment (`IFulfilmentProvider` / `FulfilmentProviderBase`):** Implement `SubmitOrderAsync`, `CancelOrderAsync`, and webhook handlers with `TryLogWebhookAsync()` deduplication.
+- **Fulfilment (`IFulfilmentProvider` / `FulfilmentProviderBase`):** Implement `SubmitOrderAsync`, `CancelOrderAsync`, `ValidateWebhookAsync`, and `ProcessWebhookAsync`; webhook deduplication is handled via `IFulfilmentService.TryLogWebhookAsync(...)`.
+- **Discount Rules (`IDiscountRuleProvider`):** Implement `Evaluate(DiscountRuleEvaluationContext)` (set `IsLineItemRule = true` for sequential `FUNNEL` filtering) to add custom predicates to composable `ALL`/`ANY`/`FUNNEL` discount trees.
+- **Price & Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`):** Implement `ApplyPriceAdjustmentsAsync` (pre-tax line/subtotal) or `ApplyAmountAdjustmentsAsync` (post-tax payable total) with audit metadata in `IPriceAdjusterPipeline`.
+- **Search (`ISearchProvider` / `SearchProviderBase`):** Implement `SearchAsync`, `SuggestAsync`, `IndexProductAsync`, `RemoveProductAsync`, `RebuildIndexAsync`, and `GetStatsAsync` to plug in Algolia, Meilisearch, Typesense, or Azure AI Search.
+- **DataSync Import (`IImportSourceAdapter`):** Implement `CanDetect`, `SuggestMappings`, and optional `PullFromApiAsync` to ingest external platform exports or APIs into Merchello's staged DataSync workbench.

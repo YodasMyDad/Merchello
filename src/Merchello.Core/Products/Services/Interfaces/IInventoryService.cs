@@ -56,5 +56,17 @@ public interface IInventoryService
     Task<ValidateBasketStockResult> ValidateBasketStockAsync(
         IEnumerable<(Guid ProductId, Guid WarehouseId, int Quantity)> items,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reserves stock for a bundle or standard product with an optional bundle <paramref name="referenceLineItemId"/>
+    /// linked onto emitted <see cref="Models.InventoryMovement"/> rows (P5.2). Default interface method preserves backward compatibility.
+    /// </summary>
+    Task<CrudResult<bool>> ReserveStockWithReferenceAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        Guid? referenceLineItemId = null,
+        CancellationToken cancellationToken = default) =>
+        ReserveStockAsync(productId, warehouseId, quantity, cancellationToken);
 }
 

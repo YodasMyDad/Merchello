@@ -25,6 +25,8 @@ public class UpsellRuleDbMapping : IEntityTypeConfiguration<UpsellRule>
         builder.ToTable("merchelloUpsellRules");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         // Basic Info
         builder.Property(x => x.Name)

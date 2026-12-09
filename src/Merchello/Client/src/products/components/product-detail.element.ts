@@ -52,6 +52,9 @@ import "@products/components/product-packages.element.js";
 import "@products/components/product-filters.element.js";
 import "@products/components/product-shipping-exclusions.element.js";
 import "@products/components/product-warehouse-selector.element.js";
+import "@products/components/product-bundle-panel.element.js";
+import "@products/components/product-stores-panel.element.js";
+import "@products/components/product-translations-panel.element.js";
 import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
 import type { FiltersChangeDetail } from "@products/components/product-filters.element.js";
@@ -1283,6 +1286,22 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       elementProperties: Object.keys(this._elementPropertyValues).length > 0
         ? this._elementPropertyValues
         : undefined,
+      // Publishing lifecycle & subscription settings (P5)
+      status: this._formData.status,
+      publishAtUtc: this._formData.publishAtUtc || null,
+      clearPublishAtUtc: !this._formData.publishAtUtc && Boolean(this._product.publishAtUtc),
+      unpublishAtUtc: this._formData.unpublishAtUtc || null,
+      clearUnpublishAtUtc: !this._formData.unpublishAtUtc && Boolean(this._product.unpublishAtUtc),
+      isSubscriptionProduct: this._formData.isSubscriptionProduct ?? false,
+      subscriptionBillingInterval: this._formData.isSubscriptionProduct
+        ? (this._formData.subscriptionBillingInterval ?? 30)
+        : null,
+      subscriptionBillingIntervalCount: this._formData.isSubscriptionProduct
+        ? Math.max(1, this._formData.subscriptionBillingIntervalCount ?? 1)
+        : null,
+      subscriptionTrialDays: this._formData.isSubscriptionProduct
+        ? (this._formData.subscriptionTrialDays ?? 0)
+        : null,
     };
 
     const { data, error } = await MerchelloApi.updateProduct(this._product.id, request);
@@ -1343,6 +1362,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       isVariant: opt.isVariant,
       isMultiSelect: opt.isVariant ? false : (opt.isMultiSelect ?? true),
       isRequired: opt.isVariant ? false : (opt.isRequired ?? false),
+      inputType: opt.isVariant ? 0 : (opt.inputType ?? 0),
+      maxLength: opt.isVariant ? null : (opt.maxLength ?? null),
+      validationRegex: opt.isVariant ? null : (opt.validationRegex ?? null),
+      allowedFileExtensions: opt.isVariant ? null : (opt.allowedFileExtensions ?? null),
+      maxFileSizeBytes: opt.isVariant ? null : (opt.maxFileSizeBytes ?? null),
       values: opt.values.map((val, valIndex) => ({
         id: val.id,
         name: val.name,
@@ -1826,6 +1850,139 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 </umb-property-layout>
                 ${this._renderWarehouseSetupWarning()}
               </uui-box>
+            `
+          : nothing}
+
+        <uui-box headline="Publishing Lifecycle &amp; Schedule">
+          <div class="lifecycle-grid">
+            <uui-form-layout-item>
+              <uui-label slot="label">Publishing Status</uui-label>
+              <select
+                class="native-select"
+                .value=${String(this._formData.status ?? 10)}
+                @change=${(e: Event) => {
+                  const nextStatus = Number((e.target as HTMLSelectElement).value) as 0 | 10 | 20;
+                  this._formData = { ...this._formData, status: nextStatus };
+                }}
+              >
+                <option value="0">Draft (Hidden from storefront &amp; checkout)</option>
+                <option value="10">Active (Live on storefront)</option>
+                <option value="20">Archived (Retired from catalog)</option>
+              </select>
+            </uui-form-layout-item>
+            <uui-form-layout-item>
+              <uui-label slot="label">Scheduled Publish (UTC)</uui-label>
+              <uui-input
+                type="datetime-local"
+                label="Scheduled publish UTC"
+                .value=${this._formData.publishAtUtc ? this._formData.publishAtUtc.slice(0, 16) : ""}
+                @input=${(e: Event) => {
+                  const val = (e.target as HTMLInputElement).value;
+                  this._formData = { ...this._formData, publishAtUtc: val ? `${val}:00Z` : null };
+                }}
+              ></uui-input>
+            </uui-form-layout-item>
+            <uui-form-layout-item>
+              <uui-label slot="label">Scheduled Unpublish (UTC)</uui-label>
+              <uui-input
+                type="datetime-local"
+                label="Scheduled unpublish UTC"
+                .value=${this._formData.unpublishAtUtc ? this._formData.unpublishAtUtc.slice(0, 16) : ""}
+                @input=${(e: Event) => {
+                  const val = (e.target as HTMLInputElement).value;
+                  this._formData = { ...this._formData, unpublishAtUtc: val ? `${val}:00Z` : null };
+                }}
+              ></uui-input>
+            </uui-form-layout-item>
+          </div>
+        </uui-box>
+
+        <uui-box headline="Recurring Subscription Billing">
+          <uui-toggle
+            label="Sell as a recurring subscription product"
+            .checked=${Boolean(this._formData.isSubscriptionProduct)}
+            @change=${(e: Event) => {
+              this._formData = {
+                ...this._formData,
+                isSubscriptionProduct: (e.target as HTMLInputElement).checked,
+              };
+            }}
+          ></uui-toggle>
+          ${this._formData.isSubscriptionProduct
+            ? html`
+                <div class="lifecycle-grid">
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Billing Interval</uui-label>
+                    <select
+                      class="native-select"
+                      .value=${String(this._formData.subscriptionBillingInterval ?? 30)}
+                      @change=${(e: Event) => {
+                        const val = Number((e.target as HTMLSelectElement).value) as 1 | 7 | 30 | 365;
+                        this._formData = { ...this._formData, subscriptionBillingInterval: val };
+                      }}
+                    >
+                      <option value="1">Daily</option>
+                      <option value="7">Weekly</option>
+                      <option value="30">Monthly</option>
+                      <option value="365">Yearly</option>
+                    </select>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Interval Count</uui-label>
+                    <uui-input
+                      type="number"
+                      min="1"
+                      label="Interval count"
+                      .value=${String(this._formData.subscriptionBillingIntervalCount ?? 1)}
+                      @input=${(e: Event) => {
+                        this._formData = {
+                          ...this._formData,
+                          subscriptionBillingIntervalCount: Math.max(1, Number((e.target as HTMLInputElement).value) || 1),
+                        };
+                      }}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">Free Trial Days</uui-label>
+                    <uui-input
+                      type="number"
+                      min="0"
+                      label="Free trial days"
+                      .value=${String(this._formData.subscriptionTrialDays ?? 0)}
+                      @input=${(e: Event) => {
+                        this._formData = {
+                          ...this._formData,
+                          subscriptionTrialDays: Math.max(0, Number((e.target as HTMLInputElement).value) || 0),
+                        };
+                      }}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                </div>
+              `
+            : nothing}
+        </uui-box>
+
+        ${this._product?.id
+          ? html`
+              <merchello-product-translations-panel
+                productRootId=${this._product.id}
+                ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
+              ></merchello-product-translations-panel>
+
+              <merchello-product-stores-panel
+                productRootId=${this._product.id}
+                ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
+              ></merchello-product-stores-panel>
+
+              ${this._product.variants?.[0]?.id
+                ? html`
+                    <merchello-product-bundle-panel
+                      productId=${(this._product.variants.find((v) => v.default) ?? this._product.variants[0]).id}
+                      .variants=${this._product.variants}
+                      ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
+                    ></merchello-product-bundle-panel>
+                  `
+                : nothing}
             `
           : nothing}
       </div>
@@ -2882,6 +3039,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         isVariant: opt.isVariant,
         isMultiSelect: opt.isVariant ? false : (opt.isMultiSelect ?? true),
         isRequired: opt.isVariant ? false : (opt.isRequired ?? false),
+        inputType: opt.isVariant ? 0 : (opt.inputType ?? 0),
+        maxLength: opt.isVariant ? null : (opt.maxLength ?? null),
+        validationRegex: opt.isVariant ? null : (opt.validationRegex ?? null),
+        allowedFileExtensions: opt.isVariant ? null : (opt.allowedFileExtensions ?? null),
+        maxFileSizeBytes: opt.isVariant ? null : (opt.maxFileSizeBytes ?? null),
         values: opt.values.map((val, valIndex) => ({
           id: val.id,
           name: val.name,

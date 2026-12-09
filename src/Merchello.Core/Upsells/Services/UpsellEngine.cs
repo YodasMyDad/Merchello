@@ -2,6 +2,8 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -34,7 +36,8 @@ public class UpsellEngine(
     IOptions<UpsellSettings> upsellSettings,
     ILogger<UpsellEngine> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    ICustomerSegmentService? customerSegmentService = null) : IUpsellEngine
+    ICustomerSegmentService? customerSegmentService = null,
+    IPriceResolutionService? priceResolutionService = null) : IUpsellEngine
 {
     private readonly UpsellSettings _settings = upsellSettings.Value;
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
@@ -730,7 +733,11 @@ public class UpsellEngine(
             effectiveStoreSettings.StoreCurrencyCode,
             effectiveStoreSettings.DisplayPricesIncTax,
             countryCode,
-            context.RegionCode);
+            context.RegionCode)
+        {
+            CatalogPricesIncludeTax = effectiveStoreSettings.PricesIncludeTax,
+            ShippingPricesIncludeTax = effectiveStoreSettings.ShippingPricesIncludeTax
+        };
     }
 
     private async Task<StorefrontDisplayContext> BuildInvoiceDisplayContextAsync(Invoice invoice, CancellationToken ct)
@@ -778,7 +785,11 @@ public class UpsellEngine(
             storeCurrencyCode,
             effectiveStoreSettings.DisplayPricesIncTax,
             taxCountryCode,
-            invoice.ShippingAddress?.CountyState?.RegionCode);
+            invoice.ShippingAddress?.CountyState?.RegionCode)
+        {
+            CatalogPricesIncludeTax = invoice.PricesIncludeTax,
+            ShippingPricesIncludeTax = effectiveStoreSettings.ShippingPricesIncludeTax
+        };
     }
 
     // =====================================================
@@ -793,7 +804,7 @@ public class UpsellEngine(
         string? regionCode,
         CancellationToken ct)
     {
-        var displayPrice = await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+        var displayPrice = await ResolveUpsellProductDisplayPriceAsync(product, displayContext, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -890,7 +901,7 @@ public class UpsellEngine(
         StorefrontDisplayContext displayContext,
         CancellationToken ct)
     {
-        var displayPrice = await variant.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+        var displayPrice = await ResolveUpsellProductDisplayPriceAsync(variant, displayContext, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -905,6 +916,87 @@ public class UpsellEngine(
             FormattedPrice = formattedPrice,
             AvailableForPurchase = variant.AvailableForPurchase && variant.CanPurchase
         };
+    }
+
+    private async Task<ProductDisplayPrice> ResolveUpsellProductDisplayPriceAsync(
+        Product product,
+        StorefrontDisplayContext displayContext,
+        CancellationToken ct)
+    {
+        if (priceResolutionService == null)
+        {
+            return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+        }
+
+        var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
+        {
+            ProductId = product.Id,
+            BasePriceInStoreCurrency = product.Price,
+            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            StoreCurrencyCode = displayContext.StoreCurrencyCode,
+            TargetCurrencyCode = displayContext.CurrencyCode,
+            Quantity = 1,
+            CountryCode = displayContext.TaxCountryCode,
+            StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
+        }, ct);
+
+        if (!resolved.IsFixedPresentmentOverride && !resolved.MarketId.HasValue && !resolved.PriceListId.HasValue)
+        {
+            return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+        }
+
+        decimal taxRate = 0m;
+        if ((displayContext.DisplayPricesIncTax || resolved.PricesIncludeTax) &&
+            product.ProductRoot?.TaxGroupId is Guid taxGroupId)
+        {
+            taxRate = await taxService.GetApplicableRateAsync(
+                taxGroupId,
+                displayContext.TaxCountryCode,
+                displayContext.TaxRegionCode,
+                ct);
+        }
+
+        var resolvedAmount = resolved.UnitPrice;
+        var resolvedCompareAt = product.OnSale ? resolved.CompareAtPrice : null;
+        decimal finalAmount;
+        decimal? finalCompareAt;
+        decimal taxAmount;
+
+        if (resolved.PricesIncludeTax)
+        {
+            finalAmount = displayContext.DisplayPricesIncTax || taxRate <= 0m
+                ? resolvedAmount
+                : currencyService.Round(resolvedAmount / (1m + (taxRate / 100m)), displayContext.CurrencyCode);
+            finalCompareAt = resolvedCompareAt.HasValue
+                ? (displayContext.DisplayPricesIncTax || taxRate <= 0m
+                    ? resolvedCompareAt.Value
+                    : currencyService.Round(resolvedCompareAt.Value / (1m + (taxRate / 100m)), displayContext.CurrencyCode))
+                : null;
+            taxAmount = displayContext.DisplayPricesIncTax && taxRate > 0m
+                ? Math.Max(0m, finalAmount - currencyService.Round(finalAmount / (1m + (taxRate / 100m)), displayContext.CurrencyCode))
+                : 0m;
+        }
+        else
+        {
+            var multiplier = displayContext.DisplayPricesIncTax && taxRate > 0m ? 1m + (taxRate / 100m) : 1m;
+            finalAmount = currencyService.Round(resolvedAmount * multiplier, displayContext.CurrencyCode);
+            finalCompareAt = resolvedCompareAt.HasValue
+                ? currencyService.Round(resolvedCompareAt.Value * multiplier, displayContext.CurrencyCode)
+                : null;
+            taxAmount = displayContext.DisplayPricesIncTax && taxRate > 0m
+                ? currencyService.Round(resolvedAmount * (taxRate / 100m), displayContext.CurrencyCode)
+                : 0m;
+        }
+
+        return new ProductDisplayPrice(
+            Amount: finalAmount,
+            CompareAtAmount: finalCompareAt,
+            TaxAmount: taxAmount,
+            TaxRate: taxRate,
+            IncludesTax: displayContext.DisplayPricesIncTax && taxRate > 0m,
+            CurrencyCode: displayContext.CurrencyCode,
+            CurrencySymbol: displayContext.CurrencySymbol,
+            DecimalPlaces: displayContext.DecimalPlaces);
     }
 
     private static List<string> BuildProductImages(Product product, bool useAbsoluteUrls, string? storeWebsiteUrl)

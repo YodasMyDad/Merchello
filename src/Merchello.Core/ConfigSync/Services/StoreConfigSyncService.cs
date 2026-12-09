@@ -1,0 +1,995 @@
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Caching;
+using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.ConfigSync.Dtos;
+using Merchello.Core.ConfigSync.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.Email.Models;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Microsoft.EntityFrameworkCore;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.ConfigSync.Services;
+
+/// <summary>
+/// Deterministic JSON export/import and dry-run diff engine for Merchello store configuration (P6.1).
+/// Strictly excludes customer PII, orders/invoices/payments, and encrypted provider secrets.
+/// </summary>
+public class StoreConfigSyncService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IStoreContext? storeContext = null,
+    ICacheService? cacheService = null,
+    TaxGroupFactory? taxGroupFactory = null) : IStoreConfigSyncService
+{
+    public async Task<StoreConfigSnapshotDto> ExportAsync(CancellationToken ct = default)
+    {
+        var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var snapshot = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var store = activeStoreId.HasValue
+                ? await db.MerchelloStores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == activeStoreId.Value, ct)
+                  ?? await db.MerchelloStores.AsNoTracking().FirstOrDefaultAsync(s => s.IsDefault, ct)
+                  ?? await db.MerchelloStores.AsNoTracking().FirstOrDefaultAsync(ct)
+                : await db.MerchelloStores.AsNoTracking().FirstOrDefaultAsync(s => s.IsDefault, ct)
+                  ?? await db.MerchelloStores.AsNoTracking().FirstOrDefaultAsync(ct);
+
+            var targetStoreId = store?.Id;
+            var isDefault = store?.IsDefault ?? true;
+
+            var taxGroups = await db.TaxGroups
+                .AsNoTracking()
+                .Include(tg => tg.Rates)
+                .OrderBy(tg => tg.Name)
+                .ThenBy(tg => tg.Id)
+                .ToListAsync(ct);
+
+            var markets = await db.Markets
+                .AsNoTracking()
+                .Include(m => m.Countries)
+                .Where(m => !targetStoreId.HasValue || m.StoreId == targetStoreId || (isDefault && m.StoreId == null))
+                .OrderBy(m => m.SortOrder)
+                .ThenBy(m => m.Alias)
+                .ToListAsync(ct);
+
+            var customStatuses = await db.CustomOrderStatuses
+                .AsNoTracking()
+                .Where(c => !targetStoreId.HasValue || c.StoreId == targetStoreId || (isDefault && c.StoreId == null))
+                .OrderBy(c => c.SortOrder)
+                .ThenBy(c => c.Alias)
+                .ToListAsync(ct);
+
+            var documentTemplates = await db.DocumentTemplates
+                .AsNoTracking()
+                .Where(d => !targetStoreId.HasValue || d.StoreId == targetStoreId || (isDefault && d.StoreId == null))
+                .OrderBy(d => d.SortOrder)
+                .ThenBy(d => d.Alias)
+                .ToListAsync(ct);
+
+            var emailTemplates = await db.EmailConfigurations
+                .AsNoTracking()
+                .Where(e => !targetStoreId.HasValue || e.StoreId == targetStoreId || (isDefault && e.StoreId == null))
+                .OrderBy(e => e.Topic)
+                .ThenBy(e => e.Name)
+                .ToListAsync(ct);
+
+            // Non-secret provider metadata only — SettingsJson is NEVER read or exported!
+            var providers = await db.ProviderConfigurations
+                .AsNoTracking()
+                .Where(p => !targetStoreId.HasValue || p.StoreId == targetStoreId || (isDefault && p.StoreId == null))
+                .OrderBy(p => p.SortOrder)
+                .ThenBy(p => p.ProviderKey)
+                .ToListAsync(ct);
+
+            return new StoreConfigSnapshotDto
+            {
+                SchemaVersion = "1.0",
+                ExportedAtUtc = DateTime.UtcNow,
+                StoreKey = store?.StoreKey ?? "default",
+                StoreSettings = new StoreConfigSettingsSnapshotDto
+                {
+                    StoreKey = store?.StoreKey ?? "default",
+                    DisplayName = store?.DisplayName,
+                    StoreCurrencyCode = store?.StoreCurrencyCode ?? "USD",
+                    DefaultShippingCountry = store?.DefaultShippingCountry ?? "US",
+                    DisplayPricesIncTax = store?.DisplayPricesIncTax ?? false,
+                    PricesIncludeTax = store?.PricesIncludeTax ?? false,
+                    ShippingPricesIncludeTax = store?.ShippingPricesIncludeTax ?? false,
+                    FreezeBasketPrices = store?.FreezeBasketPrices ?? false,
+                    ShowStockLevels = store?.ShowStockLevels ?? false,
+                    LowStockThreshold = store?.LowStockThreshold ?? 5,
+                    InvoiceNumberPrefix = store?.InvoiceNumberPrefix ?? "INV-",
+                    InvoiceNumberTemplate = store?.InvoiceNumberTemplate,
+                    OrderRoundingMode = (store?.OrderRoundingMode ?? OrderRoundingMode.Default).ToString(),
+                    TaxCalculationSource = (store?.TaxCalculationSource ?? TaxCalculationSource.Destination).ToString(),
+                    MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
+                    HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false
+                },
+                TaxGroups = taxGroups.Select(tg => new ConfigSyncTaxGroupDto
+                {
+                    Id = tg.Id,
+                    Name = tg.Name ?? string.Empty,
+                    TaxPercentage = tg.TaxPercentage,
+                    Rates = tg.Rates
+                        .OrderBy(r => r.CountryCode)
+                        .ThenBy(r => r.RegionCode)
+                        .Select(r => new ConfigSyncTaxGroupRateDto
+                        {
+                            Id = r.Id,
+                            CountryCode = r.CountryCode,
+                            RegionCode = r.RegionCode,
+                            TaxPercentage = r.TaxPercentage
+                        })
+                        .ToList()
+                }).ToList(),
+                Markets = markets.Select(m => new ConfigSyncMarketDto
+                {
+                    Id = m.Id,
+                    Alias = m.Alias,
+                    Name = m.Name,
+                    CountryCodes = m.Countries.Select(c => c.CountryCode).OrderBy(c => c).ToList(),
+                    CurrencyCode = m.CurrencyCode,
+                    DefaultCulture = m.DefaultCulture,
+                    PriceAdjustmentPercent = m.PercentageAdjustment,
+                    RoundingRule = m.RoundingRule.ToString(),
+                    PricesIncludeTax = m.PricesIncludeTax,
+                    IsDefault = m.IsDefault,
+                    IsActive = m.IsActive,
+                    SortOrder = m.SortOrder
+                }).ToList(),
+                CustomOrderStatuses = customStatuses.Select(c => new ConfigSyncCustomOrderStatusDto
+                {
+                    Id = c.Id,
+                    Alias = c.Alias,
+                    Name = c.Name,
+                    ColorHex = c.ColorHex,
+                    MappedOrderStatus = c.MappedOrderStatus.ToString(),
+                    SortOrder = c.SortOrder,
+                    IsActive = c.IsActive,
+                    TriggerEmailTopic = c.TriggerEmailTopic,
+                    TriggerWebhookTopic = c.TriggerWebhookTopic
+                }).ToList(),
+                DocumentTemplates = documentTemplates.Select(d => new ConfigSyncDocumentTemplateDto
+                {
+                    Id = d.Id,
+                    Alias = d.Alias,
+                    Name = d.Name,
+                    Description = d.Description,
+                    TemplateType = d.TemplateType.ToString(),
+                    EntityType = d.EntityType.ToString(),
+                    OutputFormat = d.OutputFormat.ToString(),
+                    ViewPath = d.ViewPath,
+                    TemplateContent = d.TemplateContent,
+                    IsDefault = d.IsDefault,
+                    IsEnabled = d.IsEnabled,
+                    SortOrder = d.SortOrder
+                }).ToList(),
+                EmailTemplates = emailTemplates.Select(e => new ConfigSyncEmailTemplateDto
+                {
+                    Id = e.Id,
+                    Name = e.Name,
+                    Topic = e.Topic,
+                    Enabled = e.Enabled,
+                    TemplatePath = e.TemplatePath,
+                    ToExpression = e.ToExpression,
+                    CcExpression = e.CcExpression,
+                    BccExpression = e.BccExpression,
+                    FromExpression = e.FromExpression,
+                    ReplyToExpression = e.ReplyToExpression,
+                    SubjectExpression = e.SubjectExpression,
+                    Description = e.Description
+                }).ToList(),
+                ProviderMetadata = providers.Select(p => new ConfigSyncProviderMetadataDto
+                {
+                    ProviderType = p.GetType().Name,
+                    ProviderKey = p.ProviderKey,
+                    DisplayName = p.DisplayName ?? p.ProviderKey,
+                    IsEnabled = p.IsEnabled,
+                    IsTestMode = p is PaymentProviderSetting pps && pps.IsTestMode,
+                    SortOrder = p.SortOrder
+                }).ToList()
+            };
+        });
+        scope.Complete();
+        return snapshot;
+    }
+
+    public async Task<ConfigSyncDiffResultDto> PreviewDiffAsync(
+        ConfigSyncImportRequestDto request,
+        CancellationToken ct = default)
+    {
+        var dryRequest = new ConfigSyncImportRequestDto
+        {
+            Snapshot = request.Snapshot,
+            DryRun = true,
+            IncludeStoreSettings = request.IncludeStoreSettings,
+            IncludeTaxGroups = request.IncludeTaxGroups,
+            IncludeMarkets = request.IncludeMarkets,
+            IncludeCustomOrderStatuses = request.IncludeCustomOrderStatuses,
+            IncludeDocumentTemplates = request.IncludeDocumentTemplates,
+            IncludeEmailTemplates = request.IncludeEmailTemplates
+        };
+
+        var result = await ExecuteSyncAsync(dryRequest, persist: false, ct);
+        return result.ResultObject ?? new ConfigSyncDiffResultDto { DryRun = true };
+    }
+
+    public Task<CrudResult<ConfigSyncDiffResultDto>> ImportAsync(
+        ConfigSyncImportRequestDto request,
+        CancellationToken ct = default)
+    {
+        return ExecuteSyncAsync(request, persist: !request.DryRun, ct);
+    }
+
+    private async Task<CrudResult<ConfigSyncDiffResultDto>> ExecuteSyncAsync(
+        ConfigSyncImportRequestDto request,
+        bool persist,
+        CancellationToken ct)
+    {
+        var crud = new CrudResult<ConfigSyncDiffResultDto>();
+        if (request.Snapshot == null)
+        {
+            crud.AddErrorMessage("Snapshot payload is required.");
+            return crud;
+        }
+
+        var snapshot = request.Snapshot;
+
+        // Validate security-sensitive paths and numeric bounds before opening a write scope
+        if (request.IncludeTaxGroups && snapshot.TaxGroups is { Count: > 0 })
+        {
+            foreach (var tg in snapshot.TaxGroups)
+            {
+                if (tg.TaxPercentage < 0m || tg.TaxPercentage > 100m ||
+                    tg.Rates.Any(r => r.TaxPercentage < 0m || r.TaxPercentage > 100m))
+                {
+                    crud.AddErrorMessage($"Invalid tax percentage in tax group '{tg.Name}'. Values must be between 0 and 100.");
+                    return crud;
+                }
+            }
+        }
+
+        if (request.IncludeDocumentTemplates && snapshot.DocumentTemplates is { Count: > 0 })
+        {
+            foreach (var dDto in snapshot.DocumentTemplates)
+            {
+                if (string.IsNullOrWhiteSpace(dDto.Alias) || dDto.Alias.Trim().Length > 100 ||
+                    !dDto.Alias.Trim().All(c => char.IsLetterOrDigit(c) || c is '-' or '_'))
+                {
+                    crud.AddErrorMessage($"Invalid DocumentTemplate alias '{dDto.Alias}'. Aliases may contain only letters, digits, hyphens, and underscores.");
+                    return crud;
+                }
+
+                if (!DocumentTemplateService.IsSafeTemplatePath(dDto.ViewPath))
+                {
+                    crud.AddErrorMessage($"Unsafe DocumentTemplate ViewPath '{dDto.ViewPath}' for template '{dDto.Alias}'.");
+                    return crud;
+                }
+            }
+        }
+
+        if (request.IncludeEmailTemplates && snapshot.EmailTemplates is { Count: > 0 })
+        {
+            foreach (var eDto in snapshot.EmailTemplates)
+            {
+                if (!IsSafeEmailTemplatePath(eDto.TemplatePath))
+                {
+                    crud.AddErrorMessage($"Unsafe EmailTemplate TemplatePath '{eDto.TemplatePath}' for template '{eDto.Name}'.");
+                    return crud;
+                }
+            }
+        }
+
+        var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
+        Guid? syncedStoreId = null;
+        ConfigSyncDiffResultDto diff;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            diff = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var report = new ConfigSyncDiffResultDto { DryRun = !persist };
+
+                MerchelloStore? store;
+                if (activeStoreId.HasValue)
+                {
+                    store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == activeStoreId.Value, ct);
+                    if (store == null)
+                    {
+                        crud.AddErrorMessage($"Active store '{activeStoreId.Value}' was not found.");
+                        return report;
+                    }
+                }
+                else
+                {
+                    store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.IsDefault, ct)
+                        ?? await db.MerchelloStores.FirstOrDefaultAsync(ct);
+                }
+
+                var scopedStoreId = store?.Id;
+                var scopedStoreIsDefault = store?.IsDefault ?? true;
+                syncedStoreId = scopedStoreId;
+
+                // 1. Store settings
+                if (request.IncludeStoreSettings && snapshot.StoreSettings != null)
+                {
+                    var sDto = snapshot.StoreSettings;
+                    if (store == null)
+                    {
+                        report.Items.Add(new ConfigSyncDiffItemDto
+                        {
+                            EntityType = "StoreSettings",
+                            EntityKey = sDto.StoreKey,
+                            DisplayName = sDto.DisplayName ?? sDto.StoreKey,
+                            ChangeType = "Create",
+                            Summary = $"Create store '{sDto.StoreKey}' ({sDto.StoreCurrencyCode})"
+                        });
+
+                        if (persist)
+                        {
+                            store = new MerchelloStore
+                            {
+                                Id = GuidExtensions.NewSequentialGuid,
+                                StoreKey = string.IsNullOrWhiteSpace(sDto.StoreKey) ? "default" : sDto.StoreKey.Trim(),
+                                IsDefault = true,
+                                IsActive = true
+                            };
+                            ApplyStoreSettings(store, sDto);
+                            db.MerchelloStores.Add(store);
+                            scopedStoreId = store.Id;
+                        }
+                    }
+                    else
+                    {
+                        var changed = IsStoreSettingsChanged(store, sDto);
+                        report.Items.Add(new ConfigSyncDiffItemDto
+                        {
+                            EntityType = "StoreSettings",
+                            EntityKey = store.StoreKey,
+                            DisplayName = sDto.DisplayName ?? store.StoreKey,
+                            ChangeType = changed ? "Update" : "Unchanged",
+                            Summary = changed ? "Update store calculation/display settings" : "No changes"
+                        });
+
+                        if (persist && changed)
+                        {
+                            ApplyStoreSettings(store, sDto);
+                            store.DateUpdatedUtc = DateTime.UtcNow;
+                        }
+                    }
+                }
+
+                // 2. Tax Groups + Rates
+                if (request.IncludeTaxGroups && snapshot.TaxGroups is { Count: > 0 })
+                {
+                    var existingGroups = await db.TaxGroups.Include(tg => tg.Rates).ToListAsync(ct);
+                    foreach (var tgDto in snapshot.TaxGroups)
+                    {
+                        var existing = existingGroups.FirstOrDefault(g =>
+                            g.Id == tgDto.Id ||
+                            (!string.IsNullOrWhiteSpace(tgDto.Name) &&
+                             string.Equals(g.Name, tgDto.Name, StringComparison.OrdinalIgnoreCase)));
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "TaxGroup",
+                                EntityKey = tgDto.Id != Guid.Empty ? tgDto.Id.ToString() : tgDto.Name,
+                                DisplayName = tgDto.Name,
+                                ChangeType = "Create",
+                                Summary = $"Default rate {tgDto.TaxPercentage}%, {tgDto.Rates.Count} regional rate(s)"
+                            });
+
+                            if (persist)
+                            {
+                                var created = (taxGroupFactory ?? new TaxGroupFactory()).Create(tgDto.Name, tgDto.TaxPercentage);
+                                created.Id = tgDto.Id != Guid.Empty ? tgDto.Id : GuidExtensions.NewSequentialGuid;
+                                created.Rates = tgDto.Rates.Select(r => new TaxGroupRate
+                                {
+                                    Id = r.Id != Guid.Empty ? r.Id : GuidExtensions.NewSequentialGuid,
+                                    TaxGroupId = created.Id,
+                                    CountryCode = r.CountryCode.ToUpperInvariant(),
+                                    RegionCode = r.RegionCode,
+                                    TaxPercentage = r.TaxPercentage
+                                }).ToList();
+                                db.TaxGroups.Add(created);
+                                existingGroups.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var ratesChanged = AreTaxGroupRatesChanged(existing.Rates, tgDto.Rates);
+                            var changed = existing.TaxPercentage != tgDto.TaxPercentage ||
+                                          !string.Equals(existing.Name, tgDto.Name, StringComparison.Ordinal) ||
+                                          ratesChanged;
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "TaxGroup",
+                                EntityKey = existing.Id.ToString(),
+                                DisplayName = tgDto.Name,
+                                ChangeType = changed ? "Update" : "Unchanged",
+                                Summary = changed ? $"Update rate to {tgDto.TaxPercentage}% ({tgDto.Rates.Count} regional rate(s))" : "No changes"
+                            });
+
+                            if (persist && changed)
+                            {
+                                existing.Name = tgDto.Name;
+                                existing.TaxPercentage = tgDto.TaxPercentage;
+                                existing.DateUpdated = DateTime.UtcNow;
+
+                                var incomingKeys = tgDto.Rates
+                                    .Select(r => $"{r.CountryCode.ToUpperInvariant()}|{(r.RegionCode ?? string.Empty).ToUpperInvariant()}")
+                                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                                var removedRates = existing.Rates
+                                    .Where(r => !incomingKeys.Contains($"{r.CountryCode.ToUpperInvariant()}|{(r.RegionCode ?? string.Empty).ToUpperInvariant()}"))
+                                    .ToList();
+                                foreach (var removed in removedRates)
+                                {
+                                    existing.Rates.Remove(removed);
+                                    db.TaxGroupRates.Remove(removed);
+                                }
+
+                                foreach (var rDto in tgDto.Rates)
+                                {
+                                    var matchRate = existing.Rates.FirstOrDefault(r =>
+                                        string.Equals(r.CountryCode, rDto.CountryCode, StringComparison.OrdinalIgnoreCase) &&
+                                        string.Equals(r.RegionCode ?? string.Empty, rDto.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+                                    if (matchRate != null)
+                                    {
+                                        matchRate.TaxPercentage = rDto.TaxPercentage;
+                                        matchRate.DateUpdated = DateTime.UtcNow;
+                                    }
+                                    else
+                                    {
+                                        var candidateRateId = rDto.Id != Guid.Empty && !await db.TaxGroupRates.AnyAsync(r => r.Id == rDto.Id, ct)
+                                            ? rDto.Id
+                                            : GuidExtensions.NewSequentialGuid;
+                                        existing.Rates.Add(new TaxGroupRate
+                                        {
+                                            Id = candidateRateId,
+                                            TaxGroupId = existing.Id,
+                                            CountryCode = rDto.CountryCode.ToUpperInvariant(),
+                                            RegionCode = rDto.RegionCode,
+                                            TaxPercentage = rDto.TaxPercentage
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Markets (strictly scoped to the target store so importing Store B never overwrites Store A)
+                if (request.IncludeMarkets && snapshot.Markets is { Count: > 0 })
+                {
+                    var existingMarkets = await db.Markets
+                        .Include(m => m.Countries)
+                        .Where(m => !scopedStoreId.HasValue || m.StoreId == scopedStoreId || (scopedStoreIsDefault && m.StoreId == null))
+                        .ToListAsync(ct);
+                    foreach (var mDto in snapshot.Markets)
+                    {
+                        var existing = existingMarkets.FirstOrDefault(m =>
+                            m.Id == mDto.Id ||
+                            string.Equals(m.Alias, mDto.Alias, StringComparison.OrdinalIgnoreCase));
+
+                        var parsedRounding = Enum.TryParse<MarketRoundingRule>(mDto.RoundingRule, true, out var rr)
+                            ? rr
+                            : MarketRoundingRule.None;
+
+                        var normalizedCountries = mDto.CountryCodes
+                            .Where(c => !string.IsNullOrWhiteSpace(c))
+                            .Select(c => c.Trim().ToUpperInvariant())
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .OrderBy(c => c)
+                            .ToList();
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "Market",
+                                EntityKey = mDto.Alias,
+                                DisplayName = mDto.Name,
+                                ChangeType = "Create",
+                                Summary = $"{mDto.CurrencyCode} ({normalizedCountries.Count} countries)"
+                            });
+
+                            if (persist)
+                            {
+                                var marketId = mDto.Id != Guid.Empty && !await db.Markets.AnyAsync(m => m.Id == mDto.Id, ct)
+                                    ? mDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var created = new Market
+                                {
+                                    Id = marketId,
+                                    StoreId = scopedStoreId,
+                                    Alias = mDto.Alias,
+                                    Name = mDto.Name,
+                                    CurrencyCode = mDto.CurrencyCode.ToUpperInvariant(),
+                                    DefaultCulture = mDto.DefaultCulture,
+                                    PercentageAdjustment = mDto.PriceAdjustmentPercent,
+                                    RoundingRule = parsedRounding,
+                                    PricesIncludeTax = mDto.PricesIncludeTax,
+                                    IsDefault = mDto.IsDefault,
+                                    IsActive = mDto.IsActive,
+                                    SortOrder = mDto.SortOrder,
+                                    Countries = normalizedCountries.Select(code => new MarketCountry
+                                    {
+                                        MarketId = marketId,
+                                        CountryCode = code
+                                    }).ToList()
+                                };
+                                db.Markets.Add(created);
+                                existingMarkets.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var existingCountries = existing.Countries
+                                .Select(c => c.CountryCode.ToUpperInvariant())
+                                .OrderBy(c => c)
+                                .ToList();
+
+                            var changed = existing.Name != mDto.Name ||
+                                          !string.Equals(existing.CurrencyCode, mDto.CurrencyCode, StringComparison.OrdinalIgnoreCase) ||
+                                          existing.DefaultCulture != mDto.DefaultCulture ||
+                                          existing.PercentageAdjustment != mDto.PriceAdjustmentPercent ||
+                                          existing.RoundingRule != parsedRounding ||
+                                          existing.PricesIncludeTax != mDto.PricesIncludeTax ||
+                                          existing.IsDefault != mDto.IsDefault ||
+                                          existing.IsActive != mDto.IsActive ||
+                                          existing.SortOrder != mDto.SortOrder ||
+                                          !existingCountries.SequenceEqual(normalizedCountries);
+
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "Market",
+                                EntityKey = existing.Alias,
+                                DisplayName = mDto.Name,
+                                ChangeType = changed ? "Update" : "Unchanged"
+                            });
+
+                            if (persist && changed)
+                            {
+                                existing.Name = mDto.Name;
+                                existing.CurrencyCode = mDto.CurrencyCode.ToUpperInvariant();
+                                existing.DefaultCulture = mDto.DefaultCulture;
+                                existing.PercentageAdjustment = mDto.PriceAdjustmentPercent;
+                                existing.RoundingRule = parsedRounding;
+                                existing.PricesIncludeTax = mDto.PricesIncludeTax;
+                                existing.IsDefault = mDto.IsDefault;
+                                existing.IsActive = mDto.IsActive;
+                                existing.SortOrder = mDto.SortOrder;
+                                existing.DateUpdatedUtc = DateTime.UtcNow;
+
+                                existing.Countries.Clear();
+                                foreach (var code in normalizedCountries)
+                                {
+                                    existing.Countries.Add(new MarketCountry
+                                    {
+                                        MarketId = existing.Id,
+                                        CountryCode = code
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Custom Order Statuses (strictly scoped to the target store)
+                if (request.IncludeCustomOrderStatuses && snapshot.CustomOrderStatuses is { Count: > 0 })
+                {
+                    var existingStatuses = await db.CustomOrderStatuses
+                        .Where(s => !scopedStoreId.HasValue || s.StoreId == scopedStoreId || (scopedStoreIsDefault && s.StoreId == null))
+                        .ToListAsync(ct);
+                    foreach (var sDto in snapshot.CustomOrderStatuses)
+                    {
+                        var existing = existingStatuses.FirstOrDefault(s =>
+                            s.Id == sDto.Id ||
+                            string.Equals(s.Alias, sDto.Alias, StringComparison.OrdinalIgnoreCase));
+                        var mapped = Enum.TryParse<OrderStatus>(sDto.MappedOrderStatus, true, out var mos)
+                            ? mos
+                            : OrderStatus.Pending;
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "CustomOrderStatus",
+                                EntityKey = sDto.Alias,
+                                DisplayName = sDto.Name,
+                                ChangeType = "Create"
+                            });
+
+                            if (persist)
+                            {
+                                var statusId = sDto.Id != Guid.Empty && !await db.CustomOrderStatuses.AnyAsync(s => s.Id == sDto.Id, ct)
+                                    ? sDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var created = new CustomOrderStatus
+                                {
+                                    Id = statusId,
+                                    StoreId = scopedStoreId,
+                                    Alias = sDto.Alias,
+                                    Name = sDto.Name,
+                                    ColorHex = sDto.ColorHex,
+                                    MappedOrderStatus = mapped,
+                                    SortOrder = sDto.SortOrder,
+                                    IsActive = sDto.IsActive,
+                                    TriggerEmailTopic = sDto.TriggerEmailTopic,
+                                    TriggerWebhookTopic = sDto.TriggerWebhookTopic
+                                };
+                                db.CustomOrderStatuses.Add(created);
+                                existingStatuses.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var changed = existing.Name != sDto.Name ||
+                                          existing.ColorHex != sDto.ColorHex ||
+                                          existing.MappedOrderStatus != mapped ||
+                                          existing.SortOrder != sDto.SortOrder ||
+                                          existing.IsActive != sDto.IsActive ||
+                                          existing.TriggerEmailTopic != sDto.TriggerEmailTopic ||
+                                          existing.TriggerWebhookTopic != sDto.TriggerWebhookTopic;
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "CustomOrderStatus",
+                                EntityKey = existing.Alias,
+                                DisplayName = sDto.Name,
+                                ChangeType = changed ? "Update" : "Unchanged"
+                            });
+
+                            if (persist && changed)
+                            {
+                                existing.Name = sDto.Name;
+                                existing.ColorHex = sDto.ColorHex;
+                                existing.MappedOrderStatus = mapped;
+                                existing.SortOrder = sDto.SortOrder;
+                                existing.IsActive = sDto.IsActive;
+                                existing.TriggerEmailTopic = sDto.TriggerEmailTopic;
+                                existing.TriggerWebhookTopic = sDto.TriggerWebhookTopic;
+                                existing.DateUpdated = DateTime.UtcNow;
+                            }
+                        }
+                    }
+                }
+
+                // 5. Document Templates (strictly scoped to the target store)
+                if (request.IncludeDocumentTemplates && snapshot.DocumentTemplates is { Count: > 0 })
+                {
+                    var existingTemplates = await db.DocumentTemplates
+                        .Where(d => !scopedStoreId.HasValue || d.StoreId == scopedStoreId || (scopedStoreIsDefault && d.StoreId == null))
+                        .ToListAsync(ct);
+                    foreach (var dDto in snapshot.DocumentTemplates)
+                    {
+                        var existing = existingTemplates.FirstOrDefault(d =>
+                            d.Id == dDto.Id ||
+                            string.Equals(d.Alias, dDto.Alias, StringComparison.OrdinalIgnoreCase));
+                        var tmplType = Enum.TryParse<DocumentTemplateType>(dDto.TemplateType, true, out var tt) ? tt : DocumentTemplateType.Print;
+                        var entType = Enum.TryParse<DocumentEntityType>(dDto.EntityType, true, out var et) ? et : DocumentEntityType.Invoice;
+                        var fmt = Enum.TryParse<DocumentOutputFormat>(dDto.OutputFormat, true, out var of) ? of : DocumentOutputFormat.Pdf;
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "DocumentTemplate",
+                                EntityKey = dDto.Alias,
+                                DisplayName = dDto.Name,
+                                ChangeType = "Create"
+                            });
+
+                            if (persist)
+                            {
+                                var templateId = dDto.Id != Guid.Empty && !await db.DocumentTemplates.AnyAsync(d => d.Id == dDto.Id, ct)
+                                    ? dDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var normalizedAlias = dDto.Alias.Trim().ToLowerInvariant();
+                                if (dDto.IsDefault)
+                                {
+                                    foreach (var sibling in existingTemplates.Where(t => t.TemplateType == tmplType && t.EntityType == entType && t.IsDefault))
+                                    {
+                                        sibling.IsDefault = false;
+                                        sibling.DateUpdated = DateTime.UtcNow;
+                                    }
+                                }
+
+                                var created = new DocumentTemplate
+                                {
+                                    Id = templateId,
+                                    StoreId = scopedStoreId,
+                                    Alias = normalizedAlias,
+                                    Name = dDto.Name,
+                                    Description = dDto.Description,
+                                    TemplateType = tmplType,
+                                    EntityType = entType,
+                                    OutputFormat = fmt,
+                                    ViewPath = dDto.ViewPath,
+                                    TemplateContent = dDto.TemplateContent,
+                                    IsDefault = dDto.IsDefault,
+                                    IsEnabled = dDto.IsEnabled,
+                                    SortOrder = dDto.SortOrder
+                                };
+                                db.DocumentTemplates.Add(created);
+                                existingTemplates.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var changed = existing.Name != dDto.Name ||
+                                          existing.Description != dDto.Description ||
+                                          existing.TemplateType != tmplType ||
+                                          existing.EntityType != entType ||
+                                          existing.OutputFormat != fmt ||
+                                          existing.TemplateContent != dDto.TemplateContent ||
+                                          existing.ViewPath != dDto.ViewPath ||
+                                          existing.IsDefault != dDto.IsDefault ||
+                                          existing.IsEnabled != dDto.IsEnabled ||
+                                          existing.SortOrder != dDto.SortOrder;
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "DocumentTemplate",
+                                EntityKey = existing.Alias,
+                                DisplayName = dDto.Name,
+                                ChangeType = changed ? "Update" : "Unchanged"
+                            });
+
+                            if (persist && changed)
+                            {
+                                if (dDto.IsDefault)
+                                {
+                                    foreach (var sibling in existingTemplates.Where(t => t.Id != existing.Id && t.TemplateType == tmplType && t.EntityType == entType && t.IsDefault))
+                                    {
+                                        sibling.IsDefault = false;
+                                        sibling.DateUpdated = DateTime.UtcNow;
+                                    }
+                                }
+
+                                existing.Name = dDto.Name;
+                                existing.Description = dDto.Description;
+                                existing.TemplateType = tmplType;
+                                existing.EntityType = entType;
+                                existing.OutputFormat = fmt;
+                                existing.ViewPath = dDto.ViewPath;
+                                existing.TemplateContent = dDto.TemplateContent;
+                                existing.IsDefault = dDto.IsDefault;
+                                existing.IsEnabled = dDto.IsEnabled;
+                                existing.SortOrder = dDto.SortOrder;
+                                existing.DateUpdated = DateTime.UtcNow;
+                            }
+                        }
+                    }
+                }
+
+                // 6. Email Templates (strictly scoped to the target store)
+                if (request.IncludeEmailTemplates && snapshot.EmailTemplates is { Count: > 0 })
+                {
+                    var existingEmails = await db.EmailConfigurations
+                        .Where(e => !scopedStoreId.HasValue || e.StoreId == scopedStoreId || (scopedStoreIsDefault && e.StoreId == null))
+                        .ToListAsync(ct);
+                    foreach (var eDto in snapshot.EmailTemplates)
+                    {
+                        var existing = existingEmails.FirstOrDefault(e =>
+                            e.Id == eDto.Id ||
+                            (string.Equals(e.Topic, eDto.Topic, StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(e.Name, eDto.Name, StringComparison.OrdinalIgnoreCase)));
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "EmailTemplate",
+                                EntityKey = $"{eDto.Topic}:{eDto.Name}",
+                                DisplayName = eDto.Name,
+                                ChangeType = "Create"
+                            });
+
+                            if (persist)
+                            {
+                                var emailId = eDto.Id != Guid.Empty && !await db.EmailConfigurations.AnyAsync(e => e.Id == eDto.Id, ct)
+                                    ? eDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var created = new EmailConfiguration
+                                {
+                                    Id = emailId,
+                                    StoreId = scopedStoreId,
+                                    Name = eDto.Name,
+                                    Topic = eDto.Topic,
+                                    Enabled = eDto.Enabled,
+                                    TemplatePath = eDto.TemplatePath,
+                                    ToExpression = eDto.ToExpression,
+                                    CcExpression = eDto.CcExpression,
+                                    BccExpression = eDto.BccExpression,
+                                    FromExpression = eDto.FromExpression,
+                                    ReplyToExpression = eDto.ReplyToExpression,
+                                    SubjectExpression = eDto.SubjectExpression,
+                                    Description = eDto.Description
+                                };
+                                db.EmailConfigurations.Add(created);
+                                existingEmails.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var changed = existing.Name != eDto.Name ||
+                                          existing.Topic != eDto.Topic ||
+                                          existing.SubjectExpression != eDto.SubjectExpression ||
+                                          existing.TemplatePath != eDto.TemplatePath ||
+                                          existing.Enabled != eDto.Enabled ||
+                                          existing.ToExpression != eDto.ToExpression ||
+                                          existing.CcExpression != eDto.CcExpression ||
+                                          existing.BccExpression != eDto.BccExpression ||
+                                          existing.FromExpression != eDto.FromExpression ||
+                                          existing.ReplyToExpression != eDto.ReplyToExpression ||
+                                          existing.Description != eDto.Description;
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "EmailTemplate",
+                                EntityKey = existing.Id.ToString(),
+                                DisplayName = eDto.Name,
+                                ChangeType = changed ? "Update" : "Unchanged"
+                            });
+
+                            if (persist && changed)
+                            {
+                                existing.Name = eDto.Name;
+                                existing.Topic = eDto.Topic;
+                                existing.Enabled = eDto.Enabled;
+                                existing.TemplatePath = eDto.TemplatePath;
+                                existing.ToExpression = eDto.ToExpression;
+                                existing.CcExpression = eDto.CcExpression;
+                                existing.BccExpression = eDto.BccExpression;
+                                existing.FromExpression = eDto.FromExpression;
+                                existing.ReplyToExpression = eDto.ReplyToExpression;
+                                existing.SubjectExpression = eDto.SubjectExpression;
+                                existing.Description = eDto.Description;
+                                existing.DateModified = DateTime.UtcNow;
+                            }
+                        }
+                    }
+                }
+
+                if (persist)
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
+                report.CreateCount = report.Items.Count(i => i.ChangeType == "Create");
+                report.UpdateCount = report.Items.Count(i => i.ChangeType == "Update");
+                report.UnchangedCount = report.Items.Count(i => i.ChangeType == "Unchanged");
+                return report;
+            });
+            if (!crud.Success)
+            {
+                return crud;
+            }
+
+            scope.Complete();
+        }
+
+        if (persist && cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Tax, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+            if (syncedStoreId.HasValue && syncedStoreId.Value != Guid.Empty)
+            {
+                await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(syncedStoreId.Value), ct);
+            }
+        }
+
+        crud.ResultObject = diff;
+        return crud;
+    }
+
+    private static bool IsSafeEmailTemplatePath(string? templatePath)
+    {
+        if (string.IsNullOrWhiteSpace(templatePath))
+        {
+            return true;
+        }
+
+        var trimmed = templatePath.Trim();
+        if (trimmed.Contains('\0') ||
+            trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains('\\') ||
+            trimmed.Contains(':') ||
+            trimmed.StartsWith("/", StringComparison.Ordinal) ||
+            trimmed.StartsWith("~", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return trimmed.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsStoreSettingsChanged(MerchelloStore store, StoreConfigSettingsSnapshotDto dto)
+    {
+        var parsedRounding = Enum.TryParse<OrderRoundingMode>(dto.OrderRoundingMode, true, out var orm)
+            ? orm
+            : store.OrderRoundingMode;
+        var parsedTaxSource = Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)
+            ? tcs
+            : store.TaxCalculationSource;
+        var parsedMeasurement = Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)
+            ? ms
+            : store.MeasurementSystem;
+
+        var displayNameChanged = !string.IsNullOrWhiteSpace(dto.DisplayName) &&
+                                 !string.Equals(store.DisplayName, dto.DisplayName.Trim(), StringComparison.Ordinal);
+
+        return displayNameChanged ||
+               store.StoreCurrencyCode != dto.StoreCurrencyCode ||
+               store.DefaultShippingCountry != dto.DefaultShippingCountry ||
+               store.DisplayPricesIncTax != dto.DisplayPricesIncTax ||
+               store.PricesIncludeTax != dto.PricesIncludeTax ||
+               store.ShippingPricesIncludeTax != dto.ShippingPricesIncludeTax ||
+               store.FreezeBasketPrices != dto.FreezeBasketPrices ||
+               store.ShowStockLevels != dto.ShowStockLevels ||
+               store.LowStockThreshold != dto.LowStockThreshold ||
+               store.InvoiceNumberPrefix != dto.InvoiceNumberPrefix ||
+               store.InvoiceNumberTemplate != dto.InvoiceNumberTemplate ||
+               store.OrderRoundingMode != parsedRounding ||
+                store.TaxCalculationSource != parsedTaxSource ||
+                store.MeasurementSystem != parsedMeasurement ||
+                (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value);
+    }
+
+    private static bool AreTaxGroupRatesChanged(
+        ICollection<TaxGroupRate> existingRates,
+        List<ConfigSyncTaxGroupRateDto> incomingRates)
+    {
+        if (existingRates.Count != incomingRates.Count)
+        {
+            return true;
+        }
+
+        foreach (var incoming in incomingRates)
+        {
+            var match = existingRates.FirstOrDefault(r =>
+                string.Equals(r.CountryCode, incoming.CountryCode, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(r.RegionCode ?? string.Empty, incoming.RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+            if (match == null || match.TaxPercentage != incoming.TaxPercentage)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void ApplyStoreSettings(MerchelloStore store, StoreConfigSettingsSnapshotDto dto)
+    {
+        if (!string.IsNullOrWhiteSpace(dto.DisplayName)) store.DisplayName = dto.DisplayName.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.StoreCurrencyCode)) store.StoreCurrencyCode = dto.StoreCurrencyCode.Trim().ToUpperInvariant();
+        if (!string.IsNullOrWhiteSpace(dto.DefaultShippingCountry)) store.DefaultShippingCountry = dto.DefaultShippingCountry.Trim().ToUpperInvariant();
+        store.DisplayPricesIncTax = dto.DisplayPricesIncTax;
+        store.PricesIncludeTax = dto.PricesIncludeTax;
+        store.ShippingPricesIncludeTax = dto.ShippingPricesIncludeTax;
+        store.FreezeBasketPrices = dto.FreezeBasketPrices;
+        store.ShowStockLevels = dto.ShowStockLevels;
+        store.LowStockThreshold = Math.Max(0, dto.LowStockThreshold);
+        if (!string.IsNullOrWhiteSpace(dto.InvoiceNumberPrefix)) store.InvoiceNumberPrefix = dto.InvoiceNumberPrefix.Trim();
+        store.InvoiceNumberTemplate = dto.InvoiceNumberTemplate;
+        if (Enum.TryParse<OrderRoundingMode>(dto.OrderRoundingMode, true, out var orm)) store.OrderRoundingMode = orm;
+        if (Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)) store.TaxCalculationSource = tcs;
+        if (Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)) store.MeasurementSystem = ms;
+        if (dto.HeadlessCatalogRequireApiKey.HasValue)
+        {
+            store.HeadlessCatalogRequireApiKey = dto.HeadlessCatalogRequireApiKey.Value;
+        }
+    }
+}

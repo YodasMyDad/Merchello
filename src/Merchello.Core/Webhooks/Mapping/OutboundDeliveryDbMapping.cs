@@ -14,6 +14,8 @@ public class OutboundDeliveryDbMapping : IEntityTypeConfiguration<OutboundDelive
         builder.ToTable("merchelloOutboundDeliveries");
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         // New field for delivery type
         builder.Property(x => x.DeliveryType)

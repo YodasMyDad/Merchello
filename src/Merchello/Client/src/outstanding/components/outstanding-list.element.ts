@@ -17,6 +17,7 @@ import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 
@@ -52,6 +53,13 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   #isConnected = false;
   #loadRequestId = 0;
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #onStoreChanged = (): void => {
+    if (this.#isConnected) {
+      this._page = 1;
+      this._selectedInvoiceIds = new Set();
+      void this._initializeAndLoad();
+    }
+  };
 
   constructor() {
     super();
@@ -66,6 +74,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._readStateFromUrl();
     this._initializeAndLoad();
   }
@@ -145,6 +154,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
     if (this.#searchDebounceTimer) {

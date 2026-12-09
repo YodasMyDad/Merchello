@@ -10,16 +10,22 @@
 ## Install via CLI
 
 ```bash
-# Option A: Brand-new Starter Site (Umbraco 17 LTS; use @3.3.0 for Umbraco 18)
-dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
+# Option A: Brand-new Starter Site (2.* for Umbraco 17 LTS; 3.* for Umbraco 18)
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.*
 dotnet new merchello-starter -n MyStore
+cd MyStore && dotnet run --project MyStore.Web
 
-# Option B: Add to an existing Umbraco project
-dotnet add package Umbraco.Community.Merchello --version 2.3.0
+# Option B: Add to an existing Umbraco project (use --version 3.* for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional: In-backoffice Umbraco.AI Copilot & Prompt integration
-dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
+# Optional companions (match 2.* or 3.*)
+dotnet add package Umbraco.AI --version 17.*
+dotnet add package Umbraco.Community.Merchello.AI --version 2.*
+dotnet add package Umbraco.Automate --version 17.*
+dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
+dotnet add package Umbraco.Community.Merchello.uSync --version 2.*
+dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*
+dotnet add package Umbraco.Community.Merchello.Testing --version 2.*
 ```
 
 ## Verified `Program.cs`
@@ -33,7 +39,7 @@ builder.CreateUmbracoBuilder()
     .AddBackOffice()
     .AddWebsite()
     .AddComposers()
-    .AddMerchello() // Optional: pass external pluginAssemblies if providers live in separate class libraries
+    .AddMerchello() // External plugin assemblies: .AddMerchello([typeof(MyProvider).Assembly])
     .Build();
 
 var app = builder.Build();
@@ -55,16 +61,16 @@ app.UseUmbraco()
 await app.RunAsync();
 ```
 
-## Database (SQLite vs SQL Server)
+## Database (SQLite vs. SQL Server)
 
-Merchello shares Umbraco's `ConnectionStrings:umbracoDbDSN` automatically via `UseUmbracoDatabaseProvider` and runs provider-specific EF Core migrations (`Umbraco.Community.Merchello.Core.Sqlite` or `.Core.SqlServer`) on startup:
+Merchello shares Umbraco's `ConnectionStrings:umbracoDbDSN` via `UseUmbracoDatabaseProvider` and runs provider-specific EF Core migrations (`Umbraco.Community.Merchello.Core.Sqlite` or `.Core.SqlServer`) on startup:
 
-- **SQLite:** ideal for local development, demos, and single-node sites (zero external DB setup).
-- **SQL Server:** recommended for multi-node / high-concurrency production deployments.
+- **SQLite:** local dev, demos, single-node sites.
+- **SQL Server:** multi-node or high-concurrency production deployments.
 
 ## Minimal `appsettings.json`
 
-Keep merchant-facing settings (store name, currency, shipping country, tax display, checkout branding, MCP toggles) in Umbraco Backoffice (**Merchello → Store Settings**). Only put deployment/infrastructure settings in `appsettings.json`:
+Deployment/infrastructure flags only (merchant settings belong in **Merchello → Store Settings**):
 
 ```json
 {

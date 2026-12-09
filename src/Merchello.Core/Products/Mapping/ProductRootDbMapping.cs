@@ -54,8 +54,26 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         // Subscription properties
         builder.Property(x => x.IsSubscriptionProduct).HasDefaultValue(false);
 
+        // Publishing lifecycle & scheduling (P5.3 — DEFAULT 10 = Active so upgraded catalogs stay live;
+        // explicit sentinel -1 ensures EF Core ALWAYS persists ProductStatus.Draft = 0 on INSERT!)
+        builder.Property(x => x.Status)
+            .IsRequired()
+            .HasDefaultValue(ProductStatus.Active)
+            .HasSentinel((ProductStatus)(-1));
+        builder.Property(x => x.PublishAtUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+        builder.Property(x => x.UnpublishAtUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
         // Index for front-end URL routing performance
         builder.HasIndex(x => x.RootUrl);
         builder.HasIndex(x => x.ProductTypeId);
+        builder.HasIndex(x => x.Status);
     }
 }

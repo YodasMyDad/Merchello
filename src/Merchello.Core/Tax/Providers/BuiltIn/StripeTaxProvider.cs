@@ -22,6 +22,7 @@ public class StripeTaxProvider(
     private const string DefaultShippingTaxCodeValue = "txcd_92010001";
     private const string NonTaxableTaxCodeValue = "txcd_00000000";
     private const string ExclusiveTaxBehaviorValue = "exclusive";
+    private const string InclusiveTaxBehaviorValue = "inclusive";
     private const string ShippingOnlyPlaceholderReference = "__shipping_only__";
 
     /// <summary>
@@ -213,7 +214,7 @@ public class StripeTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt)
+        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
@@ -257,12 +258,13 @@ public class StripeTaxProvider(
                 ? ResolveMappedTaxCode(config, item.TaxGroupId) ?? explicitTaxCode ?? config.DefaultTaxCode
                 : NonTaxableTaxCodeValue;
 
+            var lineTaxBehavior = request.PricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue;
             stripeLineItems.Add(new CalculationLineItemOptions
             {
                 Amount = lineAmountMinorUnits,
                 Quantity = item.Quantity,
                 Reference = i.ToString(CultureInfo.InvariantCulture),
-                TaxBehavior = ExclusiveTaxBehaviorValue,
+                TaxBehavior = lineTaxBehavior,
                 TaxCode = taxCode
             });
         }
@@ -276,7 +278,7 @@ public class StripeTaxProvider(
                 shippingCost = new CalculationShippingCostOptions
                 {
                     Amount = shippingMinorUnits,
-                    TaxBehavior = ExclusiveTaxBehaviorValue,
+                    TaxBehavior = request.ShippingPricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue,
                     TaxCode = config.ShippingTaxCode
                 };
             }
@@ -307,7 +309,7 @@ public class StripeTaxProvider(
             {
                 Address = MapAddress(request.ShippingAddress),
                 AddressSource = "shipping",
-                TaxabilityOverride = "none"
+                TaxabilityOverride = request.IsTaxExempt ? "customer_exempt" : "none"
             },
             LineItems = stripeLineItems,
             ShippingCost = shippingCost,
@@ -465,8 +467,11 @@ public class StripeTaxProvider(
                 responseCurrency)
             : 0m;
 
+        var totalTaxMinorUnits = (request.PricesIncludeTax || request.ShippingPricesIncludeTax)
+            ? calculation.TaxAmountExclusive + calculation.TaxAmountInclusive
+            : calculation.TaxAmountExclusive;
         var totalTax = _currencyService.Round(
-            ConvertFromStripeAmount(calculation.TaxAmountExclusive, responseCurrency),
+            ConvertFromStripeAmount(totalTaxMinorUnits, responseCurrency),
             responseCurrency);
 
         var lineAndShippingSum = lineResults.Sum(r => r.TaxAmount) + shippingTax;

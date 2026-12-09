@@ -5,6 +5,7 @@ using Merchello.Composers;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Extensions;
+using Merchello.Middleware;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -124,12 +125,15 @@ internal static partial class MerchelloBuilderExtensions
             }
         });
 
-        // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible)
+        // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible),
+        // store context middleware (post-pipeline so OpenIddict authentication & authorization have already run
+        // and Backoffice per-store RBAC sees the authenticated Umbraco user),
         // and SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
                 postRouting: app => app.UseRateLimiter(),
+                postPipeline: app => app.UseMiddleware<MerchelloStoreContextMiddleware>(),
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));
 
         builder.Services.Configure<RazorViewEngineOptions>(options =>

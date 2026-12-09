@@ -37,6 +37,8 @@ public class CustomerMergeResultDto
 
     public int GiftCardsTransferred { get; set; }
 
+    public int DraftOrdersTransferred { get; set; }
+
     public int EligibilityRulesUpdated { get; set; }
 
     public DateTime MergedAtUtc { get; set; }

@@ -4,6 +4,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingOptionNotifications;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Dtos;
@@ -56,6 +57,8 @@ public class ShippingOptionService(
                         AllowsDeliveryDateSelection = o.AllowsDeliveryDateSelection,
                         CostCount = o.ShippingCosts.Count,
                         WeightTierCount = o.WeightTiers.Count,
+                        PriceTierCount = o.PriceTiers.Count,
+                        QuantityTierCount = o.QuantityTiers.Count,
                         ExclusionCount = o.ExcludedRegions.Count,
                         UpdateDate = o.UpdateDate
                     })
@@ -158,6 +161,8 @@ public class ShippingOptionService(
             IsDeliveryDateGuaranteed = option.IsDeliveryDateGuaranteed,
             CostCount = option.ShippingCosts.Count,
             WeightTierCount = option.WeightTiers.Count,
+            PriceTierCount = option.PriceTiers.Count,
+            QuantityTierCount = option.QuantityTiers.Count,
             ExclusionCount = option.ExcludedRegions.Count,
             UpdateDate = option.UpdateDate,
             Costs = option.ShippingCosts
@@ -187,6 +192,18 @@ public class ShippingOptionService(
                     WeightRangeDisplay = FormatWeightRange(t.MinWeightKg, t.MaxWeightKg),
                     RegionDisplay = FormatRegion(t.CountryCode, t.RegionCode)
                 })
+                .ToList(),
+            PriceTiers = option.PriceTiers
+                .OrderBy(t => t.CountryCode)
+                .ThenBy(t => t.RegionCode)
+                .ThenBy(t => t.MinOrderTotal)
+                .Select(MapPriceTierToDto)
+                .ToList(),
+            QuantityTiers = option.QuantityTiers
+                .OrderBy(t => t.CountryCode)
+                .ThenBy(t => t.RegionCode)
+                .ThenBy(t => t.MinQuantity)
+                .Select(MapQuantityTierToDto)
                 .ToList(),
             ExcludedRegions = option.ExcludedRegions
                 .OrderBy(x => x.CountryCode)
@@ -1149,6 +1166,463 @@ public class ShippingOptionService(
         await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
+    }
+
+    #endregion
+
+    #region Price Tiers
+
+    public async Task<CrudResult<ShippingPriceTierDto>> AddPriceTierAsync(
+        Guid optionId,
+        CreateShippingPriceTierDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ShippingPriceTierDto>();
+        if (!ValidatePriceTierDto(dto, result))
+        {
+            return result;
+        }
+
+        bool saved;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
+                if (option == null)
+                {
+                    result.AddErrorMessage("Shipping option not found");
+                    return false;
+                }
+
+                var tiers = option.PriceTiers;
+                var tier = new ShippingPriceTier
+                {
+                    ShippingOptionId = optionId,
+                    CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
+                    RegionCode = NormalizeRegionCode(dto.RegionCode),
+                    MinOrderTotal = dto.MinOrderTotal,
+                    MaxOrderTotal = dto.MaxOrderTotal,
+                    RateMode = dto.RateMode,
+                    Rate = dto.Rate,
+                    IncludeTaxInThreshold = dto.IncludeTaxInThreshold,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                };
+
+                tiers.Add(tier);
+                option.SetPriceTiers(tiers);
+                option.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = MapPriceTierToDto(tier);
+                return true;
+            });
+
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    public async Task<CrudResult<ShippingPriceTierDto>> UpdatePriceTierAsync(
+        Guid tierId,
+        CreateShippingPriceTierDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ShippingPriceTierDto>();
+        if (!ValidatePriceTierDto(dto, result))
+        {
+            return result;
+        }
+
+        bool saved;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var found = await FindShippingPriceTierAsync(db, tierId, ct);
+                if (found == null)
+                {
+                    result.AddErrorMessage("Price tier not found");
+                    return false;
+                }
+
+                var (targetOption, _) = found.Value;
+                var tiers = targetOption.PriceTiers;
+                var updated = tiers.FirstOrDefault(t => t.Id == tierId);
+                if (updated == null)
+                {
+                    result.AddErrorMessage("Price tier not found");
+                    return false;
+                }
+
+                updated.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                updated.RegionCode = NormalizeRegionCode(dto.RegionCode);
+                updated.MinOrderTotal = dto.MinOrderTotal;
+                updated.MaxOrderTotal = dto.MaxOrderTotal;
+                updated.RateMode = dto.RateMode;
+                updated.Rate = dto.Rate;
+                updated.IncludeTaxInThreshold = dto.IncludeTaxInThreshold;
+                updated.UpdateDate = DateTime.UtcNow;
+                updated.ShippingOptionId = targetOption.Id;
+
+                targetOption.SetPriceTiers(tiers);
+                targetOption.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = MapPriceTierToDto(updated);
+                return true;
+            });
+
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    public async Task<CrudResult<bool>> DeletePriceTierAsync(Guid tierId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+
+        bool deleted;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var found = await FindShippingPriceTierAsync(db, tierId, ct);
+                if (found == null)
+                {
+                    result.AddErrorMessage("Price tier not found");
+                    return false;
+                }
+
+                var (targetOption, _) = found.Value;
+                var tiers = targetOption.PriceTiers;
+                tiers.RemoveAll(t => t.Id == tierId);
+                targetOption.SetPriceTiers(tiers);
+                targetOption.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = true;
+                return true;
+            });
+
+            if (deleted)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (deleted)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    #endregion
+
+    #region Quantity Tiers
+
+    public async Task<CrudResult<ShippingQuantityTierDto>> AddQuantityTierAsync(
+        Guid optionId,
+        CreateShippingQuantityTierDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ShippingQuantityTierDto>();
+        if (!ValidateQuantityTierDto(dto, result))
+        {
+            return result;
+        }
+
+        bool saved;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
+                if (option == null)
+                {
+                    result.AddErrorMessage("Shipping option not found");
+                    return false;
+                }
+
+                var tiers = option.QuantityTiers;
+                var tier = new ShippingQuantityTier
+                {
+                    ShippingOptionId = optionId,
+                    CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
+                    RegionCode = NormalizeRegionCode(dto.RegionCode),
+                    MinQuantity = dto.MinQuantity,
+                    MaxQuantity = dto.MaxQuantity,
+                    RateMode = dto.RateMode,
+                    Rate = dto.Rate,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                };
+
+                tiers.Add(tier);
+                option.SetQuantityTiers(tiers);
+                option.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = MapQuantityTierToDto(tier);
+                return true;
+            });
+
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    public async Task<CrudResult<ShippingQuantityTierDto>> UpdateQuantityTierAsync(
+        Guid tierId,
+        CreateShippingQuantityTierDto dto,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ShippingQuantityTierDto>();
+        if (!ValidateQuantityTierDto(dto, result))
+        {
+            return result;
+        }
+
+        bool saved;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var found = await FindShippingQuantityTierAsync(db, tierId, ct);
+                if (found == null)
+                {
+                    result.AddErrorMessage("Quantity tier not found");
+                    return false;
+                }
+
+                var (targetOption, _) = found.Value;
+                var tiers = targetOption.QuantityTiers;
+                var updated = tiers.FirstOrDefault(t => t.Id == tierId);
+                if (updated == null)
+                {
+                    result.AddErrorMessage("Quantity tier not found");
+                    return false;
+                }
+
+                updated.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
+                updated.RegionCode = NormalizeRegionCode(dto.RegionCode);
+                updated.MinQuantity = dto.MinQuantity;
+                updated.MaxQuantity = dto.MaxQuantity;
+                updated.RateMode = dto.RateMode;
+                updated.Rate = dto.Rate;
+                updated.UpdateDate = DateTime.UtcNow;
+                updated.ShippingOptionId = targetOption.Id;
+
+                targetOption.SetQuantityTiers(tiers);
+                targetOption.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = MapQuantityTierToDto(updated);
+                return true;
+            });
+
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    public async Task<CrudResult<bool>> DeleteQuantityTierAsync(Guid tierId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+
+        bool deleted;
+        using (var scope = scopeProvider.CreateScope())
+        {
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var found = await FindShippingQuantityTierAsync(db, tierId, ct);
+                if (found == null)
+                {
+                    result.AddErrorMessage("Quantity tier not found");
+                    return false;
+                }
+
+                var (targetOption, _) = found.Value;
+                var tiers = targetOption.QuantityTiers;
+                tiers.RemoveAll(t => t.Id == tierId);
+                targetOption.SetQuantityTiers(tiers);
+                targetOption.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+
+                result.ResultObject = true;
+                return true;
+            });
+
+            if (deleted)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (deleted)
+        {
+            await InvalidateShippingQuoteCacheAsync(ct);
+        }
+
+        return result;
+    }
+
+    private static ShippingPriceTierDto MapPriceTierToDto(ShippingPriceTier tier) => new()
+    {
+        Id = tier.Id,
+        CountryCode = tier.CountryCode,
+        RegionCode = tier.RegionCode,
+        MinOrderTotal = tier.MinOrderTotal,
+        MaxOrderTotal = tier.MaxOrderTotal,
+        RateMode = tier.RateMode,
+        Rate = tier.Rate,
+        IncludeTaxInThreshold = tier.IncludeTaxInThreshold,
+        DisplayLocation = FormatRegion(tier.CountryCode, tier.RegionCode)
+    };
+
+    private static ShippingQuantityTierDto MapQuantityTierToDto(ShippingQuantityTier tier) => new()
+    {
+        Id = tier.Id,
+        CountryCode = tier.CountryCode,
+        RegionCode = tier.RegionCode,
+        MinQuantity = tier.MinQuantity,
+        MaxQuantity = tier.MaxQuantity,
+        RateMode = tier.RateMode,
+        Rate = tier.Rate,
+        DisplayLocation = FormatRegion(tier.CountryCode, tier.RegionCode)
+    };
+
+    private static bool ValidatePriceTierDto(CreateShippingPriceTierDto dto, CrudResult<ShippingPriceTierDto> result)
+    {
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.AddErrorMessage("Country code is required");
+            return false;
+        }
+
+        if (dto.MinOrderTotal < 0m)
+        {
+            result.AddErrorMessage("Minimum order total cannot be negative");
+            return false;
+        }
+
+        if (dto.MaxOrderTotal.HasValue && dto.MaxOrderTotal.Value <= dto.MinOrderTotal)
+        {
+            result.AddErrorMessage("Maximum order total must be greater than minimum order total");
+            return false;
+        }
+
+        if (dto.Rate < 0m)
+        {
+            result.AddErrorMessage("Rate cannot be negative");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool ValidateQuantityTierDto(CreateShippingQuantityTierDto dto, CrudResult<ShippingQuantityTierDto> result)
+    {
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.AddErrorMessage("Country code is required");
+            return false;
+        }
+
+        if (dto.MinQuantity < 0)
+        {
+            result.AddErrorMessage("Minimum quantity cannot be negative");
+            return false;
+        }
+
+        if (dto.MaxQuantity.HasValue && dto.MaxQuantity.Value <= dto.MinQuantity)
+        {
+            result.AddErrorMessage("Maximum quantity must be greater than minimum quantity");
+            return false;
+        }
+
+        if (dto.Rate < 0m)
+        {
+            result.AddErrorMessage("Rate cannot be negative");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<(ShippingOption Option, ShippingPriceTier Tier)?> FindShippingPriceTierAsync(
+        MerchelloDbContext db,
+        Guid tierId,
+        CancellationToken ct)
+    {
+        var options = await db.ShippingOptions.ToListAsync(ct);
+        foreach (var option in options)
+        {
+            var match = option.PriceTiers.FirstOrDefault(t => t.Id == tierId);
+            if (match != null)
+            {
+                return (option, match);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<(ShippingOption Option, ShippingQuantityTier Tier)?> FindShippingQuantityTierAsync(
+        MerchelloDbContext db,
+        Guid tierId,
+        CancellationToken ct)
+    {
+        var options = await db.ShippingOptions.ToListAsync(ct);
+        foreach (var option in options)
+        {
+            var match = option.QuantityTiers.FirstOrDefault(t => t.Id == tierId);
+            if (match != null)
+            {
+                return (option, match);
+            }
+        }
+
+        return null;
     }
 
     #endregion

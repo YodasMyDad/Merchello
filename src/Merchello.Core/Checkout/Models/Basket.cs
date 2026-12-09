@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shared.Extensions;
@@ -11,6 +12,11 @@ public class Basket
     /// Basket Id
     /// </summary>
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+
+    /// <summary>
+    /// Optional store identifier this basket belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// If a customer is logged in then this will be the customers id
@@ -46,6 +52,21 @@ public class Basket
     /// Currency Symbol for this basket
     /// </summary>
     public string? CurrencySymbol { get; set; }
+
+    /// <summary>
+    /// Whether catalog prices in this basket include tax (gross base pricing snapshot, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Optional resolved Market identifier for this basket (P4.2).
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Optional customer/storefront culture code (e.g., "en-GB", "de-DE") for localization (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
 
     /// <summary>
     /// Holds the sub total of the basket
@@ -95,6 +116,23 @@ public class Basket
     public decimal Shipping { get; set; }
 
     /// <summary>
+    /// Optional payment method fee / surcharge in store currency when a payment method with a fee is selected.
+    /// </summary>
+    public decimal? PaymentFee { get; set; }
+
+    /// <summary>
+    /// Transient tax amount applied to <see cref="PaymentFee"/> in store currency. Not persisted to DB.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public decimal PaymentFeeTax { get; set; }
+
+    /// <summary>
+    /// Transient indicator of whether tax exemption was applied during the most recent calculation. Not persisted to DB.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool IsTaxExempt { get; set; }
+
+    /// <summary>
     /// Portion of <see cref="Shipping"/> that is subject to tax calculation
     /// (excludes shipping providers whose rates already include tax). Not persisted to DB.
     /// </summary>
@@ -119,6 +157,22 @@ public class Basket
     /// Shipping quotes returned by enabled providers during basket calculation.
     /// </summary>
     public List<ShippingRateQuote> AvailableShippingQuotes { get; set; } = [];
+
+    /// <summary>
+    /// Audit-tracked price and tender adjustments produced by IPriceAdjuster and IAmountAdjuster implementations.
+    /// Not persisted to DB.
+    /// </summary>
+    public List<PriceAdjustment> AppliedPriceAdjustments { get; set; } = [];
+
+    /// <summary>
+    /// Customer-supplied custom checkout/order properties (JSON object, e.g. gift notes, delivery instructions) (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties (JSON object). NEVER exposed on public storefront or checkout DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
 
     /// <summary>
     /// Total quantity of items in the basket (sum of all line item quantities).

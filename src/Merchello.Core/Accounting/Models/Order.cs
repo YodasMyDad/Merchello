@@ -13,6 +13,11 @@ public class Order
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this order belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The invoice id
     /// </summary>
     public Guid InvoiceId { get; set; }
@@ -117,6 +122,17 @@ public class Order
     public OrderStatus Status { get; set; } = OrderStatus.Pending;
 
     /// <summary>
+    /// Optional FK to a merchant-defined custom order sub-status / workflow label.
+    /// Null means the canonical <see cref="Status"/> label and styling are used.
+    /// </summary>
+    public Guid? CustomOrderStatusId { get; set; }
+
+    /// <summary>
+    /// Navigation to the assigned custom order sub-status, if any.
+    /// </summary>
+    public virtual CustomOrderStatus? CustomOrderStatus { get; set; }
+
+    /// <summary>
     /// Date when order processing started
     /// </summary>
     public DateTime? ProcessingStartedDate { get; set; }
@@ -150,6 +166,16 @@ public class Order
     /// Extended data for provider-specific or custom information
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Customer-supplied custom order properties (JSON object, e.g. gift notes) (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties (JSON object). Stripped from all public storefront/checkout/account DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
 
     // Fulfilment Provider Tracking
 

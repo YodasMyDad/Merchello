@@ -35,6 +35,7 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.Notes).HasMaxLength(2000);
         builder.Property(x => x.TaxExempt).HasDefaultValue(false);
         builder.Property(x => x.TaxExemptionNumber).HasMaxLength(100);
+        builder.Property(x => x.PreferredCulture).HasMaxLength(20);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
 
         // Timestamps

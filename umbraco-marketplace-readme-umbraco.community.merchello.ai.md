@@ -1,16 +1,16 @@
 # Merchello AI
 
-Native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) integration for **Merchello** on Umbraco v17+.
+Native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) integration for **Merchello** on Umbraco v17 LTS & v18.
 
 ## What's Included
 
-- **Backend Entity Adapters (`IAIEntityAdapter`)** for Merchello Products (with Product Type subtypes), Orders, Customer Segments, Discounts, Emails, and Upsells, paired automatically with the native frontend `uaiEntityAdapter` manifests shipped in `Umbraco.Community.Merchello`.
-- **Permission-Gated AI Tools (`AIToolBase` — 18 tools across 7 scopes)** for Umbraco.AI Copilot & Agents:
-  - **15 read-only tools** covering store overview, sales analytics, product search/details, stock alerts, order search/details, customer search/details, discounts, abandoned checkouts, setup status, provider overview (with secrets masked), DataSync overview, and store health checks.
-  - **3 guarded Backoffice staging tools** (`StageStoreSetupTool`, `StageProductImportTool`, `StageProviderHandoffTool`) that share Merchello's built-in MCP proposal & DataSync staging guardrails — staging diff previews or zero-secret handoff links for explicit human approval in Umbraco Backoffice while hard-rejecting secrets on input.
-  - Every tool verifies both `Merchello.Section` access and the matching granular Umbraco User Group permission verb (`Merchello.Catalog.Read`/`Write`, `Merchello.Orders.Read`, `Merchello.Customers.Read`, `Merchello.Discounts.Read`, `Merchello.Reports.Read`, `Merchello.Settings.Read`/`Write`, `Merchello.Providers.Manage`) via `IMerchelloAIToolAuthorizer`.
-- **7 Tool Scopes (`AIToolScopeBase`):** `merchello-catalog`, `merchello-orders`, `merchello-customers`, `merchello-analytics`, `merchello-discounts`, `merchello-setup-read`, and `merchello-setup-stage`, so administrators can grant fine-grained read-only or guarded-staging tool access per agent or prompt.
-- **Merchello Commerce Knowledge Set (`AIKnowledgeSetBase`)** providing built-in domain context for Merchello's data model, pricing, multi-currency, variants, options, orders, SEO conventions, guarded setup workflows, and zero-secret provider handoff rules.
+- **6 Backend Entity Adapters (`IAIEntityAdapter`):** Products (with Product Type subtypes), Orders, Customer Segments, Discounts, Emails, and Upsells, paired automatically with frontend `uaiEntityAdapter` manifests shipped in `Umbraco.Community.Merchello`.
+- **25 Permission-Gated AI Tools (`AIToolBase`) across 7 Scopes** for Umbraco.AI Copilot & Agents:
+  - **22 read-only tools:** multi-store directory (`ListStoresTool`), regional Markets (`ListMarketsTool`), store overview, sales analytics, product search/details, stock alerts, order search/details, Gift Cards (`GetGiftCardTool`, `SearchGiftCardsTool`), B2B Draft Orders (`GetDraftOrderTool`, `SearchDraftOrdersTool`), Subscriptions (`SearchSubscriptionsTool`), customer search/details, discounts, abandoned checkouts, setup status, masked provider overview, DataSync overview, and store health checks.
+  - **3 guarded Backoffice staging tools** (`StageStoreSetupTool`, `StageProductImportTool`, `StageProviderHandoffTool`): share Merchello's MCP proposal & DataSync staging guardrails — staging diff previews or zero-secret handoff links for human approval in Backoffice while hard-rejecting secrets on input.
+  - **Store & RBAC enforcement:** Every tool supports optional `storeKey` / `storeId` scoping and verifies `Merchello.Section` access, per-store User Group access, and granular permission verbs (`Merchello.Catalog.Read`/`Write`, `Merchello.Orders.Read`, `Merchello.Customers.Read`, `Merchello.Discounts.Read`, `Merchello.Reports.Read`, `Merchello.Settings.Read`/`Write`, `Merchello.Providers.Manage`) via `IMerchelloAIToolAuthorizer`.
+- **7 Tool Scopes (`AIToolScopeBase`):** `merchello-catalog-read`, `merchello-orders-read`, `merchello-customers-read`, `merchello-analytics-read`, `merchello-discounts-read`, `merchello-setup-read`, and `merchello-setup-stage`.
+- **Merchello Commerce Knowledge Set (`AIKnowledgeSetBase`):** built-in domain context for Merchello's data model, pricing, multi-currency, variants, options, orders, SEO conventions, guarded setup workflows, and zero-secret provider handoff rules.
 
 ## Version Compatibility
 
@@ -21,18 +21,18 @@ Native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) integration for **Mer
 
 ## Installation
 
-Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and `Umbraco.AI` (plus `Umbraco.AI.Prompt` and/or `Umbraco.AI.Agent.Copilot` as desired):
+Install matching major versions alongside `Umbraco.Community.Merchello` and `Umbraco.AI` (plus `Umbraco.AI.Prompt` / `Umbraco.AI.Agent.Copilot` as needed):
 
 ```bash
-# Umbraco 17 LTS (Merchello v2)
+# Umbraco 17 LTS (Merchello 2.x)
 dotnet add package Umbraco.AI --version 17.*
-dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 
-# Umbraco 18 (Merchello v3)
+# Umbraco 18 (Merchello 3.x)
 dotnet add package Umbraco.AI --version 18.*
-dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
+dotnet add package Umbraco.Community.Merchello.AI --version 3.*
 ```
 
-No extra startup registration is required. `MerchelloAIComposer` automatically registers the adapters and authorization services via Umbraco's `IComposer` discovery, and Umbraco.AI auto-discovers the tools, scopes, and knowledge set.
+Zero startup wiring required — `MerchelloAIComposer` registers adapters and authorization via Umbraco `IComposer` discovery, and Umbraco.AI auto-discovers all tools, scopes, and the knowledge set.
 
 Full documentation: [Umbraco.AI Integration](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/).

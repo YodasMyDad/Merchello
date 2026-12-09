@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Helpers;
 
 namespace Merchello.Core.Shared.Models;
@@ -32,6 +33,38 @@ public class MerchelloSettings
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
     /// <summary>
+    /// Optional customizable invoice number template supporting tokens
+    /// {Prefix}, {Seq}, {Seq:D6}, {Year}, {Month}, {Day}, {StoreKey}.
+    /// Null uses the legacy "{InvoiceNumberPrefix}{Seq:D4}" format.
+    /// </summary>
+    public string? InvoiceNumberTemplate { get; set; }
+
+    /// <summary>
+    /// Controls order/line tax rounding behavior (Default = legacy Merchello 2.x per-line rounding).
+    /// </summary>
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Controls whether tax is resolved from destination or warehouse/store origin address.
+    /// </summary>
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    /// <summary>
+    /// Display/input unit system for Backoffice weights and dimensions (DB always stores Metric).
+    /// </summary>
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    /// <summary>
+    /// When true, freezes basket line item unit prices for <see cref="PriceFreezeDurationMinutes"/>.
+    /// </summary>
+    public bool FreezeBasketPrices { get; set; }
+
+    /// <summary>
+    /// Duration in minutes for which frozen basket prices remain locked (default 1440 = 24 hours).
+    /// </summary>
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
+
+    /// <summary>
     /// Store identity and contact information.
     /// </summary>
     public StoreSettings Store { get; set; } = new();
@@ -62,6 +95,30 @@ public class MerchelloSettings
     /// Default: false (prices displayed excluding tax)
     /// </summary>
     public bool DisplayPricesIncTax { get; set; }
+
+    /// <summary>
+    /// When true, catalog base product prices are stored tax-inclusive (gross VAT/GST, P4.1) and tax is backed out.
+    /// Default: false (NET exclusive catalog pricing).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// When true, configured shipping option prices already include tax (gross shipping, P4.1) and shipping tax is backed out.
+    /// Default: false.
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// When true alongside <see cref="PricesIncludeTax"/>, strips home-country VAT and recalculates destination VAT for cross-border orders.
+    /// Default: false.
+    /// </summary>
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    /// <summary>
+    /// Optional ISO-2 home tax country code used to determine embedded home VAT rate under gross pricing.
+    /// Falls back to <see cref="DefaultShippingCountry"/> when null.
+    /// </summary>
+    public string? HomeTaxCountryCode { get; set; }
 
     /// <summary>
     /// When true, shows stock counts on product pages (e.g., "In Stock (50 available)").

@@ -6,6 +6,9 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Payments.Providers.Braintree;
@@ -26,7 +29,7 @@ namespace Merchello.Core.Payments.Providers.Braintree;
 /// </remarks>
 public class BraintreePaymentProvider(
     ILogger<BraintreePaymentProvider> logger,
-    ICurrencyService? currencyService = null) : PaymentProviderBase
+    ICurrencyService? currencyService = null) : PaymentProviderBase, ISubscriptionPaymentProvider
 {
     private BraintreeGateway? _gateway;
     private string? _merchantId;
@@ -1295,8 +1298,27 @@ public class BraintreePaymentProvider(
                 "local_payment_completed" => WebhookEventType.PaymentCompleted,
                 "local_payment_reversed" => WebhookEventType.RefundCompleted,
                 "local_payment_expired" => WebhookEventType.PaymentFailed,
+                "subscription_charged_successfully" => WebhookEventType.SubscriptionRenewed,
+                "subscription_charged_unsuccessfully" => WebhookEventType.SubscriptionPaymentFailed,
+                "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
+                "subscription_expired" => WebhookEventType.SubscriptionEnded,
                 _ => WebhookEventType.Unknown
             };
+
+            Merchello.Core.Subscriptions.Models.SubscriptionWebhookData? subData = null;
+            if (merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed or
+                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded)
+            {
+                var subEl = doc.Descendants("subscription").FirstOrDefault();
+                var subId = subEl?.Element("id")?.Value ?? transactionId;
+                var txId = subEl?.Descendants("transaction").FirstOrDefault()?.Element("id")?.Value;
+                subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+                {
+                    ProviderSubscriptionId = subId,
+                    ProviderInvoiceId = txId,
+                    Amount = amount
+                };
+            }
 
             var timestamp = doc.Descendants("timestamp").FirstOrDefault()?.Value;
             var eventId = !string.IsNullOrWhiteSpace(timestamp)
@@ -1306,6 +1328,7 @@ public class BraintreePaymentProvider(
             return WebhookProcessingResult.Successful(
                 eventType: merchelloEventType,
                 transactionId: transactionId,
+                subscriptionData: subData,
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId);
@@ -1350,6 +1373,18 @@ public class BraintreePaymentProvider(
             case WebhookKind.LOCAL_PAYMENT_FUNDED:
                 return HandleLocalPaymentFunded(notification);
 
+            case WebhookKind.SUBSCRIPTION_CHARGED_SUCCESSFULLY:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed);
+
+            case WebhookKind.SUBSCRIPTION_CHARGED_UNSUCCESSFULLY:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionPaymentFailed);
+
+            case WebhookKind.SUBSCRIPTION_CANCELED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionCancelled);
+
+            case WebhookKind.SUBSCRIPTION_EXPIRED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionEnded);
+
             default:
                 // Acknowledge but don't process unknown events
                 var unknownId = $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}";
@@ -1358,6 +1393,40 @@ public class BraintreePaymentProvider(
                     transactionId: unknownId,
                     eventId: BuildNotificationEventId(notification, unknownId));
         }
+    }
+
+    private static WebhookProcessingResult HandleBraintreeSubscriptionNotification(
+        WebhookNotification notification,
+        WebhookEventType eventType)
+    {
+        var sub = notification.Subscription;
+        if (sub == null || string.IsNullOrWhiteSpace(sub.Id))
+        {
+            var fallbackId = $"bt_sub_{DateTime.UtcNow:yyyyMMddHHmmss}";
+            return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: fallbackId, eventId: BuildNotificationEventId(notification, fallbackId));
+        }
+
+        var latestTx = sub.Transactions?.FirstOrDefault();
+        var txId = latestTx?.Id ?? sub.Id;
+        var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = sub.Id,
+            ProviderPlanId = sub.PlanId,
+            ProviderInvoiceId = latestTx?.Id,
+            Amount = latestTx?.Amount ?? sub.Price,
+            CurrencyCode = latestTx?.CurrencyIsoCode,
+            CurrentPeriodStartUtc = sub.BillingPeriodStartDate,
+            CurrentPeriodEndUtc = sub.BillingPeriodEndDate,
+            NextBillingDateUtc = sub.NextBillingDate
+        };
+
+        return WebhookProcessingResult.Successful(
+            eventType: eventType,
+            transactionId: txId,
+            subscriptionData: subData,
+            amount: subData.Amount,
+            eventId: BuildNotificationEventId(notification, txId),
+            currencyCode: latestTx?.CurrencyIsoCode);
     }
 
     private WebhookProcessingResult HandleTransactionSettled(WebhookNotification notification)
@@ -2394,5 +2463,146 @@ public class BraintreePaymentProvider(
             : null;
 
         return (settlementCurrency, settlementAmount, settlementRate);
+    }
+
+    // =========================================================================
+    // ISubscriptionPaymentProvider (Braintree Recurring Billing — Milestone P5.1)
+    // =========================================================================
+
+    public SubscriptionProviderCapabilities SubscriptionCapabilities { get; } = new()
+    {
+        SupportsSubscriptions = true,
+        SupportsPause = false,
+        SupportsQuantityChange = true,
+        SupportsCustomerPortal = false,
+        SupportsTrialPeriods = true,
+        SupportsCancelAtPeriodEnd = false
+    };
+
+    public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        if (string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId))
+            return ProviderSubscriptionResult.Failed("Braintree requires a vaulted PaymentMethodToken to create a subscription.");
+        if (string.IsNullOrWhiteSpace(request.ProviderPlanId))
+            return ProviderSubscriptionResult.Failed("Braintree PlanId (ProductRoot.ExtendedData['Braintree:PlanId']) is required.");
+
+        try
+        {
+            var hasDeferredFirstBilling = request.FirstBillingDateUtc.HasValue &&
+                                          request.FirstBillingDateUtc.Value > DateTime.UtcNow.AddMinutes(5);
+            var btRequest = new global::Braintree.SubscriptionRequest
+            {
+                PaymentMethodToken = request.ProviderPaymentMethodId,
+                PlanId = request.ProviderPlanId,
+                Price = request.UnitAmount * Math.Max(1, request.Quantity),
+                HasTrialPeriod = !hasDeferredFirstBilling && request.TrialDays is > 0
+            };
+
+            if (hasDeferredFirstBilling)
+            {
+                btRequest.FirstBillingDate = request.FirstBillingDateUtc!.Value.Date;
+            }
+            else if (request.TrialDays is > 0)
+            {
+                btRequest.TrialDuration = request.TrialDays.Value;
+                btRequest.TrialDurationUnit = global::Braintree.SubscriptionDurationUnit.DAY;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_merchantAccountId))
+            {
+                btRequest.MerchantAccountId = _merchantAccountId;
+            }
+
+            var res = await _gateway.Subscription.CreateAsync(btRequest);
+            if (!res.IsSuccess() || res.Target == null)
+            {
+                return ProviderSubscriptionResult.Failed(res.Message ?? "Braintree subscription creation failed.");
+            }
+
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: res.Target.Id,
+                status: MapBraintreeSubscriptionStatus(res.Target.Status),
+                providerPlanId: res.Target.PlanId,
+                currentPeriodStartUtc: res.Target.BillingPeriodStartDate,
+                currentPeriodEndUtc: res.Target.BillingPeriodEndDate,
+                nextBillingDateUtc: res.Target.NextBillingDate);
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
+        string providerSubscriptionId,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        try
+        {
+            var res = await _gateway.Subscription.CancelAsync(providerSubscriptionId);
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled)
+                : ProviderSubscriptionResult.Failed(res.Message ?? "Braintree cancel failed.");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default) =>
+        UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, unitAmount: null, ct);
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        decimal? unitAmount,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        try
+        {
+            var existing = await _gateway.Subscription.FindAsync(providerSubscriptionId);
+            if (existing == null) return ProviderSubscriptionResult.Failed("Braintree subscription not found.");
+
+            var effectiveQty = Math.Max(1, quantity);
+            var matchedCurrency = _merchantAccountIdsByCurrency
+                .FirstOrDefault(kvp => string.Equals(kvp.Value, existing.MerchantAccountId, StringComparison.OrdinalIgnoreCase))
+                .Key ?? "USD";
+            var updatedTotalPrice = unitAmount.HasValue
+                ? (currencyService != null
+                    ? currencyService.Round(unitAmount.Value * effectiveQty, matchedCurrency)
+                    : Math.Round(unitAmount.Value * effectiveQty, 2, MidpointRounding.AwayFromZero))
+                : (existing.Price ?? 0m);
+
+            var res = await _gateway.Subscription.UpdateAsync(
+                providerSubscriptionId,
+                new global::Braintree.SubscriptionRequest { Price = updatedTotalPrice });
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(providerSubscriptionId, MapBraintreeSubscriptionStatus(res.Target?.Status))
+                : ProviderSubscriptionResult.Failed(res.Message ?? "Braintree subscription update failed.");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    private static Merchello.Core.Subscriptions.Models.SubscriptionStatus MapBraintreeSubscriptionStatus(global::Braintree.SubscriptionStatus? status)
+    {
+        if (status == global::Braintree.SubscriptionStatus.ACTIVE) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active;
+        if (status == global::Braintree.SubscriptionStatus.PAST_DUE) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.PastDue;
+        if (status == global::Braintree.SubscriptionStatus.CANCELED) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled;
+        if (status == global::Braintree.SubscriptionStatus.EXPIRED) return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Ended;
+        return Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active;
     }
 }

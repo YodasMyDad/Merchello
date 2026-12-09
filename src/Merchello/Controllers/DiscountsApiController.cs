@@ -23,7 +23,8 @@ public class DiscountsApiController(
     IDiscountRuleNameResolver ruleNameResolver,
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> merchelloSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IDiscountRuleProviderRegistry? ruleProviderRegistry = null) : MerchelloApiControllerBase
 {
     private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct) =>
         storeSettingsService != null
@@ -240,6 +241,111 @@ public class DiscountsApiController(
         return Ok(new { isAvailable, available = isAvailable });
     }
 
+    /// <summary>
+    /// Lists all discovered composable discount rule providers (built-in and developer plugins).
+    /// </summary>
+    [HttpGet("discounts/rule-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
+    [ProducesResponseType<List<DiscountRuleProviderDto>>(StatusCodes.Status200OK)]
+    public IActionResult GetRuleProviders()
+    {
+        if (ruleProviderRegistry == null)
+        {
+            return Ok(new List<DiscountRuleProviderDto>());
+        }
+
+        var providers = ruleProviderRegistry.GetAllProviders()
+            .Select(p => new DiscountRuleProviderDto
+            {
+                Alias = p.Alias,
+                DisplayName = p.DisplayName,
+                Description = p.Description,
+                IsLineItemRule = p.IsLineItemRule,
+                SettingKeys = p.SettingKeys.ToList()
+            })
+            .ToList();
+
+        return Ok(providers);
+    }
+
+    /// <summary>
+    /// Generates a batch of unique bulk coupon codes for a code-based discount.
+    /// </summary>
+    [HttpPost("discounts/{id:guid}/bulk-codes")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
+    [ProducesResponseType<List<DiscountCouponCodeDto>>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GenerateBulkCodes(Guid id, [FromBody] GenerateBulkCouponCodesDto dto, CancellationToken ct)
+    {
+        var result = await discountService.GenerateBulkCouponCodesAsync(new GenerateBulkCouponCodesParameters
+        {
+            DiscountId = id,
+            Count = dto.Count,
+            Prefix = dto.Prefix,
+            CodeLength = dto.CodeLength,
+            BatchName = dto.BatchName,
+            MaxRedemptions = dto.MaxRedemptions,
+            ExpiresAtUtc = dto.ExpiresAtUtc
+        }, ct);
+
+        if (CrudErrors(result) is { } error) return error;
+
+        var dtos = (result.ResultObject ?? []).Select(MapBulkCodeToDto).ToList();
+        return StatusCode(StatusCodes.Status201Created, dtos);
+    }
+
+    /// <summary>
+    /// Lists bulk coupon codes generated for a discount.
+    /// </summary>
+    [HttpGet("discounts/{id:guid}/bulk-codes")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
+    [ProducesResponseType<DiscountCouponCodePageDto>(StatusCodes.Status200OK)]
+    public async Task<DiscountCouponCodePageDto> GetBulkCodes(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? batchName = null,
+        [FromQuery] bool? redeemedOnly = null,
+        CancellationToken ct = default)
+    {
+        var codes = await discountService.GetBulkCouponCodesAsync(id, page, pageSize, batchName, redeemedOnly, ct);
+        return new DiscountCouponCodePageDto(
+            codes.Items.Select(MapBulkCodeToDto).ToList(),
+            codes.TotalItems,
+            codes.PageIndex,
+            pageSize);
+    }
+
+    /// <summary>
+    /// Revokes an individual bulk coupon code.
+    /// </summary>
+    [HttpDelete("discounts/{id:guid}/bulk-codes/{codeId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeBulkCode(Guid id, Guid codeId, CancellationToken ct)
+    {
+        var result = await discountService.RevokeBulkCouponCodeAsync(id, codeId, ct);
+        if (CrudErrors(result) is { } error) return error;
+        return NoContent();
+    }
+
+    private static DiscountCouponCodeDto MapBulkCodeToDto(DiscountCouponCode code) => new()
+    {
+        Id = code.Id,
+        DiscountId = code.DiscountId,
+        Code = code.Code,
+        BatchName = code.BatchName,
+        MaxRedemptions = code.MaxRedemptions,
+        RedemptionCount = code.RedemptionCount,
+        RedeemedByCustomerId = code.RedeemedByCustomerId,
+        RedeemedInvoiceId = code.RedeemedInvoiceId,
+        RedeemedAtUtc = code.RedeemedAtUtc,
+        ExpiresAtUtc = code.ExpiresAtUtc,
+        IsRevoked = code.IsRevoked,
+        DateCreated = code.DateCreated
+    };
+
     #endregion
 
     #region Reporting
@@ -415,7 +521,12 @@ public class DiscountsApiController(
                 ExcludeRatesOverAmount = discount.FreeShippingConfig.ExcludeRatesOverAmount,
                 ExcludeRatesOverValue = discount.FreeShippingConfig.ExcludeRatesOverValue,
                 AllowedShippingOptionIds = SafeDeserializeList<Guid>(discount.FreeShippingConfig.AllowedShippingOptionIds)
-            } : null
+            } : null,
+            RuleTree = discount.RuleTree,
+            CurrencyValues = discount.CurrencyValues.Count > 0 ? discount.CurrencyValues : null,
+            Tiers = discount.Tiers.Count > 0 ? discount.Tiers : null,
+            IsBulkCodePool = discount.IsBulkCodePool,
+            RewardType = discount.RewardType
         };
     }
 
@@ -476,7 +587,12 @@ public class DiscountsApiController(
                 ExcludeRatesOverAmount = dto.FreeShippingConfig.ExcludeRatesOverAmount,
                 ExcludeRatesOverValue = dto.FreeShippingConfig.ExcludeRatesOverValue,
                 AllowedShippingOptionIds = dto.FreeShippingConfig.AllowedShippingOptionIds
-            } : null
+            } : null,
+            RuleTree = dto.RuleTree,
+            CurrencyValues = dto.CurrencyValues,
+            Tiers = dto.Tiers,
+            IsBulkCodePool = dto.IsBulkCodePool,
+            RewardType = dto.RewardType
         };
     }
 
@@ -539,7 +655,15 @@ public class DiscountsApiController(
                 ExcludeRatesOverAmount = dto.FreeShippingConfig.ExcludeRatesOverAmount,
                 ExcludeRatesOverValue = dto.FreeShippingConfig.ExcludeRatesOverValue,
                 AllowedShippingOptionIds = dto.FreeShippingConfig.AllowedShippingOptionIds
-            } : null
+            } : null,
+            RuleTree = dto.RuleTree,
+            ClearRuleTree = dto.ClearRuleTree,
+            CurrencyValues = dto.CurrencyValues,
+            ClearCurrencyValues = dto.ClearCurrencyValues,
+            Tiers = dto.Tiers,
+            ClearTiers = dto.ClearTiers,
+            IsBulkCodePool = dto.IsBulkCodePool,
+            RewardType = dto.RewardType
         };
     }
 

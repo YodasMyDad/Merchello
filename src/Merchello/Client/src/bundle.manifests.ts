@@ -1,7 +1,9 @@
 import { manifests as entrypoints } from "@entrypoints/manifest.js";
 import { manifests as localization } from "@localization/manifest.js";
+import { manifests as markets } from "@markets/manifest.js";
 import { manifests as mcp } from "@mcp/manifest.js";
 import { manifests as ai } from "@ai/manifest.js";
+import { manifests as automate } from "@automate/manifest.js";
 import { manifests as section } from "@section/manifest.js";
 import { manifests as tree } from "@tree/manifest.js";
 import { manifests as orders } from "@orders/manifest.js";
@@ -17,6 +19,8 @@ import { manifests as productImportExport } from "@product-import-export/manifes
 import { manifests as providers } from "@providers/manifest.js";
 import { manifests as analytics } from "@analytics/manifest.js";
 import { manifests as discounts } from "@discounts/manifest.js";
+import { manifests as draftOrders } from "@draft-orders/manifest.js";
+import { manifests as giftCards } from "@gift-cards/manifest.js";
 import { manifests as email } from "@email/manifest.js";
 import { manifests as webhooks } from "@webhooks/manifest.js";
 import { manifests as notifications } from "@notifications/manifest.js";
@@ -33,6 +37,8 @@ import { manifests as addressLookupProviders } from "@address-lookup-providers/m
 import { manifests as upsells } from "@upsells/manifest.js";
 import { manifests as settings } from "@settings/manifest.js";
 import { manifests as setup } from "@setup/manifest.js";
+import { manifests as stores } from "@stores/manifest.js";
+import { manifests as subscriptions } from "@subscriptions/manifest.js";
 import { manifests as productPicker } from "@shared/product-picker/manifest.js";
 import { manifests as collectionPickerPropertyEditor } from "@property-editors/collection-picker/manifest.js";
 import { manifests as productTypePickerPropertyEditor } from "@property-editors/product-type-picker/manifest.js";
@@ -47,8 +53,10 @@ import { manifests as dropdownLayoutPropertyContext } from "@property-editors/dr
 export const manifests: Array<UmbExtensionManifest> = [
   ...entrypoints,
   ...localization,
+  ...markets,
   ...mcp,
   ...ai,
+  ...automate,
   ...section,
   ...tree,
   ...orders,
@@ -64,6 +72,8 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...providers,
   ...analytics,
   ...discounts,
+  ...draftOrders,
+  ...giftCards,
   ...email,
   ...webhooks,
   ...notifications,
@@ -80,6 +90,8 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...upsells,
   ...settings,
   ...setup,
+  ...stores,
+  ...subscriptions,
   ...productPicker,
   ...collectionPickerPropertyEditor,
   ...productTypePickerPropertyEditor,
@@ -89,3 +101,5 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...googleShoppingCategoryPickerPropertyEditor,
   ...dropdownLayoutPropertyContext,
 ];
+
+export * from "@extensions/index.js";

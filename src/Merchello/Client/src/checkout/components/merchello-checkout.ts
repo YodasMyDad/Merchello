@@ -30,6 +30,15 @@ export class MerchelloCheckoutElement extends LightDomElement {
   private _customSlots: Record<string, HTMLElement[]> = {};
   private _slotsCaptured = false;
 
+  private readonly _handlePageShow = (event: PageTransitionEvent): void => {
+    if (!this.engine) {
+      return;
+    }
+    if (event.persisted || this.engine.state.phase === "redirecting") {
+      void this.engine.recoverFromBfcache();
+    }
+  };
+
   public override connectedCallback(): void {
     // Capture optional Razor-injected customization slots BEFORE Lit renders into Light DOM
     if (!this._slotsCaptured) {
@@ -37,6 +46,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
       this._slotsCaptured = true;
     }
     super.connectedCallback();
+    window.removeEventListener("pageshow", this._handlePageShow);
+    window.addEventListener("pageshow", this._handlePageShow);
     if (!this.engine) {
       this._hydrateFromInitialScript();
     }
@@ -69,6 +80,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener("pageshow", this._handlePageShow);
     this._unsubscribe?.();
     this._unsubscribe = null;
     if (this._ownsEngine && this.engine) {
@@ -110,24 +122,31 @@ export class MerchelloCheckoutElement extends LightDomElement {
     }
   }
 
-  private _onFormSubmit(event: Event): void {
+  private async _onFormSubmit(event: Event): Promise<void> {
     event.preventDefault();
     if (!this.engine) return;
-    void this.engine.submitOrder().then(() => {
-      const s = this.engine?.state;
-      if (!s) return;
-      const firstInvalid = this.querySelector<HTMLElement>('[aria-invalid="true"]');
-      if (firstInvalid) {
-        firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
-        firstInvalid.focus();
-      } else if (s.paymentError) {
-        const paymentHeading = this.querySelector<HTMLElement>("#checkout-payment-heading");
-        paymentHeading?.scrollIntoView({ behavior: "smooth", block: "center" });
-      } else if (s.generalError) {
-        const firstAlert = this.querySelector<HTMLElement>('[role="alert"]');
-        firstAlert?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    });
+    await this.engine.submitOrder();
+    await this.updateComplete;
+    const childUpdates = Array.from(
+      this.querySelectorAll<LightDomElement>(
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-payment-section",
+      ),
+    ).map((child) => child.updateComplete);
+    await Promise.allSettled(childUpdates);
+
+    const s = this.engine?.state;
+    if (!s) return;
+    const firstInvalid = this.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (firstInvalid) {
+      firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+      firstInvalid.focus();
+    } else if (s.paymentError) {
+      const paymentHeading = this.querySelector<HTMLElement>("#checkout-payment-heading");
+      paymentHeading?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (s.generalError) {
+      const firstAlert = this.querySelector<HTMLElement>('[role="alert"]');
+      firstAlert?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   }
 
   protected override render(): TemplateResult {
@@ -151,14 +170,39 @@ export class MerchelloCheckoutElement extends LightDomElement {
     }
 
     const s = this.engine.state;
+    if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
+      return html`
+        <div role="status" class="max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 text-center">
+          <h2 class="font-heading text-xl font-semibold text-gray-900">
+            ${this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
+          </h2>
+          <p class="mt-2 text-sm text-gray-600">
+            ${this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
+          </p>
+          <a href="/" class="mt-5 inline-flex items-center justify-center checkout-button-primary px-6 py-2.5 text-sm font-medium">
+            ${this.engine.t("checkout.returnToStore", "Return to store")}
+          </a>
+        </div>
+      `;
+    }
+
     const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
     const totalLabel =
-      s.basket.formattedDisplayTotal ||
-      formatCurrency(
-        s.basket.displayTotal,
-        s.basket.displayCurrencySymbol || s.basket.currencySymbol,
-        s.currencyDecimalPlaces,
-      );
+      s.appliedGiftCards.length > 0
+        ? s.formattedRemainingBalanceDue ||
+          formatCurrency(
+            s.remainingBalanceDue,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+            s.culture,
+          )
+        : s.basket.formattedDisplayTotal ||
+          formatCurrency(
+            s.basket.displayTotal,
+            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+            s.currencyDecimalPlaces,
+            s.culture,
+          );
     const showInterstitial = this.engine.showInterstitial;
     const showMobilePayBar = !showInterstitial && !this.engine.isWidgetOwnedSubmit;
 
@@ -171,10 +215,10 @@ export class MerchelloCheckoutElement extends LightDomElement {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
         <!-- Right Column on Desktop / TOP Collapsible Summary on Mobile -->
         <aside
-          aria-label="Order summary"
+          aria-label=${this.engine.t("checkout.orderSummary", "Order summary")}
           class="order-first lg:order-last lg:col-span-5 relative lg:border-l lg:border-gray-200"
         >
-          <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] bg-[#fafafa] -z-10"></div>
+          <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] checkout-summary-bg -z-10"></div>
           <div class="lg:pl-8 lg:pt-8 lg:pr-2 lg:sticky lg:top-6">
             <merchello-order-summary .engine=${this.engine}></merchello-order-summary>
             ${this._renderSlot("summary-footer")}
@@ -233,8 +277,10 @@ export class MerchelloCheckoutElement extends LightDomElement {
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
-                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link) -->
-                <merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>
+                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total orders) -->
+                ${!this.engine.isZeroTotalOrder
+                  ? html`<merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>`
+                  : nothing}
 
                 <!-- Main Checkout Form -->
                 <form @submit=${(e: Event) => this._onFormSubmit(e)} novalidate>
@@ -243,13 +289,43 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   <!-- 2. Contact & Account -->
                   <merchello-contact-section .engine=${this.engine}></merchello-contact-section>
 
-                  <!-- 3. Delivery Address (Shopify Delivery-first — hidden for digital-only orders) -->
-                  ${!s.isDigitalOnly
+                  <!-- 3. Delivery Address (Shopify Delivery-first — hidden when no shipping is required) -->
+                  ${s.requiresShipping
                     ? html`
                         <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
                           <h2 id="checkout-delivery-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
-                            Delivery
+                            ${this.engine.t("checkout.delivery", "Delivery")}
                           </h2>
+                          ${s.isLoggedIn && s.savedAddresses.length > 0
+                            ? html`
+                                <div class="mb-3">
+                                  <label for="checkout-saved-shipping-address" class="block text-xs font-medium text-gray-600 mb-1">
+                                    ${this.engine.t("checkout.useSavedAddress", "Use a saved address")}
+                                  </label>
+                                  <select
+                                    id="checkout-saved-shipping-address"
+                                    class="checkout-input-compact bg-white w-full"
+                                    @change=${(e: Event) => {
+                                      const selectEl = e.target as HTMLSelectElement;
+                                      const val = selectEl.value;
+                                      if (val) {
+                                        void this.engine!.applySavedAddress("shipping", val);
+                                        selectEl.value = "";
+                                      }
+                                    }}
+                                  >
+                                    <option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>
+                                    ${s.savedAddresses.map(
+                                      (addr) => html`
+                                        <option value=${addr.id}>
+                                          ${addr.label || addr.name || addr.addressOne || "Saved address"} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+                                        </option>
+                                      `,
+                                    )}
+                                  </select>
+                                </div>
+                              `
+                            : nothing}
                           <merchello-address-form
                             .engine=${this.engine}
                             addressType="shipping"
@@ -280,7 +356,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
         ? html`
             <div class="checkout-sticky-actions lg:hidden">
               <div class="flex items-center justify-between mb-2">
-                <span class="text-sm text-gray-600">Total</span>
+                <span class="text-sm text-gray-600">
+                  ${s.appliedGiftCards.length > 0
+                    ? this.engine.t("checkout.remainingDue", "Remaining due")
+                    : this.engine.t("checkout.total", "Total")}
+                </span>
                 <span class="text-lg font-semibold text-gray-900">${totalLabel}</span>
               </div>
               <button
@@ -297,10 +377,12 @@ export class MerchelloCheckoutElement extends LightDomElement {
                           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
                           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                         </svg>
-                        <span>Processing...</span>
+                        <span>${this.engine.t("checkout.processing", "Processing...")}</span>
                       </span>
                     `
-                  : html`<span>Pay ${totalLabel}</span>`}
+                  : this.engine.isZeroTotalOrder
+                    ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
+                    : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
               </button>
             </div>
           `
@@ -355,7 +437,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
                         const isAdded =
                           Boolean(this.engine!.findMatchingBasketLineItem(product)) ||
                           s.addedUpsellRootIds.includes(product.productRootId);
-                        const isAdding = s.addingUpsellProductId === product.productId;
+                        const isAdding =
+                          s.addingUpsellProductId === product.productId ||
+                          Boolean(product.variants?.some((v) => v.productId === s.addingUpsellProductId));
                         const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
                         const chosenVariant = selectedVariant
                           ? product.variants?.find((v) => v.productId === selectedVariant)

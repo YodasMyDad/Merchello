@@ -9,34 +9,58 @@ using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Warehouses.Services;
 
-public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider, ILocalityCatalog catalog, ICacheService cacheService) : ILocationsService
+public class LocationsService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    ILocalityCatalog catalog,
+    ICacheService cacheService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ILocationsService
 {
     public async Task<IReadOnlyCollection<CountryAvailability>> GetAvailableCountriesAsync(
         GetAvailableCountriesParameters parameters,
         CancellationToken ct = default)
     {
+        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
+        var cacheKey = storeId != Guid.Empty
+            ? StoreCacheKeyHelper.BuildKey(storeId, "locations", "AvailableCountries")
+            : "merchello:AvailableCountries";
+        var tags = storeId != Guid.Empty
+            ? new[] { "locations", StoreCacheKeyHelper.BuildStoreTag(storeId) }
+            : new[] { "locations" };
+
         return await cacheService.GetOrCreateAsync(
-            "merchello:AvailableCountries",
+            cacheKey,
             async cancellationToken => await LoadAvailableCountriesAsync(cancellationToken),
             TimeSpan.FromMinutes(5),
-            ["locations"],
+            tags,
             ct);
     }
 
     private async Task<IReadOnlyCollection<CountryAvailability>> LoadAvailableCountriesAsync(CancellationToken ct)
     {
+        var allowedWarehouseIds = await ResolveAllowedWarehouseIdsAsync(ct);
+
         List<Warehouse> warehouses;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             warehouses = await scope.ExecuteWithContextAsync(async db =>
-                await db.Warehouses
-                    .AsNoTracking()
-                    .ToListAsync(ct));
+            {
+                var query = db.Warehouses.AsNoTracking().AsQueryable();
+                if (allowedWarehouseIds != null)
+                {
+                    query = query.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                return await query.ToListAsync(ct);
+            });
             scope.Complete();
         }
 
@@ -92,13 +116,21 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return Array.Empty<RegionAvailability>();
         }
 
+        var allowedWarehouseIds = await ResolveAllowedWarehouseIdsAsync(ct);
+
         List<Warehouse> warehouses;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             warehouses = await scope.ExecuteWithContextAsync(async db =>
-                await db.Warehouses
-                    .AsNoTracking()
-                    .ToListAsync(ct));
+            {
+                var query = db.Warehouses.AsNoTracking().AsQueryable();
+                if (allowedWarehouseIds != null)
+                {
+                    query = query.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                return await query.ToListAsync(ct);
+            });
             scope.Complete();
         }
 
@@ -115,6 +147,16 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             .ToList();
 
         return result;
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
     }
 
     public async Task<IReadOnlyCollection<CountryAvailability>> GetAvailableCountriesForWarehouseAsync(

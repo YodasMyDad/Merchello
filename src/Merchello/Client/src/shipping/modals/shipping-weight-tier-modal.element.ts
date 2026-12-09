@@ -4,7 +4,13 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencySymbol, getMeasurementSystem, getStoreSettings } from "@api/store-settings.js";
+import {
+  displayWeightToKg,
+  getWeightUnitLabel,
+  kgToDisplayWeight,
+  type MeasurementSystem,
+} from "@shared/utils/measurement.js";
 import type { CreateShippingWeightTierDto } from "@shipping/types/shipping.types.js";
 import type { ShippingWeightTierModalData, ShippingWeightTierModalValue } from "@shipping/modals/shipping-weight-tier-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -33,6 +39,7 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
   @state() private _maxWeightKg: number | null = null;
   @state() private _surcharge = 0;
   @state() private _currencySymbol = getCurrencySymbol();
+  @state() private _measurementSystem: MeasurementSystem = getMeasurementSystem();
   @state() private _countries: CountryOption[] = [];
   @state() private _regions: RegionOption[] = [];
 
@@ -68,8 +75,10 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
     try {
       await getStoreSettings();
       this._currencySymbol = getCurrencySymbol();
+      this._measurementSystem = getMeasurementSystem();
     } catch {
       this._currencySymbol = getCurrencySymbol();
+      this._measurementSystem = getMeasurementSystem();
     }
   }
 
@@ -292,31 +301,39 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
 
           <div class="row">
             <uui-form-layout-item>
-              <uui-label slot="label" for="minWeight" required>Min Weight (kg)</uui-label>
+              <uui-label slot="label" for="minWeight" required>Min Weight (${getWeightUnitLabel(this._measurementSystem)})</uui-label>
               <uui-input
                 id="minWeight"
                 label="Minimum weight"
                 type="number"
                 step="0.01"
                 min="0"
-                .value=${this._minWeightKg.toString()}
-                @input=${(e: InputEvent) => (this._minWeightKg = parseFloat((e.target as HTMLInputElement).value) || 0)}
+                .value=${String(kgToDisplayWeight(this._minWeightKg, this._measurementSystem) ?? 0)}
+                @input=${(e: InputEvent) => {
+                  const displayVal = parseFloat((e.target as HTMLInputElement).value);
+                  this._minWeightKg = Number.isFinite(displayVal)
+                    ? (displayWeightToKg(displayVal, this._measurementSystem) ?? 0)
+                    : 0;
+                }}
                 placeholder="0"
               ></uui-input>
             </uui-form-layout-item>
 
             <uui-form-layout-item>
-              <uui-label slot="label" for="maxWeight">Max Weight (kg)</uui-label>
+              <uui-label slot="label" for="maxWeight">Max Weight (${getWeightUnitLabel(this._measurementSystem)})</uui-label>
               <uui-input
                 id="maxWeight"
                 label="Maximum weight"
                 type="number"
                 step="0.01"
                 min="0"
-                .value=${this._maxWeightKg?.toString() ?? ""}
+                .value=${this._maxWeightKg != null ? String(kgToDisplayWeight(this._maxWeightKg, this._measurementSystem) ?? "") : ""}
                 @input=${(e: InputEvent) => {
                   const val = (e.target as HTMLInputElement).value;
-                  this._maxWeightKg = val ? parseFloat(val) : null;
+                  const displayVal = val ? parseFloat(val) : NaN;
+                  this._maxWeightKg = Number.isFinite(displayVal)
+                    ? displayWeightToKg(displayVal, this._measurementSystem)
+                    : null;
                 }}
                 placeholder="No limit"
               ></uui-input>

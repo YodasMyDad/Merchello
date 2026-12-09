@@ -57,6 +57,10 @@ export interface CheckoutLineItemDto {
   imageUrl?: string | null;
   isAutoAdded?: boolean;
   autoAddedByUpsellRuleId?: string | null;
+  customProperties?: Record<string, string> | null;
+  isSubscription?: boolean;
+  subscriptionBillingInterval?: string | null;
+  subscriptionBillingIntervalCount?: number | null;
 }
 
 export interface AppliedDiscountDto {
@@ -66,6 +70,45 @@ export interface AppliedDiscountDto {
   amount: number;
   formattedAmount: string;
   isAutomatic: boolean;
+}
+
+export interface AppliedGiftCardDto {
+  giftCardId: string;
+  maskedCode: string;
+  currencyCode: string;
+  appliedAmount: number;
+  formattedAppliedAmount: string;
+  availableBalance: number;
+  formattedAvailableBalance: string;
+}
+
+export interface GiftCardCheckoutResultDto {
+  success: boolean;
+  errorMessage?: string | null;
+  appliedGiftCards: AppliedGiftCardDto[];
+  giftCardTotal: number;
+  formattedGiftCardTotal: string;
+  remainingBalanceDue: number;
+  formattedRemainingBalanceDue: string;
+  isFullyCoveredByGiftCards: boolean;
+}
+
+export interface SavedCustomerAddressDto {
+  id: string;
+  label?: string | null;
+  addressType: string;
+  isDefault: boolean;
+  name?: string | null;
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  phone?: string | null;
 }
 
 export interface BasketErrorDto {
@@ -83,6 +126,7 @@ export interface CheckoutBasketDto {
   adjustedSubTotal: number;
   tax: number;
   shipping: number;
+  paymentFee?: number | null;
   total: number;
   isTaxEstimated: boolean;
   taxEstimationReason?: string | null;
@@ -91,6 +135,7 @@ export interface CheckoutBasketDto {
   formattedAdjustedSubTotal: string;
   formattedTax: string;
   formattedShipping: string;
+  formattedPaymentFee?: string | null;
   formattedTotal: string;
   currency: string;
   currencySymbol: string;
@@ -98,11 +143,13 @@ export interface CheckoutBasketDto {
   displayDiscount: number;
   displayTax: number;
   displayShipping: number;
+  displayPaymentFee?: number | null;
   displayTotal: number;
   formattedDisplaySubTotal: string;
   formattedDisplayDiscount: string;
   formattedDisplayTax: string;
   formattedDisplayShipping: string;
+  formattedDisplayPaymentFee?: string | null;
   formattedDisplayTotal: string;
   displayCurrencyCode: string;
   displayCurrencySymbol: string;
@@ -117,6 +164,7 @@ export interface CheckoutBasketDto {
   shippingAddress?: Partial<AddressDto> | null;
   appliedDiscounts: AppliedDiscountDto[];
   errors: BasketErrorDto[];
+  warnings?: string[];
   isEmpty: boolean;
 }
 
@@ -148,6 +196,9 @@ export interface CheckoutShippingOptionDto {
   allowsDeliveryDateSelection: boolean;
   minDeliveryDays?: number | null;
   maxDeliveryDays?: number | null;
+  minDeliveryDate?: string | null;
+  maxDeliveryDate?: string | null;
+  nextDayCutOffTime?: string | null;
   allowedDaysOfWeek?: string | null;
   isDeliveryDateGuaranteed: boolean;
 }
@@ -190,6 +241,9 @@ export interface PaymentMethodDto {
   sortOrder: number;
   showInCheckout: boolean;
   methodType?: string | null;
+  feeType?: number | string | null;
+  feeAmount?: number | null;
+  formattedFeeLabel?: string | null;
 }
 
 export interface StorefrontSavedMethodDto {
@@ -263,6 +317,8 @@ export interface ProcessPaymentResultDto {
     challengeUrl?: string | null;
     challengeData?: Record<string, unknown>;
     clientSecret?: string | null;
+    publishableKey?: string | null;
+    paymentIntentId?: string | null;
   } | null;
 }
 
@@ -475,6 +531,12 @@ export interface CheckoutStateDto {
   upsells: CheckoutUpsellsDto;
   recoveryNotice?: string | null;
   recoveryWarnings?: string[];
+  appliedGiftCards?: AppliedGiftCardDto[];
+  giftCardTotal?: number;
+  formattedGiftCardTotal?: string;
+  remainingBalanceDue?: number;
+  formattedRemainingBalanceDue?: string;
+  isFullyCoveredByGiftCards?: boolean;
 }
 
 export interface CheckoutInitialPayload {
@@ -485,6 +547,8 @@ export interface CheckoutInitialPayload {
   storeName: string;
   storeEmail?: string | null;
   storePhone?: string | null;
+  culture?: string | null;
+  strings?: Record<string, string> | null;
 }
 
 export interface CheckoutAddressLookupState {
@@ -538,7 +602,10 @@ export interface CheckoutEngineState {
   currencyDecimalPlaces: number;
   orderTerms: OrderTermsConfig;
   acceptedTerms: boolean;
+  acceptedRecurringBilling: boolean;
   storeName: string;
+  culture: string;
+  strings: Record<string, string>;
 
   // Account & Auth UI state
   isSignInPanelOpen: boolean;
@@ -568,6 +635,23 @@ export interface CheckoutEngineState {
   discountError: string;
   discountSuccess: string;
   discountWarnings: string[];
+
+  // Gift Cards (Split-Tender)
+  giftCardCodeInput: string;
+  giftCardPinInput: string;
+  isApplyingGiftCard: boolean;
+  removingGiftCardId: string | null;
+  giftCardError: string;
+  giftCardSuccess: string;
+  appliedGiftCards: AppliedGiftCardDto[];
+  giftCardTotal: number;
+  formattedGiftCardTotal: string;
+  remainingBalanceDue: number;
+  formattedRemainingBalanceDue: string;
+  isFullyCoveredByGiftCards: boolean;
+
+  // Saved Customer Addresses
+  savedAddresses: SavedCustomerAddressDto[];
 
   // Payment
   paymentMethods: PaymentMethodDto[];

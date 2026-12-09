@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -75,10 +76,9 @@ public class AbandonedCheckoutDetectionJob(
 
                     try
                     {
-                        if (effectiveSettings.Enabled)
-                        {
-                            await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
-                        }
+                        // Check Enabled per store inside RunDetectionCycleAsync so secondary stores still run
+                        // even when the default store has abandoned checkout detection disabled.
+                        await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -109,38 +109,46 @@ public class AbandonedCheckoutDetectionJob(
         TimeSpan expiryThreshold,
         CancellationToken ct)
     {
-        // Wrap each step independently so a transient SQLite lock in a later step never re-executes earlier steps.
-        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-            async () =>
-            {
-                using var scope = serviceScopeFactory.CreateScope();
-                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
-                await service.DetectAbandonedCheckoutsAsync(abandonmentThreshold, ct);
-            },
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
             logger,
-            "abandoned checkout detection step",
-            ct);
+            nameof(AbandonedCheckoutDetectionJob),
+            async (sp, _, token) =>
+            {
+                var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
+                var effectiveAbandonment = abandonmentThreshold;
+                var effectiveExpiry = expiryThreshold;
+                if (storeSettingsService != null)
+                {
+                    var storeAbandoned = (await storeSettingsService.GetRuntimeSettingsAsync(token)).AbandonedCheckout;
+                    if (!storeAbandoned.Enabled)
+                    {
+                        return;
+                    }
 
-        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-            async () =>
-            {
-                using var scope = serviceScopeFactory.CreateScope();
-                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
-                await service.SendScheduledRecoveryEmailsAsync(ct);
-            },
-            logger,
-            "abandoned checkout recovery emails step",
-            ct);
+                    effectiveAbandonment = TimeSpan.FromHours(Math.Max(0.5, storeAbandoned.AbandonmentThresholdHours));
+                    effectiveExpiry = TimeSpan.FromDays(Math.Max(1, storeAbandoned.RecoveryExpiryDays));
+                }
 
-        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-            async () =>
-            {
-                using var scope = serviceScopeFactory.CreateScope();
-                var service = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
-                await service.ExpireOldRecoveriesAsync(expiryThreshold, ct);
+                var service = sp.GetRequiredService<IAbandonedCheckoutService>();
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => service.DetectAbandonedCheckoutsAsync(effectiveAbandonment, token),
+                    logger,
+                    "abandoned checkout detection step",
+                    token);
+
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => service.SendScheduledRecoveryEmailsAsync(token),
+                    logger,
+                    "abandoned checkout recovery emails step",
+                    token);
+
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => service.ExpireOldRecoveriesAsync(effectiveExpiry, token),
+                    logger,
+                    "abandoned checkout expiry step",
+                    token);
             },
-            logger,
-            "abandoned checkout expiry step",
             ct);
     }
 

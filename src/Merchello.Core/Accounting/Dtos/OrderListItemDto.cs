@@ -88,4 +88,24 @@ public class OrderListItemDto
     /// Computed dynamically when loading orders.
     /// </summary>
     public bool CreditLimitExceeded { get; set; }
+
+    /// <summary>
+    /// Custom order sub-status ID from the primary fulfillment order, if assigned.
+    /// </summary>
+    public Guid? CustomOrderStatusId { get; set; }
+
+    /// <summary>
+    /// Custom order sub-status alias from the primary fulfillment order, if assigned.
+    /// </summary>
+    public string? CustomOrderStatusAlias { get; set; }
+
+    /// <summary>
+    /// Custom order sub-status display name from the primary fulfillment order, if assigned.
+    /// </summary>
+    public string? CustomOrderStatusName { get; set; }
+
+    /// <summary>
+    /// Custom order sub-status badge hex color from the primary fulfillment order, if assigned.
+    /// </summary>
+    public string? CustomOrderStatusColorHex { get; set; }
 }

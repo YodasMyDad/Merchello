@@ -44,6 +44,18 @@ public interface ICheckoutDiscountService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Refreshes promotional discounts on the basket using explicit pre-discount shipping overrides
+    /// (preserving multi-warehouse shipping totals during invoice creation without falling back to single-basket quotes) (H27).
+    /// </summary>
+    Task<CrudResult<Basket>> RefreshPromotionalDiscountsAsync(
+        Basket basket,
+        string? countryCode,
+        decimal? shippingAmountOverride,
+        decimal? taxableShippingAmountOverride,
+        CancellationToken cancellationToken = default) =>
+        RefreshPromotionalDiscountsAsync(basket, countryCode, cancellationToken);
+
+    /// <summary>
     /// Refreshes automatic discounts on the basket, adding new ones and removing expired ones.
     /// Compatibility wrapper around promotional refresh.
     /// </summary>

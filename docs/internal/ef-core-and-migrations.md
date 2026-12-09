@@ -4,59 +4,61 @@ Verified against `src/Merchello.Core/Data/`, `src/Merchello.Core.Sqlite/`, `src/
 
 ## 1. Multi-Provider EF Core Architecture (SQLite + SQL Server)
 
-Merchello uses separate migration assemblies per provider sharing one `MerchelloDbContext` (`src/Merchello.Core/Data/Context/MerchelloDbContext.cs`):
+Separate migration assemblies share one `MerchelloDbContext` (`src/Merchello.Core/Data/Context/MerchelloDbContext.cs`):
 
 | Project | Key Types | `ProviderName` |
 | --- | --- | --- |
 | `Merchello.Core` | `MerchelloDbContext`, `IMerchelloMigrationProvider`, `IMerchelloMigrationProviderSetup`, `RunMerchMigration`, `JsonDbFunctions` | Shared |
-| `Merchello.Core.Sqlite` | `SqliteDbContextFactory` (`IDesignTimeDbContextFactory`), `SqliteMigrationProvider` (runs `MigrateAsync` + `PRAGMA journal_mode=WAL;`), `SqliteMigrationProviderSetup`, `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also matches `Microsoft.Data.SQLite`) |
-| `Merchello.Core.SqlServer` | `SqlServerDbContextFactory`, `SqlServerMigrationProvider`, `SqlServerMigrationProviderSetup`, `EFCoreSqlServerComposer`, `Migrations/` | `Microsoft.Data.SqlClient` |
+| `Merchello.Core.Sqlite` | `SqliteDbContextFactory`, `SqliteMigrationProvider` (`MigrateAsync` + `PRAGMA journal_mode=WAL;`), `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also `Microsoft.Data.SQLite`) |
+| `Merchello.Core.SqlServer` | `SqlServerDbContextFactory`, `SqlServerMigrationProvider`, `EFCoreSqlServerComposer`, `Migrations/` | `Microsoft.Data.SqlClient` |
 
 ### Runtime Registration & Startup Migration
-1. `MerchelloBuilderExtensions.Configuration.cs` (called from `Startup.AddMerchello()`) registers `MerchelloDbContext` via `AddUmbracoDbContext(..., shareUmbracoConnection: true)` + `options.UseUmbracoDatabaseProvider(serviceProvider)` (auto-detects Umbraco's configured provider and ignores `SqlServerEventId.SavepointsDisabledBecauseOfMARS` and `RelationalEventId.MultipleCollectionIncludeWarning`).
-2. `Merchello.csproj` references both `Merchello.Core.Sqlite` and `Merchello.Core.SqlServer` so their `IComposer` implementations auto-register `IMerchelloMigrationProvider`.
-3. `RunMerchMigration` (`INotificationAsyncHandler<UmbracoApplicationStartedNotification>`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName` to an `IMerchelloMigrationProvider`, and executes `MigrateAsync(ct)` with the provider's `MigrationsAssembly`.
+1. `MerchelloBuilderExtensions.Configuration.cs` registers `MerchelloDbContext` via `AddUmbracoDbContext(..., shareUmbracoConnection: true)` + `UseUmbracoDatabaseProvider(serviceProvider)` (ignores `SqlServerEventId.SavepointsDisabledBecauseOfMARS` and `RelationalEventId.MultipleCollectionIncludeWarning`).
+2. `Merchello.csproj` references both `Merchello.Core.Sqlite` and `Merchello.Core.SqlServer` so their `IComposer`s auto-register `IMerchelloMigrationProvider`.
+3. `RunMerchMigration` (`UmbracoApplicationStartedNotification`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName`, and runs `MigrateAsync(ct)`.
 
-### Adding Migrations
-Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 12 migrations (latest: `AddMcpServerAndActionProposals`).
+### Adding Migrations & Dual-Branch ID Parity (CRITICAL)
+- Always run `.\scripts\add-migration.ps1` (generates paired SQLite + SQL Server migrations in `src/Merchello.Core.{Sqlite,SqlServer}/Migrations/`; currently 20 migrations per provider — check `Migrations/` for latest). Never add migrations manually or for one provider only.
+- **Dual-branch migration ID parity (`v17/main` → `v18/main`):** Generate every migration *once* on `v17/main` and merge/cherry-pick the exact same migration files (identical timestamps/IDs) onto `v18/main` so Umbraco `17 → 18` upgrades never collide on duplicate `CREATE TABLE`/`ADD COLUMN`.
+- **Multi-Store paired filtered unique indexes:** When scoping unique indexes by nullable `StoreId` (e.g. `ProviderConfiguration`, `ShippingOption`, etc.), define **paired filtered unique indexes** across SQLite + SQL Server: `WHERE [StoreId] IS NULL` (legacy/global rows) and `WHERE [StoreId] IS NOT NULL` (including `StoreId`).
+- **Multi-Store scoping:** Enforced at the service layer via `IStoreContext` (no EF global `HasQueryFilter` on `MerchelloDbContext`, avoiding accidental bypass/admin-query conflicts).
 
 ## 2. Data Access & Transaction Rules (`EFCoreScope`)
 
-Inject `IEFCoreScopeProvider<MerchelloDbContext>` in services (never controllers):
+Inject `IEFCoreScopeProvider<MerchelloDbContext>` in services only (never controllers):
 ```csharp
 using var scope = scopeProvider.CreateScope();
 var result = await scope.ExecuteWithContextAsync(async db =>
 {
     var entity = await db.Products.FirstOrDefaultAsync(x => x.Id == id, ct);
-    // mutations...
     await db.SaveChangesAsync(ct);
     return entity;
 });
 scope.Complete();
 ```
 
-**Critical pitfalls:**
-- **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()`; `EFCoreScope` already owns a transaction (`InvalidOperationException: The connection is already in a transaction`). Use unique constraints + `DbUpdateException` handling for concurrency.
-- **One `ExecuteWithContextAsync` per `EFCoreScope` across async I/O or nested scopes (SQLite CRITICAL):** Never hold a single `EFCoreScope` open across disk I/O, HTTP calls, or nested service calls (which open their own `EFCoreScope`) and then call `scope.ExecuteWithContextAsync` a second time to write. On real file-backed SQLite (`shareUmbracoConnection: true`), that pattern causes a 30-second self-lock (`SQLite Error 5: 'database is locked'`). Instead, complete a short read-only scope (`AsNoTracking()`, `readScope.Complete()`), run async I/O/validation outside any scope, and open a short dedicated write scope (reference: `DataSyncService.CommitSessionAsync()` and `ShippingOptionService`).
-- **No SQLite projection `Min()`/`Max()`:** SQLite fails EF translation (`no such function: ef_min`). Select placeholders, load minimal columns, group/aggregate in memory, and patch DTOs (reference: `ProductService.QueryProductsSummary()`).
-- **`JsonElement` unwrapping:** Always call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*` or `.ToString()`.
+**Critical pitfalls (enforced by `Merchello.ArchitectureAnalyzers`):**
+- **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()`; rely on `EFCoreScope`'s transaction + unique constraints + `DbUpdateException`.
+- **No `await` after `scope.Complete()`:** Dispose the scope immediately after completing.
+- **One `ExecuteWithContextAsync` per `EFCoreScope` across I/O or nested scopes (SQLite CRITICAL):** Never hold a scope open across disk/HTTP I/O or nested service scopes and call `ExecuteWithContextAsync` a second time to write — causes 30s `SQLite Error 5: 'database is locked'` with `shareUmbracoConnection: true`. Use a short read scope (`AsNoTracking()`, `readScope.Complete()`), perform async I/O outside any scope, then open a short write scope (see `DataSyncService.CommitSessionAsync()`).
+- **Split queries & paging:** Use `.AsSplitQuery()` for multiple collection `.Include()`s; never paginate in memory after `.ToListAsync()`.
+- **No SQLite projection `Min()`/`Max()`:** Fails with `no such function: ef_min`. Select minimal columns, group/aggregate in memory, patch DTOs (`ProductService.QueryProductsSummary()`).
+- **`JsonElement` unwrapping:** Call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*`/`.ToString()`.
 
 ## 3. Background Jobs & SQLite Lock Handling (`HostedServiceRuntimeGate`)
 
-SQLite serializes all writes on a single file lock (throwing `SQLITE_BUSY` error 5 or `SQLITE_LOCKED` error 6 under concurrent writes). Additionally, Umbraco's `EFCoreScope` uses `AsyncLocal` state that can leak across background workers, and jobs must not query before `RuntimeLevel.Run` or before migrations finish.
-
-`HostedServiceRuntimeGate` (`src/Merchello.Core/Shared/Services/HostedServiceRuntimeGate.cs`) solves all three:
+`HostedServiceRuntimeGate` (`src/Merchello.Core/Shared/Services/HostedServiceRuntimeGate.cs`) prevents SQLite single-writer lock contention (`SQLITE_BUSY`=5, `SQLITE_LOCKED`=6), `AsyncLocal` scope leakage, and premature pre-migration queries:
 
 | Method | Behavior |
 | --- | --- |
-| `RunIsolatedAsync(run, ct)` | Wraps loop in `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak from HTTP pipeline |
-| `WaitForRunLevelAsync(runtimeState, logger, name, ct)` | Polls `IRuntimeState.Level` every 2s until `RuntimeLevel.Run` |
-| `WaitForSchedulingNodeAsync(runtimeState, serverRoleAccessor, logger, name, ct)` / `ShouldExecuteTick(...)` | Waits for `RuntimeLevel.Run` and restricts clustered DB jobs to `ServerRole.Single` / `ServerRole.SchedulingPublisher` (re-checks every 10s for failover promotion) |
-| `ExecuteWithSqliteLockRetryAsync(op, logger, name, ct, maxAttempts = 4)` | Retries `SqliteException` codes 5/6 or `"database is locked"` / `"database table is locked"` (recursively walks `InnerException` including `DbUpdateException`) with linear backoff `min(1200ms, 200ms * attempt)`. Zero-overhead passthrough on SQL Server |
+| `RunIsolatedAsync(run, ct)` | Wraps loop in `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak |
+| `WaitForRunLevelAsync(...)` | Polls `IRuntimeState.Level` every 2s until `RuntimeLevel.Run` (per-node memory jobs) |
+| `WaitForSchedulingNodeAsync(...)` / `ShouldExecuteTick(...)` | Restricts clustered DB jobs to `ServerRole.Single` / `SchedulingPublisher` (10s re-check for failover) |
+| `ExecuteWithSqliteLockRetryAsync(op, ..., maxAttempts = 4)` | Retries SQLite errors 5/6 or `"database [table] is locked"` (walking `InnerException`) with linear backoff `min(1200ms, 200ms * attempt)`; passthrough on SQL Server |
 
 ### Mandatory Background Job Pattern
 1. Override `ExecuteAsync` with `HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken)`.
-2. Gate startup with `await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(...)` (or `WaitForRunLevelAsync(...)` for per-node memory jobs), then wait an initial delay (e.g. 30s) for migrations.
-3. Loop with `PeriodicTimer`; check `ShouldExecuteTick(...)` and wrap each DB cycle in `ExecuteWithSqliteLockRetryAsync(...)`.
-4. Catch missing-table startup errors (`"no such table"` on SQLite / `"Invalid object name"` on SQL Server) at `Debug` level and skip cleanly.
-5. Resolve scoped services via `IServiceScopeFactory.CreateScope()` per cycle (never constructor-inject scoped services into a singleton `BackgroundService`).
+2. Gate startup with `WaitForSchedulingNodeAsync(...)` (or `WaitForRunLevelAsync(...)` for memory-only jobs), then wait an initial delay (e.g. 30s) for migrations.
+3. Loop with `PeriodicTimer`; check `ShouldExecuteTick(...)`, **skip DB work while `ISeedDataInstallationState.IsInstalling` is `true`**, and wrap each DB cycle in `ExecuteWithSqliteLockRetryAsync(...)`.
+4. Iterate active stores via `MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(...)` / `IStoreContext.BeginScope(storeId)` where store-scoped (`MultiStoreBackgroundJobHelper` wraps both store discovery and each per-store callback in `ExecuteWithSqliteLockRetryAsync` with a fresh DI/store scope per retry before fault-isolating final errors).
+5. Catch missing-table startup errors (`"no such table"` / `"Invalid object name"`) at `Debug` and skip cleanly; resolve scoped services via `IServiceScopeFactory.CreateScope()` per cycle.

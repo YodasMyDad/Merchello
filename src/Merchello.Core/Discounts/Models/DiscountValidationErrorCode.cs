@@ -15,5 +15,6 @@ public enum DiscountValidationErrorCode
     MinimumRequirementNotMet,
     NoApplicableProducts,
     AlreadyApplied,
-    CannotCombine
+    CannotCombine,
+    RuleNotMatched
 }

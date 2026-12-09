@@ -12,6 +12,9 @@ public class SubscriptionDbMapping : IEntityTypeConfiguration<Subscription>
         builder.ToTable("merchelloSubscriptions");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.Property(x => x.SavedPaymentMethodId).IsRequired(false);
+        builder.Property(x => x.CancelAtPeriodEnd).HasDefaultValue(false);
 
         // Plan
         builder.Property(x => x.PlanName).IsRequired().HasMaxLength(200);
@@ -46,6 +49,7 @@ public class SubscriptionDbMapping : IEntityTypeConfiguration<Subscription>
             .OnDelete(DeleteBehavior.Restrict);
 
         // Indexes
+        builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => x.CustomerId);
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.PaymentProviderAlias);

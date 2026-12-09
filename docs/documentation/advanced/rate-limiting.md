@@ -1,26 +1,23 @@
 ---
-description: How Merchello protects downloads, UCP protocol endpoints, checkout sign-in, discount codes, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
+description: How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in, discount codes, gift cards, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
 ---
 
 # Rate Limiting
 
-Merchello uses two rate-limiting mechanisms to protect sensitive storefront, checkout, webhook, and protocol endpoints:
+Merchello layers two rate-limiting mechanisms to protect storefront, checkout, webhook, MCP, and protocol endpoints:
 
-1. **ASP.NET Core Rate Limiter policies (`"downloads"` and `"ucp"`):** fixed-window HTTP middleware policies registered via `AddRateLimiter` in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs).
-2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory rate limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) for fine-grained per-key throttling inside services and controllers.
+1. **ASP.NET Core Rate Limiter policies (`"downloads"`, `"ucp"`, `"mcp-oauth"`):** fixed-window HTTP middleware policies registered in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs) (`UmbracoPipelineFilter.PostRouting`, `RejectionStatusCode = 429`).
+2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across 26+ service and controller call sites.
 
 ## ASP.NET Core Rate Limiter Policies
 
-Registered in `MerchelloBuilderExtensions.Host.cs` (`options.RejectionStatusCode = 429`) and applied via `[EnableRateLimiting("...")]`:
-
 | Policy | Applied To | Partition Key | Permit Limit | Window | Queue (`OldestFirst`) |
 | --- | --- | --- | ---: | --- | ---: |
-| `"downloads"` | `DownloadsController.Download` (`GET /api/merchello/downloads/{token}`) | Authenticated username (`user:{name}`) or IP (`ip:{ip}`) | `30` | `1 minute` | `5` |
-| `"ucp"` | UCP protocol endpoints (`/api/v1/...`) | Remote IP (`ucp-ip:{ip}`) | `120` | `1 minute` | `10` |
+| `"downloads"` | `DownloadsController` (`GET /api/merchello/downloads/{token}`), `StorefrontApiController` custom uploads | `user:{name}` or `ip:{ip}` | `30` | `1 min` | `5` |
+| `"ucp"` | All 5 UCP controllers (`/api/v1/*`) + `WellKnownController` | `ucp-ip:{ip}` | `120` | `1 min` | `10` |
+| `"mcp-oauth"` | `McpOAuthController` (`/merchello/oauth/*`), `McpWellKnownController` | `mcp-oauth-ip:{ip}` | `60` | `1 min` | `5` |
 
 ## Application Rate Limiter (`IRateLimiter`)
-
-Registered as a singleton (`IRateLimiter` → `AtomicRateLimiter`) in `MerchelloBuilderExtensions.Services.cs`:
 
 ```csharp
 public interface IRateLimiter
@@ -31,84 +28,41 @@ public interface IRateLimiter
 }
 ```
 
-### `RateLimitResult`
+`RateLimitResult` exposes `IsAllowed`, `CurrentCount`, `MaxAttempts`, and `RetryAfter` (`TimeSpan?`, set only when denied).
 
-| Property | Type | Description |
-| --- | --- | --- |
-| `IsAllowed` | `bool` | Whether the permit was acquired |
-| `CurrentCount` | `int` | Attempt count in the current window (including this call) |
-| `MaxAttempts` | `int` | Configured window limit |
-| `RetryAfter` | `TimeSpan?` | Time remaining until the window resets (set only when denied) |
+- **`AtomicRateLimiter`:** manages a bounded `ConcurrentDictionary<string, RateLimitBucket>` (`MaxBuckets = 50_000`) with per-bucket locks (fixed window per key, zero global contention) and a 5-minute cleanup timer.
+- **In-memory scope:** buckets live per host instance in multi-node deployments (see [Rate Limiting v2 roadmap](../planned/planned-features.md)).
 
-### Internal Design
-
-- **`AtomicRateLimiter`:** Manages a `ConcurrentDictionary<string, RateLimitBucket>` and runs a background `Timer` every **5 minutes** to purge expired buckets.
-- **`RateLimitBucket`:** Uses a per-bucket `lock` for atomic check-and-increment without global contention. Implements a **fixed window per key**: when `DateTime.UtcNow >= expiry`, the count resets to `1` and a new window starts (`now + window`); otherwise the count increments.
-
-!!! note "In-Memory Scope"
-    `AtomicRateLimiter` stores buckets in process memory. In multi-instance deployments, limits are enforced per server instance.
-
-## Built-In `IRateLimiter` Usage
+### Built-In `IRateLimiter` Call Sites
 
 | Flow | Component | Key Pattern | Limit |
 | --- | --- | --- | --- |
 | Discount code validation | `CheckoutDiscountService` | `discount-code-attempts:{basketId}` | 5 / 1 min (`429`) |
 | Payment session creation | `PaymentService` | `payment_rate_{invoiceId}` | 10 / 1 min |
-| Payment webhooks | `WebhookSecurityService` | `webhook_rate_{providerAlias}_{ip}` | 60 / 1 min (`429`) |
-| Address lookup suggestions | `CheckoutApiController` | `address-lookup:suggestions:{ip}` | 30 / 1 min (`429`) |
-| Address lookup resolve | `CheckoutApiController` | `address-lookup:resolve:{ip}` | 20 / 1 min (`429`) |
-| Checkout sign-in (IP) | `CheckoutApiController` | `checkout-sign-in-ip:{ip}` | 30 / 5 min (`429`) |
-| Checkout sign-in (IP + email) | `CheckoutApiController` | `checkout-sign-in:{ip}:{email}` | 10 / 5 min (`429`) |
-| Password reset requests | `CheckoutApiController` | `forgot-password:{ip}` | 5 / 15 min *(returns `200` to prevent enumeration)* |
-| Reset token validation | `CheckoutApiController` | `checkout-reset-validate:{ip}` | 10 / 1 min (`429`) |
-| Password reset submission | `CheckoutApiController` | `checkout-reset-password:{ip}` | 10 / 1 min (`429`) |
-| Abandoned cart recovery & validation | `CheckoutApiController` | `cart-recovery:{ip}` | 10 / 1 min (`429`) |
+| Payment / Fulfilment webhooks | `WebhookSecurityService` / `FulfilmentWebhookController` | `webhook_rate_{provider}_{ip}` / fulfilment IP | 60 / 1 min / 120 / 1 min (`429`) |
+| Address lookup suggestions / resolve | `CheckoutApiController` | `address-lookup:{suggestions,resolve}:{ip}` | 30 / 1 min & 20 / 1 min (`429`) |
+| Checkout sign-in (IP / IP+email) | `CheckoutApiController` | `checkout-sign-in-ip:{ip}`, `checkout-sign-in:{ip}:{email}` | 30 / 5 min & 10 / 5 min (`429`) |
+| Password reset request / validate / submit | `CheckoutApiController` | `forgot-password:{ip}`, `checkout-reset-{validate,password}:{ip}` | 5 / 15 min *(returns `200`)*; 10 / 1 min (`429`) |
+| Cart recovery, gift cards, draft links, custom uploads | `CheckoutApiController`, `CheckoutGiftCardsApiController`, `DraftOrderCheckoutController`, `StorefrontApiController` | Per-IP / per-session keys | Fixed-window `429` throttling |
 | Client checkout logging | `CheckoutLogApiController` | `checkout-log:{ip}` | 20 / 1 min *(silently returns `204`)* |
-| Upsell analytics event batching | `StorefrontUpsellController` | `upsell-events:{ip}` | 60 / 1 min (`429`) |
+| Upsell analytics batching | `StorefrontUpsellController` | `upsell-events:{ip}` | 60 / 1 min (`429`) |
+| Built-in MCP server | `McpOAuthController`, `McpEndpointController` | DCR IP, per-credential RPM, daily quota | 20 DCR/hr, configurable RPM (`60`) & daily quota (`2000`) |
 
 ## Custom Usage Example
 
 ```csharp
-[HttpPost("verify-code")]
-public IActionResult VerifyCode(string code, Guid sessionId)
+var key = $"verify-code:{sessionId}";
+var limit = rateLimiter.TryAcquire(key, maxAttempts: 5, window: TimeSpan.FromMinutes(15));
+if (!limit.IsAllowed)
 {
-    var key = $"verify-code:{sessionId}";
-    var limit = rateLimiter.TryAcquire(key, maxAttempts: 5, window: TimeSpan.FromMinutes(15));
-
-    if (!limit.IsAllowed)
-    {
-        Response.Headers.RetryAfter = Math.Ceiling(limit.RetryAfter?.TotalSeconds ?? 60).ToString("F0");
-        return StatusCode(StatusCodes.Status429TooManyRequests, new
-        {
-            message = "Too many attempts. Please try again later.",
-            retryAfterSeconds = limit.RetryAfter?.TotalSeconds
-        });
-    }
-
-    // Optional: clear counter after a valid submission
-    if (IsValid(code))
-        rateLimiter.Reset(key);
-
-    return Ok();
+    Response.Headers.RetryAfter = Math.Ceiling(limit.RetryAfter?.TotalSeconds ?? 60).ToString("F0");
+    return StatusCode(StatusCodes.Status429TooManyRequests, new { retryAfterSeconds = limit.RetryAfter?.TotalSeconds });
 }
+if (IsValid(code)) rateLimiter.Reset(key);
 ```
 
-Use `rateLimiter.GetCurrentCount(key)` to inspect the active count without consuming an attempt.
-
-## Key Files
-
-| File | Description |
-| --- | --- |
-| `src/Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimiter.cs` | Rate limiter contract |
-| `src/Merchello.Core/Shared/RateLimiting/AtomicRateLimiter.cs` | Singleton implementation & 5-min cleanup |
-| `src/Merchello.Core/Shared/RateLimiting/RateLimitBucket.cs` | Per-key lock and fixed-window counter |
-| `src/Merchello.Core/Shared/RateLimiting/Models/RateLimitResult.cs` | Result model (`Allowed` / `RateLimited`) |
-| `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs` | `"downloads"` and `"ucp"` ASP.NET Core policies |
-| `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs` | `IRateLimiter` singleton registration |
+**Key files:** `src/Merchello.Core/Shared/RateLimiting/{Interfaces/IRateLimiter,AtomicRateLimiter,RateLimitBucket,Models/RateLimitResult}.cs`, `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.{Host,Services}.cs`.
 
 ## Related Guides
 
-- [Checkout API Reference](../api/checkout-api.md)
-- [Storefront API Reference](../api/storefront-api.md)
-- [Webhook API](../api/webhook-api.md)
-- [Universal Commerce Protocol](../ucp/ucp-overview.md)
+- [Checkout API Reference](../api/checkout-api.md) | [Storefront API Reference](../api/storefront-api.md) | [Webhook API](../api/webhook-api.md) | [UCP](../ucp/ucp-overview.md)

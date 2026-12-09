@@ -10,6 +10,12 @@ import {
   preloadPermissions,
   setCurrentPermissionsUserId,
 } from "@permissions/services/permissions.store.js";
+import {
+  getActiveStoreId,
+  preloadAccessibleStores,
+  setActiveStoreUserId,
+} from "@stores/services/active-store.store.js";
+import { preloadLanguages } from "@localization/services/languages.store.js";
 
 const MERCHELLO_MODAL_WIDTH_STYLE_ID = "merchello-modal-width";
 const MERCHELLO_MODAL_DIALOG_SELECTOR = "uui-modal-dialog";
@@ -321,11 +327,14 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
       token: config?.token,
       baseUrl: config?.base ?? "",
       credentials: config?.credentials ?? "include",
+      storeId: () => getActiveStoreId(),
     });
 
-    // Preload store settings and effective permissions
+    // Preload store settings, effective permissions, accessible stores, and configured languages
     preloadSettings();
     preloadPermissions();
+    preloadAccessibleStores();
+    preloadLanguages();
   });
 
   _host.consumeContext(UMB_CURRENT_USER_CONTEXT, (currentUserContext) => {
@@ -334,6 +343,7 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
     if (!currentUserContext) return;
     currentUserSubscription = currentUserContext.unique.subscribe((unique) => {
       setCurrentPermissionsUserId(unique);
+      setActiveStoreUserId(unique);
     });
   });
 };

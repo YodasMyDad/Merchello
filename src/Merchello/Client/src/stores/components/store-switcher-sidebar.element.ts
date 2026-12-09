@@ -1,0 +1,465 @@
+import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
+import { formatStoreModeLabel, type StoreSummaryDto } from "@stores/types/store.types.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+
+/**
+ * Pinned sidebar Store Switcher rendered at the top of the Merchello section sidebar
+ * ONLY when 2+ active stores exist (gated by Merchello.Condition.MultiStore).
+ * Users restricted to a single store see a compact read-only badge.
+ */
+@customElement("merchello-store-switcher-sidebar")
+export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitElement) {
+  @state() private _open = false;
+  @state() private _search = "";
+  @state() private _isSwitching = false;
+
+  #storeController = new MerchelloActiveStoreController(this);
+  #permissions = new MerchelloPermissionsController(this);
+  #modalManager?: UmbModalManagerContext;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
+    });
+  }
+
+  #onDocumentClick = (event: MouseEvent): void => {
+    if (!this._open) return;
+    const path = event.composedPath();
+    if (!path.includes(this)) {
+      this._open = false;
+    }
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener("click", this.#onDocumentClick);
+  }
+
+  override disconnectedCallback(): void {
+    document.removeEventListener("click", this.#onDocumentClick);
+    super.disconnectedCallback();
+  }
+
+  private get _isAllStoresSelected(): boolean {
+    return (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+  }
+
+  private get _filteredStores(): StoreSummaryDto[] {
+    const query = this._search.trim().toLowerCase();
+    const stores = this.#storeController.stores;
+    if (!query) return stores;
+    return stores.filter(
+      (store) =>
+        store.displayName.toLowerCase().includes(query) ||
+        store.storeKey.toLowerCase().includes(query) ||
+        store.storeCurrencyCode.toLowerCase().includes(query),
+    );
+  }
+
+  private async _selectStore(storeId: string): Promise<void> {
+    if (this._isSwitching) return;
+    this._open = false;
+    this._search = "";
+
+    if ((this.#storeController.activeStoreId ?? "").toLowerCase() === storeId.toLowerCase()) {
+      return;
+    }
+
+    if (typeof window !== "undefined") {
+      const beforeDetail = {
+        fromStoreId: this.#storeController.activeStoreId,
+        toStoreId: storeId,
+        isDirty: false,
+      };
+      const beforeEvent = new CustomEvent("merchello:before-store-change", {
+        cancelable: true,
+        detail: beforeDetail,
+      });
+      const notCancelled = window.dispatchEvent(beforeEvent);
+      const needsConfirm = !notCancelled || beforeDetail.isDirty;
+      if (needsConfirm && this.#modalManager) {
+        const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+          data: {
+            headline: "Discard Unsaved Changes?",
+            content:
+              "You have unsaved changes in the current workspace. Switching stores will discard them. Continue?",
+            confirmLabel: "Switch Store",
+            color: "danger",
+          },
+        });
+        try {
+          await modal.onSubmit();
+        } catch {
+          return;
+        }
+      } else if (!notCancelled) {
+        return;
+      }
+    }
+
+    this._isSwitching = true;
+    try {
+      await this.#storeController.switchStore(storeId);
+      this._navigateOutOfDetailRouteIfNeeded();
+    } finally {
+      this._isSwitching = false;
+    }
+  }
+
+  /**
+   * When switching stores while viewing an individual store-scoped entity detail view
+   * (such as /edit/orders/{guid}), return cleanly to its parent list view so stale
+   * records from the previous store are not left open.
+   */
+  private _navigateOutOfDetailRouteIfNeeded(): void {
+    if (typeof window === "undefined") return;
+    const path = window.location.pathname;
+    const detailMatch = path.match(/^(\/umbraco\/section\/merchello\/workspace\/merchello-[^/]+\/edit\/[^/]+)\/[0-9a-f-]{36}/i);
+    if (detailMatch && detailMatch[1]) {
+      window.history.pushState(null, "", detailMatch[1]);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+  }
+
+  private _navigateToManageStores(): void {
+    this._open = false;
+    if (typeof window === "undefined") return;
+    const target = "/umbraco/section/merchello/workspace/merchello-stores/edit/stores";
+    window.history.pushState(null, "", target);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+
+  override render() {
+    const { isMultiStore, canSwitchStores, canViewAllStores, activeStore, stores } =
+      this.#storeController;
+    if (!isMultiStore || stores.length === 0) {
+      return nothing;
+    }
+
+    const displayName = this._isAllStoresSelected
+      ? "All Stores"
+      : (activeStore?.displayName ?? stores[0].displayName);
+    const currencyBadge = this._isAllStoresSelected
+      ? `${stores.length} stores`
+      : (activeStore?.storeCurrencyCode ?? stores[0].storeCurrencyCode);
+    const modeLabel = this._isAllStoresSelected
+      ? "Aggregate"
+      : formatStoreModeLabel(activeStore?.storeMode ?? stores[0].storeMode);
+
+    if (!canSwitchStores) {
+      return html`
+        <div class="switcher-wrapper">
+          <div class="store-badge-readonly" title="Assigned store">
+            <uui-icon name="icon-globe-alt"></uui-icon>
+            <div class="store-meta">
+              <span class="store-name">${displayName}</span>
+              <span class="store-sub">${currencyBadge} · ${modeLabel}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const showSearch = stores.length >= 5;
+    const canManageStores = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsRead);
+
+    return html`
+      <div class="switcher-wrapper">
+        <button
+          type="button"
+          class="switcher-trigger"
+          aria-haspopup="listbox"
+          aria-expanded=${this._open ? "true" : "false"}
+          ?disabled=${this._isSwitching}
+          @click=${() => {
+            this._open = !this._open;
+          }}
+        >
+          <uui-icon name="icon-globe-alt" class="store-icon"></uui-icon>
+          <div class="store-meta">
+            <span class="store-name">${displayName}</span>
+            <span class="store-sub">${currencyBadge} · ${modeLabel}</span>
+          </div>
+          <uui-icon name=${this._open ? "icon-navigation-up" : "icon-navigation-down"} class="caret"></uui-icon>
+        </button>
+
+        ${this._open
+          ? html`
+              <div class="switcher-menu" role="listbox" aria-label="Select store">
+                ${showSearch
+                  ? html`
+                      <div class="search-wrap">
+                        <uui-input
+                          label="Filter stores"
+                          placeholder="Search stores..."
+                          .value=${this._search}
+                          @input=${(e: Event) => {
+                            this._search = (e.target as HTMLInputElement).value;
+                          }}
+                        ></uui-input>
+                      </div>
+                    `
+                  : nothing}
+
+                ${canViewAllStores
+                  ? html`
+                      <button
+                        type="button"
+                        role="option"
+                        class="menu-option ${this._isAllStoresSelected ? "active" : ""}"
+                        aria-selected=${this._isAllStoresSelected ? "true" : "false"}
+                        @click=${() => void this._selectStore(ALL_STORES_TOKEN)}
+                      >
+                        <div class="option-text">
+                          <span class="option-name">All Stores</span>
+                          <span class="option-detail">Aggregate view (${stores.length} stores)</span>
+                        </div>
+                        ${this._isAllStoresSelected
+                          ? html`<uui-icon name="icon-check" class="check-icon"></uui-icon>`
+                          : nothing}
+                      </button>
+                      <div class="divider"></div>
+                    `
+                  : nothing}
+
+                <div class="options-scroll">
+                  ${this._filteredStores.map((store) => {
+                    const isSelected =
+                      !this._isAllStoresSelected &&
+                      (this.#storeController.activeStoreId ?? "").toLowerCase() ===
+                        store.id.toLowerCase();
+                    return html`
+                      <button
+                        type="button"
+                        role="option"
+                        class="menu-option ${isSelected ? "active" : ""}"
+                        aria-selected=${isSelected ? "true" : "false"}
+                        @click=${() => void this._selectStore(store.id)}
+                      >
+                        <div class="option-text">
+                          <span class="option-name">${store.displayName}</span>
+                          <span class="option-detail">
+                            ${store.storeCurrencyCode} · ${formatStoreModeLabel(store.storeMode)}
+                            ${store.isDefault ? " · Default" : ""}
+                          </span>
+                        </div>
+                        ${isSelected
+                          ? html`<uui-icon name="icon-check" class="check-icon"></uui-icon>`
+                          : nothing}
+                      </button>
+                    `;
+                  })}
+                  ${this._filteredStores.length === 0
+                    ? html`<div class="empty-search">No matching stores</div>`
+                    : nothing}
+                </div>
+
+                ${canManageStores
+                  ? html`
+                      <div class="divider"></div>
+                      <button
+                        type="button"
+                        class="manage-link"
+                        @click=${() => this._navigateToManageStores()}
+                      >
+                        <uui-icon name="icon-settings"></uui-icon>
+                        <span>Manage Stores</span>
+                      </button>
+                    `
+                  : nothing}
+              </div>
+            `
+          : nothing}
+      </div>
+    `;
+  }
+
+  static override readonly styles = css`
+    :host {
+      display: block;
+      padding: var(--uui-size-space-3, 12px) var(--uui-size-space-4, 16px) var(--uui-size-space-2, 8px);
+      border-bottom: 1px solid var(--uui-color-border, #e9e9eb);
+      position: relative;
+      z-index: 20;
+    }
+
+    .switcher-wrapper {
+      position: relative;
+    }
+
+    .switcher-trigger,
+    .store-badge-readonly {
+      width: 100%;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3, 10px);
+      padding: var(--uui-size-space-2, 8px) var(--uui-size-space-3, 10px);
+      border-radius: var(--uui-border-radius, 4px);
+      border: 1px solid var(--uui-color-border, #d8d7d9);
+      background: var(--uui-color-surface, #fff);
+      color: var(--uui-color-text, #1b264f);
+      text-align: left;
+      font: inherit;
+    }
+
+    .switcher-trigger {
+      cursor: pointer;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .switcher-trigger:hover {
+      border-color: var(--uui-color-interactive, #3544b1);
+      background: var(--uui-color-surface-emphasis, #f6f6f7);
+    }
+
+    .store-icon {
+      flex-shrink: 0;
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .store-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      line-height: 1.25;
+    }
+
+    .store-name {
+      font-weight: 600;
+      font-size: 0.875rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .store-sub {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt, #6b7280);
+    }
+
+    .caret {
+      flex-shrink: 0;
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt, #6b7280);
+    }
+
+    .switcher-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      background: var(--uui-color-surface, #fff);
+      border: 1px solid var(--uui-color-border, #d8d7d9);
+      border-radius: var(--uui-border-radius, 4px);
+      box-shadow: var(--uui-shadow-depth-3, 0 4px 16px rgba(0, 0, 0, 0.14));
+      padding: var(--uui-size-space-2, 6px);
+      z-index: 100;
+    }
+
+    .search-wrap {
+      margin-bottom: var(--uui-size-space-2, 6px);
+    }
+
+    .search-wrap uui-input {
+      width: 100%;
+    }
+
+    .options-scroll {
+      max-height: 240px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .menu-option,
+    .manage-link {
+      width: 100%;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2, 8px);
+      padding: var(--uui-size-space-2, 6px) var(--uui-size-space-3, 8px);
+      border: none;
+      border-radius: var(--uui-border-radius, 3px);
+      background: transparent;
+      color: var(--uui-color-text, #1b264f);
+      cursor: pointer;
+      text-align: left;
+      font: inherit;
+    }
+
+    .menu-option:hover,
+    .manage-link:hover {
+      background: var(--uui-color-surface-emphasis, #f3f3f5);
+    }
+
+    .menu-option.active {
+      background: var(--uui-color-selected-emphasis, #eef0fb);
+    }
+
+    .option-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .option-name {
+      font-weight: 600;
+      font-size: 0.85rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .option-detail {
+      font-size: 0.72rem;
+      color: var(--uui-color-text-alt, #6b7280);
+    }
+
+    .check-icon {
+      flex-shrink: 0;
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--uui-color-border, #e9e9eb);
+      margin: var(--uui-size-space-2, 6px) 0;
+    }
+
+    .manage-link {
+      justify-content: flex-start;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--uui-color-interactive, #3544b1);
+    }
+
+    .empty-search {
+      padding: var(--uui-size-space-3, 10px);
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--uui-color-text-alt, #6b7280);
+    }
+  `;
+}
+
+export default MerchelloStoreSwitcherSidebarElement;
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-store-switcher-sidebar": MerchelloStoreSwitcherSidebarElement;
+  }
+}

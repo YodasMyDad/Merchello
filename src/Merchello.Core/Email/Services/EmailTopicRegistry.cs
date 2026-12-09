@@ -4,6 +4,8 @@ using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -40,6 +42,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Triggered when an order's status changes. Use for status update emails.",
                 Category = "Orders",
                 NotificationType = typeof(OrderStatusChangedNotification)
+            },
+            [Constants.EmailTopics.OrderCustomStatusChanged] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.OrderCustomStatusChanged,
+                DisplayName = "Order Custom Status Changed",
+                Description = "Triggered when a merchant-defined custom sub-status is assigned to or changed on an order.",
+                Category = "Orders",
+                NotificationType = typeof(OrderCustomStatusChangedNotification)
             },
             [Constants.EmailTopics.OrderCancelled] = new EmailTopic
             {
@@ -284,6 +294,34 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Triggered when an order is ready to be sent to a supplier. Use for supplier notification emails with order details.",
                 Category = "Fulfilment",
                 NotificationType = typeof(SupplierOrderNotification)
+            },
+
+            // Gift Cards
+            [Constants.EmailTopics.GiftCardDelivered] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.GiftCardDelivered,
+                DisplayName = "Gift Card Delivered",
+                Description = "Triggered when a digital gift card is activated and ready to deliver to the recipient.",
+                Category = "Gift Cards",
+                NotificationType = typeof(GiftCardActivatedNotification)
+            },
+            [Constants.EmailTopics.GiftCardExpiring] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.GiftCardExpiring,
+                DisplayName = "Gift Card Expiring Soon",
+                Description = "Triggered before a gift card with remaining balance expires.",
+                Category = "Gift Cards",
+                NotificationType = typeof(GiftCardExpiringNotification)
+            },
+
+            // Draft Orders
+            [Constants.EmailTopics.DraftOrderPaymentLink] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.DraftOrderPaymentLink,
+                DisplayName = "Draft Order Payment Link / Quote",
+                Description = "Triggered when a hosted payment link is generated and sent to a customer for a draft order.",
+                Category = "Orders",
+                NotificationType = typeof(DraftOrderLinkSentNotification)
             }
         };
     }

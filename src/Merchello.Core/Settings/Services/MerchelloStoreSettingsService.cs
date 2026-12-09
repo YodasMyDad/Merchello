@@ -37,10 +37,13 @@ public class MerchelloStoreSettingsService(
     IHttpContextAccessor httpContextAccessor,
     IMediaUrlResolver mediaUrlResolver,
     ILogger<MerchelloStoreSettingsService> logger,
-    IOptionsMonitor<ProtocolSettings>? protocolOptions = null) : IMerchelloStoreSettingsService
+    IOptionsMonitor<ProtocolSettings>? protocolOptions = null,
+    IStoreContext? storeContext = null) : IMerchelloStoreSettingsService
 {
     private const string DefaultStoreKey = "default";
     private const string ProtocolsCacheTag = "protocols";
+
+    private string GetActiveStoreKey() => NormalizeStoreKey(storeContext?.CurrentStoreKey);
     private const string DefaultOrderTermsCheckboxText =
         "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}";
 
@@ -62,8 +65,8 @@ public class MerchelloStoreSettingsService(
 
     public async Task<StoreConfigurationDto> GetStoreConfigurationAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(DefaultStoreKey, ct);
-        var isCurrencyLocked = await HasAnyInvoicesAsync(ct);
+        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
+        var isCurrencyLocked = await HasAnyInvoicesAsync(store, ct);
         return MapToConfigurationDto(store, isCurrencyLocked);
     }
 
@@ -72,7 +75,7 @@ public class MerchelloStoreSettingsService(
 
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -98,7 +101,17 @@ public class MerchelloStoreSettingsService(
         merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
         merchello.DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry, existsInDb);
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
+        merchello.InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate);
+        merchello.OrderRoundingMode = store.OrderRoundingMode;
+        merchello.TaxCalculationSource = store.TaxCalculationSource;
+        merchello.MeasurementSystem = store.MeasurementSystem;
+        merchello.FreezeBasketPrices = store.FreezeBasketPrices;
+        merchello.PriceFreezeDurationMinutes = store.PriceFreezeDurationMinutes > 0 ? store.PriceFreezeDurationMinutes : 1440;
         merchello.DisplayPricesIncTax = store.DisplayPricesIncTax;
+        merchello.PricesIncludeTax = store.PricesIncludeTax;
+        merchello.ShippingPricesIncludeTax = store.ShippingPricesIncludeTax;
+        merchello.EnableCrossBorderDynamicVat = store.EnableCrossBorderDynamicVat;
+        merchello.HomeTaxCountryCode = NullIfWhiteSpace(store.HomeTaxCountryCode)?.ToUpperInvariant();
         merchello.ShowStockLevels = store.ShowStockLevels;
         merchello.LowStockThreshold = store.LowStockThreshold;
         merchello.Store.Name = store.StoreName;
@@ -207,27 +220,37 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
-        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var normalizedStoreKey = GetActiveStoreKey();
+        if (!string.IsNullOrWhiteSpace(configuration.StoreKey))
+        {
+            var requestedStoreKey = NormalizeStoreKey(configuration.StoreKey);
+            if (!string.Equals(requestedStoreKey, normalizedStoreKey, StringComparison.OrdinalIgnoreCase))
+            {
+                result.AddErrorMessage(
+                    $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{normalizedStoreKey}'. Reload settings and try again.");
+                return result;
+            }
+        }
+
+        var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
         var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
         var isCurrencyChanging = requestedCurrency != null &&
             !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
 
-        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
         {
             result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
             return result;
         }
 
-        // Single-store configuration always persists under the canonical default key
-        // so client payloads cannot create unreachable orphan rows.
-        const string normalizedStoreKey = DefaultStoreKey;
-
         var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, existingStore, ct);
         EnsureStoreSections(persisted);
 
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
         if (isCurrencyChanging)
         {
@@ -244,7 +267,7 @@ public class MerchelloStoreSettingsService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
 
         var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
             normalizedStoreKey,
@@ -314,7 +337,11 @@ public class MerchelloStoreSettingsService(
                 }
 
                 store.DateUpdatedUtc = now;
-                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                var isDefaultStore = store.IsDefault || string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+                var hasInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefaultStore ? (i.StoreId == null || i.StoreId == store.Id) : i.StoreId == store.Id)
+                    .AnyAsync(ct);
                 return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
             },
             ct);
@@ -326,7 +353,9 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(outcome.Store);
         outcome.Store.IsPersistedInDatabase = true;
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
 
         logger.LogInformation("Switched store mode to {StoreMode}", targetMode);
         result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
@@ -353,17 +382,17 @@ public class MerchelloStoreSettingsService(
         var normalizedCurrency = NormalizeCurrencyCode(parameters.StoreCurrencyCode)!;
         var normalizedCountry = NormalizeCountryCode(parameters.DefaultShippingCountry);
 
-        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var normalizedStoreKey = GetActiveStoreKey();
+        var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
         var isCurrencyChanging = !string.Equals(normalizedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
-        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
         {
             result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
             return result;
         }
 
-        const string normalizedStoreKey = DefaultStoreKey;
         var now = DateTime.UtcNow;
 
         var persisted = await ExecuteStoreWriteWithRetryAsync(
@@ -408,7 +437,9 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(persisted);
         persisted.IsPersistedInDatabase = true;
+        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
         if (isCurrencyChanging)
         {
@@ -429,7 +460,7 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<StoreConfigurationDto>> MarkSetupSkippedAsync(CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
         var now = DateTime.UtcNow;
 
         var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
@@ -459,7 +490,11 @@ public class MerchelloStoreSettingsService(
                 }
 
                 store.DateUpdatedUtc = now;
-                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                var isDefaultStore = store.IsDefault || string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+                var hasInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefaultStore ? (i.StoreId == null || i.StoreId == store.Id) : i.StoreId == store.Id)
+                    .AnyAsync(ct);
                 return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
             },
             ct);
@@ -474,7 +509,7 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<bool>> SetGettingStartedDismissedAsync(bool dismissed, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
-        const string normalizedStoreKey = DefaultStoreKey;
+        var normalizedStoreKey = GetActiveStoreKey();
         var resolvedStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var now = DateTime.UtcNow;
 
@@ -508,6 +543,14 @@ public class MerchelloStoreSettingsService(
                 PreserveAutoDetectedStoreState(store, resolvedStore, now);
                 ApplyConfiguration(configuration, store);
                 store.StoreKey = normalizedStoreKey;
+                if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    store.IsDefault = true;
+                }
+                if (string.IsNullOrWhiteSpace(store.DisplayName))
+                {
+                    store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName) ? normalizedStoreKey : store.StoreName;
+                }
                 store.DateUpdatedUtc = now;
                 return Task.CompletedTask;
             },
@@ -686,6 +729,12 @@ public class MerchelloStoreSettingsService(
                     var existing = await db.MerchelloStores
                         .AsNoTracking()
                         .FirstOrDefaultAsync(x => x.StoreKey == normalized, token);
+                    if (existing == null && Guid.TryParse(normalized, out var parsedStoreId))
+                    {
+                        existing = await db.MerchelloStores
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(x => x.Id == parsedStoreId, token);
+                    }
 
                     var existsInDb = existing != null;
                     if (existing != null)
@@ -693,8 +742,9 @@ public class MerchelloStoreSettingsService(
                         existing.IsPersistedInDatabase = true;
                     }
 
-                    // Auto-detect existing upgraded/seeded stores when setup hasn't explicitly completed.
-                    if (existing == null || !existing.SetupCompleted)
+                    // Auto-detect existing upgraded/seeded stores ONLY for the default store when setup hasn't explicitly completed.
+                    if (string.Equals(normalized, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+                        (existing == null || !existing.SetupCompleted))
                     {
                         var warehouseIds = await db.Warehouses
                             .AsNoTracking()
@@ -801,13 +851,23 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<bool> HasAnyInvoicesAsync(CancellationToken ct)
+    private async Task<bool> HasAnyInvoicesAsync(MerchelloStore? store, CancellationToken ct)
     {
         try
         {
+            var isDefault = store == null ||
+                            store.IsDefault ||
+                            string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+            var storeId = store?.Id ?? Guid.Empty;
+
             using var scope = efCoreScopeProvider.CreateScope();
             var task = scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices.AsNoTracking().AnyAsync(ct));
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => isDefault
+                        ? (i.StoreId == null || i.StoreId == storeId)
+                        : i.StoreId == storeId)
+                    .AnyAsync(ct));
             var hasInvoices = task != null && await task;
             scope.Complete();
             return hasInvoices;
@@ -853,6 +913,12 @@ public class MerchelloStoreSettingsService(
             Store = new StoreConfigurationStorePanelDto
             {
                 InvoiceNumberPrefix = store.InvoiceNumberPrefix,
+                InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate),
+                OrderRoundingMode = store.OrderRoundingMode,
+                TaxCalculationSource = store.TaxCalculationSource,
+                MeasurementSystem = store.MeasurementSystem,
+                FreezeBasketPrices = store.FreezeBasketPrices,
+                PriceFreezeDurationMinutes = store.PriceFreezeDurationMinutes > 0 ? store.PriceFreezeDurationMinutes : 1440,
                 Name = store.StoreName,
                 Email = store.StoreEmail,
                 Phone = store.StorePhone,
@@ -862,6 +928,10 @@ public class MerchelloStoreSettingsService(
                 LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
                     ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.LogoUrl) : null),
                 DisplayPricesIncTax = store.DisplayPricesIncTax,
+                PricesIncludeTax = store.PricesIncludeTax,
+                ShippingPricesIncludeTax = store.ShippingPricesIncludeTax,
+                EnableCrossBorderDynamicVat = store.EnableCrossBorderDynamicVat,
+                HomeTaxCountryCode = NullIfWhiteSpace(store.HomeTaxCountryCode)?.ToUpperInvariant(),
                 ShowStockLevels = store.ShowStockLevels,
                 LowStockThreshold = store.LowStockThreshold,
                 StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode),
@@ -1046,6 +1116,17 @@ public class MerchelloStoreSettingsService(
             if (invoicePrefix != null && invoicePrefix.Length > MaxInvoiceNumberPrefixLength)
             {
                 result.AddErrorMessage($"Invoice number prefix must be {MaxInvoiceNumberPrefixLength} characters or fewer.");
+            }
+
+            var invoiceTemplate = NullIfWhiteSpace(storePanel.InvoiceNumberTemplate);
+            if (invoiceTemplate != null && invoiceTemplate.Length > 100)
+            {
+                result.AddErrorMessage("Invoice number template must be 100 characters or fewer.");
+            }
+
+            if (storePanel.PriceFreezeDurationMinutes < 1 || storePanel.PriceFreezeDurationMinutes > 43200)
+            {
+                result.AddErrorMessage("Price freeze duration must be between 1 and 43200 minutes (30 days).");
             }
 
             var storeName = NullIfWhiteSpace(storePanel.Name);
@@ -1355,7 +1436,26 @@ public class MerchelloStoreSettingsService(
         store.InvoiceNumberPrefix = string.IsNullOrWhiteSpace(storePanel.InvoiceNumberPrefix)
             ? "INV-"
             : storePanel.InvoiceNumberPrefix.Trim();
+        store.InvoiceNumberTemplate = NullIfWhiteSpace(storePanel.InvoiceNumberTemplate);
+        store.OrderRoundingMode = Enum.IsDefined(storePanel.OrderRoundingMode)
+            ? storePanel.OrderRoundingMode
+            : OrderRoundingMode.Default;
+        store.TaxCalculationSource = Enum.IsDefined(storePanel.TaxCalculationSource)
+            ? storePanel.TaxCalculationSource
+            : TaxCalculationSource.Destination;
+        store.MeasurementSystem = Enum.IsDefined(storePanel.MeasurementSystem)
+            ? storePanel.MeasurementSystem
+            : MeasurementSystem.Metric;
+        store.FreezeBasketPrices = storePanel.FreezeBasketPrices;
+        store.PriceFreezeDurationMinutes = Math.Clamp(
+            storePanel.PriceFreezeDurationMinutes > 0 ? storePanel.PriceFreezeDurationMinutes : 1440,
+            1,
+            43200);
         store.DisplayPricesIncTax = storePanel.DisplayPricesIncTax;
+        store.PricesIncludeTax = storePanel.PricesIncludeTax;
+        store.ShippingPricesIncludeTax = storePanel.ShippingPricesIncludeTax;
+        store.EnableCrossBorderDynamicVat = storePanel.EnableCrossBorderDynamicVat;
+        store.HomeTaxCountryCode = NormalizeCountryCode(storePanel.HomeTaxCountryCode);
         store.ShowStockLevels = storePanel.ShowStockLevels;
         store.LowStockThreshold = Math.Max(0, storePanel.LowStockThreshold);
         store.StoreName = NullIfWhiteSpace(storePanel.Name) ?? string.Empty;
@@ -1496,6 +1596,12 @@ public class MerchelloStoreSettingsService(
             EnableProductRendering = source.EnableProductRendering,
             InstallSeedData = source.InstallSeedData,
             InvoiceNumberPrefix = source.InvoiceNumberPrefix,
+            InvoiceNumberTemplate = source.InvoiceNumberTemplate,
+            OrderRoundingMode = source.OrderRoundingMode,
+            TaxCalculationSource = source.TaxCalculationSource,
+            MeasurementSystem = source.MeasurementSystem,
+            FreezeBasketPrices = source.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = source.PriceFreezeDurationMinutes,
             Store = source.Store == null
                 ? new StoreSettings()
                 : new StoreSettings
@@ -1520,6 +1626,10 @@ public class MerchelloStoreSettingsService(
             StoreCurrencyCode = source.StoreCurrencyCode,
             DefaultShippingCountry = source.DefaultShippingCountry,
             DisplayPricesIncTax = source.DisplayPricesIncTax,
+            PricesIncludeTax = source.PricesIncludeTax,
+            ShippingPricesIncludeTax = source.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = source.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = source.HomeTaxCountryCode,
             ShowStockLevels = source.ShowStockLevels,
             DefaultRounding = source.DefaultRounding,
             OrderGroupingStrategy = source.OrderGroupingStrategy,
@@ -1901,7 +2011,17 @@ public class MerchelloStoreSettingsService(
             StoreCurrencyCode = NormalizeCurrencyCode(baseMerchello.StoreCurrencyCode),
             DefaultShippingCountry = NormalizeCountryCode(baseMerchello.DefaultShippingCountry),
             InvoiceNumberPrefix = NullIfWhiteSpace(baseMerchello.InvoiceNumberPrefix) ?? "INV-",
+            InvoiceNumberTemplate = NullIfWhiteSpace(baseMerchello.InvoiceNumberTemplate),
+            OrderRoundingMode = baseMerchello.OrderRoundingMode,
+            TaxCalculationSource = baseMerchello.TaxCalculationSource,
+            MeasurementSystem = baseMerchello.MeasurementSystem,
+            FreezeBasketPrices = baseMerchello.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = baseMerchello.PriceFreezeDurationMinutes > 0 ? baseMerchello.PriceFreezeDurationMinutes : 1440,
             DisplayPricesIncTax = baseMerchello.DisplayPricesIncTax,
+            PricesIncludeTax = baseMerchello.PricesIncludeTax,
+            ShippingPricesIncludeTax = baseMerchello.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = baseMerchello.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = NormalizeCountryCode(baseMerchello.HomeTaxCountryCode),
             ShowStockLevels = baseMerchello.ShowStockLevels,
             LowStockThreshold = Math.Max(0, baseMerchello.LowStockThreshold),
             StoreName = NullIfWhiteSpace(baseStore.Name) ?? string.Empty,

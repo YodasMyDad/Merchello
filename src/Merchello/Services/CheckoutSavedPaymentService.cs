@@ -5,12 +5,16 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Security;
@@ -31,7 +35,9 @@ public class CheckoutSavedPaymentService(
     ICheckoutPaymentGuardService guardService,
     ILogger<CheckoutSavedPaymentService> logger,
     ICheckoutSessionService? checkoutSessionService = null,
-    IStorefrontContextService? storefrontContextService = null) : ICheckoutSavedPaymentService
+    IStorefrontContextService? storefrontContextService = null,
+    IGiftCardService? giftCardService = null,
+    ICurrencyService? currencyService = null) : ICheckoutSavedPaymentService
 {
     private static readonly SemaphoreSlim[] SavedCheckoutInvoiceLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -46,14 +52,28 @@ public class CheckoutSavedPaymentService(
 
         var methods = await providerManager.GetCheckoutPaymentMethodsAsync(cancellationToken);
         var providers = await providerManager.GetEnabledProvidersAsync(cancellationToken);
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        var hasSubscriptions = guardService.BasketHasSubscriptionProducts(currentBasket);
 
-        foreach (var method in methods.Where(m => m.IconMediaKey.HasValue))
+        var filteredMethods = methods.Where(m =>
+        {
+            if (!hasSubscriptions)
+            {
+                return true;
+            }
+
+            var provider = providers.FirstOrDefault(p =>
+                p.Metadata.Alias.Equals(m.ProviderAlias, StringComparison.OrdinalIgnoreCase));
+            return provider != null && guardService.ProviderSupportsSubscriptions(provider);
+        }).ToList();
+
+        foreach (var method in filteredMethods.Where(m => m.IconMediaKey.HasValue))
         {
             method.IconMediaUrl = guardService.ResolveMediaUrl(method.IconMediaKey!.Value);
         }
 
-        result.Providers = methods.ToList();
-        result.CanSavePaymentMethods = methods.Any(m => m.SupportsVaulting);
+        result.Providers = filteredMethods;
+        result.CanSavePaymentMethods = filteredMethods.Any(m => m.SupportsVaulting);
 
         var member = await memberManager.GetCurrentMemberAsync();
         if (member != null)
@@ -72,6 +92,11 @@ public class CheckoutSavedPaymentService(
 
                     if (provider?.Metadata.SupportsVaultedPayments != true
                         || provider.Setting?.IsVaultingEnabled != true)
+                    {
+                        continue;
+                    }
+
+                    if (hasSubscriptions && !guardService.ProviderSupportsSubscriptions(provider))
                     {
                         continue;
                     }
@@ -156,6 +181,22 @@ public class CheckoutSavedPaymentService(
             new GetBasketParameters(),
             cancellationToken);
 
+        var savedProvider = await providerManager.GetProviderAsync(
+            savedMethod.ProviderAlias,
+            requireEnabled: true,
+            cancellationToken);
+        if (savedProvider == null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = $"Payment provider '{savedMethod.ProviderAlias}' is not available."
+            });
+        }
+
+        // Resolve the storefront method alias matching this saved payment method type (e.g. "cards")
+        var resolvedSavedMethodAlias = ResolveSavedMethodAlias(savedProvider, savedMethod.MethodType);
+
         Invoice? invoice = null;
         CheckoutSession? session = null;
         var invoiceCreatedInThisRequest = false;
@@ -170,6 +211,11 @@ public class CheckoutSavedPaymentService(
                     Success = false,
                     ErrorMessage = "Invoice not found."
                 });
+            }
+
+            if (currentBasket != null && checkoutSessionService != null)
+            {
+                session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
             }
         }
         else
@@ -231,6 +277,37 @@ public class CheckoutSavedPaymentService(
                         CurrencySymbol = currencyCtx.CurrencySymbol
                     }, cancellationToken);
                 }
+            }
+
+            // Ensure payment method fee matches the submitted saved method's provider & method alias before reusing/creating invoice
+            if (!string.Equals(session.SelectedPaymentProviderAlias, savedMethod.ProviderAlias, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(session.SelectedPaymentMethodAlias, resolvedSavedMethodAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                session.SelectedPaymentProviderAlias = savedMethod.ProviderAlias;
+                session.SelectedPaymentMethodAlias = resolvedSavedMethodAlias;
+                if (checkoutSessionService != null)
+                {
+                    await checkoutSessionService.SaveSelectedPaymentMethodAsync(
+                        currentBasket.Id,
+                        savedMethod.ProviderAlias,
+                        resolvedSavedMethodAlias,
+                        cancellationToken);
+                }
+
+                var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)
+                    ? currentBasket.Shipping
+                    : (decimal?)null;
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = currentBasket,
+                    CountryCode = session.ShippingAddress.CountryCode ?? currentBasket.ShippingAddress.CountryCode,
+                    RegionCode = session.ShippingAddress.CountyState?.RegionCode ?? currentBasket.ShippingAddress.CountyState?.RegionCode,
+                    ShippingAmountOverride = shippingOverride,
+                    SelectedPaymentProviderAlias = savedMethod.ProviderAlias,
+                    SelectedPaymentMethodAlias = resolvedSavedMethodAlias
+                }, cancellationToken);
+                currentBasket.DateUpdated = DateTime.UtcNow;
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, cancellationToken);
             }
 
             invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
@@ -306,6 +383,35 @@ public class CheckoutSavedPaymentService(
 
         var invoiceId = invoice.Id;
 
+        var isSavedSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
+                                       guardService.InvoiceHasSubscriptionProducts(invoice);
+        if (isSavedSubscriptionOrder && !guardService.ProviderSupportsSubscriptions(savedProvider))
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                ErrorMessage = "The selected saved payment method does not support recurring subscriptions. Please choose a supported payment method."
+            });
+        }
+
+        var savedConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+            currentBasket,
+            invoice,
+            request.AcceptedTerms,
+            request.AcceptedRecurringBilling,
+            requireConsent: true,
+            cancellationToken);
+        if (savedConsentError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                ErrorMessage = savedConsentError
+            });
+        }
+
         var savedPayableError = guardService.ValidateInvoicePayable(invoice);
         if (savedPayableError != null)
         {
@@ -338,28 +444,177 @@ public class CheckoutSavedPaymentService(
             }
         }
 
+        var redeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+        var savedChargeAmount = invoice.Total;
+        if (giftCardService != null && session != null && session.AppliedGiftCards.Count > 0)
+        {
+            var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                giftCardService,
+                paymentService,
+                invoice,
+                session,
+                redeemedGiftCards,
+                cancellationToken);
+            if (!gcOutcome.Success)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                });
+            }
+
+            savedChargeAmount = gcOutcome.RemainingBalanceDue;
+            if (savedChargeAmount <= 0m)
+            {
+                if (isSavedSubscriptionOrder)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoiceId,
+                        redeemedGiftCards,
+                        CancellationToken.None);
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
+                    });
+                }
+
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
+                guardService.SetConfirmationToken(invoiceId);
+                guardService.ClearBasketCookieAndSession();
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = true,
+                    InvoiceId = invoiceId,
+                    PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
+                    TransactionId = $"gc-full-{invoiceId:N}",
+                    RedirectUrl = $"/checkout/confirmation/{invoiceId}",
+                    HasPostPurchaseOffers = false
+                });
+            }
+        }
+        else
+        {
+            var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+            savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
+        }
+
+        var fallbackIdempotencyInput = invoiceId + ":" + request.SavedPaymentMethodId + ":" +
+            (request.IdempotencyKey ?? string.Empty);
+        var fallbackHashBytes = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(fallbackIdempotencyInput));
+        var fallbackTransactionId = "saved_" + Convert.ToHexString(fallbackHashBytes)[..16].ToLowerInvariant();
+        var paymentRecordDescription = $"Saved payment for Invoice #{invoice.InvoiceNumber}";
+
         var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
         await savedInvoiceLock.WaitAsync(cancellationToken);
         CrudResult<Payment> recordResult;
         string transactionId;
+        var primaryPaymentCommitted = false;
         try
         {
+            CrudResult<Payment>? recordedInsideLock = null;
             var chargeResult = await savedPaymentMethodService.ChargeAsync(
                 new ChargeSavedMethodParameters
                 {
                     SavedPaymentMethodId = request.SavedPaymentMethodId,
                     InvoiceId = invoiceId,
-                    Amount = invoice.Total,
+                    Amount = savedChargeAmount,
                     Description = $"Payment for Invoice #{invoice.InvoiceNumber}",
-                    IdempotencyKey = request.IdempotencyKey
+                    IdempotencyKey = request.IdempotencyKey,
+                    RecordPaymentInsideLock = true,
+                    FallbackTransactionId = fallbackTransactionId,
+                    PaymentRecordDescription = paymentRecordDescription,
+                    OnPaymentRecorded = recorded => recordedInsideLock = recorded,
+                    ConfirmedPaymentIntentId = request.ConfirmedPaymentIntentId
                 },
                 cancellationToken);
+
+            // Surface on-session 3DS / SCA challenges cleanly to the checkout client without compensating gift cards prematurely
+            if (chargeResult.ResultObject is { Status: PaymentResultStatus.RequiresAction, ActionRequired: not null } actionPaymentResult)
+            {
+                var action = actionPaymentResult.ActionRequired;
+                var challengeData = action.ChallengeData != null
+                    ? new Dictionary<string, string?>(action.ChallengeData, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
+                if (!string.IsNullOrWhiteSpace(action.ChallengeUrl))
+                {
+                    challengeData.TryAdd("url", action.ChallengeUrl);
+                    challengeData.TryAdd("challengeUrl", action.ChallengeUrl);
+                }
+
+                logger.LogInformation(
+                    "Saved payment method charge for invoice {InvoiceId} requires additional authentication ({ActionType})",
+                    invoiceId,
+                    action.Type);
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    TransactionId = actionPaymentResult.TransactionId,
+                    Status = "requiresAction",
+                    ErrorMessage = actionPaymentResult.ErrorMessage ?? "Additional authentication is required.",
+                    ActionRequired = new PaymentActionRequiredDto
+                    {
+                        Type = action.Type,
+                        RedirectUrl = action.RedirectUrl,
+                        ChallengeUrl = action.ChallengeUrl,
+                        ChallengeData = challengeData,
+                        ClientSecret = action.ClientSecret
+                    }
+                });
+            }
 
             if (!chargeResult.Success ||
                 chargeResult.ResultObject == null ||
                 !chargeResult.ResultObject.Success ||
                 chargeResult.ResultObject.Status != PaymentResultStatus.Completed)
             {
+                if (giftCardService != null)
+                {
+                    if (redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+                    else
+                    {
+                        await CheckoutGiftCardHelper.CompensateUnpaidInvoiceGiftCardPaymentsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            CancellationToken.None);
+                    }
+                }
+
                 var errorMessage = chargeResult.ResultObject?.ErrorMessage
                     ?? chargeResult.Messages
                         .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
@@ -382,42 +637,66 @@ public class CheckoutSavedPaymentService(
                 });
             }
 
+            // Money has been charged at the provider: never let client disconnect abort recording or notifications.
+            var postChargeCt = CancellationToken.None;
             var paymentResult = chargeResult.ResultObject;
-            transactionId = paymentResult.TransactionId ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(transactionId))
+            transactionId = !string.IsNullOrWhiteSpace(paymentResult.TransactionId)
+                ? paymentResult.TransactionId
+                : fallbackTransactionId;
+
+            if (recordedInsideLock != null)
             {
-                var idempotencyKey = invoiceId + ":" + request.SavedPaymentMethodId + ":" +
-                    (request.IdempotencyKey ?? string.Empty);
-                var hashBytes = System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(idempotencyKey));
-                transactionId = "saved_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
+                recordResult = recordedInsideLock;
+                transactionId = recordResult.ResultObject?.TransactionId ?? transactionId;
+            }
+            else
+            {
+                var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
+                    ? paymentResult.Amount.Value
+                    : savedChargeAmount;
+                var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
+                                        paymentResult.SettlementExchangeRate.HasValue ||
+                                        paymentResult.SettlementAmount.HasValue;
+
+                recordResult = await paymentService.RecordPaymentAsync(
+                    new RecordPaymentParameters
+                    {
+                        InvoiceId = invoiceId,
+                        ProviderAlias = savedMethod.ProviderAlias,
+                        MethodDisplayName = savedMethod.DisplayLabel,
+                        TransactionId = transactionId,
+                        IdempotencyKey = request.IdempotencyKey,
+                        Amount = recordedAmount,
+                        Description = paymentRecordDescription,
+                        SettlementCurrencyCode = paymentResult.SettlementCurrency,
+                        SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+                        SettlementAmount = paymentResult.SettlementAmount,
+                        SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+                        RiskScore = paymentResult.RiskScore,
+                        RiskScoreSource = paymentResult.RiskScoreSource
+                    },
+                    postChargeCt);
             }
 
-            var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
-                ? paymentResult.Amount.Value
-                : invoice.Total;
-            var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
-                                    paymentResult.SettlementExchangeRate.HasValue ||
-                                    paymentResult.SettlementAmount.HasValue;
+            if (recordResult.Success && recordResult.ResultObject != null)
+            {
+                primaryPaymentCommitted = true;
+            }
+        }
+        catch
+        {
+            if (!primaryPaymentCommitted && giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
 
-            recordResult = await paymentService.RecordPaymentAsync(
-                new RecordPaymentParameters
-                {
-                    InvoiceId = invoiceId,
-                    ProviderAlias = savedMethod.ProviderAlias,
-                    MethodDisplayName = savedMethod.DisplayLabel,
-                    TransactionId = transactionId,
-                    IdempotencyKey = request.IdempotencyKey,
-                    Amount = recordedAmount,
-                    Description = $"Saved payment for Invoice #{invoice.InvoiceNumber}",
-                    SettlementCurrencyCode = paymentResult.SettlementCurrency,
-                    SettlementExchangeRate = paymentResult.SettlementExchangeRate,
-                    SettlementAmount = paymentResult.SettlementAmount,
-                    SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
-                    RiskScore = paymentResult.RiskScore,
-                    RiskScoreSource = paymentResult.RiskScoreSource
-                },
-                cancellationToken);
+            throw;
         }
         finally
         {
@@ -426,6 +705,17 @@ public class CheckoutSavedPaymentService(
 
         if (!recordResult.Success || recordResult.ResultObject == null)
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogError(
                 "Saved payment succeeded but failed to record for invoice {InvoiceId}: {Error}",
                 invoiceId,
@@ -441,6 +731,17 @@ public class CheckoutSavedPaymentService(
 
         if (recordResult.ResultObject.InvoiceId != invoiceId)
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogError(
                 "Saved payment {PaymentId} belongs to invoice {ActualInvoiceId} rather than expected invoice {ExpectedInvoiceId}.",
                 recordResult.ResultObject.Id,
@@ -455,9 +756,42 @@ public class CheckoutSavedPaymentService(
             });
         }
 
-        var postSavedPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
-        if (postSavedPaymentStatus != InvoicePaymentStatus.Paid)
+        var postCommitCt = CancellationToken.None;
+        var postSavedPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, postCommitCt);
+        var isSavedCovered = postSavedPaymentStatus == InvoicePaymentStatus.Paid;
+        if (!isSavedCovered && postSavedPaymentStatus is InvoicePaymentStatus.Authorized or InvoicePaymentStatus.PartiallyPaid)
         {
+            var savedPayments = (await paymentService.GetPaymentsForInvoiceAsync(invoiceId, postCommitCt)).ToList();
+            if (savedPayments.Count > 0)
+            {
+                var savedDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = savedPayments,
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
+                    StoreCurrencyCode = invoice.StoreCurrencyCode
+                });
+                var savedRoundingTolerance = currencyService != null
+                    ? PaymentService.GetProviderCurrencyRoundingTolerance(savedPayments, invoice.CurrencyCode, currencyService)
+                    : 0m;
+                isSavedCovered = savedDetails.Status == InvoicePaymentStatus.Paid ||
+                                 (savedDetails.TotalAuthorized > 0m && savedDetails.TotalAuthorized + savedRoundingTolerance >= savedDetails.BalanceDue);
+            }
+        }
+
+        if (!isSavedCovered)
+        {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoiceId,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             logger.LogWarning(
                 "Saved payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
                 recordResult.ResultObject.Id,
@@ -480,15 +814,24 @@ public class CheckoutSavedPaymentService(
             invoiceId,
             transactionId);
 
-        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, postCommitCt);
         guardService.SetConfirmationToken(invoiceId);
         guardService.ClearBasketCookieAndSession();
 
-        var redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
-            invoiceId,
-            savedMethod.ProviderAlias,
-            request.SavedPaymentMethodId,
-            cancellationToken);
+        string redirectUrl;
+        try
+        {
+            redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                invoiceId,
+                savedMethod.ProviderAlias,
+                request.SavedPaymentMethodId,
+                postCommitCt);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve post-purchase redirect after saved payment for invoice {InvoiceId}. Falling back to confirmation.", invoiceId);
+            redirectUrl = $"/checkout/confirmation/{invoiceId}";
+        }
 
         return CheckoutApiResult.Ok(new ProcessPaymentResultDto
         {
@@ -500,6 +843,34 @@ public class CheckoutSavedPaymentService(
             HasPostPurchaseOffers = !string.IsNullOrWhiteSpace(redirectUrl) &&
                                     redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase)
         });
+    }
+
+    private static string ResolveSavedMethodAlias(
+        RegisteredPaymentProvider provider,
+        SavedPaymentMethodType methodType)
+    {
+        var methods = provider.Provider.GetAvailablePaymentMethods() ?? [];
+        var targetMethodType = methodType switch
+        {
+            SavedPaymentMethodType.Card => PaymentMethodTypes.Cards,
+            SavedPaymentMethodType.PayPal => PaymentMethodTypes.PayPal,
+            SavedPaymentMethodType.BankAccount => PaymentMethodTypes.BankTransfer,
+            _ => null
+        };
+
+        if (!string.IsNullOrWhiteSpace(targetMethodType))
+        {
+            var matched = methods.FirstOrDefault(m =>
+                string.Equals(m.MethodType, targetMethodType, StringComparison.OrdinalIgnoreCase));
+            if (matched != null)
+            {
+                return matched.Alias;
+            }
+        }
+
+        return methodType == SavedPaymentMethodType.Card
+            ? "cards"
+            : methodType.ToString().ToLowerInvariant();
     }
 
     private static string? FormatExpiry(int? month, int? year)

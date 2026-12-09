@@ -61,6 +61,5 @@ var regionName = await localityCatalog.TryGetRegionNameAsync("US", "CA", ct);  /
 
 ## Next Steps
 
-- [Warehouses](./warehouses.md): configuring warehouse service regions
+- [Warehouses & Suppliers](./warehouses.md): warehouse service regions and supplier management
 - [Store Settings](./store-settings.md): setting `DefaultShippingCountry`
-- [Suppliers](./suppliers.md): supplier and vendor management

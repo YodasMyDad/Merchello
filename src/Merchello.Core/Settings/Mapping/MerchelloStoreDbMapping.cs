@@ -19,6 +19,34 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
 
         builder.HasIndex(x => x.StoreKey).IsUnique();
 
+        builder.Property(x => x.DisplayName)
+            .IsRequired()
+            .HasMaxLength(200)
+            .HasDefaultValue("");
+
+        builder.Property(x => x.IsDefault)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.IsActive)
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
+
+        builder.Property(x => x.SortOrder)
+            .HasDefaultValue(0);
+
+        builder.Property(x => x.RestrictCatalogToAssignedProducts)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.RestrictWarehousesToAssigned)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.AllowedUserGroupKeys)
+            .HasColumnName("AllowedUserGroupKeysJson")
+            .ToJsonConversion(null);
+
+        builder.HasIndex(x => x.IsDefault);
+        builder.HasIndex(x => new { x.IsActive, x.SortOrder });
+
         builder.Property(x => x.StoreMode)
             .HasDefaultValue(StoreMode.Simple);
 
@@ -46,9 +74,35 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasMaxLength(20)
             .HasDefaultValue("INV-");
 
+        builder.Property(x => x.InvoiceNumberTemplate)
+            .HasMaxLength(100);
+
+        builder.Property(x => x.OrderRoundingMode)
+            .HasDefaultValue(OrderRoundingMode.Default);
+
+        builder.Property(x => x.TaxCalculationSource)
+            .HasDefaultValue(TaxCalculationSource.Destination);
+
+        builder.Property(x => x.MeasurementSystem)
+            .HasDefaultValue(MeasurementSystem.Metric);
+
+        builder.Property(x => x.FreezeBasketPrices)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.PriceFreezeDurationMinutes)
+            .HasDefaultValue(1440)
+            .ValueGeneratedNever();
+
         builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(false);
+        builder.Property(x => x.PricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.ShippingPricesIncludeTax).HasDefaultValue(false);
+        builder.Property(x => x.EnableCrossBorderDynamicVat).HasDefaultValue(false);
+        builder.Property(x => x.HomeTaxCountryCode).HasMaxLength(2);
         builder.Property(x => x.ShowStockLevels).HasDefaultValue(false);
-        builder.Property(x => x.LowStockThreshold).HasDefaultValue(5);
+        builder.Property(x => x.LowStockThreshold)
+            .HasDefaultValue(5)
+            .ValueGeneratedNever();
+        builder.Property(x => x.HeadlessCatalogRequireApiKey).HasDefaultValue(false);
 
         builder.Property(x => x.StoreName)
             .IsRequired()

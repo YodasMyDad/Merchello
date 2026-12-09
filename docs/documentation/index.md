@@ -1,6 +1,6 @@
 ---
 title: Home
-description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Quick start, storefront walkthrough, visual showcase, and complete developer documentation for Merchello.
+description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, and UCP.
 hide:
   - navigation
   - toc
@@ -12,19 +12,19 @@ hide:
 <div class="merch-hero__eyebrow">
   <span class="merch-pill merch-pill--accent">Umbraco 17 LTS &middot; v2.x</span>
   <span class="merch-pill merch-pill--emerald">Umbraco 18 &middot; v3.x</span>
-  <span class="merch-pill">.NET 10 &middot; Open Source</span>
+  <span class="merch-pill">.NET 10 &middot; 100% MIT Open Source</span>
 </div>
 
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
 
 <p class="merch-hero__lead">
-  Merchello runs inside your Umbraco site and shared database, pairing a full backoffice commerce suite, a self-hosted Shopify-style checkout, a built-in OAuth 2.1 MCP server with guarded AI setup, and native Umbraco.AI tools with 100% control over your storefront HTML, CSS, and content model.
+  Merchello runs inside your Umbraco site and shared database with <strong>zero commercial licensing fees</strong>—combining multi-store &amp; multi-language commerce, fixed per-currency price lists, gross/net VAT math, multi-gateway subscriptions, product bundles, drop-in web components, a built-in OAuth 2.1 MCP server, native Umbraco.AI tools, and visual Umbraco Automate workflows.
 </p>
 
 <div class="merch-hero__actions">
-  <a class="merch-btn merch-btn--primary" href="getting-started/installation/">Get Started &rarr;</a>
-  <a class="merch-btn merch-btn--ghost" href="getting-started/starter-site-walkthrough/">Tour the Starter Site</a>
-  <a class="merch-btn merch-btn--ghost" href="https://github.com/YodasMyDad/Merchello">GitHub</a>
+  <a class="merch-btn merch-btn--primary" href="getting-started/installation/">Launch in 5 Minutes &rarr;</a>
+  <a class="merch-btn merch-btn--ghost" href="getting-started/why-merchello/">Why Merchello?</a>
+  <a class="merch-btn merch-btn--ghost" href="getting-started/migrating-from-umbraco-commerce/">Switching from Umbraco Commerce</a>
 </div>
 </div>
 
@@ -44,7 +44,7 @@ hide:
 
 <div class="merch-hero__stats">
   <div class="merch-stat">
-    <span class="merch-stat__value">10</span>
+    <span class="merch-stat__value">17</span>
     <span class="merch-stat__label">Built-in Payment Gateways</span>
   </div>
   <div class="merch-stat">
@@ -53,26 +53,64 @@ hide:
   </div>
   <div class="merch-stat">
     <span class="merch-stat__value">4</span>
-    <span class="merch-stat__label">Tax Calculation Engines</span>
+    <span class="merch-stat__label">Tax Engines (Gross &amp; Net)</span>
   </div>
   <div class="merch-stat">
-    <span class="merch-stat__value">12</span>
-    <span class="merch-stat__label">Pluggable Extension Points</span>
+    <span class="merch-stat__value">Multi-Store</span>
+    <span class="merch-stat__label">Markets, Price Lists &amp; i18n</span>
   </div>
   <div class="merch-stat">
     <span class="merch-stat__value">Zero CDN</span>
-    <span class="merch-stat__label">Self-Hosted Lit Checkout</span>
+    <span class="merch-stat__label">Checkout, Portal &amp; Mini-Cart</span>
   </div>
 </div>
+</div>
+
+## Pick Your Path
+
+<div class="grid cards" markdown="1">
+
+-   :material-office-building-outline:{ .lg .middle .merch-icon } **I'm evaluating for an agency or CTO**
+
+    ---
+
+    See how Merchello eliminates per-domain commercial licensing fees while delivering multi-store, multi-language, `uSync`/`Deploy`, `Testing` builders, and full AI/Automation readiness.
+
+    [:octicons-arrow-right-24: Why Merchello?](getting-started/why-merchello.md) &nbsp;&middot;&nbsp; [Switching from Umbraco Commerce](getting-started/migrating-from-umbraco-commerce.md)
+
+-   :material-rocket-launch:{ .lg .middle .merch-icon } **I want a working store in 5 minutes**
+
+    ---
+
+    Spin up a complete Umbraco storefront with Best Sellers, faceted categories, virtual product pages, drop-in mini-cart, account portal, and checkout in two CLI commands.
+
+    [:octicons-arrow-right-24: Starter Site Template](getting-started/installation.md#option-1-starter-site-template-new-projects) &nbsp;&middot;&nbsp; [Walkthrough](getting-started/starter-site-walkthrough.md)
+
+-   :material-api:{ .lg .middle .merch-icon--emerald } **I'm building a headless SPA or Jamstack site**
+
+    ---
+
+    Consume the cached Public Headless Catalog API, pluggable Lucene/BM25 search, Customer Account Portal API, and drop-in `<merchello-mini-cart>` &amp; `<merchello-account-portal>` web components.
+
+    [:octicons-arrow-right-24: Headless &amp; SPA Guide](getting-started/headless-spa-guide.md) &nbsp;&middot;&nbsp; [Drop-In Widgets](storefront/drop-in-widgets.md)
+
+-   :material-puzzle-plus:{ .lg .middle .merch-icon } **I'm adding commerce to an existing Umbraco site**
+
+    ---
+
+    Install the NuGet package into Umbraco 17 LTS (`2.x`) or Umbraco 18 (`3.x`), keep full control of your Razor markup, and opt into AI, Automate, uSync, or Deploy companions anytime.
+
+    [:octicons-arrow-right-24: Install NuGet Package](getting-started/installation.md#option-2-nuget-package-existing-project) &nbsp;&middot;&nbsp; [Upgrading Guide](getting-started/upgrading.md)
+
 </div>
 
 ## See Merchello in Action
 
-Explore what you get out of the box with the Starter Site, built-in `/checkout`, and the Umbraco Merchello backoffice section. Click any screenshot to inspect it full-size.
+Explore the Starter Site, built-in self-hosted `/checkout`, Backoffice operations, global commerce, and AI/MCP setup. Click any screenshot to inspect it full-size.
 
-=== ":material-storefront-outline: Storefront"
+=== ":material-storefront-outline: Storefront & Widgets"
 
-    Your Umbraco Razor views render Best Sellers, faceted categories, virtual product pages (`/{slug}`), variant selectors, live stock, and cookie-backed baskets, powered by clean services and REST APIs.
+    Render virtual product pages (`/{slug}` or localized `/de/produkte/{slug}`), variant swatches, bundles, subscriptions, and live warehouse availability—paired with drop-in `<merchello-mini-cart>` and `<merchello-account-portal>` web components.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -82,7 +120,7 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/storefront-home.png" alt="Starter Site Homepage Best Sellers" loading="lazy" />
-        <figcaption><strong>Homepage &amp; Multi-Currency Header:</strong> Country picker, tax-inclusive display prices, and live Best Sellers from <code>IReportingService</code>.</figcaption>
+        <figcaption><strong>Homepage &amp; Global Header:</strong> Market/country selector, tax-inclusive or net display prices, and live Best Sellers.</figcaption>
       </figure>
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
@@ -91,13 +129,13 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/storefront-product-detail.png" alt="Virtual Product Detail Page" loading="lazy" />
-        <figcaption><strong>Virtual Product Pages:</strong> Root-level URL routing with zero CMS content-node bloat, multi-image galleries, variants, and real-time availability.</figcaption>
+        <figcaption><strong>Zero CMS Content-Node Bloat:</strong> Root-level &amp; localized product URLs with <code>hreflang</code>, personalization inputs, bundles, and real-time availability.</figcaption>
       </figure>
     </div>
 
 === ":material-credit-card-check-outline: Built-In Checkout"
 
-    Link your basket button to `/checkout` and Merchello renders a complete, self-hosted single-page checkout with live carrier rates, automatic discounts, order bumps, express wallets, and signed confirmation receipts.
+    Link your basket button to `/checkout` for a self-hosted single-page checkout with `$0` free-order completion, split-tender Gift Cards, mixed Subscription + one-off carts, payment fees, live carrier rates, composable discounts, and express wallets.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -107,7 +145,7 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/checkout-single-page.png" alt="Built-In Single-Page Checkout" loading="lazy" />
-        <figcaption><strong>Single-Page Checkout:</strong> Contact, delivery, live/flat shipping methods, automatic discounts, inline order bumps, and all 10 payment providers.</figcaption>
+        <figcaption><strong>Single-Page Checkout:</strong> Localized copy, live/flat shipping tiers, gift cards, recurring consent, order bumps, and 17 payment gateways.</figcaption>
       </figure>
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
@@ -116,13 +154,13 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/checkout-confirmation.png" alt="Order Confirmation Receipt" loading="lazy" />
-        <figcaption><strong>Signed Confirmation Receipt:</strong> Data Protection-verified confirmation tokens, itemized totals, tax breakdown, and instant digital downloads.</figcaption>
+        <figcaption><strong>Signed Confirmation Receipt:</strong> Data Protection-verified tokens, itemized VAT breakdown, downloadable PDFs, and instant digital downloads.</figcaption>
       </figure>
     </div>
 
 === ":material-package-variant-closed: Backoffice Operations"
 
-    Manage orders, multi-warehouse split shipments, variants, inventory, and B2B invoices natively inside Umbraco 17 &amp; 18, with real-time SignalR editing presence and Simple or Enterprise store modes.
+    Operate one store or dozens of regional storefronts natively inside Umbraco 17 &amp; 18—with a pinned Store Switcher, Markets &amp; fixed Price Lists, Draft Orders, Custom Statuses, printable PDFs, multi-warehouse split shipments, and granular RBAC.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -132,7 +170,7 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-orders-list.png" alt="Merchello Orders List" loading="lazy" />
-        <figcaption><strong>Orders &amp; Multi-Currency Ledger:</strong> Today KPIs, outstanding balances, and locked presentment + store-currency conversions.</figcaption>
+        <figcaption><strong>Orders, Drafts &amp; Multi-Currency Ledger:</strong> Locked FX provenance, custom sub-statuses, and batch PDF invoices &amp; packing slips.</figcaption>
       </figure>
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
@@ -141,38 +179,13 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-order-detail.png" alt="Multi-Warehouse Order Detail" loading="lazy" />
-        <figcaption><strong>Multi-Warehouse Fulfilment:</strong> Automatic per-warehouse order grouping, shipment tracking, locked FX provenance, and live SignalR presence.</figcaption>
+        <figcaption><strong>Multi-Warehouse Fulfilment:</strong> Automatic per-warehouse order grouping, exploded bundle pick lines, and live SignalR editing presence.</figcaption>
       </figure>
     </div>
 
-=== ":material-puzzle-outline: Providers & Growth"
+=== ":material-robot-outline: AI, Automation & MCP"
 
-    Install built-in gateways, live shipping carriers, automated tax engines, 3PL fulfilment, discounts, upsells, and customer segments without writing boilerplate glue code.
-
-    <div class="merch-gallery">
-      <figure class="merch-shot">
-        <div class="merch-shot__chrome">
-          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-          <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
-          <span class="merch-shot__zoom-hint">Click to zoom</span>
-        </div>
-        <img src="assets/screenshots/backoffice-providers-payments.png" alt="Merchello Payment Providers Hub" loading="lazy" />
-        <figcaption><strong>10 Built-In Payment Gateways:</strong> Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, and Manual / Purchase Order.</figcaption>
-      </figure>
-      <figure class="merch-shot">
-        <div class="merch-shot__chrome">
-          <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-          <span class="merch-shot__url">/umbraco/section/merchello/upsells</span>
-          <span class="merch-shot__zoom-hint">Click to zoom</span>
-        </div>
-        <img src="assets/screenshots/backoffice-upsells.png" alt="Merchello Upsells Workspace" loading="lazy" />
-        <figcaption><strong>Conversion &amp; Growth Tools:</strong> Inline cross-sells, checkout order bumps, interstitials, post-purchase one-click offers, discounts, and segments.</figcaption>
-      </figure>
-    </div>
-
-=== ":material-robot-outline: Built-In MCP & AI Setup"
-
-    Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your running store over OAuth 2.1 + PKCE with 63 tools, 7 resources, and 8 guided prompts. Every write is staged as a diff-previewed Backoffice proposal, and payment secrets never touch an LLM.
+    Pair native **Umbraco.AI** (25 RBAC Copilot tools + 6 entity adapters) and **Umbraco Automate** (36 event triggers + 30 actions + 5 pickers) with Merchello's built-in **OAuth 2.1 MCP server** (63 tools, diff-previewed Backoffice proposals, zero-secret handoff) and **UCP** agentic checkout.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -181,8 +194,8 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
-        <img src="assets/screenshots/backoffice-mcp-settings.png" alt="Merchello Built-In MCP Server Settings and Diagnostics" loading="lazy" />
-        <figcaption><strong>Built-In MCP Server &amp; Diagnostics:</strong> One-click self-test (63 tools, 7 resources, 8 prompts), Quick Connect instructions, connected OAuth apps, scoped API keys, and staged proposal queue.</figcaption>
+        <img src="assets/screenshots/backoffice-mcp-settings.png" alt="Merchello Built-In MCP Server Settings" loading="lazy" />
+        <figcaption><strong>Built-In MCP Server &amp; Diagnostics:</strong> OAuth 2.1 + PKCE, scoped API keys, and staged Backoffice proposals.</figcaption>
       </figure>
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
@@ -191,73 +204,45 @@ Explore what you get out of the box with the Starter Site, built-in `/checkout`,
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-mcp-proposal-diff.png" alt="Merchello Guarded AI Action Proposal Diff Review" loading="lazy" />
-        <figcaption><strong>Guarded AI Write Proposals:</strong> Field-level before/after diffs, optimistic concurrency checks, and typed Backoffice confirmation (<code>APPLY SETUP</code>) before anything changes in the database.</figcaption>
+        <figcaption><strong>Guarded AI Write Proposals:</strong> Field-level before/after diffs, optimistic concurrency checks, and typed confirmation before touching the database.</figcaption>
       </figure>
     </div>
 
-## Choose Your Starting Point
+## Quick Start &amp; Package Ecosystem
 
-<div class="grid cards" markdown="1">
+All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `.NET 10`, shipping on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
--   :material-rocket-launch:{ .lg .middle .merch-icon } **Start a Brand-New Store**
+| Package | Purpose | Install |
+| --- | --- | --- |
+| **`Umbraco.Community.Merchello`** | Core commerce engine, Backoffice UI, Checkout, Drop-In Widgets, 17 payment gateways, Multi-Store, Markets, i18n, MCP &amp; UCP | `dotnet add package Umbraco.Community.Merchello` |
+| **`Umbraco.Community.Merchello.StarterSite`** | Complete working storefront `.NET` template with Razor views &amp; uSync content | `dotnet new install Umbraco.Community.Merchello.StarterSite` |
+| **`Umbraco.Community.Merchello.AI`** | Native **Umbraco.AI** companion: 6 entity adapters, 25 RBAC Copilot tools, 7 scopes, `MerchelloKnowledgeSet` | `dotnet add package Umbraco.Community.Merchello.AI` |
+| **`Umbraco.Community.Merchello.Automate`** | Native **Umbraco Automate** companion: 36 store-aware triggers, 30 actions, 5 Backoffice pickers, refund-cap guardrails | `dotnet add package Umbraco.Community.Merchello.Automate` |
+| **`Umbraco.Community.Merchello.uSync`** | Sync deterministic, zero-PII/zero-secret store config to `uSync/v17/Merchello/*` for Git Dev &rarr; Prod workflows | `dotnet add package Umbraco.Community.Merchello.uSync` |
+| **`Umbraco.Community.Merchello.Deploy`** | Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifact connector | `dotnet add package Umbraco.Community.Merchello.Deploy` |
+| **`Umbraco.Community.Merchello.Testing`** | Fluent test builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`) &amp; SQLite `InMemoryMerchelloTestHost` | `dotnet add package Umbraco.Community.Merchello.Testing` |
 
-    ---
-
-    Spin up a complete working Umbraco storefront with Best Sellers, faceted categories, virtual product pages, basket, and uSync starter content in two commands.
-
-    [:octicons-arrow-right-24: Install Starter Site](getting-started/installation.md#option-1-starter-site-template-new-projects) &nbsp;&middot;&nbsp; [Walkthrough](getting-started/starter-site-walkthrough.md)
-
--   :material-puzzle-plus:{ .lg .middle .merch-icon } **Add to an Existing Umbraco Site**
-
-    ---
-
-    Install the NuGet package into your existing Umbraco 17 LTS or 18 project. Merchello shares your database and adds the backoffice, APIs, routing, and `/checkout`.
-
-    [:octicons-arrow-right-24: Install NuGet Package](getting-started/installation.md#option-2-nuget-package-existing-project) &nbsp;&middot;&nbsp; [Build Your Store](getting-started/build-your-store.md)
-
--   :material-update:{ .lg .middle .merch-icon--emerald } **Upgrade v1.x or Umbraco 17 &rarr; 18**
-
-    ---
-
-    Moving an existing Merchello store to `v2.x` (Umbraco 17 LTS) or `v3.x` (Umbraco 18)? Review breaking changes, security defaults, and migration steps first.
-
-    [:octicons-arrow-right-24: Read the Upgrading Guide](getting-started/upgrading.md)
-
-</div>
-
-## Quick Start
-
-Merchello ships one dedicated major release line per Umbraco major version. All 6 NuGet packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
-
-| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | Branch |
-| --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `v18/main` |
-
-=== "Starter Site Template"
-
-    Includes a complete Umbraco project with Merchello pre-wired, sample Razor views (Home, Category, Product, Basket), 8 ViewComponents, and uSync starter content.
+=== "Starter Site Template (5 Minutes)"
 
     ```bash
-    # Umbraco 17 LTS (use 3.4.0 for Umbraco 18)
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
+    # Umbraco 17 LTS (use 3.x for Umbraco 18)
+    dotnet new install Umbraco.Community.Merchello.StarterSite
     dotnet new merchello-starter -n MyStore
+    cd MyStore && dotnet run --project MyStore.Web
     ```
 
 === "Existing Umbraco Site"
 
-    Adds the Merchello backoffice section, shared EF Core tables/migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views; you build your own Home, Category, Product, and Basket views.
-
     ```bash
-    # Umbraco 17 LTS (use 3.4.0 / Umbraco.AI 18.* for Umbraco 18)
-    dotnet add package Umbraco.Community.Merchello --version 2.4.0
+    dotnet add package Umbraco.Community.Merchello
 
-    # Optional: Native Umbraco.AI Copilot tools, entity adapters & knowledge set
-    dotnet add package Umbraco.AI --version 17.*
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
+    # Optional companions
+    dotnet add package Umbraco.Community.Merchello.AI
+    dotnet add package Umbraco.Community.Merchello.Automate
+    dotnet add package Umbraco.Community.Merchello.uSync
+    dotnet add package Umbraco.Community.Merchello.Deploy
+    dotnet add package Umbraco.Community.Merchello.Testing
     ```
-
-    Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
 
     ```csharp
     using Merchello;
@@ -270,96 +255,48 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
         .Build();
     ```
 
-    ```json
-    {
-      "Merchello": {
-        "InstallSeedData": true
-      }
-    }
-    ```
-
-## The 5-Step Storefront Journey
-
-Building a custom storefront on Merchello follows five clear steps from `dotnet add package` to production launch:
-
-<div class="merch-journey">
-  <a class="merch-step-card" href="getting-started/installation/">
-    <span class="merch-step-card__num">1</span>
-    <span class="merch-step-card__title">Install &amp; Configure</span>
-    <p class="merch-step-card__desc">Add the package, complete the Setup Wizard (Simple or Advanced Mode), and load local Seed Data.</p>
-  </a>
-  <a class="merch-step-card" href="getting-started/build-your-store/">
-    <span class="merch-step-card__num">2</span>
-    <span class="merch-step-card__title">Model &amp; Route Products</span>
-    <p class="merch-step-card__desc">Query collections in Razor and add <code>Products/Default.cshtml</code> for automatic virtual product URLs.</p>
-  </a>
-  <a class="merch-step-card" href="storefront/price-display/">
-    <span class="merch-step-card__num">3</span>
-    <span class="merch-step-card__title">Display Prices &amp; Stock</span>
-    <p class="merch-step-card__desc">Render tax-inclusive, multi-currency prices and location-aware stock via Storefront Context.</p>
-  </a>
-  <a class="merch-step-card" href="shopping/basket-api/">
-    <span class="merch-step-card__num">4</span>
-    <span class="merch-step-card__title">Wire Basket &amp; Mini-Cart</span>
-    <p class="merch-step-card__desc">Connect Add to Basket, quantity updates, and a header cart badge via the Storefront Basket API.</p>
-  </a>
-  <a class="merch-step-card" href="getting-started/go-live-checklist/">
-    <span class="merch-step-card__num">5</span>
-    <span class="merch-step-card__title">Brand Checkout &amp; Launch</span>
-    <p class="merch-step-card__desc">Style <code>/checkout</code> in Store Settings, connect live payment/shipping/tax providers, and run Health Checks.</p>
-  </a>
-</div>
-
-## Explore the Documentation
+## Explore by Capability
 
 <div class="grid cards" markdown="1">
 
--   :material-compass-outline:{ .lg .middle .merch-icon } **Onboarding &amp; Architecture**
+-   :material-earth:{ .lg .middle .merch-icon } **Global &amp; Multi-Store Commerce**
 
     ---
 
-    Learn how Merchello splits editorial CMS content from commerce data, explore the Starter Site, populate local seed data, and prepare for launch.
+    Run multiple regional brands, exact per-currency fixed Price Lists (`£19.99`/`$24.99`/`€22.99`), Gross/Net VAT with B2B exemption stripping, and localized URLs (`hreflang`) from one Umbraco install.
 
-    [Installation](getting-started/installation.md) &middot; [How It Works](getting-started/project-structure.md) &middot; [Build Your Store](getting-started/build-your-store.md) &middot; [Starter Site](getting-started/starter-site-walkthrough.md) &middot; [Seed Data](getting-started/seed-data.md) &middot; [Headless &amp; SPA](getting-started/headless-spa-guide.md) &middot; [Go-Live Checklist](getting-started/go-live-checklist.md)
+    [Multi-Store](global-commerce/multi-store.md) &middot; [Markets &amp; Price Lists](global-commerce/markets-and-price-lists.md) &middot; [Multi-Language](global-commerce/multi-language.md) &middot; [Tax](tax/tax-overview.md)
 
--   :material-tag-multiple-outline:{ .lg .middle .merch-icon } **Catalogue, Pricing &amp; Cart**
-
-    ---
-
-    Two-level `ProductRoot` / `Product` variants, add-on modifiers, digital downloads, collections, faceted filters, CSV sync, and multi-currency storefront pricing.
-
-    [Products](products/products-overview.md) &middot; [Variants &amp; Add-ons](products/variants-and-options.md) &middot; [Routing](products/product-routing.md) &middot; [Price Display](storefront/price-display.md) &middot; [Basket API](shopping/basket-api.md) &middot; [CSV Sync](products/product-import-export.md)
-
--   :material-cart-check:{ .lg .middle .merch-icon } **Checkout &amp; Conversion**
+-   :material-shopping-outline:{ .lg .middle .merch-icon } **Catalog, Subscriptions &amp; Widgets**
 
     ---
 
-    Self-hosted Light-DOM Lit checkout with Razor slot injection, express wallets, guest &amp; member auth, discounts, upsells, and abandoned cart recovery.
+    Variants, add-ons, personalization inputs, component-inventory Product Bundles, multi-gateway Subscriptions (Stripe/PayPal/Braintree), Gift Cards, Lucene search, and drop-in web components.
 
-    [Checkout Flow](checkout/checkout-flow.md) &middot; [Customizing Views](checkout/checkout-razor.md) &middot; [Express Checkout](checkout/express-checkout.md) &middot; [Discounts](discounts/discounts-overview.md) &middot; [Upsells](upsells/upsells-overview.md) &middot; [Abandoned Cart](checkout/abandoned-cart.md)
+    [Drop-In Widgets](storefront/drop-in-widgets.md) &middot; [Subscriptions](products/subscriptions.md) &middot; [Bundles](products/bundles.md) &middot; [Gift Cards](products/gift-cards.md) &middot; [Product Search](products/product-search.md)
 
--   :material-bank-transfer:{ .lg .middle .merch-icon } **Payments, Shipping &amp; Tax**
-
-    ---
-
-    **10** payment providers (with manual capture, void & webhook reconciliation), **6** shipping providers (flat-rate + live carriers), **4** tax engines (with B2B exemptions), proportional shipping tax, saved cards, and role-capped refunds.
-
-    [Payments](payments/payment-system-overview.md) &middot; [Payment Providers](payments/payment-providers.md) &middot; [Shipping](shipping/shipping-overview.md) &middot; [Tax](tax/tax-overview.md) &middot; [Multi-Currency](multi-currency/multi-currency-overview.md)
-
--   :material-warehouse:{ .lg .middle .merch-icon } **Orders, Customers &amp; Fulfilment**
+-   :material-cash-multiple:{ .lg .middle .merch-icon } **Operations, Payments &amp; Promotions**
 
     ---
 
-    Multi-warehouse order grouping, inventory movement ledger, granular RBAC permissions, GDPR DSAR exports &amp; PII erasure, customer merging, B2B statements, ShipBob 3PL, Supplier Direct, MJML emails, and webhooks.
+    17 built-in payment gateways (incl. Buckaroo, Nets Easy, Opayo, Kustom, Klarna), Draft Orders &amp; Quotes, Custom Order Sub-Statuses, PDF Invoices &amp; Packing Slips, and Composable `ALL`/`ANY`/`FUNNEL` Discounts.
 
-    [Orders](orders/orders-overview.md) &middot; [Customers &amp; GDPR](customers/gdpr-and-privacy.md) &middot; [Permissions (RBAC)](store-configuration/permissions-and-rbac.md) &middot; [Fulfilment](fulfilment/fulfilment-overview.md) &middot; [Reporting](reporting/reporting-overview.md) &middot; [Webhooks](webhooks/webhooks-overview.md)
+    [Payment Providers](payments/payment-providers.md) &middot; [Draft Orders](orders/draft-orders-and-quotes.md) &middot; [Statuses &amp; PDFs](orders/custom-statuses-and-documents.md) &middot; [Discounts](discounts/discounts-overview.md)
 
--   :material-code-braces-box:{ .lg .middle .merch-icon--emerald } **Extending, AI &amp; APIs**
+-   :material-robot-outline:{ .lg .middle .merch-icon--emerald } **AI, Automation &amp; Agentic Commerce**
 
     ---
 
-    Built-in OAuth 2.1 MCP server (63 tools, guarded Backoffice proposals, zero-secret provider handoff), `llms.txt` &amp; Agent Skill, 12 `ExtensionManager` plugin interfaces, Umbraco.AI Copilot tools, UCP, Google/OpenAI product feeds, and OpenAPI docs.
+    Native `Umbraco.AI` (25 tools), native `Umbraco.Automate` (36 triggers, 30 actions), built-in OAuth 2.1 MCP server (63 tools), and Universal Commerce Protocol (UCP).
 
-    [Built-In MCP Server](ai/mcp-server.md) &middot; [Developer Setup with AI](ai/developer-setup-with-ai.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
+    [AI &amp; Agents](ai/index.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Automation](automation/index.md) &middot; [Built-In MCP](ai/mcp-server.md) &middot; [UCP](ucp/ucp-overview.md)
+
+-   :material-wrench-outline:{ .lg .middle .merch-icon } **Agency DevOps &amp; Extensibility**
+
+    ---
+
+    Zero-secret Config Sync (`uSync`, `Deploy`, JSON), `Merchello.Testing` fluent builders, Backoffice UI Extension Manifests, custom discount rules, external `IProductAdapter`s, and 17 plugin contracts.
+
+    [Config Sync &amp; DevOps](extending/config-sync-and-devops.md) &middot; [Automated Testing](extending/automated-testing.md) &middot; [UI Extension Manifests](extending/ui-extension-manifests.md) &middot; [Extension Manager](extending/extension-manager.md)
 
 </div>

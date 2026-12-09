@@ -134,4 +134,68 @@ public class MerchelloUserGroupPrivilegeGuardHandlerTests
 
         notification.Cancel.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task HandleAsync_BlocksNonAdminSwitchingOffCumulativeConstraintEvenWithLowerCap()
+    {
+        // SEC-04: Actor has $100 cumulative cap; switching a group to $99.99 non-cumulative would allow
+        // unlimited refunds on one invoice by splitting into multiple calls.
+        var actor = CreateUser(
+            "support-lead",
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:100|invoice" }]);
+
+        var existingKey = Guid.NewGuid();
+        var existing = CreateSavingGroup(
+            existingKey,
+            true,
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:50|invoice" }]);
+        var saving = CreateSavingGroup(
+            existingKey,
+            true,
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:99.99" }]);
+
+        var handler = CreateHandler(actor, existing);
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HandleAsync_FailsClosedWhenExceptionThrownDuringValidation()
+    {
+        // SEC-04: Any unexpected exception while evaluating privilege boundaries must cancel the save.
+        var actor = CreateUser("support-lead", [MerchelloPermissions.Orders.Read]);
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: true, [MerchelloPermissions.Orders.Write]);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns(actor);
+
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var throwingGroupService = new Mock<IUserGroupService>();
+        throwingGroupService
+            .Setup(s => s.GetAsync(It.IsAny<Guid>()))
+            .ThrowsAsync(new InvalidOperationException("Simulated database failure"));
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            throwingGroupService.Object,
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>());
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
 }

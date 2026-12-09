@@ -5,8 +5,11 @@ import {
   MERCHELLO_COLLECTIONS_ENTITY_TYPE,
   MERCHELLO_CUSTOMERS_ENTITY_TYPE,
   MERCHELLO_DISCOUNTS_ENTITY_TYPE,
+  MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_FILTERS_ENTITY_TYPE,
+  MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
+  MERCHELLO_MARKETS_ENTITY_TYPE,
   MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
   MERCHELLO_OUTSTANDING_ENTITY_TYPE,
@@ -17,6 +20,8 @@ import {
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
+  MERCHELLO_STORES_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_SUPPLIERS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
   MERCHELLO_WAREHOUSES_ENTITY_TYPE,
@@ -59,6 +64,19 @@ export const manifests: Array<UmbExtensionManifest> = [
   // permissions so restricted roles never see empty group headings.
   // ============================================
 
+  // Pinned Multi-Store Switcher (auto-hidden when <= 1 active store exists)
+  {
+    type: "sectionSidebarApp",
+    alias: "Merchello.SidebarApp.StoreSwitcher",
+    name: "Merchello Store Switcher",
+    weight: 500,
+    element: () => import("@stores/components/store-switcher-sidebar.element.js"),
+    conditions: [
+      { alias: "Umb.Condition.SectionAlias", match: "Merchello.Section" },
+      { alias: "Merchello.Condition.MultiStore" },
+    ],
+  },
+
   // 1. Sales
   {
     type: "menu",
@@ -96,6 +114,36 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Orders",
       icon: "icon-receipt-dollar",
       entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_SALES_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.DraftOrders",
+    name: "Draft Orders Menu Item",
+    weight: 450,
+    meta: {
+      label: "Draft Orders",
+      icon: "icon-notepad",
+      entityType: MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_SALES_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Subscriptions",
+    name: "Subscriptions Menu Item",
+    weight: 425,
+    meta: {
+      label: "Subscriptions",
+      icon: "icon-refresh",
+      entityType: MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [
@@ -255,6 +303,21 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
+    alias: "Merchello.MenuItem.Markets",
+    name: "Markets & Price Lists Menu Item",
+    weight: 450,
+    meta: {
+      label: "Markets & Price Lists",
+      icon: "icon-coins",
+      entityType: MERCHELLO_MARKETS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
+    ],
+  },
+  {
+    type: "menuItem",
     alias: "Merchello.MenuItem.Discounts",
     name: "Discounts Menu Item",
     weight: 400,
@@ -262,6 +325,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Discounts",
       icon: "icon-ticket",
       entityType: MERCHELLO_DISCOUNTS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.discountsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.GiftCards",
+    name: "Gift Cards Menu Item",
+    weight: 350,
+    meta: {
+      label: "Gift Cards",
+      icon: "icon-gift",
+      entityType: MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
     },
     conditions: [
@@ -420,6 +498,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "Store Settings",
       icon: "icon-settings",
       entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Stores",
+    name: "Stores Menu Item",
+    weight: 450,
+    meta: {
+      label: "Stores",
+      icon: "icon-globe-alt",
+      entityType: MERCHELLO_STORES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [

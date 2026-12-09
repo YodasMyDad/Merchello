@@ -67,4 +67,53 @@ public class DiscountContext
     /// IDs of discounts already applied to the order.
     /// </summary>
     public List<Guid>? AppliedDiscountIds { get; set; }
+
+    /// <summary>
+    /// Optional billing address for billing-country discount rules.
+    /// </summary>
+    public Address? BillingAddress { get; set; }
+
+    /// <summary>
+    /// Currently selected payment provider alias (for payment-method discount rules).
+    /// </summary>
+    public string? SelectedPaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Currently selected payment method alias (for payment-method discount rules).
+    /// </summary>
+    public string? SelectedPaymentMethodAlias { get; set; }
+
+    /// <summary>
+    /// Current payment method fee amount in store currency (for PaymentFeeReward discounts).
+    /// </summary>
+    public decimal PaymentFeeTotal { get; set; }
+
+    /// <summary>
+    /// Optional order/basket extended data for order-property discount rules.
+    /// </summary>
+    public Dictionary<string, object>? OrderExtendedData { get; set; }
+
+    /// <summary>
+    /// When true, line item unit prices already include tax (gross pricing, P4.1),
+    /// so ApplyAfterTax discounts apply directly to line amounts without re-multiplying/dividing by tax.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// When true, the buyer is tax-exempt (B2B VAT/sales-tax exemption), so ApplyAfterTax discounts
+    /// under net pricing must NOT divide by (1 + taxRate) (H26).
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
+
+    /// <summary>
+    /// Optional shopper presentment currency code (e.g., "EUR" on a "USD" store) for resolving
+    /// per-currency fixed amount overrides (<see cref="Discount.CurrencyValues"/>).
+    /// </summary>
+    public string? PresentmentCurrencyCode { get; set; }
+
+    /// <summary>
+    /// Presentment-to-store exchange rate (1 presentment unit = Rate store units) used to convert
+    /// matched <see cref="Discount.CurrencyValues"/> back into store currency during basket evaluation.
+    /// </summary>
+    public decimal PresentmentToStoreRate { get; set; } = 1m;
 }

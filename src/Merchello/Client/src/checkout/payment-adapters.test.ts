@@ -650,7 +650,8 @@ describe("Payment & Express Adapters", () => {
       toJSON: () => ({}),
     });
 
-    // 1. Stripe Elements: 502 HTML + 400 ProblemDetails
+    // 1. Stripe Elements: 502 HTML (unconfirmed intent) + 400 ProblemDetails
+    let stripeStatus = "requires_confirmation";
     vi.stubGlobal(
       "Stripe",
       vi.fn(() => ({
@@ -666,9 +667,9 @@ describe("Payment & Express Adapters", () => {
             };
           }),
         })),
-        confirmPayment: vi.fn().mockResolvedValue({
-          paymentIntent: { id: "pi_err_1", status: "succeeded" },
-        }),
+        confirmPayment: vi.fn(async () => ({
+          paymentIntent: { id: "pi_err_1", status: stripeStatus },
+        })),
       })),
     );
     const c1 = document.createElement("div");
@@ -687,14 +688,15 @@ describe("Payment & Express Adapters", () => {
     expect(stripe502.success).toBe(false);
     expect(stripe502.errorMessage).toContain("502");
 
+    stripeStatus = "succeeded";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
     const stripe400 = await stripePaymentAdapter.submit("inv-400");
     expect(stripe400.success).toBe(false);
     expect(stripe400.errorMessage).toBe("Bad Request");
     stripePaymentAdapter.teardown?.();
 
-    // 2. Stripe Card Elements: 502 HTML, 400 ProblemDetails, and processing redirect
-    let cardStatus = "succeeded";
+    // 2. Stripe Card Elements: 502 HTML (unconfirmed intent), 400 ProblemDetails, and processing redirect
+    let cardStatus = "requires_confirmation";
     vi.stubGlobal(
       "Stripe",
       vi.fn(() => ({
@@ -724,6 +726,7 @@ describe("Payment & Express Adapters", () => {
     expect(card502.success).toBe(false);
     expect(card502.errorMessage).toContain("502");
 
+    cardStatus = "succeeded";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
     const card400 = await stripeCardElementsAdapter.submit("inv-c400");
     expect(card400.success).toBe(false);
@@ -840,5 +843,203 @@ describe("Payment & Express Adapters", () => {
     expect(ppNet.success).toBe(false);
     expect(ppNet.errorMessage).toBe("Network offline");
     await paypalUnifiedAdapter.teardown?.();
+  });
+
+  it("FE-02: Stripe Payment Element redirects to /checkout/return on transport/5xx failure after succeeded or requires_capture, and recovers already-confirmed error.payment_intent on retry", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 100,
+      top: 0,
+      left: 0,
+      bottom: 100,
+      right: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const confirmPaymentMock = vi.fn();
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => {
+            const handlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+            return {
+              on: (event: string, fn: (evt: Record<string, unknown>) => void) => {
+                handlers[event] = fn;
+              },
+              mount: () => queueMicrotask(() => handlers["ready"]?.({})),
+              destroy: vi.fn(),
+            };
+          }),
+        })),
+        confirmPayment: confirmPaymentMock,
+      })),
+    );
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripePaymentAdapter.render(container, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_sec_fe02",
+      sdkConfiguration: { publishableKey: "pk_test_fe02" },
+    });
+
+    // 1. Succeeded PaymentIntent + network error on /process-payment -> pending return redirect
+    confirmPaymentMock.mockResolvedValueOnce({
+      paymentIntent: { id: "pi_fe02_net", status: "succeeded" },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network timeout")));
+    const netResult = await stripePaymentAdapter.submit("inv-fe02-net");
+    expect(netResult.success).toBe(true);
+    expect(netResult.status).toBe("pending");
+    expect(netResult.redirectUrl).toBe("/checkout/return?invoiceId=inv-fe02-net&provider=stripe");
+
+    // 2. requires_capture PaymentIntent + HTTP 502 HTML -> pending return redirect
+    confirmPaymentMock.mockResolvedValueOnce({
+      paymentIntent: { id: "pi_fe02_502", status: "requires_capture" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError("Unexpected token <");
+        },
+      }),
+    );
+    const serverErrResult = await stripePaymentAdapter.submit("inv-fe02-502");
+    expect(serverErrResult.success).toBe(true);
+    expect(serverErrResult.status).toBe("pending");
+    expect(serverErrResult.redirectUrl).toBe("/checkout/return?invoiceId=inv-fe02-502&provider=stripe");
+
+    // 3. Retry where confirmPayment returns payment_intent_unexpected_state with already-succeeded payment_intent
+    confirmPaymentMock.mockResolvedValueOnce({
+      error: {
+        code: "payment_intent_unexpected_state",
+        message: "You cannot confirm this PaymentIntent because it has already succeeded.",
+        payment_intent: { id: "pi_fe02_retry", status: "succeeded" },
+      },
+    });
+    const processFetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        invoiceId: "inv-fe02-retry",
+        redirectUrl: "/checkout/confirmation/inv-fe02-retry",
+      }),
+    });
+    vi.stubGlobal("fetch", processFetchMock);
+    const retryResult = await stripePaymentAdapter.submit("inv-fe02-retry");
+    expect(retryResult.success).toBe(true);
+    expect(retryResult.redirectUrl).toBe("/checkout/confirmation/inv-fe02-retry");
+    expect(processFetchMock).toHaveBeenCalledOnce();
+    const sentBody = JSON.parse(String(processFetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sentBody.paymentMethodToken).toBe("pi_fe02_retry");
+    expect(sentBody.transactionId).toBe("pi_fe02_retry");
+
+    // 4. Genuine card decline (status requires_payment_method) still fails without posting /process-payment
+    confirmPaymentMock.mockResolvedValueOnce({
+      error: {
+        code: "card_declined",
+        message: "Your card was declined.",
+        payment_intent: { id: "pi_fe02_declined", status: "requires_payment_method" },
+      },
+    });
+    const declinedFetchMock = vi.fn();
+    vi.stubGlobal("fetch", declinedFetchMock);
+    const declinedResult = await stripePaymentAdapter.submit("inv-fe02-dec");
+    expect(declinedResult.success).toBe(false);
+    expect(declinedResult.errorMessage).toBe("Your card was declined.");
+    expect(declinedFetchMock).not.toHaveBeenCalled();
+
+    stripePaymentAdapter.teardown?.();
+  });
+
+  it("FE-02: Stripe Card Elements redirects to /checkout/return on transport/5xx failure after succeeded and recovers already-confirmed error.payment_intent on retry", async () => {
+    const confirmCardPaymentMock = vi.fn();
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => ({ on: vi.fn(), mount: vi.fn(), destroy: vi.fn() })),
+        })),
+        confirmCardPayment: confirmCardPaymentMock,
+      })),
+    );
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripeCardElementsAdapter.render(container, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards-hosted",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_card_sec_fe02",
+      sdkConfiguration: { publishableKey: "pk_test_card_fe02" },
+    });
+    const holder = container.querySelector<HTMLInputElement>("#stripe-cardholder-name");
+    if (holder) holder.value = "Jane Doe";
+
+    // 1. Succeeded PaymentIntent + 503 error on /process-payment -> pending return redirect
+    confirmCardPaymentMock.mockResolvedValueOnce({
+      paymentIntent: { id: "pi_card_fe02_503", status: "succeeded" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: async () => ({ title: "Service Unavailable" }),
+      }),
+    );
+    const serverErrResult = await stripeCardElementsAdapter.submit("inv-card-503");
+    expect(serverErrResult.success).toBe(true);
+    expect(serverErrResult.status).toBe("pending");
+    expect(serverErrResult.redirectUrl).toBe("/checkout/return?invoiceId=inv-card-503&provider=stripe");
+
+    // 2. Succeeded PaymentIntent + thrown fetch timeout -> pending return redirect
+    confirmCardPaymentMock.mockResolvedValueOnce({
+      paymentIntent: { id: "pi_card_fe02_timeout", status: "requires_capture" },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("Request timed out", "TimeoutError")));
+    const timeoutResult = await stripeCardElementsAdapter.submit("inv-card-timeout");
+    expect(timeoutResult.success).toBe(true);
+    expect(timeoutResult.status).toBe("pending");
+    expect(timeoutResult.redirectUrl).toBe("/checkout/return?invoiceId=inv-card-timeout&provider=stripe");
+
+    // 3. Retry where confirmCardPayment errors with already-succeeded payment_intent -> posts /process-payment directly
+    confirmCardPaymentMock.mockResolvedValueOnce({
+      error: {
+        code: "payment_intent_unexpected_state",
+        message: "Already succeeded",
+        payment_intent: { id: "pi_card_fe02_retry", status: "requires_capture" },
+      },
+    });
+    const processFetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        invoiceId: "inv-card-retry",
+        redirectUrl: "/checkout/confirmation/inv-card-retry",
+      }),
+    });
+    vi.stubGlobal("fetch", processFetchMock);
+    const retryResult = await stripeCardElementsAdapter.submit("inv-card-retry");
+    expect(retryResult.success).toBe(true);
+    expect(retryResult.redirectUrl).toBe("/checkout/confirmation/inv-card-retry");
+    expect(processFetchMock).toHaveBeenCalledOnce();
+    const sentBody = JSON.parse(String(processFetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sentBody.paymentMethodToken).toBe("pi_card_fe02_retry");
+    expect(sentBody.transactionId).toBe("pi_card_fe02_retry");
+
+    stripeCardElementsAdapter.teardown?.();
   });
 });

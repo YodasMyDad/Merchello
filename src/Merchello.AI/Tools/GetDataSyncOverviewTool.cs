@@ -30,6 +30,11 @@ public sealed class GetDataSyncOverviewTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
         var overview = await dataSyncService.GetOverviewAsync(cancellationToken);
         var adapters = dataSyncService.GetAdapters();

@@ -61,6 +61,11 @@ public class Customer
     public string? TaxExemptionNumber { get; set; }
 
     /// <summary>
+    /// Optional preferred customer culture code (e.g., "en-GB", "da-DK") used for localized emails and storefront defaults (P4.3).
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
     /// General-purpose extended data (external IDs, SMS/WhatsApp consent, migration metadata).
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];

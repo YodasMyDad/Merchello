@@ -3,6 +3,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Settings.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -110,48 +111,54 @@ public class FulfilmentPollingJob(
 
     private async Task PollAllProvidersAsync(CancellationToken stoppingToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
-        var providerManager = scope.ServiceProvider.GetRequiredService<IFulfilmentProviderManager>();
-        var fulfilmentService = scope.ServiceProvider.GetRequiredService<IFulfilmentService>();
+        var polledStoreConfigs = new HashSet<(Guid StoreId, Guid ConfigId)>();
 
-        // Get all enabled providers that support polling
-        var providers = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-            () => providerManager.GetEnabledProvidersAsync(stoppingToken),
+        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
             logger,
-            "load enabled fulfilment providers for polling",
+            nameof(FulfilmentPollingJob),
+            async (sp, store, ct) =>
+            {
+                var providerManager = sp.GetRequiredService<IFulfilmentProviderManager>();
+                var fulfilmentService = sp.GetRequiredService<IFulfilmentService>();
+
+                var providers = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => providerManager.GetEnabledProvidersAsync(ct),
+                    logger,
+                    "load enabled fulfilment providers for polling",
+                    ct);
+                var pollingProviders = providers
+                    .Where(p => p.Metadata.SupportsPolling && p.Configuration != null)
+                    .ToList();
+
+                var storeId = store?.Id ?? Guid.Empty;
+                foreach (var registeredProvider in pollingProviders)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    if (!polledStoreConfigs.Add((storeId, registeredProvider.Configuration!.Id)))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        await PollProviderAsync(registeredProvider, fulfilmentService, ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Error polling provider {ProviderKey}", registeredProvider.Metadata.Key);
+                    }
+                }
+            },
             stoppingToken);
-        var pollingProviders = providers
-            .Where(p => p.Metadata.SupportsPolling && p.Configuration != null)
-            .ToList();
-
-        if (pollingProviders.Count == 0)
-        {
-            logger.LogDebug("No enabled fulfilment providers support polling, skipping cycle");
-            return;
-        }
-
-        logger.LogDebug("Polling {Count} fulfilment providers for order status updates", pollingProviders.Count);
-
-        foreach (var registeredProvider in pollingProviders)
-        {
-            if (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-
-            try
-            {
-                await PollProviderAsync(registeredProvider, fulfilmentService, stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error polling provider {ProviderKey}", registeredProvider.Metadata.Key);
-            }
-        }
     }
 
     private async Task PollProviderAsync(

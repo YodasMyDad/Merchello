@@ -5,6 +5,8 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -33,6 +35,7 @@ public class EmailNotificationHandler(
     IPaymentService? paymentService = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<InvoiceDeletedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
@@ -56,7 +59,10 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<CheckoutRecoveredNotification>,
       INotificationAsyncHandler<CheckoutRecoveryConvertedNotification>,
       INotificationAsyncHandler<DigitalProductDeliveredNotification>,
-      INotificationAsyncHandler<SupplierOrderNotification>
+      INotificationAsyncHandler<SupplierOrderNotification>,
+      INotificationAsyncHandler<GiftCardActivatedNotification>,
+      INotificationAsyncHandler<GiftCardExpiringNotification>,
+      INotificationAsyncHandler<DraftOrderLinkSentNotification>
 {
     private readonly IOptions<EmailSettings> _options = options;
 
@@ -67,6 +73,18 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => ProcessEmailsAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", ct);
+
+    public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
+    {
+        await ProcessEmailsAsync(Constants.EmailTopics.OrderCustomStatusChanged, notification, notification.Order.Id, "Order", ct);
+
+        var customTopic = notification.NewStatus?.TriggerEmailTopic;
+        if (!string.IsNullOrWhiteSpace(customTopic) &&
+            !string.Equals(customTopic, Constants.EmailTopics.OrderCustomStatusChanged, StringComparison.OrdinalIgnoreCase))
+        {
+            await ProcessEmailsAsync(customTopic, notification, notification.Order.Id, "Order", ct);
+        }
+    }
 
     #endregion
 
@@ -270,6 +288,19 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(SupplierOrderNotification notification, CancellationToken ct)
         => ProcessEmailsAsync(Constants.EmailTopics.FulfilmentSupplierOrder, notification, notification.OrderId, "Order", ct);
+
+    #endregion
+
+    #region Gift Cards & Draft Orders
+
+    public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
+        => ProcessEmailsAsync(Constants.EmailTopics.GiftCardDelivered, notification, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(GiftCardExpiringNotification notification, CancellationToken ct)
+        => ProcessEmailsAsync(Constants.EmailTopics.GiftCardExpiring, notification, notification.GiftCard.Id, "GiftCard", ct);
+
+    public Task HandleAsync(DraftOrderLinkSentNotification notification, CancellationToken ct)
+        => ProcessEmailsAsync(Constants.EmailTopics.DraftOrderPaymentLink, notification, notification.DraftOrder.Id, "DraftOrder", ct);
 
     #endregion
 

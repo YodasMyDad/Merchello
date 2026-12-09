@@ -4,7 +4,7 @@ import { checkoutApi } from "../api/checkout-api.js";
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
-type ReturnStatus = "checking" | "success" | "pending" | "error";
+type ReturnStatus = "checking" | "success" | "pending" | "timed_out" | "error";
 
 @customElement("merchello-payment-return")
 export class MerchelloPaymentReturnElement extends LightDomElement {
@@ -22,15 +22,31 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
   private _retryTimer: number | null = null;
   private _redirectTimer: number | null = null;
 
+  private readonly _handlePageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      this._retryCount = 0;
+      void this._checkPaymentStatus();
+    }
+  };
+
   public override connectedCallback(): void {
     super.connectedCallback();
+    window.removeEventListener("pageshow", this._handlePageShow);
+    window.addEventListener("pageshow", this._handlePageShow);
     void this._checkPaymentStatus();
   }
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener("pageshow", this._handlePageShow);
     if (this._retryTimer !== null) window.clearTimeout(this._retryTimer);
     if (this._redirectTimer !== null) window.clearTimeout(this._redirectTimer);
+  }
+
+  private _onManualRetry(): void {
+    this._retryCount = 0;
+    this._status = "checking";
+    void this._checkPaymentStatus();
   }
 
   private async _checkPaymentStatus(): Promise<void> {
@@ -58,13 +74,18 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
           this._message = this._message || "Unable to locate your order confirmation. Please contact support.";
         }
       } else if (result.success) {
-        this._status = "pending";
         this._retryCount++;
         if (this._retryCount < this._maxRetries) {
+          this._status = "pending";
           this._retryTimer = window.setTimeout(() => {
             this._retryTimer = null;
             void this._checkPaymentStatus();
           }, 3000);
+        } else {
+          this._status = "timed_out";
+          this._message =
+            this._message ||
+            "Your payment is still being confirmed by the payment provider. You can check again or watch for your confirmation email.";
         }
       } else {
         this._status = "error";
@@ -106,7 +127,7 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                   <p class="text-gray-600">Redirecting to your order confirmation...</p>
                 </div>
               `
-            : this._status === "pending"
+            : this._status === "pending" || this._status === "timed_out"
               ? html`
                   <div class="space-y-4" role="status">
                     <div class="mx-auto w-16 h-16 bg-amber-100 rounded-full flex items-center justify-center">
@@ -114,18 +135,27 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                       </svg>
                     </div>
-                    <h1 class="font-heading text-2xl font-semibold text-gray-900">Payment Processing</h1>
+                    <h1 class="font-heading text-2xl font-semibold text-gray-900">
+                      ${this._status === "timed_out" ? "Payment Confirmation Delayed" : "Payment Processing"}
+                    </h1>
                     ${this._message ? html`<p class="text-gray-600">${this._message}</p>` : ""}
-                    <p class="text-sm text-gray-500">This may take a few moments. Please don't close this page.</p>
-                    <div class="pt-4">
+                    <p class="text-sm text-gray-500">
+                      ${this._status === "timed_out"
+                        ? "No need to pay again — click below to check status or check your email for order confirmation."
+                        : "This may take a few moments. Please don't close this page."}
+                    </p>
+                    <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
                       <button
                         type="button"
-                        @click=${() => void this._checkPaymentStatus()}
+                        @click=${() => this._onManualRetry()}
                         ?disabled=${this._isChecking}
                         class="checkout-button-primary px-6 py-2.5 text-sm"
                       >
                         ${this._isChecking ? "Checking..." : "Check status"}
                       </button>
+                      ${this._status === "timed_out"
+                        ? html`<a href="/" class="checkout-button-secondary px-6 py-2.5 text-sm">Return to store</a>`
+                        : ""}
                     </div>
                   </div>
                 `

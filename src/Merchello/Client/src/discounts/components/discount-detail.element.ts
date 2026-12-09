@@ -45,6 +45,8 @@ import "@discounts/components/discount-summary-card.element.js";
 import "@discounts/components/discount-performance.element.js";
 import "@discounts/components/eligibility-rule-builder.element.js";
 import "@discounts/components/target-rule-builder.element.js";
+import "@discounts/components/discount-advanced-rules.element.js";
+import type { DiscountAdvancedPatch } from "@discounts/components/discount-advanced-rules.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
@@ -265,6 +267,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       { path: "tab/eligibility", component: stubComponent },
       { path: "tab/combinations", component: stubComponent },
       { path: "tab/schedule", component: stubComponent },
+      { path: "tab/advanced", component: stubComponent },
       { path: "tab/performance", component: stubComponent },
       { path: "", redirectTo: "tab/details" },
       { path: "**", redirectTo: "tab/details" },
@@ -280,6 +283,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     if (this._activePath.includes("tab/eligibility")) return "eligibility";
     if (this._activePath.includes("tab/combinations")) return "combinations";
     if (this._activePath.includes("tab/schedule")) return "schedule";
+    if (this._activePath.includes("tab/advanced")) return "advanced";
     if (this._activePath.includes("tab/performance") && !this._isNew) return "performance";
     return "details";
   }
@@ -594,6 +598,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     }
   }
 
+  private _handleAdvancedChange(e: CustomEvent<DiscountAdvancedPatch>): void {
+    if (!this._discount) return;
+    this._isDirty = true;
+    const updated = { ...this._discount, ...e.detail };
+    this._discount = updated;
+    this.#workspaceContext?.updateDiscount(updated);
+  }
+
   /**
    * UX validation only - checks for required fields to provide immediate feedback.
    * Business rule validation (value ranges, percentages) is handled by backend.
@@ -605,12 +617,20 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       this._validationErrors.set("name", "Name is required");
     }
 
-    if (this._discount?.method === DiscountMethod.Code && !this._discount.code?.trim()) {
+    if (
+      this._discount?.method === DiscountMethod.Code &&
+      !this._discount.isBulkCodePool &&
+      !this._discount.code?.trim()
+    ) {
       this._validationErrors.set("code", "Code is required for code-based discounts");
     }
 
+    const hasDynamicValues =
+      (this._discount?.tiers?.length ?? 0) > 0 ||
+      Object.keys(this._discount?.currencyValues ?? {}).length > 0;
     if (
       this._discount &&
+      !hasDynamicValues &&
       this._discount.category !== DiscountCategory.FreeShipping &&
       this._discount.category !== DiscountCategory.BuyXGetY &&
       this._discount.valueType !== DiscountValueType.Free
@@ -787,6 +807,11 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         })),
         buyXGetYConfig,
         freeShippingConfig,
+        ruleTree: this._discount.ruleTree ?? null,
+        currencyValues: this._discount.currencyValues ?? null,
+        tiers: this._discount.tiers ?? null,
+        isBulkCodePool: Boolean(this._discount.isBulkCodePool),
+        rewardType: this._discount.rewardType,
       };
 
       const { data, error } = await MerchelloApi.createDiscount(createDto);
@@ -852,6 +877,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         })),
         buyXGetYConfig,
         freeShippingConfig,
+        ruleTree: this._discount.ruleTree ?? null,
+        clearRuleTree: !this._discount.ruleTree,
+        currencyValues: this._discount.currencyValues ?? null,
+        clearCurrencyValues: !this._discount.currencyValues || Object.keys(this._discount.currencyValues).length === 0,
+        tiers: this._discount.tiers ?? null,
+        clearTiers: !this._discount.tiers || this._discount.tiers.length === 0,
+        isBulkCodePool: Boolean(this._discount.isBulkCodePool),
+        rewardType: this._discount.rewardType,
       };
 
       const { data, error } = await MerchelloApi.updateDiscount(this._discount.id, updateDto);
@@ -1925,6 +1958,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ?active=${activeTab === "schedule"}>
           Schedule
         </uui-tab>
+        <uui-tab
+          label="Advanced"
+          href=${this._getTabHref("advanced")}
+          ?active=${activeTab === "advanced"}>
+          Advanced
+        </uui-tab>
         ${!this._isNew
           ? html`
               <uui-tab
@@ -1952,6 +1991,15 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       ${activeTab === "eligibility" ? this._renderEligibilityTab() : nothing}
       ${activeTab === "combinations" ? this._renderCombinationsTab() : nothing}
       ${activeTab === "schedule" ? this._renderScheduleTab() : nothing}
+      ${activeTab === "advanced" && this._discount
+        ? html`
+            <merchello-discount-advanced-rules
+              .discount=${this._discount}
+              .isNew=${this._isNew}
+              @advanced-change=${(e: CustomEvent<DiscountAdvancedPatch>) => this._handleAdvancedChange(e)}
+            ></merchello-discount-advanced-rules>
+          `
+        : nothing}
       ${activeTab === "performance" && !this._isNew && this._discount?.id
         ? html`<merchello-discount-performance discountId=${this._discount.id}></merchello-discount-performance>`
         : nothing}

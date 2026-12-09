@@ -9,9 +9,11 @@ import type {
   ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
+  GiftCardCheckoutResultDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
   RegionDto,
+  SavedCustomerAddressDto,
   ShippingGroupDto,
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
@@ -25,6 +27,7 @@ export interface ApiResultBase {
   message?: string;
   errorMessage?: string;
   errors?: Record<string, string>;
+  warnings?: string[];
 }
 
 export interface InitializeCheckoutPayload {
@@ -80,8 +83,11 @@ export interface DiscountResponse extends ApiResultBase {
 }
 
 export interface ValidatePasswordResponse {
+  success?: boolean;
   isValid: boolean;
   errors: string[];
+  message?: string;
+  errorMessage?: string;
 }
 
 export interface SignInResponse {
@@ -134,6 +140,8 @@ export interface ExpressProcessPayload {
   paymentToken: string;
   customerData: ExpressCustomerData;
   providerData?: Record<string, unknown>;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface ExpressProcessResponse {
@@ -268,6 +276,7 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
     const record = data as Record<string, unknown>;
     const msg =
       (typeof record.errorMessage === "string" && record.errorMessage) ||
+      (typeof record.error === "string" && record.error) ||
       (typeof record.message === "string" && record.message) ||
       (typeof record.detail === "string" && record.detail) ||
       (typeof record.title === "string" && record.title) ||
@@ -476,7 +485,41 @@ export class CheckoutApiClient {
   }
 
   public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
-    return fetchJson<CheckoutPaymentOptionsDto>(`${CHECKOUT_BASE_URL}/payment-options`, { signal });
+    const result = await fetchJson<CheckoutPaymentOptionsDto & Partial<ApiResultBase>>(
+      `${CHECKOUT_BASE_URL}/payment-options`,
+      { signal },
+    );
+    if (result.success === false || !Array.isArray(result.providers)) {
+      throw new Error(result.errorMessage || result.message || "Unable to load payment methods.");
+    }
+    return result;
+  }
+
+  public async selectPaymentMethod(
+    payload: { providerAlias?: string | null; methodAlias?: string | null },
+    signal?: AbortSignal,
+  ): Promise<CheckoutBasketDto> {
+    return fetchJson<CheckoutBasketDto>(`${CHECKOUT_BASE_URL}/payment-method`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async completeFreeOrder(
+    payload?: {
+      purchaseOrder?: string | null;
+      idempotencyKey?: string | null;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<ProcessPaymentResultDto> {
+    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/complete-free-order`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+      signal,
+    });
   }
 
   public async initiatePayment(
@@ -486,6 +529,8 @@ export class CheckoutApiClient {
       returnUrl: string;
       cancelUrl: string;
       savePaymentMethod?: boolean;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -497,7 +542,14 @@ export class CheckoutApiClient {
   }
 
   public async processSavedPayment(
-    payload: { invoiceId?: string | null; savedPaymentMethodId: string; idempotencyKey: string },
+    payload: {
+      invoiceId?: string | null;
+      savedPaymentMethodId: string;
+      idempotencyKey: string;
+      confirmedPaymentIntentId?: string | null;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
+    },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
     return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
@@ -514,6 +566,8 @@ export class CheckoutApiClient {
       methodAlias?: string | null;
       formData: Record<string, string>;
       idempotencyKey?: string;
+      acceptedTerms?: boolean;
+      acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
@@ -623,6 +677,45 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async getAppliedGiftCards(signal?: AbortSignal): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards`, { signal });
+  }
+
+  public async applyGiftCard(
+    code: string,
+    pin?: string | null,
+    amount?: number | null,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code, pin: pin || null, amount: amount ?? null }),
+      signal,
+    });
+  }
+
+  public async removeGiftCard(
+    giftCardId: string,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(
+      `${CHECKOUT_BASE_URL}/gift-cards/${encodeURIComponent(giftCardId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
+  }
+
+  public async getSavedAddresses(signal?: AbortSignal): Promise<SavedCustomerAddressDto[]> {
+    const response = await fetchWithTimeout(`${CHECKOUT_BASE_URL}/saved-addresses`, { signal });
+    if (!response.ok) {
+      return [];
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? (data as SavedCustomerAddressDto[]) : [];
   }
 }
 

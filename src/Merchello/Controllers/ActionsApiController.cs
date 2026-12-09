@@ -1,9 +1,12 @@
 using Asp.Versioning;
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Actions.Dtos;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.Actions.Models;
 using Merchello.Core.Authorization;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using ActionContext = Merchello.Core.Actions.Models.ActionContext;
@@ -14,36 +17,59 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class ActionsApiController(
     IActionResolver actionResolver,
-    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
+    IInvoiceService? invoiceService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     /// <summary>
-    /// Lists available actions for a category that the current user is authorized to run.
+    /// Lists available actions for an optional category and/or behavior that the current user is authorized to run.
     /// </summary>
     [HttpGet("actions")]
     [ProducesResponseType<List<ActionDto>>(StatusCodes.Status200OK)]
-    public IActionResult GetActions([FromQuery] string category)
+    public IActionResult GetActions([FromQuery] string? category = null, [FromQuery] string? behavior = null)
     {
-        if (!Enum.TryParse<ActionCategory>(category, ignoreCase: true, out var actionCategory))
+        IEnumerable<IMerchelloAction> actions;
+        if (string.IsNullOrWhiteSpace(category))
+        {
+            actions = actionResolver.GetActions();
+        }
+        else if (Enum.TryParse<ActionCategory>(category, ignoreCase: true, out var actionCategory))
+        {
+            actions = actionResolver.GetActionsForCategory(actionCategory);
+        }
+        else
         {
             return BadRequest($"Invalid category: {category}");
         }
 
-        var actions = actionResolver.GetActionsForCategory(actionCategory)
-            .Where(CanExecuteAction);
-
-        var dtos = actions.Select(a => new ActionDto
+        if (!string.IsNullOrWhiteSpace(behavior))
         {
-            Key = a.Metadata.Key,
-            DisplayName = a.Metadata.DisplayName,
-            Category = a.Metadata.Category.ToString(),
-            Behavior = ToCamelCase(a.Metadata.Behavior.ToString()),
-            Icon = a.Metadata.Icon,
-            Description = a.Metadata.Description,
-            SortOrder = a.Metadata.SortOrder,
-            SidebarJsModule = a.Metadata.SidebarJsModule,
-            SidebarElementTag = a.Metadata.SidebarElementTag,
-            SidebarSize = a.Metadata.SidebarSize
-        }).ToList();
+            if (!Enum.TryParse<ActionBehavior>(behavior, ignoreCase: true, out var actionBehavior))
+            {
+                return BadRequest($"Invalid behavior: {behavior}");
+            }
+
+            actions = actions.Where(a => a.Metadata.Behavior == actionBehavior);
+        }
+
+        var dtos = actions
+            .Where(CanExecuteAction)
+            .OrderBy(a => a.Metadata.Category.ToString(), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(a => a.Metadata.SortOrder)
+            .ThenBy(a => a.Metadata.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Select(a => new ActionDto
+            {
+                Key = a.Metadata.Key,
+                DisplayName = a.Metadata.DisplayName,
+                Category = a.Metadata.Category.ToString(),
+                Behavior = ToCamelCase(a.Metadata.Behavior.ToString()),
+                Icon = a.Metadata.Icon,
+                Description = a.Metadata.Description,
+                SortOrder = a.Metadata.SortOrder,
+                SidebarJsModule = a.Metadata.SidebarJsModule,
+                SidebarElementTag = a.Metadata.SidebarElementTag,
+                SidebarSize = a.Metadata.SidebarSize
+            }).ToList();
 
         return Ok(dtos);
     }
@@ -74,6 +100,11 @@ public class ActionsApiController(
         if (action.Metadata.Behavior != ActionBehavior.ServerSide)
         {
             return BadRequest($"Action '{dto.ActionKey}' is not a server-side action.");
+        }
+
+        if (await EnsureEntityInStoreScopeAsync(dto, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
         }
 
         var context = BuildContext(dto, action.Metadata.Category);
@@ -112,6 +143,11 @@ public class ActionsApiController(
         if (action.Metadata.Behavior != ActionBehavior.Download)
         {
             return BadRequest($"Action '{dto.ActionKey}' is not a download action.");
+        }
+
+        if (await EnsureEntityInStoreScopeAsync(dto, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
         }
 
         var context = BuildContext(dto, action.Metadata.Category);
@@ -176,4 +212,47 @@ public class ActionsApiController(
 
     private static string ToCamelCase(string value) =>
         string.IsNullOrEmpty(value) ? value : char.ToLowerInvariant(value[0]) + value[1..];
+
+    private async Task<IActionResult?> EnsureEntityInStoreScopeAsync(
+        ExecuteActionDto dto,
+        CancellationToken cancellationToken)
+    {
+        if (storeContext == null ||
+            storeContext.GetScopeFilter().IsUnrestrictedAllStores ||
+            invoiceService == null)
+        {
+            return null;
+        }
+
+        if (dto.InvoiceId.HasValue && dto.InvoiceId.Value != Guid.Empty)
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(dto.InvoiceId.Value, cancellationToken);
+            if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                return NotFound("Invoice not found.");
+            }
+        }
+
+        if (dto.OrderId.HasValue && dto.OrderId.Value != Guid.Empty)
+        {
+            var order = await invoiceService.GetOrderWithDetailsAsync(dto.OrderId.Value, cancellationToken);
+            if (order == null)
+            {
+                return NotFound("Order not found.");
+            }
+
+            var invoice = order.Invoice;
+            if (invoice == null && order.InvoiceId != Guid.Empty)
+            {
+                invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, cancellationToken);
+            }
+
+            if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+            {
+                return NotFound("Order not found.");
+            }
+        }
+
+        return null;
+    }
 }

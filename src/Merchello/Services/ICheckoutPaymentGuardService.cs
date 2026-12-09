@@ -28,6 +28,21 @@ public interface ICheckoutPaymentGuardService
     string? ValidateInvoicePayable(Invoice invoice);
 
     /// <summary>
+    /// Validates whether an invoice belongs to the active storefront store context.
+    /// </summary>
+    bool IsInvoiceInActiveStore(Invoice invoice) => true;
+
+    /// <summary>
+    /// Returns true if the registered payment provider supports recurring subscriptions (implements
+    /// <see cref="Merchello.Core.Subscriptions.Providers.Interfaces.ISubscriptionPaymentProvider"/>
+    /// with vaulting supported and enabled).
+    /// </summary>
+    bool ProviderSupportsSubscriptions(RegisteredPaymentProvider provider) =>
+        provider.Provider is Merchello.Core.Subscriptions.Providers.Interfaces.ISubscriptionPaymentProvider &&
+        provider.Metadata.SupportsVaultedPayments &&
+        provider.Setting?.IsVaultingEnabled == true;
+
+    /// <summary>
     /// Validates that the active checkout session, basket, or authenticated customer owns the invoice.
     /// </summary>
     Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(
@@ -65,6 +80,35 @@ public interface ICheckoutPaymentGuardService
     /// Returns true if a line item represents a digital product.
     /// </summary>
     bool IsDigitalLineItem(LineItem lineItem);
+
+    /// <summary>
+    /// Returns true if a line item represents a recurring subscription product.
+    /// </summary>
+    bool IsSubscriptionLineItem(LineItem lineItem) => false;
+
+    /// <summary>
+    /// Returns true if the basket contains any recurring subscription line items.
+    /// </summary>
+    bool BasketHasSubscriptionProducts(Basket? basket) =>
+        basket?.LineItems.Any(IsSubscriptionLineItem) == true;
+
+    /// <summary>
+    /// Returns true if the invoice contains any recurring subscription line items.
+    /// </summary>
+    bool InvoiceHasSubscriptionProducts(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
+
+    /// <summary>
+    /// Enforces authenticated member login for subscription products, recurring billing consent,
+    /// and required store order terms consent. Returns an error message or null when valid.
+    /// </summary>
+    Task<string?> ValidateSubscriptionAndConsentRequirementsAsync(
+        Basket? basket,
+        Invoice? invoice,
+        bool? acceptedTerms,
+        bool? acceptedRecurringBilling,
+        bool requireConsent = true,
+        CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 
     /// <summary>
     /// Checks whether an existing unpaid invoice matches the express session's addresses, currency, and shipping cost.

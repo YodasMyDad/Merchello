@@ -49,6 +49,8 @@ export interface PaymentSubmitOptions {
   savePaymentMethod?: boolean;
   setAsDefaultMethod?: boolean;
   idempotencyKey?: string;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface PaymentCustomerContext {
@@ -61,6 +63,8 @@ export interface PaymentCustomerContext {
   isDigitalOnly: boolean;
   storeName: string;
   billingPhoneRequired: boolean;
+  acceptedTerms?: boolean;
+  acceptedRecurringBilling?: boolean;
 }
 
 export interface PaymentAdapterConfig {

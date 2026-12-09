@@ -19,7 +19,7 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto, type InvoiceNumberPreviewDto } from "@api/merchello-api.js";
 import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
 import { getEmailsListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
@@ -32,6 +32,10 @@ import type {
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
+import "@settings/components/custom-order-statuses-tab.element.js";
+import "@settings/components/document-templates-tab.element.js";
+import "@settings/components/search-providers-tab.element.js";
+import "@settings/components/config-sync-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -39,6 +43,9 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
+import { calculateGrossVatPreview } from "@markets/types/market.types.js";
+import { getActiveStoreId } from "@stores/services/active-store.store.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -104,6 +111,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _smtpStatus: EmailSmtpStatusDto | null = null;
 
   @state()
+  private _invoiceNumberPreview: InvoiceNumberPreviewDto | null = null;
+
+  @state()
+  private _vatPreviewPrice = 19.99;
+
+  @state()
+  private _vatPreviewRate = 20;
+
+  @state()
   private _isDirty = false;
 
   @query("merchello-mcp-settings-tab")
@@ -113,15 +129,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
+  #loadRequestId = 0;
 
   constructor() {
     super();
     new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
-      canSave: () =>
-        Boolean(this._configuration) &&
-        !this._isSaving &&
-        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+      canSave: () => this.#canSaveConfiguration(),
+      isDirty: () => this._isDirty,
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
@@ -136,9 +151,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     });
   }
 
+  #canSaveConfiguration(): boolean {
+    return (
+      Boolean(this._configuration) &&
+      !this._isLoading &&
+      !this._isSaving &&
+      this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+    );
+  }
+
+  #onStoreChanged = (): void => {
+    this._isDirty = false;
+    this._configuration = null;
+    this._isSaving = false;
+    void this._loadConfiguration();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.addEventListener("merchello:store-changed", this.#onStoreChanged);
     this._applyQueryParams();
     void this._loadConfiguration();
   }
@@ -150,6 +182,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     if (tabParam === "mcp" || proposalId) {
       this._activeTab = "mcp";
+    } else if (tabParam === "order-statuses") {
+      this._activeTab = "order-statuses";
+    } else if (tabParam === "document-templates") {
+      this._activeTab = "document-templates";
+    } else if (tabParam === "config-sync") {
+      this._activeTab = "config-sync";
     }
 
     if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
@@ -201,6 +239,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
     // Reset save button state so switching away from Store Configuration doesn't leave Save enabled
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
@@ -218,8 +257,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _loadConfiguration(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
+    const loadStoreId = getActiveStoreId();
     this._isLoading = true;
     this._errorMessage = null;
+    this.#dispatchSaveState();
 
     const [configurationResult, editorSettingsResult, countriesResult, currenciesResult, smtpResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
@@ -228,7 +270,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getCurrencies(),
       MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+      return;
+    }
 
     if (smtpResult.data) {
       this._smtpStatus = smtpResult.data;
@@ -253,16 +297,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = configurationResult.data;
     this._isDirty = false;
-    this.#dispatchSaveState();
 
     if (editorSettingsResult.data?.dataTypeKey) {
       await this._loadDataTypeConfig(editorSettingsResult.data.dataTypeKey);
-      if (!this.isConnected) return;
+      if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+        return;
+      }
     } else {
       this._setFallbackEditorConfig();
     }
 
     this._isLoading = false;
+    this.#dispatchSaveState();
   }
 
   private async _loadDataTypeConfig(dataTypeKey: string): Promise<void> {
@@ -325,14 +371,30 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSave(): Promise<void> {
-    if (!this._configuration || this._isSaving) {
+    if (!this._configuration || this._isLoading || this._isSaving) {
       return;
     }
 
+    const saveLoadRequestId = this.#loadRequestId;
+    const saveActiveStoreId = getActiveStoreId();
+    const saveStoreKey = this._configuration.storeKey;
+    const payload = this._configuration;
+
     this._isSaving = true;
     this.#dispatchSaveState();
-    const { data, error } = await MerchelloApi.saveStoreConfiguration(this._configuration);
+    const { data, error } = await MerchelloApi.saveStoreConfiguration(payload);
     if (!this.isConnected) return;
+
+    // Discard stale responses if the active store switched or a newer load started while saving.
+    const isStaleSave =
+      saveLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== saveActiveStoreId ||
+      (Boolean(data?.storeKey) &&
+        Boolean(saveStoreKey) &&
+        data!.storeKey.toLowerCase() !== saveStoreKey.toLowerCase());
+    if (isStaleSave) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -366,7 +428,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #dispatchSaveState(): void {
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
-        detail: { isSaving: this._isSaving, canSave: !!this._configuration },
+        detail: {
+          isSaving: this._isSaving,
+          canSave: Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+        },
       }),
     );
   }
@@ -1080,7 +1145,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
-    if (!this._configuration || this._isSwitchingMode) return;
+    if (!this._configuration || this._isLoading || this._isSwitchingMode) return;
+
+    const switchLoadRequestId = this.#loadRequestId;
+    const switchActiveStoreId = getActiveStoreId();
 
     const isUpgrading = targetMode === "advanced";
     const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
@@ -1100,12 +1168,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    if (!this.isConnected) return;
+    if (!this.isConnected || switchLoadRequestId !== this.#loadRequestId || getActiveStoreId() !== switchActiveStoreId) {
+      return;
+    }
     this._isSwitchingMode = true;
 
     const { data, error } = await MerchelloApi.switchStoreMode(targetMode);
     if (!this.isConnected) return;
     this._isSwitchingMode = false;
+
+    if (
+      switchLoadRequestId !== this.#loadRequestId ||
+      getActiveStoreId() !== switchActiveStoreId ||
+      !this._configuration
+    ) {
+      return;
+    }
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -1316,6 +1394,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           </umb-property>
         </umb-property-dataset>
       </uui-box>
+
+      ${this._renderOrderCalculationAndNumberingBox()}
 
       <uui-box headline="Invoice Reminders">
         <umb-property-dataset
@@ -1837,9 +1917,281 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderUcpTab();
       case "mcp":
         return this._renderMcpTab();
+      case "order-statuses":
+        return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
+      case "document-templates":
+        return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
+      case "search":
+        return html`<merchello-search-providers-tab></merchello-search-providers-tab>`;
+      case "config-sync":
+        return html`<merchello-config-sync-tab></merchello-config-sync-tab>`;
       default:
         return nothing;
     }
+  }
+
+  private async _refreshInvoiceNumberPreview(template?: string | null, prefix?: string | null): Promise<void> {
+    const { data } = await MerchelloApi.getInvoiceNumberPreview(template, prefix);
+    if (data) {
+      this._invoiceNumberPreview = data;
+    }
+  }
+
+  private _renderOrderCalculationAndNumberingBox(): unknown {
+    if (!this._configuration) return nothing;
+    const store = this._configuration.store;
+    const roundingMode = store.orderRoundingMode ?? 0;
+    const taxSource = store.taxCalculationSource ?? 0;
+    const measurementSystem = store.measurementSystem ?? 0;
+    const freezePrices = store.freezeBasketPrices ?? false;
+    const freezeDuration = store.priceFreezeDurationMinutes ?? 1440;
+    const pricesIncludeTax = store.pricesIncludeTax ?? false;
+    const shippingPricesIncludeTax = store.shippingPricesIncludeTax ?? false;
+    const enableCrossBorderDynamicVat = store.enableCrossBorderDynamicVat ?? false;
+    const vatPreview = calculateGrossVatPreview(this._vatPreviewPrice, this._vatPreviewRate, pricesIncludeTax);
+    const homeCountryOptions = [
+      { name: "Use Default Shipping Country", value: "", selected: !store.homeTaxCountryCode },
+      ...this._countries.map((c) => ({
+        name: c.name,
+        value: c.code,
+        selected: c.code.toUpperCase() === (store.homeTaxCountryCode ?? "").toUpperCase(),
+      })),
+    ];
+
+    const roundingOptions = [
+      { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
+      { name: "Unit (Round each unit before multiplying qty)", value: "10", selected: roundingMode === 10 },
+      { name: "Line (Round each line total individually)", value: "20", selected: roundingMode === 20 },
+      { name: "Total (Sum exact values, round order totals)", value: "30", selected: roundingMode === 30 },
+    ];
+
+    const taxSourceOptions = [
+      { name: "Destination (Customer shipping address)", value: "0", selected: taxSource === 0 },
+      { name: "Origin (Warehouse / store address)", value: "10", selected: taxSource === 10 },
+    ];
+
+    const measurementOptions = [
+      { name: "Metric (kg / cm)", value: "0", selected: measurementSystem === 0 },
+      { name: "Imperial (lb / in)", value: "10", selected: measurementSystem === 10 },
+    ];
+
+    const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
+      if (!this._configuration) return;
+      this._configuration = {
+        ...this._configuration,
+        store: {
+          ...this._configuration.store,
+          ...patch,
+        },
+      };
+      this._isDirty = true;
+    };
+
+    return html`
+      <uui-box headline="Order Calculation, Numbering &amp; Measurements">
+        <umb-property-layout
+          label="Invoice Number Template"
+          description="Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.">
+          <div slot="editor" class="template-preview-row">
+            <uui-input
+              label="Invoice number template"
+              .value=${store.invoiceNumberTemplate ?? ""}
+              placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
+              @input=${(e: Event) => {
+                const val = (e.target as HTMLInputElement).value;
+                updateStorePatch({ invoiceNumberTemplate: val || null });
+              }}
+            ></uui-input>
+            <uui-button
+              look="secondary"
+              label="Preview"
+              @click=${() => void this._refreshInvoiceNumberPreview(store.invoiceNumberTemplate, store.invoiceNumberPrefix)}>
+              Preview
+            </uui-button>
+            ${this._invoiceNumberPreview
+              ? html`
+                  <uui-tag
+                    color=${this._invoiceNumberPreview.preview ? "positive" : "danger"}
+                    look="secondary">
+                    ${this._invoiceNumberPreview.preview
+                      ? `Example: ${this._invoiceNumberPreview.preview}`
+                      : "Invalid template"}
+                  </uui-tag>
+                `
+              : nothing}
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Order Rounding Mode"
+          description="Controls where tax and line totals are rounded to match ERP or local VAT accounting rules.">
+          <div slot="editor">
+            <uui-select
+              label="Order rounding mode"
+              .options=${roundingOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ orderRoundingMode: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Tax Calculation Source"
+          description="Choose whether centralized tax rates and shipping tax resolve from the customer's destination address or your origin warehouse address.">
+          <div slot="editor">
+            <uui-select
+              label="Tax calculation source"
+              .options=${taxSourceOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Measurement System"
+          description="Display weight and dimensions in Metric (kg/cm) or Imperial (lb/in) across Backoffice product &amp; shipping editors. Values always persist canonically in metric.">
+          <div slot="editor">
+            <uui-select
+              label="Measurement system"
+              .options=${measurementOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({ measurementSystem: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Freeze Basket Prices"
+          description="Locks product unit prices when added to a basket so mid-checkout catalog edits do not change totals during the freeze window.">
+          <div slot="editor">
+            <uui-toggle
+              label="Freeze basket prices"
+              .checked=${freezePrices}
+              @change=${(e: Event) =>
+                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${freezePrices
+          ? html`
+              <umb-property-layout
+                label="Price Freeze Duration (Minutes)"
+                description="How long frozen basket prices remain valid before automatically thawing to current catalog prices (default 1440 = 24 hours).">
+                <div slot="editor">
+                  <uui-input
+                    label="Price freeze duration in minutes"
+                    type="number"
+                    min="1"
+                    .value=${String(freezeDuration)}
+                    @input=${(e: Event) => {
+                      const val = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      updateStorePatch({
+                        priceFreezeDurationMinutes: Number.isFinite(val) && val > 0 ? val : 1440,
+                      });
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+
+        <umb-property-layout
+          label="Catalog Prices Include Tax (Gross Pricing)"
+          description="When enabled, catalog prices are stored inclusive of VAT/GST (e.g. UK/EU retail). Tax is extracted cleanly via penny-accurate back-out instead of added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Catalog prices include tax"
+              .checked=${pricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Shipping Prices Include Tax"
+          description="When enabled, flat-rate shipping prices are entered inclusive of VAT/GST and tax is backed out rather than added on top.">
+          <div slot="editor">
+            <uui-toggle
+              label="Shipping prices include tax"
+              .checked=${shippingPricesIncludeTax}
+              @change=${(e: Event) =>
+                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${pricesIncludeTax
+          ? html`
+              <umb-property-layout
+                label="Cross-Border Dynamic VAT"
+                description="For gross catalogs selling across VAT jurisdictions, strip home VAT to derive the net base price and re-apply the destination country's VAT rate (OSS/IOSS).">
+                <div slot="editor">
+                  <uui-toggle
+                    label="Enable cross-border dynamic VAT"
+                    .checked=${enableCrossBorderDynamicVat}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}
+                  ></uui-toggle>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label="Home Tax Country"
+                description="Country whose VAT rate is embedded in your gross catalog prices (used for B2B Tax-Exempt VAT stripping and Cross-Border Dynamic VAT).">
+                <div slot="editor">
+                  <uui-select
+                    label="Home tax country"
+                    .options=${homeCountryOptions}
+                    @change=${(e: Event) =>
+                      updateStorePatch({ homeTaxCountryCode: (e.target as HTMLSelectElement).value || null })}
+                  ></uui-select>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+
+        <div class="vat-preview-box">
+          <div class="vat-preview-header">
+            <strong>Live Tax Preview (${pricesIncludeTax ? "Gross / Tax-Inclusive" : "Net / Tax-Exclusive"})</strong>
+            <div class="vat-preview-inputs">
+              <label>
+                Price
+                <uui-input
+                  label="Sample catalog price"
+                  type="number"
+                  step="0.01"
+                  .value=${String(this._vatPreviewPrice)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewPrice = n;
+                  }}></uui-input>
+              </label>
+              <label>
+                VAT %
+                <uui-input
+                  label="Sample tax rate percent"
+                  type="number"
+                  step="0.5"
+                  .value=${String(this._vatPreviewRate)}
+                  @input=${(e: Event) => {
+                    const n = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(n) && n >= 0) this._vatPreviewRate = n;
+                  }}></uui-input>
+              </label>
+            </div>
+          </div>
+          <div class="vat-preview-results">
+            <span>Net: <strong>${formatCurrency(vatPreview.netPrice, store.storeCurrencyCode)}</strong></span>
+            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${formatCurrency(vatPreview.taxAmount, store.storeCurrencyCode)}</strong></span>
+            <span>Customer Total: <strong>${formatCurrency(vatPreview.grossTotal, store.storeCurrencyCode)}</strong></span>
+            <span>B2B Tax-Exempt: <strong>${formatCurrency(vatPreview.b2bTaxExemptTotal, store.storeCurrencyCode)}</strong></span>
+          </div>
+        </div>
+      </uui-box>
+    `;
   }
 
   private _renderErrorBanner(): unknown {
@@ -1896,6 +2248,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label="AI &amp; MCP" ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
           AI &amp; MCP
+        </uui-tab>
+        <uui-tab label="Order Statuses" ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
+          Order Statuses
+        </uui-tab>
+        <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
+          Document Templates
+        </uui-tab>
+        <uui-tab label="Search Providers" ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
+          Search Providers
+        </uui-tab>
+        <uui-tab label="Config Sync" ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
+          Config Sync
         </uui-tab>
       </uui-tab-group>
 
@@ -2095,6 +2459,48 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       padding: 12px 16px;
       text-align: center;
       font-size: 0.75rem;
+    }
+
+    .vat-preview-box {
+      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .vat-preview-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .vat-preview-inputs {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+    }
+
+    .vat-preview-inputs label {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .vat-preview-inputs uui-input {
+      width: 90px;
+    }
+
+    .vat-preview-results {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-4);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
     }
   `;
 }

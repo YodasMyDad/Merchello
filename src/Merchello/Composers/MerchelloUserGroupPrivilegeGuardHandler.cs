@@ -102,6 +102,10 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected error while validating Merchello privilege boundaries on UserGroupSavingNotification.");
+            notification.CancelOperation(new EventMessage(
+                "Security",
+                "Unable to validate Merchello privilege boundaries. Save cancelled.",
+                EventMessageType.Error));
         }
     }
 
@@ -145,10 +149,10 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
             return true;
         }
 
-        // Actor is constrained per-invoice; cannot relax per-invoice constraint at the same cap.
+        // Actor is constrained per-invoice cumulative; switching off the cumulative constraint is always an escalation
+        // because multiple non-cumulative refunds against one invoice can exceed the actor's cumulative ceiling.
         if (actorCap.EnforcePerInvoiceCumulative &&
-            !incomingCap.EnforcePerInvoiceCumulative &&
-            incomingCap.MaxRefundAmount == actorCap.MaxRefundAmount)
+            !incomingCap.EnforcePerInvoiceCumulative)
         {
             return true;
         }

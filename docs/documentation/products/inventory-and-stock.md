@@ -94,7 +94,7 @@ public class HoldStockHandler : INotificationAsyncHandler<StockReservingNotifica
 
 ## Multi-Warehouse Selection
 
-When a product is assigned to multiple warehouses, warehouse selection follows a strict priority order (preserved by custom grouping strategies; see [Order Grouping](../shipping/order-grouping.md)):
+When a product is assigned to multiple warehouses, warehouse selection follows a strict priority order (preserved by custom grouping strategies; see [Order Grouping Strategies](../shipping/shipping-overview.md#order-grouping-strategies)):
 
 1. **`ProductRootWarehouse.PriorityOrder`:** lowest value first.
 2. **Service region eligibility:** warehouse must serve the destination country/region.

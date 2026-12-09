@@ -12,6 +12,11 @@ public class Invoice
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store identifier this invoice belongs to (null for legacy/default store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// The customer who placed this order (required).
     /// Customers are auto-created during checkout based on billing email.
     /// </summary>
@@ -48,6 +53,21 @@ public class Invoice
     /// Customer's purchase order number/reference
     /// </summary>
     public string? PurchaseOrder { get; set; }
+
+    /// <summary>
+    /// Whether catalog prices on this invoice were tax-inclusive (gross base pricing snapshot, P4.1).
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Optional Market identifier active when this invoice was created (P4.2).
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Optional culture code (e.g., "en-GB", "de-DE") used for emails, PDFs, and localized documents (P4.3).
+    /// </summary>
+    public string? Culture { get; set; }
 
     /// <summary>
     /// Line items on this invoice
@@ -138,6 +158,16 @@ public class Invoice
     /// Store currency equivalent of Total (for reporting).
     /// </summary>
     public decimal? TotalInStoreCurrency { get; set; }
+
+    /// <summary>
+    /// Payment method fee / surcharge in invoice currency (null when no payment fee applies).
+    /// </summary>
+    public decimal? PaymentFee { get; set; }
+
+    /// <summary>
+    /// Store currency equivalent of PaymentFee (for reporting).
+    /// </summary>
+    public decimal? PaymentFeeInStoreCurrency { get; set; }
 
     /// <summary>
     /// Date invoice was created

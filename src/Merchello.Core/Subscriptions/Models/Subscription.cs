@@ -7,6 +7,7 @@ namespace Merchello.Core.Subscriptions.Models;
 public class Subscription
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public Guid CustomerId { get; set; }
     public virtual Customer? Customer { get; set; }
 
@@ -20,6 +21,7 @@ public class Subscription
     public string ProviderSubscriptionId { get; set; } = string.Empty;
     public string? ProviderCustomerId { get; set; }
     public string? ProviderPlanId { get; set; }
+    public Guid? SavedPaymentMethodId { get; set; }
 
     // Subscription terms
     public SubscriptionStatus Status { get; set; }
@@ -40,6 +42,7 @@ public class Subscription
     public DateTime? CurrentPeriodStart { get; set; }
     public DateTime? CurrentPeriodEnd { get; set; }
     public DateTime? NextBillingDate { get; set; }
+    public bool CancelAtPeriodEnd { get; set; }
     public DateTime? CancelledAt { get; set; }
     public DateTime? EndedAt { get; set; }
     public string? CancellationReason { get; set; }

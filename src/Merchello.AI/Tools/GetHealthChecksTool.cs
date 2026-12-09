@@ -37,6 +37,11 @@ public sealed class GetHealthChecksTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var healthCheckService = scope.ServiceProvider.GetRequiredService<IHealthCheckService>();
         var available = await healthCheckService.GetAvailableChecksAsync(cancellationToken);
 

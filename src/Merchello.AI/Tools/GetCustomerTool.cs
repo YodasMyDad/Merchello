@@ -45,6 +45,11 @@ public sealed class GetCustomerTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Customers.Read);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
         Customer? customer;
         if (args.CustomerId.HasValue && args.CustomerId.Value != Guid.Empty)
@@ -60,7 +65,7 @@ public sealed class GetCustomerTool(
             return MerchelloAIToolResults.InvalidArgument("Provide either customerId or email.");
         }
 
-        if (customer is null)
+        if (customer is null || customer.IsAnonymized)
         {
             return MerchelloAIToolResults.NotFound("Customer was not found.");
         }

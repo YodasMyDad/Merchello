@@ -48,6 +48,8 @@ public class CustomerPrivacySummaryDto
 
     public int DiscountUsageCount { get; set; }
 
+    public int DraftOrderCount { get; set; }
+
     public int OutboundCommunicationCount { get; set; }
 
     public bool HasLinkedMember { get; set; }

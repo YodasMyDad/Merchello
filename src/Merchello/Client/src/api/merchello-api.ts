@@ -7,12 +7,14 @@ let apiConfig = {
   token: undefined as (() => Promise<string | undefined>) | undefined,
   baseUrl: '',
   credentials: 'same-origin' as RequestCredentials,
+  storeId: undefined as (() => string | undefined) | undefined,
 };
 
 export function setApiConfig(config: {
   token?: () => Promise<string | undefined>;
   baseUrl?: string;
   credentials?: RequestCredentials;
+  storeId?: () => string | undefined;
 }): void {
   apiConfig = { ...apiConfig, ...config };
 }
@@ -27,6 +29,14 @@ async function getHeaders(): Promise<HeadersInit> {
     const token = await apiConfig.token();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+
+  // Propagate active Backoffice store context when operating in multi-store mode
+  if (apiConfig.storeId) {
+    const storeId = apiConfig.storeId();
+    if (storeId && storeId.trim()) {
+      headers['X-Merchello-Store'] = storeId.trim();
     }
   }
 
@@ -367,6 +377,38 @@ async function apiPostProposal(
   }
 }
 
+async function apiDownloadBlob(
+  method: 'GET' | 'POST',
+  endpoint: string,
+  fallbackFilename: string,
+  body?: unknown
+): Promise<{ data?: { blob: Blob; filename: string }; error?: Error }> {
+  try {
+    const headers = await getHeaders();
+    const baseUrl = apiConfig.baseUrl || '';
+    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+      method,
+      credentials: apiConfig.credentials,
+      headers,
+      body: method === 'POST' && body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
+    }
+
+    const blob = await response.blob();
+    const filename = extractFilenameFromContentDisposition(
+      response.headers.get('content-disposition'),
+      fallbackFilename
+    );
+    return { data: { blob, filename } };
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 // Types (only what we actually use)
 // Import action types
 import type { ActionDto, ExecuteActionDto, ExecuteActionResultDto } from "@shared/types/action.types.js";
@@ -430,6 +472,16 @@ import type {
   CreateManualOrderResultDto,
   CustomerLookupResultDto,
   OrderProductAutocompleteDto,
+  CustomOrderStatusDto,
+  CreateCustomOrderStatusDto,
+  UpdateCustomOrderStatusDto,
+  AssignCustomOrderStatusDto,
+  DocumentTemplateType,
+  DocumentTemplateDto,
+  CreateDocumentTemplateDto,
+  UpdateDocumentTemplateDto,
+  BatchPrintOrdersDto,
+  BatchExportOrdersDto,
 } from '@orders/types/order.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
@@ -492,6 +544,10 @@ import type {
   CreateShippingCostDto,
   ShippingWeightTierDto,
   CreateShippingWeightTierDto,
+  ShippingPriceTierDto,
+  CreateShippingPriceTierDto,
+  ShippingQuantityTierDto,
+  CreateShippingQuantityTierDto,
   ShippingPostcodeRuleDto,
   CreateShippingPostcodeRuleDto,
   ProviderMethodConfigDto,
@@ -649,6 +705,39 @@ import type {
   HealthCheckDetailPageDto,
 } from '@health-checks/types/health-check.types.js';
 
+// Import markets & price lists types (Milestone P4)
+import type {
+  MarketDto,
+  CreateMarketDto,
+  UpdateMarketDto,
+  PriceListDto,
+  CreatePriceListDto,
+  UpdatePriceListDto,
+  PriceListEntryDto,
+  UpsertPriceListEntryDto,
+} from '@markets/types/market.types.js';
+import type {
+  SubscriptionDetailDto,
+  SubscriptionMetricsDto,
+  SubscriptionPageDto,
+  SearchProviderInfoDto,
+  SearchIndexStatsDto,
+  ProductBundleConfigDto,
+} from '@subscriptions/types/subscription.types.js';
+import type {
+  StoreConfigSnapshotDto,
+  ConfigSyncDiffResultDto,
+  ConfigSyncImportRequestDto,
+} from '@settings/types/config-sync.types.js';
+
+// Import localization types (Milestone P4)
+import type {
+  LanguagesOverviewDto,
+  ProductRootTranslationDto,
+  SimpleEntityTranslationDto,
+  EmailConfigurationTranslationDto,
+} from '@localization/types/localization.types.js';
+
 // Import analytics types
 import type {
   AnalyticsSummaryDto,
@@ -716,7 +805,42 @@ import type {
   CreateDiscountDto,
   UpdateDiscountDto,
   DiscountPerformanceDto,
+  DiscountRuleProviderDto,
+  DiscountCouponCodeDto,
+  DiscountCouponCodePageDto,
+  GenerateBulkCouponCodesDto,
 } from '@discounts/types/discount.types.js';
+
+// Import gift card & draft order types
+import type {
+  GiftCardPageDto,
+  GiftCardDetailDto,
+  CreateGiftCardDto,
+  BulkGenerateGiftCardsDto,
+  BulkGenerateGiftCardsResultDto,
+  ReloadGiftCardDto,
+  AdjustGiftCardBalanceDto,
+} from '@gift-cards/types/gift-card.types.js';
+import type {
+  DraftOrderPageDto,
+  DraftOrderDetailDto,
+  CreateDraftOrderDto,
+  GenerateDraftPaymentLinkDto,
+  DraftPaymentLinkResultDto,
+  ConvertDraftOrderDto,
+} from '@draft-orders/types/draft-order.types.js';
+import type {
+  AccessibleStoresResponseDto,
+  CreateStoreDto,
+  StoreDetailDto,
+  StoreDomainDto,
+  StoreDomainInputDto,
+  StoreProviderOverrideSummaryDto,
+  StoreSummaryDto,
+  UpdateStoreCatalogDto,
+  UpdateStoreMetadataDto,
+  UpdateStoreWarehousesDto,
+} from '@stores/types/store.types.js';
 
 // Import upsell types
 import type {
@@ -881,10 +1005,45 @@ export interface StoreSettingsDto {
   defaultPaginationPageSize: number;
   /** Quick-select refund amount percentages shown in the refund modal. */
   refundQuickAmountPercentages: number[];
+  /** Optional dynamic invoice number template (e.g. INV-{YYYY}-{SEQ:00000}). */
+  invoiceNumberTemplate?: string | null;
+  /** Order calculation rounding mode (0=Default, 1=Unit, 2=Line, 3=Total). */
+  orderRoundingMode?: number;
+  /** Tax calculation jurisdiction source (0=Destination, 1=Origin). */
+  taxCalculationSource?: number;
+  /** Preferred weight/dimension display system (0=Metric, 1=Imperial). */
+  measurementSystem?: number;
+  /** Whether basket product unit prices are frozen on add. */
+  freezeBasketPrices?: boolean;
+  /** Basket price freeze window in minutes. */
+  priceFreezeDurationMinutes?: number;
+  /** Whether catalog prices are entered inclusive of tax (gross pricing). */
+  pricesIncludeTax?: boolean;
+  /** Whether flat-rate shipping prices are entered inclusive of tax. */
+  shippingPricesIncludeTax?: boolean;
+  /** Whether cross-border dynamic VAT recalculation is enabled for gross catalogs. */
+  enableCrossBorderDynamicVat?: boolean;
+  /** Home country ISO-2 code used for embedded gross VAT rate lookup. */
+  homeTaxCountryCode?: string | null;
+}
+
+export interface InvoiceNumberPreviewDto {
+  preview: string;
+  normalizedTemplate: string;
 }
 
 export interface StoreConfigurationStorePanelDto {
   invoiceNumberPrefix: string;
+  invoiceNumberTemplate?: string | null;
+  orderRoundingMode?: number;
+  taxCalculationSource?: number;
+  measurementSystem?: number;
+  freezeBasketPrices?: boolean;
+  priceFreezeDurationMinutes?: number;
+  pricesIncludeTax?: boolean;
+  shippingPricesIncludeTax?: boolean;
+  enableCrossBorderDynamicVat?: boolean;
+  homeTaxCountryCode?: string | null;
   name: string;
   email?: string | null;
   phone?: string | null;
@@ -1218,6 +1377,13 @@ export const MerchelloApi = {
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
   saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
     apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  getInvoiceNumberPreview: (template?: string | null, prefix?: string | null) => {
+    const query = new URLSearchParams();
+    if (template) query.set('template', template);
+    if (prefix) query.set('prefix', prefix);
+    const qs = query.toString();
+    return apiGet<InvoiceNumberPreviewDto>(`settings/invoice-number-preview${qs ? `?${qs}` : ''}`);
+  },
   switchStoreMode: (storeMode: StoreModeValue) =>
     apiPut<StoreConfigurationDto>('settings/store-mode', { storeMode }),
   getCurrencies: () => apiGet<CurrencyDto[]>('currencies'),
@@ -1385,6 +1551,8 @@ export const MerchelloApi = {
     apiPut<AddressDto>(`orders/${invoiceId}/shipping-address`, address),
   updatePurchaseOrder: (invoiceId: string, purchaseOrder: string | null) =>
     apiPut<{ purchaseOrder: string | null }>(`orders/${invoiceId}/purchase-order`, { purchaseOrder }),
+  updateOrderExtendedDataProperty: (invoiceId: string, alias: string, value: string | null) =>
+    apiPut<Record<string, unknown>>(`orders/${invoiceId}/extended-data`, { alias, value }),
   getOrderStats: () => apiGet<OrderStatsDto>('orders/stats'),
   getDashboardStats: () => apiGet<DashboardStatsDto>('orders/dashboard-stats'),
 
@@ -1429,6 +1597,48 @@ export const MerchelloApi = {
   /** Export orders within a date range for CSV generation */
   exportOrders: (request: ExportOrderDto) =>
     apiPost<OrderExportItemDto[]>('orders/export', request),
+
+  /** Download a single order's PDF invoice */
+  downloadOrderInvoicePdf: (invoiceId: string, templateAlias?: string | null) => {
+    const qs = templateAlias ? `?templateAlias=${encodeURIComponent(templateAlias)}` : '';
+    return apiDownloadBlob('GET', `orders/${invoiceId}/invoice-pdf${qs}`, `Invoice-${invoiceId}.pdf`);
+  },
+
+  /** Download a single fulfillment order's PDF packing slip */
+  downloadOrderPackingSlipPdf: (orderId: string, hidePrices = true, templateAlias?: string | null) => {
+    const query = new URLSearchParams({ hidePrices: String(hidePrices) });
+    if (templateAlias) query.set('templateAlias', templateAlias);
+    return apiDownloadBlob('GET', `orders/${orderId}/packing-slip-pdf?${query.toString()}`, `PackingSlip-${orderId}.pdf`);
+  },
+
+  /** Batch-print selected invoices/orders with a chosen print template */
+  batchPrintOrders: (request: BatchPrintOrdersDto) =>
+    apiDownloadBlob('POST', 'orders/batch-print', 'Orders-Print.pdf', request),
+
+  /** Batch-export selected invoices/orders with a chosen export template */
+  batchExportOrders: (request: BatchExportOrdersDto) =>
+    apiDownloadBlob('POST', 'orders/batch-export', 'Orders-Export.csv', request),
+
+  // Custom Order Sub-Statuses
+  getCustomOrderStatuses: () => apiGet<CustomOrderStatusDto[]>('custom-order-statuses'),
+  createCustomOrderStatus: (data: CreateCustomOrderStatusDto) =>
+    apiPost<CustomOrderStatusDto>('custom-order-statuses', data),
+  updateCustomOrderStatus: (id: string, data: UpdateCustomOrderStatusDto) =>
+    apiPut<CustomOrderStatusDto>(`custom-order-statuses/${id}`, data),
+  deleteCustomOrderStatus: (id: string) => apiDelete(`custom-order-statuses/${id}`),
+  assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
+    apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
+
+  // Print & Export Document Templates
+  getDocumentTemplates: (templateType?: DocumentTemplateType) => {
+    const qs = templateType !== undefined ? `?templateType=${templateType}` : '';
+    return apiGet<DocumentTemplateDto[]>(`document-templates${qs}`);
+  },
+  createDocumentTemplate: (data: CreateDocumentTemplateDto) =>
+    apiPost<DocumentTemplateDto>('document-templates', data),
+  updateDocumentTemplate: (id: string, data: UpdateDocumentTemplateDto) =>
+    apiPut<DocumentTemplateDto>(`document-templates/${id}`, data),
+  deleteDocumentTemplate: (id: string) => apiDelete(`document-templates/${id}`),
 
   /** Soft-delete multiple orders/invoices */
   deleteOrders: (ids: string[]) =>
@@ -2282,6 +2492,28 @@ export const MerchelloApi = {
 
   /** Delete a weight tier */
   deleteShippingWeightTier: (tierId: string) => apiDelete(`shipping-weight-tiers/${tierId}`),
+
+  /** Add a price tier to a shipping option */
+  addShippingPriceTier: (optionId: string, data: CreateShippingPriceTierDto) =>
+    apiPost<ShippingPriceTierDto>(`shipping-options/${optionId}/price-tiers`, data),
+
+  /** Update a price tier */
+  updateShippingPriceTier: (tierId: string, data: CreateShippingPriceTierDto) =>
+    apiPut<ShippingPriceTierDto>(`shipping-price-tiers/${tierId}`, data),
+
+  /** Delete a price tier */
+  deleteShippingPriceTier: (tierId: string) => apiDelete(`shipping-price-tiers/${tierId}`),
+
+  /** Add a quantity tier to a shipping option */
+  addShippingQuantityTier: (optionId: string, data: CreateShippingQuantityTierDto) =>
+    apiPost<ShippingQuantityTierDto>(`shipping-options/${optionId}/quantity-tiers`, data),
+
+  /** Update a quantity tier */
+  updateShippingQuantityTier: (tierId: string, data: CreateShippingQuantityTierDto) =>
+    apiPut<ShippingQuantityTierDto>(`shipping-quantity-tiers/${tierId}`, data),
+
+  /** Delete a quantity tier */
+  deleteShippingQuantityTier: (tierId: string) => apiDelete(`shipping-quantity-tiers/${tierId}`),
 
   /** Add a postcode rule to a shipping option */
   addShippingPostcodeRule: (optionId: string, data: CreateShippingPostcodeRuleDto) =>
@@ -3232,6 +3464,10 @@ export const MerchelloApi = {
   getActions: (category: string) =>
     apiGet<ActionDto[]>(`actions?category=${encodeURIComponent(category)}`),
 
+  /** Get all discovered server-side actions across all categories */
+  getServerSideActions: () =>
+    apiGet<ActionDto[]>("actions?behavior=serverSide"),
+
   /** Execute a server-side action */
   executeAction: (dto: ExecuteActionDto) =>
     apiPost<ExecuteActionResultDto>('actions/execute', dto),
@@ -3334,4 +3570,327 @@ export const MerchelloApi = {
   /** Complete a zero-secret provider handoff proposal with credentials entered directly in Backoffice */
   completeMcpProviderHandoff: (id: string, request: CompleteProviderHandoffDto) =>
     apiPostProposal(`mcp/proposals/${encodeURIComponent(id)}/complete-handoff`, request),
+
+  // ============================================
+  // Composable Discount Rules & Bulk Coupon Codes API
+  // ============================================
+
+  getDiscountRuleProviders: () =>
+    apiGet<DiscountRuleProviderDto[]>('discounts/rule-providers'),
+
+  getDiscountBulkCodes: (
+    discountId: string,
+    params?: { page?: number; pageSize?: number; batchName?: string; redeemedOnly?: boolean },
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DiscountCouponCodePageDto>(
+      `discounts/${encodeURIComponent(discountId)}/bulk-codes${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  generateDiscountBulkCodes: (discountId: string, request: GenerateBulkCouponCodesDto) =>
+    apiPost<DiscountCouponCodeDto[]>(`discounts/${encodeURIComponent(discountId)}/bulk-codes`, request),
+
+  revokeDiscountBulkCode: (discountId: string, codeId: string) =>
+    apiDelete(`discounts/${encodeURIComponent(discountId)}/bulk-codes/${encodeURIComponent(codeId)}`),
+
+  // ============================================
+  // Gift Cards API
+  // ============================================
+
+  getGiftCards: (params?: { status?: number | string; search?: string; page?: number; pageSize?: number }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getGiftCard: (id: string) =>
+    apiGet<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}`),
+
+  createGiftCard: (request: CreateGiftCardDto) =>
+    apiPost<GiftCardDetailDto>('gift-cards', request),
+
+  bulkGenerateGiftCards: (request: BulkGenerateGiftCardsDto) =>
+    apiPost<BulkGenerateGiftCardsResultDto>('gift-cards/bulk', request),
+
+  activateGiftCard: (id: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/activate`),
+
+  reloadGiftCard: (id: string, request: ReloadGiftCardDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/reload`, request),
+
+  adjustGiftCardBalance: (id: string, request: AdjustGiftCardBalanceDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/adjust`, request),
+
+  suspendGiftCard: (id: string, reason?: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/suspend`, { reason }),
+
+  cancelGiftCard: (id: string, reason?: string) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}/cancel`, { reason }),
+
+  // ============================================
+  // Draft Orders & B2B Quotes API
+  // ============================================
+
+  getDraftOrders: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DraftOrderPageDto>(`draft-orders${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getDraftOrder: (id: string) =>
+    apiGet<DraftOrderDetailDto>(`draft-orders/${encodeURIComponent(id)}`),
+
+  createDraftOrder: (request: CreateDraftOrderDto) =>
+    apiPost<DraftOrderDetailDto>('draft-orders', request),
+
+  updateDraftOrder: (id: string, request: CreateDraftOrderDto) =>
+    apiPut<DraftOrderDetailDto>(`draft-orders/${encodeURIComponent(id)}`, request),
+
+  generateDraftOrderPaymentLink: (id: string, request: GenerateDraftPaymentLinkDto) =>
+    apiPost<DraftPaymentLinkResultDto>(`draft-orders/${encodeURIComponent(id)}/payment-link`, request),
+
+  convertDraftOrder: (id: string, request: ConvertDraftOrderDto) =>
+    apiPost<{ invoiceId: string; invoiceNumber: string; total: number }>(
+      `draft-orders/${encodeURIComponent(id)}/convert`,
+      request,
+    ),
+
+  cancelDraftOrder: (id: string) =>
+    apiPost(`draft-orders/${encodeURIComponent(id)}/cancel`),
+
+  deleteDraftOrder: (id: string) =>
+    apiDelete(`draft-orders/${encodeURIComponent(id)}`),
+
+  downloadDraftOrderQuotePdf: async (id: string): Promise<{ blob?: Blob; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const response = await fetch(`${apiConfig.baseUrl}${API_BASE}/draft-orders/${encodeURIComponent(id)}/quote-pdf`, {
+        method: 'GET',
+        headers,
+        credentials: apiConfig.credentials,
+      });
+      if (!response.ok) {
+        return { error: new Error(await extractApiErrorMessage(response)) };
+      }
+      return { blob: await response.blob() };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
+  // ============================================
+  // Multi-Store Management API
+  // ============================================
+
+  getAccessibleStores: () =>
+    apiGet<AccessibleStoresResponseDto>('stores/accessible'),
+
+  getStores: (includeInactive = true) =>
+    apiGet<StoreSummaryDto[]>(`stores?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getStore: (storeId: string) =>
+    apiGet<StoreDetailDto>(`stores/${encodeURIComponent(storeId)}`),
+
+  createStore: (request: CreateStoreDto) =>
+    apiPost<StoreSummaryDto>('stores', request),
+
+  updateStoreMetadata: (storeId: string, request: UpdateStoreMetadataDto) =>
+    apiPut<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
+
+  archiveStore: (storeId: string) =>
+    apiDelete(`stores/${encodeURIComponent(storeId)}`),
+
+  setStoreDomains: (storeId: string, domains: StoreDomainInputDto[]) =>
+    apiPut<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, domains),
+
+  setStoreCatalog: (storeId: string, request: UpdateStoreCatalogDto) =>
+    apiPut<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
+
+  setStoreWarehouses: (storeId: string, request: UpdateStoreWarehousesDto) =>
+    apiPut<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
+
+  getStoreProviderOverrides: (storeId: string) =>
+    apiGet<StoreProviderOverrideSummaryDto[]>(`stores/${encodeURIComponent(storeId)}/providers`),
+
+  revertProviderOverride: (storeId: string, providerType: string, providerKey: string) =>
+    apiDelete(`stores/${encodeURIComponent(storeId)}/providers/${encodeURIComponent(providerType)}/${encodeURIComponent(providerKey)}`),
+
+  getProductStores: (productRootId: string) =>
+    apiGet<string[]>(`products/${encodeURIComponent(productRootId)}/stores`),
+
+  updateProductStores: (productRootId: string, storeIds: string[]) =>
+    apiPut<void>(`products/${encodeURIComponent(productRootId)}/stores`, { storeIds }),
+
+  // ============================================
+  // Markets & Fixed Price Lists API (Milestone P4)
+  // ============================================
+
+  getMarkets: (includeInactive = true) =>
+    apiGet<MarketDto[]>(`markets?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getMarket: (id: string) =>
+    apiGet<MarketDto>(`markets/${encodeURIComponent(id)}`),
+
+  createMarket: (request: CreateMarketDto) =>
+    apiPost<MarketDto>('markets', request),
+
+  updateMarket: (id: string, request: UpdateMarketDto) =>
+    apiPut<MarketDto>(`markets/${encodeURIComponent(id)}`, request),
+
+  deleteMarket: (id: string) =>
+    apiDelete(`markets/${encodeURIComponent(id)}`),
+
+  getPriceLists: (includeInactive = true) =>
+    apiGet<PriceListDto[]>(`price-lists?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getPriceList: (id: string) =>
+    apiGet<PriceListDto>(`price-lists/${encodeURIComponent(id)}`),
+
+  createPriceList: (request: CreatePriceListDto) =>
+    apiPost<PriceListDto>('price-lists', request),
+
+  updatePriceList: (id: string, request: UpdatePriceListDto) =>
+    apiPut<PriceListDto>(`price-lists/${encodeURIComponent(id)}`, request),
+
+  deletePriceList: (id: string) =>
+    apiDelete(`price-lists/${encodeURIComponent(id)}`),
+
+  upsertPriceListEntries: (id: string, entries: UpsertPriceListEntryDto[]) =>
+    apiPut<PriceListEntryDto[]>(`price-lists/${encodeURIComponent(id)}/entries`, entries),
+
+  deletePriceListEntry: (id: string, entryId: string) =>
+    apiDelete(`price-lists/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}`),
+
+  // ============================================
+  // Multi-Language Localization API (Milestone P4)
+  // ============================================
+
+  getConfiguredLanguages: () =>
+    apiGet<LanguagesOverviewDto>('localization/languages'),
+
+  getProductTranslatedCultures: (productRootId: string) =>
+    apiGet<string[]>(`localization/products/${encodeURIComponent(productRootId)}/cultures`),
+
+  getProductTranslation: (productRootId: string, culture: string) =>
+    apiGet<ProductRootTranslationDto>(
+      `localization/products/${encodeURIComponent(productRootId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveProductTranslation: (productRootId: string, culture: string, dto: ProductRootTranslationDto) =>
+    apiPut<ProductRootTranslationDto>(
+      `localization/products/${encodeURIComponent(productRootId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getCollectionTranslation: (collectionId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/collections/${encodeURIComponent(collectionId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveCollectionTranslation: (collectionId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/collections/${encodeURIComponent(collectionId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getFilterTranslation: (filterId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/filters/${encodeURIComponent(filterId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveFilterTranslation: (filterId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/filters/${encodeURIComponent(filterId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getShippingOptionTranslation: (shippingOptionId: string, culture: string) =>
+    apiGet<SimpleEntityTranslationDto>(
+      `localization/shipping-options/${encodeURIComponent(shippingOptionId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveShippingOptionTranslation: (shippingOptionId: string, culture: string, dto: SimpleEntityTranslationDto) =>
+    apiPut<SimpleEntityTranslationDto>(
+      `localization/shipping-options/${encodeURIComponent(shippingOptionId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  getEmailTranslation: (emailConfigurationId: string, culture: string) =>
+    apiGet<EmailConfigurationTranslationDto>(
+      `localization/emails/${encodeURIComponent(emailConfigurationId)}/translations/${encodeURIComponent(culture)}`,
+    ),
+
+  saveEmailTranslation: (emailConfigurationId: string, culture: string, dto: EmailConfigurationTranslationDto) =>
+    apiPut<EmailConfigurationTranslationDto>(
+      `localization/emails/${encodeURIComponent(emailConfigurationId)}/translations/${encodeURIComponent(culture)}`,
+      dto,
+    ),
+
+  // ============================================
+  // Subscriptions, Bundles & Search Providers API (Milestone P5)
+  // ============================================
+
+  getSubscriptions: (params?: {
+    page?: number;
+    pageSize?: number;
+    status?: number | string;
+    customerId?: string;
+    providerAlias?: string;
+    search?: string;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<SubscriptionPageDto>(`subscriptions${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getSubscription: (id: string) =>
+    apiGet<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}`),
+
+  getSubscriptionMetrics: () =>
+    apiGet<SubscriptionMetricsDto>('subscriptions/metrics'),
+
+  pauseSubscription: (id: string, resumeAtUtc?: string | null) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/pause`, { resumeAtUtc: resumeAtUtc ?? null }),
+
+  resumeSubscription: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/resume`),
+
+  cancelSubscription: (id: string, body?: { cancelAtPeriodEnd?: boolean; reason?: string | null }) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/cancel`, {
+      cancelAtPeriodEnd: body?.cancelAtPeriodEnd ?? true,
+      reason: body?.reason ?? null,
+    }),
+
+  updateSubscriptionQuantity: (id: string, quantity: number) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
+
+  getProductBundleConfig: (productId: string, warehouseId?: string) =>
+    apiGet<ProductBundleConfigDto>(
+      `products/${encodeURIComponent(productId)}/bundle-components${warehouseId ? `?warehouseId=${encodeURIComponent(warehouseId)}` : ''}`,
+    ),
+
+  saveProductBundleConfig: (productId: string, body: unknown) =>
+    apiPut<ProductBundleConfigDto>(`products/${encodeURIComponent(productId)}/bundle-components`, body),
+
+  getSearchProviders: () =>
+    apiGet<SearchProviderInfoDto[]>('search-providers'),
+
+  activateSearchProvider: (key: string) =>
+    apiPut<{ activated: string }>(`search-providers/${encodeURIComponent(key)}/activate`),
+
+  saveSearchProviderSettings: (key: string, configuration: Record<string, string | null>) =>
+    apiPut<{ saved: string }>(`search-providers/${encodeURIComponent(key)}/settings`, { configuration }),
+
+  rebuildSearchIndex: () =>
+    apiPost<SearchIndexStatsDto>('search-providers/rebuild'),
+
+  getSearchIndexStats: () =>
+    apiGet<SearchIndexStatsDto>('search-providers/stats'),
+
+  exportStoreConfig: () =>
+    apiGet<StoreConfigSnapshotDto>('config-sync/export'),
+
+  previewStoreConfigImport: (request: ConfigSyncImportRequestDto) =>
+    apiPost<ConfigSyncDiffResultDto>('config-sync/preview', request),
+
+  importStoreConfig: (request: ConfigSyncImportRequestDto) =>
+    apiPost<ConfigSyncDiffResultDto>('config-sync/import', request),
 };

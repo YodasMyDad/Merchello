@@ -79,6 +79,76 @@ export enum FreeShippingCountryScope {
   ExcludedCountries = "ExcludedCountries",
 }
 
+/** Composable discount reward type */
+export enum DiscountRewardType {
+  Standard = "Standard",
+  PaymentFee = "PaymentFee",
+}
+
+/** Composable discount rule group operator */
+export enum DiscountRuleGroupOperator {
+  All = "All",
+  Any = "Any",
+  Funnel = "Funnel",
+}
+
+export interface DiscountRuleNode {
+  nodeType: "Group" | "Rule";
+  operator?: DiscountRuleGroupOperator;
+  ruleAlias?: string | null;
+  settings?: Record<string, string>;
+  negate?: boolean;
+  children?: DiscountRuleNode[];
+}
+
+export interface DiscountTier {
+  minThreshold: number;
+  maxThreshold?: number | null;
+  valueType: DiscountValueType;
+  value: number;
+}
+
+export interface DiscountRuleProviderDto {
+  alias: string;
+  displayName: string;
+  description: string;
+  isLineItemRule: boolean;
+  settingKeys: string[];
+}
+
+export interface DiscountCouponCodeDto {
+  id: string;
+  discountId: string;
+  code: string;
+  batchName?: string | null;
+  maxRedemptions: number;
+  redemptionCount: number;
+  redeemedByCustomerId?: string | null;
+  redeemedInvoiceId?: string | null;
+  redeemedAtUtc?: string | null;
+  expiresAtUtc?: string | null;
+  isRevoked: boolean;
+  dateCreated: string;
+}
+
+export interface DiscountCouponCodePageDto {
+  items: DiscountCouponCodeDto[];
+  pageIndex: number;
+  totalItems: number;
+  totalPages: number;
+  hasPreviousPage?: boolean;
+  hasNextPage?: boolean;
+}
+
+export interface GenerateBulkCouponCodesDto {
+  count: number;
+  prefix?: string | null;
+  codeLength?: number;
+  batchName?: string | null;
+  maxRedemptions?: number;
+  expiresAtUtc?: string | null;
+}
+
 // ============================================
 // List Item DTO
 // ============================================
@@ -152,6 +222,11 @@ export interface DiscountDetailDto {
   eligibilityRules: DiscountEligibilityRuleDto[];
   buyXGetYConfig?: DiscountBuyXGetYConfigDto | null;
   freeShippingConfig?: DiscountFreeShippingConfigDto | null;
+  ruleTree?: DiscountRuleNode | null;
+  currencyValues?: Record<string, number> | null;
+  tiers?: DiscountTier[] | null;
+  isBulkCodePool?: boolean;
+  rewardType?: DiscountRewardType;
 }
 
 /** Discount target rule DTO */
@@ -272,6 +347,11 @@ export interface CreateDiscountDto {
   eligibilityRules?: CreateDiscountEligibilityRuleDto[];
   buyXGetYConfig?: CreateDiscountBuyXGetYConfigDto | null;
   freeShippingConfig?: CreateDiscountFreeShippingConfigDto | null;
+  ruleTree?: DiscountRuleNode | null;
+  currencyValues?: Record<string, number> | null;
+  tiers?: DiscountTier[] | null;
+  isBulkCodePool?: boolean;
+  rewardType?: DiscountRewardType;
 }
 
 /** Update discount request DTO */
@@ -281,6 +361,9 @@ export interface UpdateDiscountDto extends CreateDiscountDto {
   clearTotalUsageLimit?: boolean;
   clearPerCustomerUsageLimit?: boolean;
   clearPerOrderUsageLimit?: boolean;
+  clearRuleTree?: boolean;
+  clearCurrencyValues?: boolean;
+  clearTiers?: boolean;
 }
 
 // ============================================

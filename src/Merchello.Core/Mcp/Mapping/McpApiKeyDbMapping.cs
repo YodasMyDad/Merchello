@@ -11,6 +11,8 @@ public class McpApiKeyDbMapping : IEntityTypeConfiguration<McpApiKey>
         builder.ToTable("merchelloMcpApiKeys");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.Name)
             .IsRequired()

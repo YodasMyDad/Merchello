@@ -18,6 +18,7 @@ import "@payment-providers/components/checkout-payment-preview.element.js";
 import { getProviderIconSvg } from "@payment-providers/utils/brand-icons.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-payment-providers-list")
@@ -34,6 +35,9 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #onStoreChanged = (): void => {
+    if (this.#isConnected) void this._loadProviders();
+  };
   #isReorderInFlight = false;
   #pendingReorderIds: string[] | null = null;
   #reorderDebounceHandle?: number;
@@ -65,10 +69,12 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._loadProviders();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
     if (this.#reorderDebounceHandle !== undefined) {

@@ -22,11 +22,24 @@ import {
   type DataSyncRunDto,
   type DataSyncSessionDto,
 } from "@product-import-export/types/data-sync.types.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
 
 export const MERCHELLO_PRODUCT_IMPORT_EXPORT_WORKSPACE_ALIAS =
   "Merchello.ProductImportExport.Workspace";
 
 const DATA_SYNC_HUB_PATH = "/umbraco/merchello/dataSyncHub";
+
+function buildDataSyncHubUrl(): string {
+  const storeId = getActiveStoreId();
+  if (storeId && storeId.toLowerCase() !== ALL_STORES_TOKEN) {
+    return `${DATA_SYNC_HUB_PATH}?storeId=${encodeURIComponent(storeId)}`;
+  }
+  return DATA_SYNC_HUB_PATH;
+}
 
 export class MerchelloProductImportExportWorkspaceContext
   extends UmbContextBase
@@ -52,11 +65,33 @@ export class MerchelloProductImportExportWorkspaceContext
   readonly liveProgress = this.#liveProgress.asObservable();
 
   #connection?: HubConnection;
+  #subscribedRunId?: string;
   #destroyed = false;
+
+  #handleStoreChanged = (): void => {
+    if (this.#destroyed) return;
+    this.#activeSession.setValue(null);
+    this.#activeRun.setValue(null);
+    this.#liveProgress.setValue(null);
+    this.#subscribedRunId = undefined;
+    if (this.#connection) {
+      const old = this.#connection;
+      this.#connection = undefined;
+      old.stop().catch(() => {}).finally(() => {
+        if (!this.#destroyed) {
+          void this.#connectProgressHub();
+        }
+      });
+    }
+  };
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
     this.provideContext(MERCHELLO_DATA_SYNC_STUDIO_CONTEXT, this);
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
 
     this.#entityContext.setEntityType(MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE);
     this.#entityContext.setUnique("import-export");
@@ -104,7 +139,19 @@ export class MerchelloProductImportExportWorkspaceContext
   }
 
   setActiveRun(run: DataSyncRunDto | null): void {
+    const previousRunId = this.#subscribedRunId;
     this.#activeRun.setValue(run);
+    const nextRunId = run?.id;
+
+    if (previousRunId && previousRunId !== nextRunId) {
+      this.#subscribedRunId = undefined;
+      void this.#unsubscribeRun(previousRunId);
+    }
+
+    if (nextRunId && nextRunId !== previousRunId) {
+      this.#subscribedRunId = nextRunId;
+      void this.#subscribeRun(nextRunId);
+    }
   }
 
   navigateToView(pathname: "migration" | "workbench" | "export" | "history"): void {
@@ -130,6 +177,9 @@ export class MerchelloProductImportExportWorkspaceContext
 
   override destroy(): void {
     this.#destroyed = true;
+    if (typeof window !== "undefined") {
+      window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
     if (this.#connection) {
       this.#connection.stop().catch(() => {});
       this.#connection = undefined;
@@ -147,7 +197,7 @@ export class MerchelloProductImportExportWorkspaceContext
 
       const tokenFn = authContext?.getOpenApiConfiguration()?.token;
       const connection = new HubConnectionBuilder()
-        .withUrl(DATA_SYNC_HUB_PATH, {
+        .withUrl(buildDataSyncHubUrl(), {
           withCredentials: true,
           accessTokenFactory: async () => {
             const token = tokenFn ? await tokenFn() : undefined;
@@ -162,10 +212,41 @@ export class MerchelloProductImportExportWorkspaceContext
         this.#liveProgress.setValue(update);
       });
 
+      connection.onreconnected(() => {
+        if (!this.#destroyed && this.#subscribedRunId) {
+          void this.#subscribeRun(this.#subscribedRunId);
+        }
+      });
+
       this.#connection = connection;
       await connection.start();
+      if (!this.#destroyed && this.#subscribedRunId) {
+        await this.#subscribeRun(this.#subscribedRunId);
+      }
     } catch {
       // Fallback polling inside active run components handles progress gracefully if SignalR is unavailable
+    }
+  }
+
+  async #subscribeRun(runId: string): Promise<void> {
+    if (this.#destroyed || !this.#connection || this.#connection.state !== HubConnectionState.Connected) {
+      return;
+    }
+    try {
+      await this.#connection.invoke("SubscribeRun", runId);
+    } catch {
+      // Fallback polling handles progress if group subscription is denied or unavailable
+    }
+  }
+
+  async #unsubscribeRun(runId: string): Promise<void> {
+    if (!this.#connection || this.#connection.state !== HubConnectionState.Connected) {
+      return;
+    }
+    try {
+      await this.#connection.invoke("UnsubscribeRun", runId);
+    } catch {
+      // Ignore cleanup errors on disconnect
     }
   }
 }

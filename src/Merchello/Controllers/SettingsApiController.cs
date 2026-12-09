@@ -1,5 +1,8 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -7,6 +10,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -29,7 +33,9 @@ public class SettingsApiController(
     MerchelloDataTypeInitializer dataTypeInitializer,
     IMerchelloStoreSettingsService storeSettingsService,
     ILogger<SettingsApiController> logger,
-    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
+    ICurrencyService? currencyService = null,
+    IInvoiceNumberGenerator? invoiceNumberGenerator = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -59,7 +65,52 @@ public class SettingsApiController(
             DefaultWarehouseId = runtimeSettings.DefaultWarehouseId,
             SetupCompleted = runtimeSettings.SetupCompleted,
             InvoiceNumberPrefix = runtimeSettings.Merchello.InvoiceNumberPrefix,
+            InvoiceNumberTemplate = runtimeSettings.Merchello.InvoiceNumberTemplate,
+            MeasurementSystem = runtimeSettings.Merchello.MeasurementSystem,
+            OrderRoundingMode = runtimeSettings.Merchello.OrderRoundingMode,
+            TaxCalculationSource = runtimeSettings.Merchello.TaxCalculationSource,
+            PricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax,
+            ShippingPricesIncludeTax = runtimeSettings.Merchello.ShippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = runtimeSettings.Merchello.EnableCrossBorderDynamicVat,
+            HomeTaxCountryCode = runtimeSettings.Merchello.HomeTaxCountryCode,
+            FreezeBasketPrices = runtimeSettings.Merchello.FreezeBasketPrices,
+            PriceFreezeDurationMinutes = runtimeSettings.Merchello.PriceFreezeDurationMinutes,
             LowStockThreshold = runtimeSettings.Merchello.LowStockThreshold
+        });
+    }
+
+    /// <summary>
+    /// Previews a rendered invoice number template using the configured IInvoiceNumberGenerator.
+    /// </summary>
+    [HttpGet("settings/invoice-number-preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<InvoiceNumberPreviewDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> PreviewInvoiceNumber(
+        [FromQuery] string? template = null,
+        [FromQuery] string? prefix = null,
+        [FromQuery] long sequence = 42,
+        CancellationToken ct = default)
+    {
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var effectivePrefix = string.IsNullOrWhiteSpace(prefix)
+            ? runtimeSettings.Merchello.InvoiceNumberPrefix
+            : prefix.Trim();
+        var effectiveTemplate = string.IsNullOrWhiteSpace(template) ? null : template.Trim();
+
+        var generator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
+        var preview = generator.FormatNumber(new InvoiceNumberGenerationContext
+        {
+            Prefix = effectivePrefix,
+            Template = effectiveTemplate,
+            StoreKey = storeContext?.CurrentStoreKey ?? "default",
+            Sequence = Math.Max(1, sequence),
+            UtcNow = DateTime.UtcNow
+        });
+
+        return Ok(new InvoiceNumberPreviewDto
+        {
+            Preview = preview,
+            NormalizedTemplate = effectiveTemplate
         });
     }
 
@@ -129,14 +180,47 @@ public class SettingsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SaveStoreConfiguration(
         [FromBody] StoreConfigurationDto configuration,
         CancellationToken ct)
     {
-        var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration, ct);
-        if (CrudErrors(result) is { } error)
+        if (storeContext != null &&
+            configuration != null &&
+            !string.IsNullOrWhiteSpace(configuration.StoreKey))
         {
-            return error;
+            var activeStoreKey = string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+                ? "default"
+                : storeContext.CurrentStoreKey.Trim().ToLowerInvariant();
+            var requestedStoreKey = configuration.StoreKey.Trim().ToLowerInvariant();
+            if (!string.Equals(requestedStoreKey, activeStoreKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(new
+                {
+                    errors = new[]
+                    {
+                        $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{activeStoreKey}'. Reload settings and try again."
+                    }
+                });
+            }
+        }
+
+        var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct);
+        if (!result.Success)
+        {
+            var errors = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Error)
+                .Select(m => m.Message)
+                .ToList();
+            if (errors.Any(e => e?.Contains("Store configuration conflict", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return Conflict(new { errors });
+            }
+
+            if (CrudErrors(result) is { } error)
+            {
+                return error;
+            }
         }
 
         return Ok(result.ResultObject);

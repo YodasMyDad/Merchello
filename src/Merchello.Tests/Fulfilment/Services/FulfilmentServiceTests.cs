@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
 
@@ -215,6 +216,184 @@ public class FulfilmentServiceTests
         result.Success.ShouldBeTrue();
         result.Messages.WarningMessages().Select(m => m.Message!).ShouldContain(m => m.Contains("already in progress"));
         _testProvider.SubmittedOrders.Count.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_StaleProcessingClaimWithoutReferenceOrError_ReclaimsAndSubmits()
+    {
+        // Arrange
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        var invoice = _dataBuilder.CreateInvoice();
+        var order = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        order.FulfilmentProviderConfigurationId = config.Id;
+        order.FulfilmentProviderReference = null;
+        order.FulfilmentErrorMessage = null;
+        order.FulfilmentRetryCount = 0;
+        order.DateUpdated = DateTime.UtcNow - FulfilmentService.StaleSubmissionLease - TimeSpan.FromMinutes(5);
+        _dataBuilder.CreateLineItem(order, name: "Stale Claim Product", amount: 25.00m);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var service = CreateFulfilmentServiceWithProvider(config);
+        _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RECLAIMED-REF-001");
+
+        // Act
+        var result = await service.SubmitOrderAsync(order.Id);
+
+        // Assert
+        result.Success.ShouldBeTrue();
+        _testProvider.SubmittedOrders.Count.ShouldBe(1);
+        _testProvider.SubmittedOrders[0].OrderId.ShouldBe(order.Id);
+
+        var updatedOrder = await _fixture.DbContext.Orders.FindAsync(order.Id);
+        updatedOrder.ShouldNotBeNull();
+        updatedOrder!.FulfilmentProviderReference.ShouldBe("RECLAIMED-REF-001");
+        updatedOrder.FulfilmentSubmittedAt.ShouldNotBeNull();
+        updatedOrder.FulfilmentErrorMessage.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_TransientOutcomePersistenceFailure_RetriesAndPersistsProviderReference()
+    {
+        // Arrange
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        var invoice = _dataBuilder.CreateInvoice();
+        var order = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        _dataBuilder.CreateLineItem(order, name: "Persist Retry Product", amount: 30.00m);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        _testProvider.Reset();
+        _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("PERSIST-RETRY-REF");
+
+        var realScopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        var scopeCalls = 0;
+        var flakyScopeProviderMock = new Mock<IEFCoreScopeProvider<MerchelloDbContext>>();
+        flakyScopeProviderMock
+            .Setup(p => p.CreateScope(It.IsAny<RepositoryCacheMode>(), It.IsAny<bool?>()))
+            .Returns((RepositoryCacheMode mode, bool? autoComplete) =>
+            {
+                scopeCalls++;
+                // Scope 1 = Phase 1a read, Scope 2 = Phase 1b atomic claim, Scope 3 = Phase 3 first persist attempt (fail transiently)
+                if (scopeCalls == 3)
+                {
+                    var failingScope = new Mock<IEFCoreScope<MerchelloDbContext>>();
+                    failingScope
+                        .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Order?>>>()))
+                        .ThrowsAsync(new InvalidOperationException("Transient persistence failure"));
+                    return failingScope.Object;
+                }
+
+                return realScopeProvider.CreateScope(mode, autoComplete);
+            });
+
+        var registeredProvider = new RegisteredFulfilmentProvider(_testProvider, config);
+        var providerManagerMock = new Mock<IFulfilmentProviderManager>();
+        providerManagerMock
+            .Setup(x => x.GetConfiguredProviderAsync(config.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registeredProvider);
+
+        var service = new FulfilmentService(
+            flakyScopeProviderMock.Object,
+            providerManagerMock.Object,
+            new ShipmentFactory(),
+            Options.Create(new FulfilmentSettings { MaxRetryAttempts = 5 }),
+            NullLogger<FulfilmentService>.Instance);
+
+        // Act
+        var result = await service.SubmitOrderAsync(order.Id);
+
+        // Assert
+        result.Success.ShouldBeTrue();
+        scopeCalls.ShouldBe(4);
+        _testProvider.SubmittedOrders.Count.ShouldBe(1);
+
+        var updatedOrder = await _fixture.DbContext.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == order.Id);
+        updatedOrder.ShouldNotBeNull();
+        updatedOrder!.FulfilmentProviderReference.ShouldBe("PERSIST-RETRY-REF");
+    }
+
+    [Fact]
+    public async Task GetOrdersReadyForRetryAsync_IncludesStaleInFlightClaims_AndExcludesFreshAndExhaustedClaims()
+    {
+        // Arrange
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        var invoice = _dataBuilder.CreateInvoice();
+
+        var freshClaimOrder = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        freshClaimOrder.FulfilmentProviderConfigurationId = config.Id;
+        freshClaimOrder.FulfilmentProviderReference = null;
+        freshClaimOrder.FulfilmentErrorMessage = null;
+        freshClaimOrder.FulfilmentRetryCount = 0;
+        freshClaimOrder.DateUpdated = DateTime.UtcNow.AddMinutes(-2);
+
+        var staleClaimOrder = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        staleClaimOrder.FulfilmentProviderConfigurationId = config.Id;
+        staleClaimOrder.FulfilmentProviderReference = null;
+        staleClaimOrder.FulfilmentErrorMessage = null;
+        staleClaimOrder.FulfilmentRetryCount = 0;
+        staleClaimOrder.DateUpdated = DateTime.UtcNow - FulfilmentService.StaleSubmissionLease - TimeSpan.FromMinutes(2);
+
+        var exhaustedStaleOrder = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        exhaustedStaleOrder.FulfilmentProviderConfigurationId = config.Id;
+        exhaustedStaleOrder.FulfilmentProviderReference = null;
+        exhaustedStaleOrder.FulfilmentErrorMessage = null;
+        exhaustedStaleOrder.FulfilmentRetryCount = 5;
+        exhaustedStaleOrder.DateUpdated = DateTime.UtcNow - FulfilmentService.StaleSubmissionLease - TimeSpan.FromMinutes(10);
+
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var service = CreateFulfilmentService();
+
+        // Act
+        var ready = await service.GetOrdersReadyForRetryAsync();
+
+        // Assert
+        ready.ShouldContain(o => o.Id == staleClaimOrder.Id);
+        ready.ShouldNotContain(o => o.Id == freshClaimOrder.Id);
+        ready.ShouldNotContain(o => o.Id == exhaustedStaleOrder.Id);
+    }
+
+    [Fact]
+    public async Task RetrySubmissionAsync_StaleProcessingClaim_ReclaimsAndSubmits()
+    {
+        // Arrange
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        var invoice = _dataBuilder.CreateInvoice();
+        var order = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        order.FulfilmentProviderConfigurationId = config.Id;
+        order.FulfilmentProviderReference = null;
+        order.FulfilmentErrorMessage = null;
+        order.FulfilmentRetryCount = 0;
+        order.DateUpdated = DateTime.UtcNow - FulfilmentService.StaleSubmissionLease - TimeSpan.FromMinutes(5);
+        _dataBuilder.CreateLineItem(order, name: "Stale Retry Product", amount: 15.00m);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var service = CreateFulfilmentServiceWithProvider(config);
+        _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RETRY-STALE-REF");
+
+        // Act
+        var result = await service.RetrySubmissionAsync(order.Id);
+
+        // Assert
+        result.Success.ShouldBeTrue();
+        var updatedOrder = await _fixture.DbContext.Orders.FindAsync(order.Id);
+        updatedOrder.ShouldNotBeNull();
+        updatedOrder!.FulfilmentProviderReference.ShouldBe("RETRY-STALE-REF");
     }
 
     [Fact]

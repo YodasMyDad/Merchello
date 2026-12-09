@@ -6,6 +6,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingTaxOverride;
 using Merchello.Core.Notifications.TaxGroup;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +22,8 @@ public class TaxService(
     IMerchelloNotificationPublisher notificationPublisher,
     TaxGroupFactory taxGroupFactory,
     ICacheService cacheService,
-    ILogger<TaxService> logger) : ITaxService
+    ILogger<TaxService> logger,
+    IStoreContext? storeContext = null) : ITaxService
 {
     private const string TaxCacheTag = Constants.CacheTags.Tax;
 
@@ -559,6 +562,7 @@ public class TaxService(
             {
                 var stateOverride = await db.ShippingTaxOverrides
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.ShippingTaxGroup)
                     .FirstOrDefaultAsync(o =>
                         o.CountryCode == normalizedCountryCode &&
@@ -572,6 +576,7 @@ public class TaxService(
             // Priority 2: Country-level override
             var countryOverride = await db.ShippingTaxOverrides
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.ShippingTaxGroup)
                 .FirstOrDefaultAsync(o =>
                     o.CountryCode == normalizedCountryCode &&
@@ -596,6 +601,7 @@ public class TaxService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.ShippingTaxOverrides
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.ShippingTaxGroup)
                 .FirstOrDefaultAsync(o => o.Id == id, cancellationToken));
         scope.Complete();
@@ -612,6 +618,7 @@ public class TaxService(
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.ShippingTaxOverrides
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.ShippingTaxGroup)
                 .OrderBy(o => o.CountryCode)
                 .ThenBy(o => o.RegionCode)
@@ -640,6 +647,7 @@ public class TaxService(
 
         var entity = new ShippingTaxOverride
         {
+            StoreId = storeContext?.GetStampStoreId(),
             CountryCode = normalizedCountryCode,
             RegionCode = normalizedState,
             ShippingTaxGroupId = dto.ShippingTaxGroupId
@@ -657,8 +665,9 @@ public class TaxService(
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                // Check for duplicate
+                // Check for duplicate within active store scope
                 var duplicateExists = await db.ShippingTaxOverrides
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .AnyAsync(o =>
                         o.CountryCode == entity.CountryCode &&
                         o.RegionCode == normalizedState,
@@ -719,6 +728,7 @@ public class TaxService(
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.ShippingTaxOverrides
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
                 if (existing == null)
@@ -800,6 +810,7 @@ public class TaxService(
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var entity = await db.ShippingTaxOverrides
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
                 if (entity == null)

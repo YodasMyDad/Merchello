@@ -136,6 +136,12 @@ export interface ProductPackageDto {
   heightCm: number | null;
 }
 
+/** Publishing lifecycle status (matches C# ProductStatus: Draft=0, Active=10, Archived=20) */
+export type ProductStatus = 0 | 10 | 20;
+
+/** Custom option input type (matches C# OptionInputType: Select=0, Text=10, TextArea=20, Date=30, Number=40, FileUpload=50) */
+export type OptionInputType = 0 | 10 | 20 | 30 | 40 | 50;
+
 export interface ProductRootDetailDto {
   id: string;
   rootName: string;
@@ -187,6 +193,21 @@ export interface ProductRootDetailDto {
 
   /** The view alias used to render this product (e.g., "Gallery" -> ~/Views/Products/Gallery.cshtml) */
   viewAlias?: string | null;
+
+  /** Publishing lifecycle status (Draft=0, Active=10, Archived=20) */
+  status?: ProductStatus;
+  /** Optional scheduled UTC publish date */
+  publishAtUtc?: string | null;
+  /** Optional scheduled UTC unpublish date */
+  unpublishAtUtc?: string | null;
+  /** Whether this product is a recurring subscription product */
+  isSubscriptionProduct?: boolean;
+  /** Subscription billing interval (Daily=1, Weekly=7, Monthly=30, Yearly=365) */
+  subscriptionBillingInterval?: 1 | 7 | 30 | 365 | null;
+  /** Subscription billing interval count */
+  subscriptionBillingIntervalCount?: number | null;
+  /** Subscription free trial days */
+  subscriptionTrialDays?: number | null;
 }
 
 export interface ProductOptionDto {
@@ -199,6 +220,11 @@ export interface ProductOptionDto {
   isVariant: boolean;
   isMultiSelect: boolean;
   isRequired: boolean;
+  inputType?: OptionInputType;
+  maxLength?: number | null;
+  validationRegex?: string | null;
+  allowedFileExtensions?: string[] | null;
+  maxFileSizeBytes?: number | null;
   values: ProductOptionValueDto[];
 }
 
@@ -390,6 +416,24 @@ export interface UpdateProductRootDto {
   elementTypeAlias?: string | null;
   /** The view alias used to render this product (e.g., "Gallery" -> ~/Views/Products/Gallery.cshtml) */
   viewAlias?: string | null;
+  /** Optional publishing lifecycle status update (Draft=0, Active=10, Archived=20) */
+  status?: ProductStatus;
+  /** Optional scheduled UTC publish date update */
+  publishAtUtc?: string | null;
+  /** When true, clears PublishAtUtc */
+  clearPublishAtUtc?: boolean;
+  /** Optional scheduled UTC unpublish date update */
+  unpublishAtUtc?: string | null;
+  /** When true, clears UnpublishAtUtc */
+  clearUnpublishAtUtc?: boolean;
+  /** Optional subscription product toggle */
+  isSubscriptionProduct?: boolean;
+  /** Optional subscription billing interval (Daily=1, Weekly=7, Monthly=30, Yearly=365) */
+  subscriptionBillingInterval?: 1 | 7 | 30 | 365 | null;
+  /** Optional subscription billing interval count */
+  subscriptionBillingIntervalCount?: number | null;
+  /** Optional subscription free trial days */
+  subscriptionTrialDays?: number | null;
 }
 
 export interface UpdateVariantDto {
@@ -440,6 +484,11 @@ export interface SaveProductOptionDto {
   isVariant: boolean;
   isMultiSelect: boolean;
   isRequired: boolean;
+  inputType?: OptionInputType;
+  maxLength?: number | null;
+  validationRegex?: string | null;
+  allowedFileExtensions?: string[] | null;
+  maxFileSizeBytes?: number | null;
   values: SaveOptionValueDto[];
 }
 

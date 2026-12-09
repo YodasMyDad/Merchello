@@ -10,6 +10,8 @@ using Merchello.Core.Mcp.Proposals;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Mcp.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -36,7 +38,9 @@ public class McpProposalService(
     IMerchelloPermissionEvaluator permissionEvaluator,
     IMcpAuditService auditService,
     IOptionsMonitor<McpOptions> mcpOptions,
-    ILogger<McpProposalService> logger) : IMcpProposalService
+    ILogger<McpProposalService> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -133,6 +137,7 @@ public class McpProposalService(
 
         var proposal = proposalFactory.Create(new CreateMcpActionProposalParameters
         {
+            StoreId = storeContext?.GetStampStoreId(),
             ActionKind = actionKind,
             Mode = staged.Mode,
             Title = staged.Title.Trim(),
@@ -207,6 +212,20 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
+        var targetStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
+        if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                $"Your Umbraco user group does not have access to store '{targetStore.DisplayName}'.");
+        }
+
+        // Enter the proposal's owning store scope BEFORE evaluating per-store kill-switches and handlers
+        using var proposalStoreScope = targetStore != null && storeContext != null
+            ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
+            : null;
+
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var isCopilot = string.Equals(proposal.CredentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
@@ -254,7 +273,7 @@ public class McpProposalService(
                 MapToDetailDto(proposal, now));
         }
 
-        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission
+        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission + store access
         var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
         if (!permissionEvaluator.HasSectionAccess(currentUser) ||
             (requiredPermissions.Count > 0 && !permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions)))
@@ -383,6 +402,15 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
+        var cancelStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
+        if (cancelStore != null && !permissionEvaluator.HasStoreAccess(currentUser, cancelStore))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                $"Your Umbraco user group does not have access to store '{cancelStore.DisplayName}'.");
+        }
+
         var now = DateTime.UtcNow;
         var userName = !string.IsNullOrWhiteSpace(currentUser.Username)
             ? currentUser.Username
@@ -440,10 +468,23 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
+        var handoffStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
+        if (handoffStore != null && !permissionEvaluator.HasStoreAccess(currentUser, handoffStore))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                $"Your Umbraco user group does not have access to store '{handoffStore.DisplayName}'.");
+        }
+
         if (proposal.Mode != McpProposalMode.ProviderSecretHandoff || proposal.ActionKind != McpActionKind.ProviderHandoff)
         {
             return McpProposalExecutionResult.Fail(400, "invalid_proposal_mode", "Proposal is not a provider secret handoff.");
         }
+
+        using var handoffStoreScope = handoffStore != null && storeContext != null
+            ? storeContext.BeginScope(handoffStore.Id, handoffStore.StoreKey, handoffStore.IsDefault)
+            : null;
 
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
@@ -567,7 +608,7 @@ public class McpProposalService(
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.McpActionProposals.AsNoTracking().AsQueryable();
+            var query = db.McpActionProposals.AsNoTracking().ApplyStoreScope(storeContext, p => p.StoreId);
 
             if (parameters?.Status.HasValue == true)
             {
@@ -618,7 +659,12 @@ public class McpProposalService(
     public async Task<McpProposalDetailDto?> GetProposalAsync(Guid proposalId, CancellationToken ct = default)
     {
         var entity = await LoadProposalNoTrackingAsync(proposalId, ct);
-        return entity == null ? null : MapToDetailDto(entity, DateTime.UtcNow);
+        if (entity == null || !entity.StoreId.MatchesStoreScope(storeContext))
+        {
+            return null;
+        }
+
+        return MapToDetailDto(entity, DateTime.UtcNow);
     }
 
     private async Task<McpActionProposal?> LoadProposalNoTrackingAsync(Guid proposalId, CancellationToken ct)
@@ -628,6 +674,23 @@ public class McpProposalService(
             await db.McpActionProposals.AsNoTracking().FirstOrDefaultAsync(p => p.Id == proposalId, ct));
         scope.Complete();
         return entity;
+    }
+
+    private async Task<MerchelloStore?> ResolveProposalStoreAsync(Guid? proposalStoreId, CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            return null;
+        }
+
+        if (proposalStoreId.HasValue && proposalStoreId.Value != Guid.Empty)
+        {
+            return await multiStoreService.GetStoreByIdAsync(proposalStoreId.Value, ct);
+        }
+
+        // Legacy / default-store proposals (StoreId == null) ALWAYS belong to the default store,
+        // never to whichever store the caller happens to have selected in ambient storeContext.
+        return await multiStoreService.GetDefaultStoreAsync(ct);
     }
 
     private async Task MarkExpiredIfPendingAsync(Guid proposalId, DateTime now, CancellationToken ct)

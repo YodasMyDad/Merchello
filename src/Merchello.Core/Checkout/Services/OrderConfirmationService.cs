@@ -69,6 +69,7 @@ public class OrderConfirmationService(
                     l.LineItemType == LineItemType.Product ||
                     l.LineItemType == LineItemType.Custom ||
                     l.LineItemType == LineItemType.Addon ||
+                    l.LineItemType == LineItemType.GiftCard ||
                     l.LineItemType == LineItemType.Discount))
                 {
                     if (IsDigitalLineItem(li))
@@ -81,6 +82,7 @@ public class OrderConfirmationService(
                     var lineTotal = li.Quantity * li.Amount;
                     var imageUrl = li.ExtendedData?.GetValueOrDefault("ImageUrl").UnwrapJsonElement()?.ToString();
                     var productRootName = li.GetProductRootName();
+                    var customProps = li.GetCustomProperties();
                     var selectedOptions = li.GetSelectedOptions()
                         .Select(o => new SelectedOptionDto
                         {
@@ -126,7 +128,8 @@ public class OrderConfirmationService(
                         DependantLineItemSku = li.DependantLineItemSku,
                         ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                         ImageUrl = imageUrl,
-                        IsShippingDiscount = li.IsShippingDiscount()
+                        IsShippingDiscount = li.IsShippingDiscount(),
+                        CustomProperties = customProps.Count > 0 ? customProps : null
                     });
                 }
             }
@@ -234,6 +237,26 @@ public class OrderConfirmationService(
             }
         }
 
+        var isTaxExempt = false;
+        if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var isTaxExemptValue))
+        {
+            var rawExempt = isTaxExemptValue.UnwrapJsonElement();
+            if (rawExempt is bool exemptBool)
+            {
+                isTaxExempt = exemptBool;
+            }
+            else if (!string.IsNullOrWhiteSpace(rawExempt?.ToString()) &&
+                     bool.TryParse(rawExempt.ToString(), out var parsedExempt))
+            {
+                isTaxExempt = parsedExempt;
+            }
+        }
+
+        var paymentFee = invoice.PaymentFee ?? 0m;
+        var effectiveSubTotal = isTaxExempt && invoice.PricesIncludeTax && invoice.Discount == 0m && invoice.AdjustedSubTotal < invoice.SubTotal
+            ? invoice.AdjustedSubTotal
+            : invoice.SubTotal;
+
         return new OrderConfirmationDto
         {
             InvoiceId = invoice.Id,
@@ -244,15 +267,18 @@ public class OrderConfirmationService(
             ShippingAddress = await MapAddressAsync(invoice.ShippingAddress),
             LineItems = lineItems,
 
-            SubTotal = invoice.SubTotal,
-            FormattedSubTotal = currencyService.FormatAmount(invoice.SubTotal, currencyCode),
+            SubTotal = effectiveSubTotal,
+            FormattedSubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             Discount = invoice.Discount,
             FormattedDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
             Shipping = totalShipping,
             FormattedShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            PaymentFee = paymentFee,
+            FormattedPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
             Tax = invoice.Tax,
             IsTaxEstimated = isTaxEstimated,
             TaxEstimationReason = taxEstimationReason,
+            IsTaxExempt = isTaxExempt,
             FormattedTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             Total = invoice.Total,
             FormattedTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
@@ -261,16 +287,20 @@ public class OrderConfirmationService(
             DisplayCurrencyCode = currencyCode,
             DisplayCurrencySymbol = currencySymbol,
             ExchangeRate = 1m,
-            DisplaySubTotal = invoice.SubTotal,
-            FormattedDisplaySubTotal = currencyService.FormatAmount(invoice.SubTotal, currencyCode),
+            DisplaySubTotal = effectiveSubTotal,
+            FormattedDisplaySubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             DisplayDiscount = invoice.Discount,
             FormattedDisplayDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
             DisplayShipping = totalShipping,
             FormattedDisplayShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            DisplayPaymentFee = paymentFee,
+            FormattedDisplayPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
             DisplayTax = invoice.Tax,
             FormattedDisplayTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             DisplayTotal = invoice.Total,
             FormattedDisplayTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            ShippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax,
 
             Shipments = shipments,
             PaymentMethod = paymentMethod,

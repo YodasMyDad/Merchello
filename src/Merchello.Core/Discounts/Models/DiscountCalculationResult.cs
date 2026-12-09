@@ -36,6 +36,11 @@ public class DiscountCalculationResult
     public decimal ShippingDiscountAmount { get; set; }
 
     /// <summary>
+    /// Discount amount waiving or reducing the payment method surcharge (PaymentFeeReward).
+    /// </summary>
+    public decimal PaymentFeeDiscountAmount { get; set; }
+
+    /// <summary>
     /// The line items with discounts applied.
     /// </summary>
     public List<DiscountedLineItem> DiscountedLineItems { get; set; } = [];

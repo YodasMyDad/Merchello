@@ -19,6 +19,20 @@ public class MerchelloStore
 
     public string StoreKey { get; set; } = "default";
 
+    public string DisplayName { get; set; } = string.Empty;
+
+    public bool IsDefault { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public bool RestrictCatalogToAssignedProducts { get; set; }
+
+    public bool RestrictWarehousesToAssigned { get; set; }
+
+    public List<Guid> AllowedUserGroupKeys { get; set; } = [];
+
     public StoreMode StoreMode { get; set; } = StoreMode.Simple;
 
     public Guid? DefaultWarehouseId { get; set; }
@@ -35,7 +49,27 @@ public class MerchelloStore
 
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
+    public string? InvoiceNumberTemplate { get; set; }
+
+    public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
+
+    public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
+
+    public bool FreezeBasketPrices { get; set; }
+
+    public int PriceFreezeDurationMinutes { get; set; } = 1440;
+
     public bool DisplayPricesIncTax { get; set; }
+
+    public bool PricesIncludeTax { get; set; }
+
+    public bool ShippingPricesIncludeTax { get; set; }
+
+    public bool EnableCrossBorderDynamicVat { get; set; }
+
+    public string? HomeTaxCountryCode { get; set; }
 
     public bool ShowStockLevels { get; set; }
 
@@ -67,7 +101,19 @@ public class MerchelloStore
 
     public MerchelloStoreMcpSettings Mcp { get; set; } = new();
 
+    /// <summary>
+    /// When true, Public Headless Storefront Catalog API endpoints require a valid X-Merchello-Api-Key header (P5.4).
+    /// Defaults to false so public headless storefronts work out of the box.
+    /// </summary>
+    public bool HeadlessCatalogRequireApiKey { get; set; }
+
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 
     public DateTime DateUpdatedUtc { get; set; } = DateTime.UtcNow;
+
+    public ICollection<MerchelloStoreDomain> Domains { get; set; } = [];
+
+    public ICollection<MerchelloStoreProduct> StoreProducts { get; set; } = [];
+
+    public ICollection<MerchelloStoreWarehouse> StoreWarehouses { get; set; } = [];
 }

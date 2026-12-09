@@ -65,6 +65,17 @@ public class LineItem
     public int Quantity { get; set; }
 
     /// <summary>
+    /// Optional Price List identifier that produced this line item's unit price (P4.2).
+    /// </summary>
+    public Guid? PriceListId { get; set; }
+
+    /// <summary>
+    /// Optional exact presentment-currency unit price override from a fixed Multi-Currency Price List (P4.2).
+    /// Preserved directly at invoice creation to guarantee zero reverse-FX rounding drift.
+    /// </summary>
+    public decimal? PresentmentUnitPriceOverride { get; set; }
+
+    /// <summary>
     /// The price of this item
     /// </summary>
     public decimal Amount { get; set; }
@@ -97,6 +108,16 @@ public class LineItem
     public decimal? OriginalAmountInStoreCurrency { get; set; }
 
     /// <summary>
+    /// Frozen unit price in store currency when store basket price freezing is enabled.
+    /// </summary>
+    public decimal? FrozenUnitPrice { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when <see cref="FrozenUnitPrice"/> was frozen.
+    /// </summary>
+    public DateTime? PriceFrozenAtUtc { get; set; }
+
+    /// <summary>
     /// Defines whether this line item is taxable. Might be zero rated tax product
     /// </summary>
     public bool IsTaxable { get; set; }
@@ -126,4 +147,15 @@ public class LineItem
     /// General use extended data, for storing data related to this line item
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Customer-supplied personalization properties for this line item (JSON object).
+    /// Distinct property hashes prevent identical-SKU basket lines from merging (P5.3).
+    /// </summary>
+    public string? CustomPropertiesJson { get; set; }
+
+    /// <summary>
+    /// Server-only secure properties for this line item (JSON object). NEVER exposed on public storefront/checkout DTOs (P5.3).
+    /// </summary>
+    public string? ProtectedExtendedDataJson { get; set; }
 }

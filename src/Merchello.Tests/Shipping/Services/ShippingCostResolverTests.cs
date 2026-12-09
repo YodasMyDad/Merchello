@@ -1,5 +1,12 @@
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
+using Moq;
 using Shouldly;
 using Xunit;
 
@@ -495,6 +502,112 @@ public class ShippingCostResolverTests
 
         // Assert
         result.ShouldBeNull();
+    }
+
+    #endregion
+
+    #region ResolvePriceTierCost - Currency-Aware Percentage Rounding (BUG-10)
+
+    [Fact]
+    public void ResolvePriceTierCost_PercentageOfSubtotal_ZeroDecimalCurrencyJpy_RoundsToZeroDecimals()
+    {
+        // Arrange - JPY has 0 decimal places: 7.5% of ¥12,345 = 925.875 -> ¥926 (not 925.88)
+        var jpySettings = Options.Create(new MerchelloSettings { StoreCurrencyCode = "JPY" });
+        var resolver = new ShippingCostResolver(
+            currencyService: new CurrencyService(jpySettings),
+            settings: jpySettings);
+
+        List<ShippingPriceTier> tiers =
+        [
+            new()
+            {
+                CountryCode = "JP",
+                MinOrderTotal = 0m,
+                MaxOrderTotal = null,
+                Rate = 7.5m,
+                RateMode = ShippingPriceTierRateMode.PercentageOfSubtotal
+            }
+        ];
+
+        // Act
+        var result = resolver.ResolvePriceTierCost(tiers, orderSubTotal: 12345m, orderTax: 0m, countryCode: "JP", regionCode: null);
+
+        // Assert
+        result.ShouldBe(926m);
+    }
+
+    [Fact]
+    public void ResolvePriceTierCost_PercentageOfSubtotal_ThreeDecimalCurrencyKwd_RoundsToThreeDecimals()
+    {
+        // Arrange - KWD has 3 decimal places: 7.5% of 123.450 = 9.25875 -> 9.259 (not 9.26)
+        var kwdSettings = Options.Create(new MerchelloSettings { StoreCurrencyCode = "KWD" });
+        var resolver = new ShippingCostResolver(
+            currencyService: new CurrencyService(kwdSettings),
+            settings: kwdSettings);
+
+        List<ShippingPriceTier> tiers =
+        [
+            new()
+            {
+                CountryCode = "KW",
+                MinOrderTotal = 0m,
+                MaxOrderTotal = null,
+                Rate = 7.5m,
+                RateMode = ShippingPriceTierRateMode.PercentageOfSubtotal
+            }
+        ];
+
+        // Act
+        var result = resolver.ResolvePriceTierCost(tiers, orderSubTotal: 123.45m, orderTax: 0m, countryCode: "KW", regionCode: null);
+
+        // Assert
+        result.ShouldBe(9.259m);
+    }
+
+    [Fact]
+    public void ResolvePriceTierCost_PercentageOfSubtotal_UsesActiveStoreRuntimeCurrencyFromHttpContext()
+    {
+        // Arrange - appsettings defaults to USD, but backoffice store runtime settings specify JPY
+        var usdSettings = Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" });
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettings())
+            .Returns(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings { StoreCurrencyCode = "JPY" }
+            });
+
+        var serviceProviderMock = new Mock<IServiceProvider>();
+        serviceProviderMock
+            .Setup(sp => sp.GetService(typeof(IMerchelloStoreSettingsService)))
+            .Returns(storeSettingsMock.Object);
+
+        var httpContext = new DefaultHttpContext { RequestServices = serviceProviderMock.Object };
+        var httpContextAccessorMock = new Mock<IHttpContextAccessor>();
+        httpContextAccessorMock.Setup(a => a.HttpContext).Returns(httpContext);
+
+        var resolver = new ShippingCostResolver(
+            currencyService: new CurrencyService(usdSettings),
+            settings: usdSettings,
+            httpContextAccessor: httpContextAccessorMock.Object);
+
+        List<ShippingPriceTier> tiers =
+        [
+            new()
+            {
+                CountryCode = "*",
+                MinOrderTotal = 0m,
+                MaxOrderTotal = null,
+                Rate = 7.5m,
+                RateMode = ShippingPriceTierRateMode.PercentageOfSubtotal
+            }
+        ];
+
+        // Act
+        var result = resolver.ResolvePriceTierCost(tiers, orderSubTotal: 12345m, orderTax: 0m, countryCode: "JP", regionCode: null);
+
+        // Assert
+        result.ShouldBe(926m);
     }
 
     #endregion

@@ -1,7 +1,19 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { getMeasurementSystem, subscribeStoreSettings } from "@api/store-settings.js";
 import type { ProductPackageDto } from "@products/types/product.types.js";
+import {
+  cmToDisplayLength,
+  displayLengthToCm,
+  displayWeightToKg,
+  formatDimensions,
+  formatWeight,
+  getLengthUnitLabel,
+  getWeightUnitLabel,
+  kgToDisplayWeight,
+  type MeasurementSystem,
+} from "@shared/utils/measurement.js";
 
 // ============================================
 // Event Types
@@ -38,6 +50,21 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
 
   /** Disable the add button (e.g., for new products that must be saved first) */
   @property({ type: Boolean }) disableAdd = false;
+
+  @state() private _measurementSystem: MeasurementSystem = getMeasurementSystem();
+  #unsubscribeSettings?: () => void;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#unsubscribeSettings = subscribeStoreSettings((settings) => {
+      this._measurementSystem = (settings.measurementSystem ?? 0) as MeasurementSystem;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#unsubscribeSettings?.();
+  }
 
   // ============================================
   // Package Management
@@ -128,9 +155,11 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
 
   /** Renders a single package card (editable or read-only) */
   private _renderPackageCard(pkg: ProductPackageDto, index: number): unknown {
+    const weightUnit = getWeightUnitLabel(this._measurementSystem);
+    const lengthUnit = getLengthUnitLabel(this._measurementSystem);
     const dimensionText =
       pkg.lengthCm != null && pkg.widthCm != null && pkg.heightCm != null
-        ? `${pkg.lengthCm} x ${pkg.widthCm} x ${pkg.heightCm} cm`
+        ? formatDimensions(pkg.lengthCm, pkg.widthCm, pkg.heightCm, this._measurementSystem)
         : "No dimensions";
 
     // Read-only view for inherited packages
@@ -144,7 +173,7 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
           <div class="package-details">
             <div class="package-stat">
               <span class="label">Weight</span>
-              <span class="value">${pkg.weight} kg</span>
+              <span class="value">${formatWeight(pkg.weight, this._measurementSystem)}</span>
             </div>
             <div class="package-stat">
               <span class="label">Dimensions</span>
@@ -154,6 +183,11 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
         </div>
       `;
     }
+
+    const displayWeight = kgToDisplayWeight(pkg.weight, this._measurementSystem);
+    const displayLength = cmToDisplayLength(pkg.lengthCm, this._measurementSystem);
+    const displayWidth = cmToDisplayLength(pkg.widthCm, this._measurementSystem);
+    const displayHeight = cmToDisplayLength(pkg.heightCm, this._measurementSystem);
 
     // Editable view
     return html`
@@ -171,57 +205,65 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
         </div>
         <div class="package-fields">
           <div class="field-group">
-            <label>Weight (kg) *</label>
+            <label>Weight (${weightUnit}) *</label>
             <uui-input
-              label="Weight in kilograms"
+              label="Weight in ${weightUnit}"
               type="number"
               step="0.01"
               min="0"
-              .value=${String(pkg.weight ?? "")}
+              .value=${String(displayWeight ?? "")}
               @input=${(e: Event) => {
                 const parsed = Number((e.target as HTMLInputElement).value);
-                const nextWeight = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                const nextWeight = Number.isFinite(parsed) && parsed >= 0
+                  ? (displayWeightToKg(parsed, this._measurementSystem) ?? 0)
+                  : 0;
                 this._updatePackage(index, "weight", nextWeight);
               }}
               placeholder="0.50">
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Length (cm)</label>
+            <label>Length (${lengthUnit})</label>
             <uui-input
-              label="Length in centimeters"
+              label="Length in ${lengthUnit}"
               type="number"
               step="0.1"
               min="0"
-              .value=${String(pkg.lengthCm ?? "")}
-              @input=${(e: Event) =>
-                this._updatePackage(index, "lengthCm", this._parseOptionalNumber((e.target as HTMLInputElement).value))}
+              .value=${String(displayLength ?? "")}
+              @input=${(e: Event) => {
+                const raw = this._parseOptionalNumber((e.target as HTMLInputElement).value);
+                this._updatePackage(index, "lengthCm", displayLengthToCm(raw, this._measurementSystem));
+              }}
               placeholder="20">
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Width (cm)</label>
+            <label>Width (${lengthUnit})</label>
             <uui-input
-              label="Width in centimeters"
+              label="Width in ${lengthUnit}"
               type="number"
               step="0.1"
               min="0"
-              .value=${String(pkg.widthCm ?? "")}
-              @input=${(e: Event) =>
-                this._updatePackage(index, "widthCm", this._parseOptionalNumber((e.target as HTMLInputElement).value))}
+              .value=${String(displayWidth ?? "")}
+              @input=${(e: Event) => {
+                const raw = this._parseOptionalNumber((e.target as HTMLInputElement).value);
+                this._updatePackage(index, "widthCm", displayLengthToCm(raw, this._measurementSystem));
+              }}
               placeholder="15">
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Height (cm)</label>
+            <label>Height (${lengthUnit})</label>
             <uui-input
-              label="Height in centimeters"
+              label="Height in ${lengthUnit}"
               type="number"
               step="0.1"
               min="0"
-              .value=${String(pkg.heightCm ?? "")}
-              @input=${(e: Event) =>
-                this._updatePackage(index, "heightCm", this._parseOptionalNumber((e.target as HTMLInputElement).value))}
+              .value=${String(displayHeight ?? "")}
+              @input=${(e: Event) => {
+                const raw = this._parseOptionalNumber((e.target as HTMLInputElement).value);
+                this._updatePackage(index, "heightCm", displayLengthToCm(raw, this._measurementSystem));
+              }}
               placeholder="10">
             </uui-input>
           </div>

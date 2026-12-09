@@ -1,5 +1,9 @@
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Models;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Factories;
 using Merchello.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +35,11 @@ public class ProductContentFinder(
         using var scope = scopeFactory.CreateScope();
         var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
         var elementFactory = scope.ServiceProvider.GetRequiredService<MerchelloPublishedElementFactory>();
+        var localizationService = scope.ServiceProvider.GetService<ICatalogLocalizationService>();
+
+        var requestedCulture = !string.IsNullOrWhiteSpace(request.Culture)
+            ? request.Culture
+            : request.Domain?.Culture;
 
         // Check full path first (handles both "black-belt-ryujin" and "products/black-belt-ryujin"),
         // then split on the last slash to match "{rootUrl}/{variantUrl}".
@@ -48,10 +57,73 @@ public class ProductContentFinder(
             }
         }
 
+        // P4.3: Fallback to localized URL lookup (including optional leading culture segment e.g. "da/produkter/blaa-jakke")
+        if (productRoot is null && localizationService is not null)
+        {
+            variantUrl = null;
+            var candidatePath = path;
+            var resolvedCulture = requestedCulture;
+
+            var firstSlash = path.IndexOf('/');
+            if (firstSlash > 0 && firstSlash < path.Length - 1)
+            {
+                var firstSegment = path[..firstSlash];
+                var languagesOverview = await localizationService.GetConfiguredLanguagesAsync();
+                var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
+                    string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
+                if (matchedLang != null)
+                {
+                    resolvedCulture = matchedLang.IsoCode;
+                    candidatePath = path[(firstSlash + 1)..];
+                }
+            }
+
+            var localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, candidatePath);
+            if (!localizedRootId.HasValue)
+            {
+                var lastSlash = candidatePath.LastIndexOf('/');
+                if (lastSlash > 0 && lastSlash < candidatePath.Length - 1)
+                {
+                    var locRootCandidate = candidatePath[..lastSlash];
+                    variantUrl = candidatePath[(lastSlash + 1)..];
+                    localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, locRootCandidate);
+                }
+            }
+
+            if (localizedRootId.HasValue)
+            {
+                productRoot = await productService.GetProductRoot(localizedRootId.Value);
+                if (productRoot != null)
+                {
+                    requestedCulture = resolvedCulture;
+                }
+            }
+        }
+
         if (productRoot is null)
         {
             logger.LogDebug("No ProductRoot found for URL path: {Path}", path);
             return false;
+        }
+
+        if (!productRoot.IsCurrentlyPublished())
+        {
+            logger.LogDebug("ProductRoot {ProductRootId} is not currently published (Status={Status})", productRoot.Id, productRoot.Status);
+            return false;
+        }
+
+        // Enforce multi-store catalog restriction (if active store restricts catalog to assigned products)
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+        if (storeContext != null && multiStoreService != null && storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId);
+            if (allowedProductIds != null && !allowedProductIds.Contains(productRoot.Id))
+            {
+                logger.LogDebug("ProductRoot {ProductRootId} is not assigned to active store {StoreId}", productRoot.Id, storeContext.CurrentStoreId);
+                return false;
+            }
         }
 
         // Resolve variant
@@ -114,6 +186,18 @@ public class ProductContentFinder(
             }
         }
 
+        ProductRootTranslationDto? translation = null;
+        IReadOnlyList<ProductAlternateUrl> alternateUrls = [];
+        if (localizationService is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(requestedCulture))
+            {
+                translation = await localizationService.GetProductRootTranslationAsync(productRoot.Id, requestedCulture);
+            }
+
+            alternateUrls = await localizationService.GetAlternateUrlsForProductRootAsync(productRoot.Id, productRoot.RootUrl);
+        }
+
         // Create the view model first (without the published product)
         // Then create the published product with the element
         var publishedProduct = new MerchelloPublishedProduct(
@@ -122,7 +206,13 @@ public class ProductContentFinder(
             element);
 
         // Create the view model with the published product for IContentModel.Content
-        var viewModel = new MerchelloProductViewModel(publishedProduct, productRoot, selectedVariant);
+        var viewModel = new MerchelloProductViewModel(
+            publishedProduct,
+            productRoot,
+            selectedVariant,
+            requestedCulture,
+            translation,
+            alternateUrls);
 
         // Update the published product's view model (need to create a new instance since ViewModel is init-only)
         publishedProduct = new MerchelloPublishedProduct(productRoot, viewModel, element);

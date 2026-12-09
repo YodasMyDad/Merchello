@@ -9,6 +9,7 @@ namespace Merchello.Core.Email.Models;
 public class EmailConfiguration
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// Display name for this email configuration.

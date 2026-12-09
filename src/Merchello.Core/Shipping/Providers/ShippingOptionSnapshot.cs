@@ -20,6 +20,8 @@ public class ShippingOptionSnapshot
     public decimal? DestinationCost { get; init; }
     public IReadOnlyCollection<ShippingCostSnapshot> Costs { get; init; } = Array.Empty<ShippingCostSnapshot>();
     public IReadOnlyCollection<ShippingWeightTierSnapshot> WeightTiers { get; init; } = Array.Empty<ShippingWeightTierSnapshot>();
+    public IReadOnlyCollection<ShippingPriceTierSnapshot> PriceTiers { get; init; } = Array.Empty<ShippingPriceTierSnapshot>();
+    public IReadOnlyCollection<ShippingQuantityTierSnapshot> QuantityTiers { get; init; } = Array.Empty<ShippingQuantityTierSnapshot>();
     public IReadOnlyCollection<ShippingPostcodeRuleSnapshot> PostcodeRules { get; init; } = Array.Empty<ShippingPostcodeRuleSnapshot>();
     public bool AllowsDeliveryDateSelection { get; init; }
     public int? MinDeliveryDays { get; init; }

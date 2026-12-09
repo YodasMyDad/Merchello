@@ -1,0 +1,62 @@
+using Merchello.Core.Subscriptions.Providers.Models;
+
+namespace Merchello.Core.Subscriptions.Providers.Interfaces;
+
+/// <summary>
+/// Companion capability interface for payment providers supporting provider-managed recurring billing (P5.1).
+/// Keeps <see cref="Payments.Providers.Interfaces.IPaymentProvider"/> 100% non-breaking for third-party providers.
+/// Implemented by Stripe, PayPal, and Braintree.
+/// </summary>
+public interface ISubscriptionPaymentProvider
+{
+    SubscriptionProviderCapabilities SubscriptionCapabilities { get; }
+
+    Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct = default);
+
+    Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
+        string providerSubscriptionId,
+        bool cancelAtPeriodEnd = true,
+        string? reason = null,
+        CancellationToken ct = default);
+
+    Task<ProviderSubscriptionResult> PauseSubscriptionAsync(
+        string providerSubscriptionId,
+        DateTime? resumeAtUtc = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support pausing subscriptions."));
+
+    Task<ProviderSubscriptionResult> ResumeSubscriptionAsync(
+        string providerSubscriptionId,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support resuming subscriptions."));
+
+    Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support updating subscription quantity."));
+
+    /// <summary>
+    /// Updates seat/unit quantity on a remote subscription, supplying the per-unit price for gateways
+    /// (such as Braintree) that store total recurring price rather than a separate quantity field.
+    /// </summary>
+    Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+        string providerSubscriptionId,
+        int quantity,
+        decimal? unitAmount,
+        CancellationToken ct = default) =>
+        UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, ct);
+
+    Task<ProviderSubscriptionResult> GetProviderSubscriptionAsync(
+        string providerSubscriptionId,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support fetching remote subscriptions."));
+
+    Task<ProviderPortalSessionResult> CreateCustomerPortalSessionAsync(
+        string providerCustomerId,
+        string returnUrl,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderPortalSessionResult.Failed("This payment provider does not offer a hosted billing portal."));
+}

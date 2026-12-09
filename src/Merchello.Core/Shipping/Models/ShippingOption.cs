@@ -100,6 +100,16 @@ public class ShippingOption
     public string? ShippingWeightTiersJson { get; set; }
 
     /// <summary>
+    /// Order-value based shipping rate tiers for this shipping option.
+    /// </summary>
+    public string? ShippingPriceTiersJson { get; set; }
+
+    /// <summary>
+    /// Item-quantity based shipping rate tiers for this shipping option.
+    /// </summary>
+    public string? ShippingQuantityTiersJson { get; set; }
+
+    /// <summary>
     /// Explicit destination exclusions for this shipping option.
     /// </summary>
     public string? ExcludedRegionsJson { get; set; }
@@ -167,6 +177,16 @@ public class ShippingOption
         JsonSerializer.Deserialize<List<ShippingWeightTier>>(ShippingWeightTiersJson) ?? [];
 
     [NotMapped]
+    public List<ShippingPriceTier> PriceTiers =>
+        string.IsNullOrEmpty(ShippingPriceTiersJson) ? [] :
+        JsonSerializer.Deserialize<List<ShippingPriceTier>>(ShippingPriceTiersJson) ?? [];
+
+    [NotMapped]
+    public List<ShippingQuantityTier> QuantityTiers =>
+        string.IsNullOrEmpty(ShippingQuantityTiersJson) ? [] :
+        JsonSerializer.Deserialize<List<ShippingQuantityTier>>(ShippingQuantityTiersJson) ?? [];
+
+    [NotMapped]
     public List<ShippingOptionExcludedRegion> ExcludedRegions =>
         string.IsNullOrEmpty(ExcludedRegionsJson) ? [] :
         JsonSerializer.Deserialize<List<ShippingOptionExcludedRegion>>(ExcludedRegionsJson) ?? [];
@@ -185,6 +205,12 @@ public class ShippingOption
 
     public void SetShippingWeightTiers(List<ShippingWeightTier>? tiers) =>
         ShippingWeightTiersJson = tiers is { Count: > 0 } ? JsonSerializer.Serialize(tiers) : null;
+
+    public void SetPriceTiers(List<ShippingPriceTier>? tiers) =>
+        ShippingPriceTiersJson = tiers is { Count: > 0 } ? JsonSerializer.Serialize(tiers) : null;
+
+    public void SetQuantityTiers(List<ShippingQuantityTier>? tiers) =>
+        ShippingQuantityTiersJson = tiers is { Count: > 0 } ? JsonSerializer.Serialize(tiers) : null;
 
     public void SetExcludedRegions(List<ShippingOptionExcludedRegion>? excludedRegions) =>
         ExcludedRegionsJson = excludedRegions is { Count: > 0 } ? JsonSerializer.Serialize(excludedRegions) : null;

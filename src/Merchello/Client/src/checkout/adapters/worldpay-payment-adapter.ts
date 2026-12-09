@@ -354,6 +354,8 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
               customerName: options.customerName || billing?.name,
               savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
               setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+              acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
+              acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
               metadata,
             }),
           });
@@ -378,9 +380,13 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
                 methodAlias,
                 paymentMethodToken: String(challengeData.sessionState || sessionState),
                 idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}-3ds` : undefined,
+                customerEmail: options.customerEmail || options.email || ctx?.email,
+                customerName: options.customerName || billing?.name,
                 savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
                 setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
-                metadata: { challengeReference },
+                acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
+                acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
+                metadata: { ...metadata, challengeReference },
               }),
             });
 

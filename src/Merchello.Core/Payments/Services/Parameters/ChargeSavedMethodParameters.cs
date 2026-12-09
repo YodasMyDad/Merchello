@@ -1,3 +1,6 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Shared.Models;
+
 namespace Merchello.Core.Payments.Services.Parameters;
 
 /// <summary>
@@ -35,4 +38,33 @@ public class ChargeSavedMethodParameters
     /// (for example, post-purchase upsell add-on charges before the invoice edit is persisted).
     /// </summary>
     public bool AllowAlreadyPaidInvoice { get; init; }
+
+    /// <summary>
+    /// When true, records the completed payment via <see cref="Interfaces.IPaymentService.RecordPaymentAsync"/>
+    /// before releasing the per-invoice payment lock, closing any concurrency window between gateway charge
+    /// and local payment persistence.
+    /// </summary>
+    public bool RecordPaymentInsideLock { get; init; }
+
+    /// <summary>
+    /// Optional fallback transaction ID to use when <see cref="RecordPaymentInsideLock"/> is true
+    /// and the payment provider returns an empty transaction ID.
+    /// </summary>
+    public string? FallbackTransactionId { get; init; }
+
+    /// <summary>
+    /// Optional payment record description to use when <see cref="RecordPaymentInsideLock"/> is true.
+    /// </summary>
+    public string? PaymentRecordDescription { get; init; }
+
+    /// <summary>
+    /// Optional callback invoked when <see cref="RecordPaymentInsideLock"/> persists the payment inside
+    /// the per-invoice lock, delivering the resulting <see cref="CrudResult{T}"/> to the caller.
+    /// </summary>
+    public Action<CrudResult<Payment>>? OnPaymentRecorded { get; init; }
+
+    /// <summary>
+    /// Optional provider payment intent/transaction ID confirmed on-session after a 3DS / SCA RequiresAction challenge.
+    /// </summary>
+    public string? ConfirmedPaymentIntentId { get; init; }
 }

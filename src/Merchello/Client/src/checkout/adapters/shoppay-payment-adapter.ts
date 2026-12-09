@@ -11,6 +11,7 @@ import {
   fetchWithTimeout,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
+  getCustomerContext,
   getVaultSettings,
   renderAdapterError,
   safeAdapterRedirect,
@@ -301,6 +302,7 @@ async function handlePaymentConfirmationRequested(
       throw new Error("Shop Pay session token is missing.");
     }
 
+    const consentCtx = getCustomerContext();
     const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -312,6 +314,8 @@ async function handlePaymentConfirmationRequested(
         paymentMethodData,
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
+        acceptedTerms: consentCtx?.acceptedTerms,
+        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
       }),
     });
 

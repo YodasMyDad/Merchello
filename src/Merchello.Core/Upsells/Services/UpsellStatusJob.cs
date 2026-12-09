@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Upsells.Models;
@@ -129,24 +130,34 @@ public class UpsellStatusJob(
         logger.LogInformation("UpsellStatusJob stopped");
     }
 
-    private async Task UpdateExpiredUpsellsAsync(CancellationToken ct)
-    {
-        using var scope = serviceScopeFactory.CreateScope();
-        var upsellService = scope.ServiceProvider.GetRequiredService<IUpsellService>();
-        await upsellService.UpdateExpiredUpsellsAsync(ct);
-    }
+    private Task UpdateExpiredUpsellsAsync(CancellationToken ct) =>
+        MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(UpsellStatusJob),
+            async (sp, _, token) =>
+            {
+                var upsellService = sp.GetRequiredService<IUpsellService>();
+                await upsellService.UpdateExpiredUpsellsAsync(token);
+            },
+            ct);
 
-    private async Task ReleaseExpiredPostPurchaseHoldsAsync(CancellationToken ct)
-    {
-        using var scope = serviceScopeFactory.CreateScope();
-        var postPurchaseService = scope.ServiceProvider.GetService<IPostPurchaseUpsellService>();
-        if (postPurchaseService == null)
-            return;
+    private Task ReleaseExpiredPostPurchaseHoldsAsync(CancellationToken ct) =>
+        MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+            serviceScopeFactory,
+            logger,
+            nameof(UpsellStatusJob),
+            async (sp, _, token) =>
+            {
+                var postPurchaseService = sp.GetService<IPostPurchaseUpsellService>();
+                if (postPurchaseService == null)
+                    return;
 
-        var released = await postPurchaseService.ReleaseExpiredHoldsAsync(ct);
-        if (released > 0)
-            logger.LogInformation("Released {Count} expired post-purchase fulfillment hold(s)", released);
-    }
+                var released = await postPurchaseService.ReleaseExpiredHoldsAsync(token);
+                if (released > 0)
+                    logger.LogInformation("Released {Count} expired post-purchase fulfillment hold(s)", released);
+            },
+            ct);
 
     private async Task<bool> RunStepIsolatedAsync(Func<Task> action, string stepName)
     {

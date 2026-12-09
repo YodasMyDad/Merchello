@@ -1,0 +1,303 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Microsoft.EntityFrameworkCore;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Accounting.Services;
+
+/// <summary>
+/// Default CSV / XML / JSON / custom Razor implementation of <see cref="IOrderExportRenderer"/>.
+/// </summary>
+public class DefaultOrderExportRenderer(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IDocumentTemplateService documentTemplateService,
+    IPaymentService paymentService,
+    IDocumentRazorViewRenderer? razorViewRenderer = null) : IOrderExportRenderer
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    /// <inheritdoc />
+    public async Task<RenderedDocumentResult?> RenderExportAsync(
+        RenderOrderExportParameters parameters,
+        CancellationToken ct = default)
+    {
+        var ids = parameters.InvoiceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return null;
+        }
+
+        var template = await ResolveTemplateAsync(parameters.TemplateId, parameters.TemplateAlias, ct);
+        var format = parameters.FormatOverride ?? template?.OutputFormat ?? DocumentOutputFormat.Csv;
+
+        List<Invoice> invoices;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoices = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.CustomOrderStatus)
+                    .Include(i => i.Payments)
+                    .AsSplitQuery()
+                    .Where(i => ids.Contains(i.Id) && !i.IsDeleted)
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
+
+        if (invoices.Count == 0)
+        {
+            return null;
+        }
+
+        var lookup = invoices.ToDictionary(i => i.Id);
+        var orderedInvoices = ids.Where(lookup.ContainsKey).Select(id => lookup[id]).ToList();
+
+        // Optional Razor export view override
+        if (!string.IsNullOrWhiteSpace(template?.ViewPath) && razorViewRenderer != null)
+        {
+            var rendered = await razorViewRenderer.RenderAsync(template.ViewPath, orderedInvoices, ct);
+            var (contentType, extension) = GetContentTypeAndExtension(format);
+            return new RenderedDocumentResult
+            {
+                Content = Encoding.UTF8.GetBytes(rendered),
+                ContentType = contentType,
+                FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.{extension}"
+            };
+        }
+
+        return format switch
+        {
+            DocumentOutputFormat.Xml => RenderXml(orderedInvoices),
+            DocumentOutputFormat.Json => RenderJson(orderedInvoices),
+            _ => RenderCsv(orderedInvoices)
+        };
+    }
+
+    private RenderedDocumentResult RenderCsv(List<Invoice> invoices)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("InvoiceNumber,DateCreatedUtc,CustomerName,CustomerEmail,CurrencyCode,SubTotal,Discount,Shipping,PaymentFee,Tax,Total,PaymentStatus,OrderStatus,CustomOrderStatus,ItemCount,BillingCountry,ShippingCountry");
+
+        foreach (var invoice in invoices)
+        {
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+
+            var orders = invoice.Orders?.ToList() ?? [];
+            var shippingTotal = orders.Sum(o => o.ShippingCost);
+            var primaryOrder = orders.FirstOrDefault();
+            var itemCount = orders
+                .SelectMany(o => o.LineItems ?? [])
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+                .Sum(li => li.Quantity);
+
+            sb.AppendLine(string.Join(",",
+                EscapeCsv(invoice.InvoiceNumber),
+                EscapeCsv(invoice.DateCreated.ToString("O", CultureInfo.InvariantCulture)),
+                EscapeCsv(invoice.BillingAddress?.Name),
+                EscapeCsv(invoice.BillingAddress?.Email),
+                EscapeCsv(invoice.CurrencyCode),
+                invoice.SubTotal.ToString("F2", CultureInfo.InvariantCulture),
+                invoice.Discount.ToString("F2", CultureInfo.InvariantCulture),
+                shippingTotal.ToString("F2", CultureInfo.InvariantCulture),
+                (invoice.PaymentFee ?? 0m).ToString("F2", CultureInfo.InvariantCulture),
+                invoice.Tax.ToString("F2", CultureInfo.InvariantCulture),
+                invoice.Total.ToString("F2", CultureInfo.InvariantCulture),
+                EscapeCsv(paymentStatus.Status.ToString()),
+                EscapeCsv(primaryOrder?.Status.ToString()),
+                EscapeCsv(primaryOrder?.CustomOrderStatus?.Name),
+                itemCount.ToString(CultureInfo.InvariantCulture),
+                EscapeCsv(invoice.BillingAddress?.CountryCode),
+                EscapeCsv(invoice.ShippingAddress?.CountryCode)));
+        }
+
+        return new RenderedDocumentResult
+        {
+            Content = Encoding.UTF8.GetBytes(sb.ToString()),
+            ContentType = "text/csv; charset=utf-8",
+            FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv"
+        };
+    }
+
+    private RenderedDocumentResult RenderXml(List<Invoice> invoices)
+    {
+        var root = new XElement("Orders",
+            invoices.Select(invoice =>
+            {
+                var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = invoice.Payments ?? [],
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
+                    InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                    StoreCurrencyCode = invoice.StoreCurrencyCode
+                });
+
+                var orders = invoice.Orders?.ToList() ?? [];
+                var shippingTotal = orders.Sum(o => o.ShippingCost);
+                var primaryOrder = orders.FirstOrDefault();
+
+                return new XElement("Order",
+                    new XElement("Id", invoice.Id),
+                    new XElement("InvoiceNumber", invoice.InvoiceNumber),
+                    new XElement("DateCreatedUtc", invoice.DateCreated.ToString("O", CultureInfo.InvariantCulture)),
+                    new XElement("CustomerName", invoice.BillingAddress?.Name ?? string.Empty),
+                    new XElement("CustomerEmail", invoice.BillingAddress?.Email ?? string.Empty),
+                    new XElement("CurrencyCode", invoice.CurrencyCode),
+                    new XElement("SubTotal", invoice.SubTotal),
+                    new XElement("Discount", invoice.Discount),
+                    new XElement("Shipping", shippingTotal),
+                    new XElement("PaymentFee", invoice.PaymentFee ?? 0m),
+                    new XElement("Tax", invoice.Tax),
+                    new XElement("Total", invoice.Total),
+                    new XElement("PaymentStatus", paymentStatus.Status.ToString()),
+                    new XElement("OrderStatus", primaryOrder?.Status.ToString() ?? string.Empty),
+                    new XElement("CustomOrderStatus", primaryOrder?.CustomOrderStatus?.Alias ?? string.Empty),
+                    new XElement("LineItems",
+                        orders.SelectMany(o => o.LineItems ?? []).Select(li =>
+                            new XElement("LineItem",
+                                new XElement("Sku", li.Sku ?? string.Empty),
+                                new XElement("Name", li.Name ?? string.Empty),
+                                new XElement("Type", li.LineItemType.ToString()),
+                                new XElement("Quantity", li.Quantity),
+                                new XElement("UnitAmount", li.Amount),
+                                new XElement("TaxRate", li.TaxRate)))));
+            }));
+
+        var doc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        return new RenderedDocumentResult
+        {
+            Content = Encoding.UTF8.GetBytes(doc.ToString()),
+            ContentType = "application/xml; charset=utf-8",
+            FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.xml"
+        };
+    }
+
+    private RenderedDocumentResult RenderJson(List<Invoice> invoices)
+    {
+        var payload = invoices.Select(invoice =>
+        {
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+
+            var orders = invoice.Orders?.ToList() ?? [];
+            var shippingTotal = orders.Sum(o => o.ShippingCost);
+            var primaryOrder = orders.FirstOrDefault();
+
+            return new
+            {
+                invoice.Id,
+                invoice.InvoiceNumber,
+                DateCreatedUtc = invoice.DateCreated,
+                CustomerName = invoice.BillingAddress?.Name,
+                CustomerEmail = invoice.BillingAddress?.Email,
+                invoice.CurrencyCode,
+                invoice.SubTotal,
+                invoice.Discount,
+                Shipping = shippingTotal,
+                PaymentFee = invoice.PaymentFee ?? 0m,
+                invoice.Tax,
+                invoice.Total,
+                PaymentStatus = paymentStatus.Status.ToString(),
+                OrderStatus = primaryOrder?.Status.ToString(),
+                CustomOrderStatus = primaryOrder?.CustomOrderStatus?.Alias,
+                BillingCountry = invoice.BillingAddress?.CountryCode,
+                ShippingCountry = invoice.ShippingAddress?.CountryCode,
+                LineItems = orders.SelectMany(o => o.LineItems ?? []).Select(li => new
+                {
+                    li.Sku,
+                    li.Name,
+                    Type = li.LineItemType.ToString(),
+                    li.Quantity,
+                    UnitAmount = li.Amount,
+                    li.TaxRate
+                }).ToList()
+            };
+        }).ToList();
+
+        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        return new RenderedDocumentResult
+        {
+            Content = Encoding.UTF8.GetBytes(json),
+            ContentType = "application/json; charset=utf-8",
+            FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.json"
+        };
+    }
+
+    private async Task<DocumentTemplate?> ResolveTemplateAsync(Guid? templateId, string? templateAlias, CancellationToken ct)
+    {
+        if (templateId.HasValue && templateId.Value != Guid.Empty)
+        {
+            return await documentTemplateService.GetByIdAsync(templateId.Value, ct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(templateAlias))
+        {
+            return await documentTemplateService.GetByAliasAsync(templateAlias, ct);
+        }
+
+        var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Export, ct);
+        return all.FirstOrDefault(t => t.IsEnabled && t.IsDefault)
+            ?? all.FirstOrDefault(t => t.IsEnabled);
+    }
+
+    /// <summary>
+    /// RFC 4180 CSV escaping plus spreadsheet formula-injection neutralization.
+    /// </summary>
+    private static string EscapeCsv(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        var safe = value;
+        if (safe[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        {
+            safe = "'" + safe;
+        }
+
+        if (safe.Contains(',') || safe.Contains('"') || safe.Contains('\n') || safe.Contains('\r'))
+        {
+            return $"\"{safe.Replace("\"", "\"\"")}\"";
+        }
+
+        return safe;
+    }
+
+    private static (string ContentType, string Extension) GetContentTypeAndExtension(DocumentOutputFormat format) => format switch
+    {
+        DocumentOutputFormat.Xml => ("application/xml; charset=utf-8", "xml"),
+        DocumentOutputFormat.Json => ("application/json; charset=utf-8", "json"),
+        DocumentOutputFormat.Html => ("text/html; charset=utf-8", "html"),
+        DocumentOutputFormat.Pdf => ("application/pdf", "pdf"),
+        _ => ("text/csv; charset=utf-8", "csv")
+    };
+}

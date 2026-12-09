@@ -4,13 +4,17 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.DraftOrder;
+using Merchello.Core.Notifications.GiftCard;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -88,6 +92,18 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             [typeof(OrderCreatedNotification)] = () => new OrderCreatedNotification(CreateSampleOrder()),
             [typeof(OrderSavedNotification)] = () => new OrderSavedNotification(CreateSampleOrder()),
             [typeof(OrderStatusChangedNotification)] = () => new OrderStatusChangedNotification(CreateSampleOrder(), OrderStatus.Pending, OrderStatus.Processing),
+            [typeof(OrderCustomStatusChangedNotification)] = () => new OrderCustomStatusChangedNotification(
+                CreateSampleOrder(),
+                null,
+                new CustomOrderStatus
+                {
+                    Id = Guid.NewGuid(),
+                    Alias = "awaiting-engraving",
+                    Name = "Awaiting Engraving",
+                    ColorHex = "#8b5cf6",
+                    MappedOrderStatus = OrderStatus.Processing
+                },
+                "Assigned to engraving workshop"),
 
             // Shipment notifications
             [typeof(ShipmentCreatedNotification)] = () => new ShipmentCreatedNotification(CreateSampleShipment(ShipmentStatus.Preparing)),
@@ -151,7 +167,49 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 CreateSampleFulfilmentRequest(),
                 "Sample Supplier Inc",
                 "supplier@example.com",
-                "New Order: ORD-00001")
+                "New Order: ORD-00001"),
+
+            // Gift card notifications
+            [typeof(GiftCardActivatedNotification)] = () => new GiftCardActivatedNotification(new GiftCard
+            {
+                Id = Guid.NewGuid(),
+                Code = "GC-ABCD-1234-EFGH",
+                InitialBalance = 50.00m,
+                CurrentBalance = 50.00m,
+                CurrencyCode = "USD",
+                Status = GiftCardStatus.Active,
+                CardType = GiftCardType.Digital,
+                RecipientEmail = "recipient@example.com",
+                RecipientName = "Jane Doe",
+                PersonalMessage = "Happy Birthday!"
+            }),
+            [typeof(GiftCardExpiringNotification)] = () => new GiftCardExpiringNotification(new GiftCard
+            {
+                Id = Guid.NewGuid(),
+                Code = "GC-ABCD-1234-EFGH",
+                InitialBalance = 50.00m,
+                CurrentBalance = 25.00m,
+                CurrencyCode = "USD",
+                Status = GiftCardStatus.Active,
+                CardType = GiftCardType.Digital,
+                RecipientEmail = "recipient@example.com",
+                RecipientName = "Jane Doe",
+                ExpirationDate = DateTime.UtcNow.AddDays(14)
+            }, 14),
+
+            // Draft order notifications
+            [typeof(DraftOrderLinkSentNotification)] = () => new DraftOrderLinkSentNotification(new DraftOrder
+            {
+                Id = Guid.NewGuid(),
+                DraftNumber = "DRF-0001",
+                Status = DraftOrderStatus.LinkSent,
+                CurrencyCode = "USD",
+                SubTotal = 120.00m,
+                Tax = 12.00m,
+                ShippingAmount = 10.00m,
+                Total = 142.00m,
+                CustomerEmail = "customer@example.com"
+            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7))
         };
     }
 

@@ -8,6 +8,7 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Mcp.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -31,7 +32,9 @@ public class McpOAuthService(
     IUserService userService,
     IRateLimiter rateLimiter,
     IMcpAuditService auditService,
-    IOptionsMonitor<McpOptions> mcpOptions) : IMcpOAuthService
+    IOptionsMonitor<McpOptions> mcpOptions,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpOAuthService
 {
     private const int MaxClientNameLength = 200;
     private const int MaxRedirectUrisPerClient = 10;
@@ -494,6 +497,17 @@ public class McpOAuthService(
             finalScopes.Insert(0, McpScopes.McpRead);
         }
 
+        var stampedStoreId = storeContext?.GetStampStoreId();
+        if (multiStoreService != null && stampedStoreId.HasValue)
+        {
+            var activeStore = await multiStoreService.GetStoreByIdAsync(stampedStoreId.Value, ct);
+            if (activeStore != null && !permissionEvaluator.HasStoreAccess(currentUser, activeStore))
+            {
+                result.AddErrorMessage($"You do not have permission to approve OAuth access for store '{activeStore.DisplayName}'.");
+                return result;
+            }
+        }
+
         var now = DateTime.UtcNow;
         var rawCode = McpCryptoHelper.GenerateToken(McpCryptoHelper.AuthCodePrefix);
         var codeHash = McpCryptoHelper.ComputeSha256Hex(rawCode);
@@ -752,6 +766,7 @@ public class McpOAuthService(
             entities = await scope.ExecuteWithContextAsync(async db =>
                 await db.McpOAuthGrants
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, g => g.StoreId)
                     .OrderByDescending(g => g.DateCreatedUtc)
                     .ToListAsync(ct));
             scope.Complete();
@@ -797,7 +812,9 @@ public class McpOAuthService(
         {
             var found = await scope.ExecuteWithContextAsync(async db =>
             {
-                var grant = await db.McpOAuthGrants.FirstOrDefaultAsync(g => g.Id == grantId, ct);
+                var grant = await db.McpOAuthGrants
+                    .ApplyStoreScope(storeContext, g => g.StoreId)
+                    .FirstOrDefaultAsync(g => g.Id == grantId, ct);
                 if (grant == null)
                 {
                     return false;
@@ -930,6 +947,7 @@ public class McpOAuthService(
             RefreshTokenExpiresAtUtc = now.AddDays(refreshTtlDays),
             RateLimitPerMinute = Math.Clamp(runtimeSettings.Mcp.DefaultRateLimitPerMinute, 1, 10_000)
         });
+        grant.StoreId = storeContext?.GetStampStoreId();
 
         // Atomic single-use CAS consumption of authorization code
         using (var scope = efCoreScopeProvider.CreateScope())

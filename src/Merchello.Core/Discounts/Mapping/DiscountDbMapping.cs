@@ -39,11 +39,19 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.Method)
             .IsRequired();
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         builder.Property(x => x.Code)
             .HasMaxLength(50);
         builder.HasIndex(x => x.Code)
             .IsUnique()
-            .HasFilter("[Code] IS NOT NULL");
+            .HasFilter("[Code] IS NOT NULL AND [StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloDiscounts_Code_Global");
+        builder.HasIndex(x => new { x.StoreId, x.Code })
+            .IsUnique()
+            .HasFilter("[Code] IS NOT NULL AND [StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloDiscounts_StoreId_Code");
 
         // Value
         builder.Property(x => x.ValueType)
@@ -105,12 +113,20 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.EligibilityRulesJson);
         builder.Property(x => x.BuyXGetYConfigJson);
         builder.Property(x => x.FreeShippingConfigJson);
+        builder.Property(x => x.RuleTreeJson);
+        builder.Property(x => x.CurrencyValuesJson);
+        builder.Property(x => x.TieredConfigJson);
+        builder.Property(x => x.IsBulkCodePool).HasDefaultValue(false);
+        builder.Property(x => x.RewardType).HasDefaultValue(DiscountRewardType.Standard);
 
         // Ignore computed properties
         builder.Ignore(x => x.TargetRules);
         builder.Ignore(x => x.EligibilityRules);
         builder.Ignore(x => x.BuyXGetYConfig);
         builder.Ignore(x => x.FreeShippingConfig);
+        builder.Ignore(x => x.RuleTree);
+        builder.Ignore(x => x.CurrencyValues);
+        builder.Ignore(x => x.Tiers);
     }
 
     private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch

@@ -60,6 +60,26 @@ public class PaymentMethodSetting
     public PaymentMethodCheckoutStyle? CheckoutStyleOverride { get; set; }
 
     /// <summary>
+    /// Optional surcharge fee type applied when this payment method is used.
+    /// </summary>
+    public PaymentFeeType FeeType { get; set; } = PaymentFeeType.None;
+
+    /// <summary>
+    /// Optional surcharge amount (fixed currency amount or percentage depending on <see cref="FeeType"/>).
+    /// </summary>
+    public decimal? FeeAmount { get; set; }
+
+    /// <summary>
+    /// Optional tax group applied to the payment method fee. Null means non-taxable.
+    /// </summary>
+    public Guid? FeeTaxGroupId { get; set; }
+
+    /// <summary>
+    /// Optional SKU assigned to the payment fee line item.
+    /// </summary>
+    public string? FeeSku { get; set; }
+
+    /// <summary>
     /// When this setting was created.
     /// </summary>
     public DateTime DateCreated { get; set; }

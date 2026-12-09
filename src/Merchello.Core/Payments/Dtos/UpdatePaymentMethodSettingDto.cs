@@ -1,3 +1,5 @@
+using Merchello.Core.Payments.Models;
+
 namespace Merchello.Core.Payments.Dtos;
 
 /// <summary>
@@ -36,4 +38,29 @@ public class UpdatePaymentMethodSettingDto
     /// Used when the client wants to explicitly reset to provider defaults.
     /// </summary>
     public bool ClearCheckoutStyle { get; set; }
+
+    /// <summary>
+    /// Optional payment method surcharge type.
+    /// </summary>
+    public PaymentFeeType? FeeType { get; set; }
+
+    /// <summary>
+    /// Optional payment method surcharge amount.
+    /// </summary>
+    public decimal? FeeAmount { get; set; }
+
+    /// <summary>
+    /// Optional tax group applied to the payment method fee.
+    /// </summary>
+    public Guid? FeeTaxGroupId { get; set; }
+
+    /// <summary>
+    /// Optional SKU assigned to payment fee line items.
+    /// </summary>
+    public string? FeeSku { get; set; }
+
+    /// <summary>
+    /// Whether to clear any configured payment method fee.
+    /// </summary>
+    public bool ClearFee { get; set; }
 }

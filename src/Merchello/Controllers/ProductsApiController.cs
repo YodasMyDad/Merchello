@@ -29,7 +29,8 @@ public class ProductsApiController(
     IContentTypeService contentTypeService,
     IDataTypeService dataTypeService,
     IOptions<MerchelloSettings> merchelloSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IProductBundleService? productBundleService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -714,6 +715,35 @@ public class ProductsApiController(
             product.ProductRoot?.ProductRootWarehouses ?? [],
             lowStockThreshold);
 
+    [HttpGet("products/{productId:guid}/bundle-components")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<ProductBundleConfigDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetBundleConfig(
+        Guid productId,
+        [FromQuery] Guid? warehouseId = null,
+        CancellationToken ct = default)
+    {
+        if (productBundleService == null) return NotFound();
+        var config = await productBundleService.GetBundleConfigAsync(productId, warehouseId, ct);
+        return config == null ? NotFound() : Ok(config);
+    }
+
+    [HttpPut("products/{productId:guid}/bundle-components")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductBundleConfigDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SaveBundleConfig(
+        Guid productId,
+        [FromBody] SaveProductBundleConfigDto dto,
+        CancellationToken ct = default)
+    {
+        if (productBundleService == null) return BadRequest("Bundle service is unavailable.");
+        var result = await productBundleService.SaveBundleConfigAsync(productId, dto, ct);
+        if (CrudError(result) is { } err) return err;
+        return Ok(result.ResultObject);
+    }
+
     private static ProductOptionDto MapToOptionDto(ProductOption option)
     {
         return new ProductOptionDto
@@ -727,6 +757,11 @@ public class ProductsApiController(
             IsVariant = option.IsVariant,
             IsMultiSelect = option.IsMultiSelect,
             IsRequired = option.IsRequired,
+            InputType = option.InputType,
+            MaxLength = option.MaxLength,
+            ValidationRegex = option.ValidationRegex,
+            AllowedFileExtensions = option.AllowedFileExtensions,
+            MaxFileSizeBytes = option.MaxFileSizeBytes,
             Values = option.ProductOptionValues.OrderBy(v => v.SortOrder).Select(MapToOptionValueDto).ToList()
         };
     }

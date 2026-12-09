@@ -1,4 +1,5 @@
 using Merchello.Core.Authorization.Models;
+using Merchello.Core.Settings.Models;
 using Umbraco.Cms.Core.Models.Membership;
 
 namespace Merchello.Core.Authorization.Services.Interfaces;
@@ -62,4 +63,18 @@ public interface IMerchelloPermissionEvaluator
     /// Parses a single user group's refund cap granular permission (if any).
     /// </summary>
     EffectiveRefundCap GetGroupRefundCap(IReadOnlyUserGroup group);
+
+    /// <summary>
+    /// Evaluates whether the user has access to a specific store (Multi-Store P3).
+    /// Administrators always have access; stores with empty AllowedUserGroupKeys allow all users with Merchello section access.
+    /// Default interface method preserves backward compatibility for existing mocks.
+    /// </summary>
+    bool HasStoreAccess(IUser? user, MerchelloStore store) => HasSectionAccess(user);
+
+    /// <summary>
+    /// Filters the provided stores to those the user is authorized to access.
+    /// Default interface method preserves backward compatibility for existing mocks.
+    /// </summary>
+    IReadOnlyList<MerchelloStore> FilterAccessibleStores(IUser? user, IEnumerable<MerchelloStore> stores) =>
+        HasSectionAccess(user) ? stores.ToList() : [];
 }

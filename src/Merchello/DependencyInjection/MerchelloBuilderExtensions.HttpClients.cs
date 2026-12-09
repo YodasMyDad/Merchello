@@ -152,6 +152,31 @@ internal static partial class MerchelloBuilderExtensions
             client.Timeout = TimeSpan.FromSeconds(30);
         });
 
+        builder.Services.AddHttpClient("Buckaroo", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("NetsEasy", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("Opayo", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("Kustom", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("Klarna", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
         builder.Services.AddHttpClient("AddressLookup", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);

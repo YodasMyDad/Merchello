@@ -1,3 +1,5 @@
+using Merchello.Core.Payments.Models;
+
 namespace Merchello.Core.Payments.Dtos;
 
 /// <summary>
@@ -75,6 +77,26 @@ public class PaymentMethodSettingDto
     /// Method type for deduplication. Use values from <see cref="Models.PaymentMethodTypes"/>.
     /// </summary>
     public string? MethodType { get; set; }
+
+    /// <summary>
+    /// Optional payment method surcharge type (None, FixedAmount, Percentage).
+    /// </summary>
+    public PaymentFeeType FeeType { get; set; } = PaymentFeeType.None;
+
+    /// <summary>
+    /// Optional payment method surcharge amount (currency or percentage depending on FeeType).
+    /// </summary>
+    public decimal? FeeAmount { get; set; }
+
+    /// <summary>
+    /// Optional tax group applied to the payment method fee.
+    /// </summary>
+    public Guid? FeeTaxGroupId { get; set; }
+
+    /// <summary>
+    /// Optional SKU assigned to payment fee line items.
+    /// </summary>
+    public string? FeeSku { get; set; }
 
     /// <summary>
     /// Regions/countries where this payment method is available.

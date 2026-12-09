@@ -125,9 +125,13 @@ public class AuditSchemaHardeningTests(ServiceTestFixture fixture) : IClassFixtu
                 await migrator.MigrateAsync("20261205092420_AuditSchemaHardening");
 
                 // 3. Verify deduplication, FK repointing, and unique index enforcement
-                var remainingConfigs = await db.ProviderConfigurations.AsNoTracking().ToListAsync();
-                remainingConfigs.Count.ShouldBe(1);
-                remainingConfigs[0].Id.ShouldBe(keepId);
+                // Project only pre-P3 columns because the DB is pinned at AuditSchemaHardening here
+                var remainingConfigIds = await db.ProviderConfigurations
+                    .AsNoTracking()
+                    .Select(c => c.Id)
+                    .ToListAsync();
+                remainingConfigIds.Count.ShouldBe(1);
+                remainingConfigIds[0].ShouldBe(keepId);
 
                 var supplier = await db.Suppliers.AsNoTracking().FirstAsync(s => s.Id == supplierId);
                 supplier.DefaultFulfilmentProviderConfigurationId.ShouldBe(keepId);

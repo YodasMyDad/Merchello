@@ -9,6 +9,7 @@
     <Description>Merchello ecommerce SQLite database provider for Umbraco</Description>
     <PackageTags>umbraco;ecommerce;merchello;sqlite</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +18,7 @@
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="" />
   </ItemGroup>
 
   <ItemGroup>

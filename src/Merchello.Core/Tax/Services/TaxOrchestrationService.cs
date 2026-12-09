@@ -1,3 +1,4 @@
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -26,12 +27,16 @@ public class TaxOrchestrationService(
             return TaxOrchestrationResult.Centralized(providerAlias: providerAlias);
         }
 
-        // Fall back to billing address when shipping address country is blank (e.g., digital-only orders)
-        var effectiveTaxAddress = !string.IsNullOrWhiteSpace(request.ShippingAddress?.CountryCode)
-            ? request.ShippingAddress
-            : (!string.IsNullOrWhiteSpace(request.BillingAddress?.CountryCode)
-                ? request.BillingAddress
-                : null);
+        // When Origin-based tax calculation is configured and an OriginAddress is supplied,
+        // evaluate tax against the origin warehouse/store address rather than the destination.
+        var effectiveTaxAddress = request.TaxCalculationSource == TaxCalculationSource.Origin &&
+                                  !string.IsNullOrWhiteSpace(request.OriginAddress?.CountryCode)
+            ? request.OriginAddress
+            : !string.IsNullOrWhiteSpace(request.ShippingAddress?.CountryCode)
+                ? request.ShippingAddress
+                : (!string.IsNullOrWhiteSpace(request.BillingAddress?.CountryCode)
+                    ? request.BillingAddress
+                    : null);
 
         if (effectiveTaxAddress == null)
         {
@@ -60,7 +65,11 @@ public class TaxOrchestrationService(
             TaxExemptionNumber = request.TaxExemptionNumber,
             TransactionDate = request.TransactionDate,
             ReferenceNumber = request.ReferenceNumber,
-            IsEstimate = request.AllowEstimate
+            IsEstimate = request.AllowEstimate,
+            PricesIncludeTax = request.PricesIncludeTax,
+            ShippingPricesIncludeTax = request.ShippingPricesIncludeTax,
+            HomeTaxRate = request.HomeTaxRate,
+            HomeTaxRatesByGroup = request.HomeTaxRatesByGroup
         };
 
         TaxCalculationResult providerResult;

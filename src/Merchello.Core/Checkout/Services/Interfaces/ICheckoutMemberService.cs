@@ -90,4 +90,11 @@ public interface ICheckoutMemberService
     /// Gets the currently authenticated Umbraco member's Key (GUID), or null if no member is signed in.
     /// </summary>
     Task<Guid?> GetCurrentMemberKeyAsync(CancellationToken ct = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// Gets the Umbraco Member Group keys and names for the currently authenticated member,
+    /// or empty collections when anonymous.
+    /// </summary>
+    Task<(IReadOnlyList<Guid> MemberGroupKeys, IReadOnlyList<string> MemberGroupNames)> GetCurrentMemberGroupsAsync(CancellationToken ct = default) =>
+        Task.FromResult<(IReadOnlyList<Guid>, IReadOnlyList<string>)>(([], []));
 }

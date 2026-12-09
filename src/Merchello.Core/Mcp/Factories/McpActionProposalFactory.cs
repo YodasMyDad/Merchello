@@ -13,6 +13,7 @@ public class McpActionProposalFactory
         return new McpActionProposal
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = parameters.StoreId,
             ActionKind = parameters.ActionKind,
             Mode = parameters.Mode,
             Status = McpProposalStatus.Pending,

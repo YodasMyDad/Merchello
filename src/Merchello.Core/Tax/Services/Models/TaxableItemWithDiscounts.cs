@@ -37,4 +37,15 @@ public class TaxableItemWithDiscounts
     /// This is the reverse-calculated amount that needs to be excluded from taxable base.
     /// </summary>
     public decimal AfterTaxDiscountContribution { get; init; }
+
+    /// <summary>
+    /// Line item quantity (used when OrderRoundingMode.Unit rounds tax per unit before multiplying by quantity).
+    /// Defaults to 1 for backward compatibility.
+    /// </summary>
+    public int Quantity { get; init; } = 1;
+
+    /// <summary>
+    /// Optional home-country embedded tax rate percentage for this item (used under gross pricing when stripping VAT for B2B tax-exempt or cross-border dynamic VAT).
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
 }

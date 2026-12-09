@@ -6,5 +6,7 @@ public enum LineItemType
     Custom,
     Shipping,
     Discount,
-    Addon
+    Addon,
+    GiftCard = 5,
+    PaymentFee = 50
 }

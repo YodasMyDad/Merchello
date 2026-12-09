@@ -8,6 +8,17 @@ public static class Constants
     public const string FallbackCountryCode = "US";
 
     /// <summary>
+    /// Basket limits and safety bounds.
+    /// </summary>
+    public static class Basket
+    {
+        /// <summary>
+        /// Maximum allowed quantity for a single basket line item.
+        /// </summary>
+        public const int MaxLineItemQuantity = 10_000;
+    }
+
+    /// <summary>
     /// Umbraco backoffice section aliases registered by Merchello.
     /// </summary>
     public static class Sections
@@ -42,6 +53,10 @@ public static class Constants
         public const string AbandonedCheckouts = "merchello-abandoned-checkouts";
         public const string Notifications = "merchello-notifications";
         public const string Upsells = "merchello-upsells";
+        public const string GiftCards = "merchello-gift-cards";
+        public const string DraftOrders = "merchello-draft-orders";
+        public const string Subscriptions = "merchello-subscriptions";
+        public const string Markets = "merchello-markets";
     }
 
     public static class Cookies
@@ -120,12 +135,59 @@ public static class Constants
         public const string GoogleAutoDiscountOfferId = "GoogleAutoDiscountOfferId";
         public const string GoogleAutoDiscountCode = "GoogleAutoDiscountCode";
 
+        // Payment fees
+        public const string PaymentFeeProviderAlias = "PaymentFeeProviderAlias";
+        public const string PaymentFeeMethodAlias = "PaymentFeeMethodAlias";
+
+        // Gift cards & Draft orders & Composable discounts
+        public const string GiftCardCode = "GiftCardCode";
+        public const string GiftCardRecipientEmail = "GiftCardRecipientEmail";
+        public const string GiftCardRecipientName = "GiftCardRecipientName";
+        public const string GiftCardPersonalMessage = "GiftCardPersonalMessage";
+        public const string DraftOrderId = "DraftOrderId";
+        public const string DraftOrderNumber = "DraftOrderNumber";
+        public const string DraftShippingAmount = "DraftShippingAmount";
+        public const string DraftCurrencyCode = "DraftCurrencyCode";
+        public const string DraftPricesLocked = "DraftPricesLocked";
+        public const string PresentmentPriceOverrideCurrency = "PresentmentPriceOverrideCurrency";
+        public const string BulkCouponCodeId = "BulkCouponCodeId";
+        public const string PriceAdjustments = "PriceAdjustments";
+
         // Digital products
         public const string IsDigital = "IsDigital";
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
         public const string DigitalFileIds = "DigitalFileIds";                  // JSON array of Umbraco Media IDs
         public const string DownloadLinkExpiryDays = "DownloadLinkExpiryDays";  // int as string, 0 = unlimited
         public const string MaxDownloadsPerLink = "MaxDownloadsPerLink";        // int as string, 0 = unlimited
+
+        // Subscriptions & Bundles (Milestone P5)
+        public const string IsSubscription = "IsSubscription";
+        public const string SubscriptionBillingInterval = "SubscriptionBillingInterval";
+        public const string SubscriptionBillingIntervalCount = "SubscriptionBillingIntervalCount";
+        public const string SubscriptionTrialDays = "SubscriptionTrialDays";
+        public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
+        public const string StripePriceId = "Stripe:PriceId";
+        public const string PayPalPlanId = "PayPal:PlanId";
+        public const string BraintreePlanId = "Braintree:PlanId";
+        public const string IsBundle = "IsBundle";
+        public const string BundleComponentsSnapshot = "BundleComponentsSnapshot";
+        public const string CustomPropertiesHash = "CustomPropertiesHash";
+
+        // Payment lifecycle & invoice expiration markers
+        public const string NotificationsPublished = "NotificationsPublished";
+        public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
+        public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
+        public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";
+        public const string CancelledByExpirationJob = "CancelledByExpirationJob";
+        public const string LatePaymentAfterExpiration = "LatePaymentAfterExpiration";
+        public const string LatePaymentReceivedUtc = "LatePaymentReceivedUtc";
+
+        // Basket raw shipping quote metadata (stored in Basket.ProtectedExtendedDataJson)
+        public const string RawQuotedShippingAmount = "RawQuotedShippingAmount";
+        public const string RawQuotedTaxableShippingAmount = "RawQuotedTaxableShippingAmount";
+        public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
+        public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
+        public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
     }
 
     /// <summary>
@@ -158,6 +220,12 @@ public static class Constants
         public const string TaxRatePrefix = "merchello:tax-rate:";
         public const string GoogleShoppingTaxonomyPrefix = "merchello:products:google-shopping-taxonomy:";
         public const string StoreSettingsPrefix = "merchello:store-settings:";
+        public const string StoreDirectoryPrefix = "merchello:stores:";
+        public const string MarketsPrefix = "merchello:markets:";
+        public const string PriceListsPrefix = "merchello:price-lists:";
+        public const string TranslationsPrefix = "merchello:translations:";
+        public const string CatalogPrefix = "merchello:catalog:";
+        public const string SearchPrefix = "merchello:search:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -170,6 +238,21 @@ public static class Constants
         public const string Tax = "merchello:tax";
         public const string GoogleShoppingTaxonomy = "merchello:products:google-shopping-taxonomy";
         public const string StoreSettings = "merchello:store-settings";
+        public const string StoreDirectory = "merchello:stores";
+        public const string Markets = "merchello:markets";
+        public const string PriceLists = "merchello:price-lists";
+        public const string Translations = "merchello:translations";
+        public const string Catalog = "merchello:catalog";
+        public const string Search = "merchello:search";
+    }
+
+    public static class MultiStore
+    {
+        public const string StoreHeaderName = "X-Merchello-Store";
+        public const string StoreQueryParam = "storeId";
+        public const string AllStoresScopeToken = "all";
+        public const string DefaultStoreKey = "default";
+        public const string StorePickerPropertyAlias = "merchelloStorePicker";
     }
 
     public static class PaymentProviders
@@ -178,9 +261,16 @@ public static class Constants
         {
             public const string Manual = "manual";
             public const string PurchaseOrder = "purchaseorder";
+            public const string Zero = "zero";
+            public const string GiftCard = "gift-card";
             public const string Stripe = "stripe";
             public const string PayPal = "paypal";
             public const string Braintree = "braintree";
+            public const string Buckaroo = "buckaroo";
+            public const string NetsEasy = "nets-easy";
+            public const string Opayo = "opayo";
+            public const string Kustom = "kustom";
+            public const string Klarna = "klarna";
         }
 
         public static class MethodAliases
@@ -282,6 +372,7 @@ public static class Constants
         public const string OrderCreated = "order.created";
         public const string OrderUpdated = "order.updated";
         public const string OrderStatusChanged = "order.status_changed";
+        public const string OrderCustomStatusChanged = "order.custom_status_changed";
         public const string OrderCancelled = "order.cancelled";
 
         // Invoices
@@ -313,6 +404,15 @@ public static class Constants
         public const string ShipmentUpdated = "shipment.updated";
         public const string ShipmentStatusChanged = "shipment.status_changed";
 
+        // Subscriptions (Milestone P5.1)
+        public const string SubscriptionCreated = "subscription.created";
+        public const string SubscriptionRenewed = "subscription.renewed";
+        public const string SubscriptionPaymentFailed = "subscription.payment_failed";
+        public const string SubscriptionCancelled = "subscription.cancelled";
+        public const string SubscriptionPaused = "subscription.paused";
+        public const string SubscriptionResumed = "subscription.resumed";
+        public const string SubscriptionEnded = "subscription.ended";
+
         // Discounts
         public const string DiscountCreated = "discount.created";
         public const string DiscountUpdated = "discount.updated";
@@ -325,6 +425,13 @@ public static class Constants
         public const string CheckoutAbandonedFinal = "checkout.abandoned.final";
         public const string CheckoutRecovered = "checkout.recovered";
         public const string CheckoutConverted = "checkout.converted";
+
+        // Gift Cards
+        public const string GiftCardDelivered = "gift_card.delivered";
+        public const string GiftCardExpiring = "gift_card.expiring";
+
+        // Draft Orders
+        public const string DraftOrderPaymentLink = "draft_order.payment_link";
 
         // Baskets
         public const string BasketCreated = "basket.created";
@@ -341,6 +448,19 @@ public static class Constants
         public const string FulfilmentFailed = "fulfilment.failed";
         public const string FulfilmentInventoryUpdated = "fulfilment.inventory_updated";
         public const string FulfilmentProductSynced = "fulfilment.product_synced";
+
+        // Gift Cards
+        public const string GiftCardCreated = "gift_card.created";
+        public const string GiftCardActivated = "gift_card.activated";
+        public const string GiftCardRedeemed = "gift_card.redeemed";
+        public const string GiftCardReloaded = "gift_card.reloaded";
+        public const string GiftCardExpired = "gift_card.expired";
+
+        // Draft Orders
+        public const string DraftOrderCreated = "draft_order.created";
+        public const string DraftOrderLinkSent = "draft_order.link_sent";
+        public const string DraftOrderConverted = "draft_order.converted";
+        public const string DraftOrderExpired = "draft_order.expired";
     }
 
     public static class EmailTopics
@@ -348,6 +468,7 @@ public static class Constants
         // Orders
         public const string OrderCreated = "order.created";
         public const string OrderStatusChanged = "order.status_changed";
+        public const string OrderCustomStatusChanged = "order.custom_status_changed";
         public const string OrderCancelled = "order.cancelled";
 
         // Invoices
@@ -386,6 +507,13 @@ public static class Constants
         public const string CheckoutAbandonedFinal = "checkout.abandoned.final";
         public const string CheckoutRecovered = "checkout.recovered";
         public const string CheckoutConverted = "checkout.converted";
+
+        // Gift Cards
+        public const string GiftCardDelivered = "gift_card.delivered";
+        public const string GiftCardExpiring = "gift_card.expiring";
+
+        // Draft Orders
+        public const string DraftOrderPaymentLink = "draft_order.payment_link";
 
         // Digital Products
         public const string DigitalProductDelivered = "digital.delivered";

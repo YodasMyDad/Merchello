@@ -175,7 +175,8 @@ public class OpenAiProductFeedGenerator(
                 run.FilterConfig,
                 lastProductId,
                 batchSize,
-                cancellationToken);
+                cancellationToken,
+                run.AllowedProductRootIds);
 
             if (batch.Count == 0)
             {

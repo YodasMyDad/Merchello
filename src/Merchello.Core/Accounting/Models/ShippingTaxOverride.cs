@@ -12,6 +12,7 @@ public class ShippingTaxOverride
     /// Unique identifier
     /// </summary>
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
 
     /// <summary>
     /// ISO 3166-1 alpha-2 country code (e.g., "US", "GB", "CA")

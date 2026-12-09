@@ -71,4 +71,27 @@ public class TaxCalculationRequest
     /// Extended data for provider-specific requirements.
     /// </summary>
     public Dictionary<string, string>? ExtendedData { get; init; }
+
+    /// <summary>
+    /// When true, line item prices already include tax (gross pricing, P4.1).
+    /// Defaults to false (tax-exclusive) for full backward compatibility.
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// When true, shipping amount already includes tax (P4.1).
+    /// </summary>
+    public bool ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Optional store home tax rate percentage fallback for backing out embedded tax before calling
+    /// tax-exclusive external providers (e.g. TaxJar).
+    /// </summary>
+    public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Optional per-TaxGroupId home tax rate percentages for backing out embedded tax before calling
+    /// tax-exclusive external providers.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
 }

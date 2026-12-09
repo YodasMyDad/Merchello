@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.Fulfilment.Models;
@@ -23,6 +24,8 @@ using Merchello.Core.Data.Interfaces;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Localization.Models;
+using Merchello.Core.Markets.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Search.Models;
@@ -89,6 +92,8 @@ public class MerchelloDbContext : DbContext
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<LineItem> LineItems => Set<LineItem>();
     public DbSet<Order> Orders => Set<Order>();
+    public DbSet<CustomOrderStatus> CustomOrderStatuses => Set<CustomOrderStatus>();
+    public DbSet<DocumentTemplate> DocumentTemplates => Set<DocumentTemplate>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<TaxGroup> TaxGroups => Set<TaxGroup>();
     public DbSet<TaxGroupRate> TaxGroupRates => Set<TaxGroupRate>();
@@ -111,6 +116,11 @@ public class MerchelloDbContext : DbContext
     // Discount DbSets
     public DbSet<Discount> Discounts => Set<Discount>();
     public DbSet<DiscountUsage> DiscountUsages => Set<DiscountUsage>();
+    public DbSet<DiscountCouponCode> DiscountCouponCodes => Set<DiscountCouponCode>();
+
+    // Draft Orders DbSets
+    public DbSet<DraftOrder> DraftOrders => Set<DraftOrder>();
+    public DbSet<DraftOrderLineItem> DraftOrderLineItems => Set<DraftOrderLineItem>();
 
     // Upsell DbSets
     public DbSet<UpsellRule> UpsellRules => Set<UpsellRule>();
@@ -144,8 +154,27 @@ public class MerchelloDbContext : DbContext
     // Search DbSets
     public DbSet<SearchProviderSetting> SearchProviderSettings => Set<SearchProviderSetting>();
 
-    // Store Settings DbSets
+    // Store Settings & Multi-Store DbSets
     public DbSet<MerchelloStore> MerchelloStores => Set<MerchelloStore>();
+    public DbSet<MerchelloStoreDomain> MerchelloStoreDomains => Set<MerchelloStoreDomain>();
+    public DbSet<MerchelloStoreProduct> MerchelloStoreProducts => Set<MerchelloStoreProduct>();
+    public DbSet<MerchelloStoreWarehouse> MerchelloStoreWarehouses => Set<MerchelloStoreWarehouse>();
+
+    // Markets & Multi-Currency Price Lists DbSets (P4.2)
+    public DbSet<Market> Markets => Set<Market>();
+    public DbSet<MarketCountry> MarketCountries => Set<MarketCountry>();
+    public DbSet<PriceList> PriceLists => Set<PriceList>();
+    public DbSet<PriceListEntry> PriceListEntries => Set<PriceListEntry>();
+    public DbSet<PriceListAssignment> PriceListAssignments => Set<PriceListAssignment>();
+
+    // Localization Translation DbSets (P4.3)
+    public DbSet<ProductRootTranslation> ProductRootTranslations => Set<ProductRootTranslation>();
+    public DbSet<ProductOptionTranslation> ProductOptionTranslations => Set<ProductOptionTranslation>();
+    public DbSet<ProductOptionValueTranslation> ProductOptionValueTranslations => Set<ProductOptionValueTranslation>();
+    public DbSet<ProductCollectionTranslation> ProductCollectionTranslations => Set<ProductCollectionTranslation>();
+    public DbSet<ProductFilterTranslation> ProductFilterTranslations => Set<ProductFilterTranslation>();
+    public DbSet<ShippingOptionTranslation> ShippingOptionTranslations => Set<ShippingOptionTranslation>();
+    public DbSet<EmailConfigurationTranslation> EmailConfigurationTranslations => Set<EmailConfigurationTranslation>();
 
     // Returns DbSets
     public DbSet<Return> Returns => Set<Return>();
@@ -155,6 +184,7 @@ public class MerchelloDbContext : DbContext
     // Subscription DbSets
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+    public DbSet<ProductBundleComponent> ProductBundleComponents => Set<ProductBundleComponent>();
 
     // MCP Server & Guarded Action Proposal DbSets
     public DbSet<McpOAuthClient> McpOAuthClients => Set<McpOAuthClient>();

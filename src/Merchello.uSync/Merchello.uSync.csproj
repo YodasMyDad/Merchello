@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Product>Merchello uSync</Product>
+    <PackageId>Umbraco.Community.Merchello.uSync</PackageId>
+    <Title>Merchello uSync</Title>
+    <Description>uSync companion package for Merchello ecommerce on Umbraco v17+. Synchronizes deterministic, zero-PII, zero-secret Merchello store configuration (Store settings, Markets, Tax Groups, Custom Statuses, Document Templates, Email Templates) into uSync/v17/Merchello folders for Git-based Dev -> Staging -> Prod deployments.</Description>
+    <PackageTags>umbraco;usync;ecommerce;commerce;merchello;devops;config-sync</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Merchello.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="uSync.BackOffice" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello\Merchello.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

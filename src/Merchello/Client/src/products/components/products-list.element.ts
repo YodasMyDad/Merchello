@@ -24,6 +24,8 @@ import "@products/components/product-table.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 import type {
   ProductClickEventDetail,
   ProductSelectionChangeEventDetail,
@@ -71,9 +73,16 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._selectedProducts = new Set();
+    this._page = 1;
+    void this._initializeAndLoad();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._readStateFromUrl();
     this._initializeAndLoad();
   }
@@ -137,6 +146,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
@@ -517,6 +527,15 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   : ""}
               </div>
               <div class="header-actions">
+                <merchello-bulk-actions-slot
+                  target="products"
+                  .selectedIds=${Array.from(this._selectedProducts)}
+                  .storeId=${getActiveStoreId() ?? null}
+                  @merchello-bulk-action=${() => {
+                    this._selectedProducts = new Set();
+                    void this._loadProducts();
+                  }}
+                ></merchello-bulk-actions-slot>
                 ${this._selectedProducts.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
                   ? html`
                       <uui-button

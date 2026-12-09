@@ -7,6 +7,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Models;
@@ -28,7 +29,8 @@ public class StatementService(
     ICurrencyService currencyService,
     IPdfService pdfService,
     IOptions<MerchelloSettings> settings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IStatementService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : IStatementService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -61,9 +63,10 @@ public class StatementService(
                 throw new InvalidOperationException($"Customer {parameters.CustomerId} not found.");
             }
 
-            // Get all invoices for this customer (including before period for opening balance and orders for description)
+            // Get all invoices for this customer in active store scope (prevents cross-store currency mixing)
             var invoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .AsSplitQuery()
                 .Include(i => i.Payments)
                 .Include(i => i.Orders)
@@ -765,6 +768,7 @@ public class StatementService(
         {
             var invoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Include(i => i.Payments)
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.LineItems)
@@ -841,6 +845,7 @@ public class StatementService(
 
             var invoices = await db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Include(i => i.Payments)
                 .Where(i => ids.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
                 .ToListAsync(cancellationToken);
@@ -935,6 +940,7 @@ public class StatementService(
         {
             var query = db.Invoices
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => !i.IsDeleted && !i.IsCancelled);
 
             // Filter by customer if specified

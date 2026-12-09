@@ -14,6 +14,8 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -36,14 +38,18 @@ public class FulfilmentService(
     ILogger<FulfilmentService> logger,
     IInventoryService? inventoryService = null,
     IMerchelloNotificationPublisher? notificationPublisher = null,
-    IOrderStatusHandler? statusHandler = null) : IFulfilmentService
+    IOrderStatusHandler? statusHandler = null,
+    IStoreContext? storeContext = null) : IFulfilmentService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
+    internal static readonly TimeSpan StaleSubmissionLease = TimeSpan.FromMinutes(15);
+    private const int MaxOutcomePersistAttempts = 3;
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Order>();
+        var staleCutoffUtc = DateTime.UtcNow - StaleSubmissionLease;
 
         // Phase 1a: Read order state and resolve warehouse fulfilment provider without holding a write transaction
         Order? order;
@@ -58,7 +64,7 @@ public class FulfilmentService(
 
                 if (foundOrder == null ||
                     !string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference) ||
-                    IsSubmissionInProgress(foundOrder))
+                    IsSubmissionInProgress(foundOrder, staleCutoffUtc))
                 {
                     return (foundOrder, (FulfilmentProviderConfiguration?)null);
                 }
@@ -83,13 +89,22 @@ public class FulfilmentService(
             return result;
         }
 
-        // Guard: Already processing (submission in progress).
-        // Allow retries when a previous attempt recorded an error.
-        if (IsSubmissionInProgress(order))
+        // Guard: Already processing (fresh submission in progress).
+        // Allow retries when a previous attempt recorded an error or the in-flight claim lease has expired.
+        if (IsSubmissionInProgress(order, staleCutoffUtc))
         {
             result.AddWarningMessage("Order submission is already in progress.");
             result.ResultObject = order;
             return result;
+        }
+
+        if (IsStaleSubmissionClaim(order, staleCutoffUtc))
+        {
+            logger.LogWarning(
+                "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
+                orderId,
+                order.DateUpdated,
+                StaleSubmissionLease.TotalMinutes);
         }
 
         // If no provider configured, this is manual fulfilment - not an error
@@ -130,6 +145,7 @@ public class FulfilmentService(
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             var claimTimestamp = DateTime.UtcNow;
+            var claimStaleCutoff = claimTimestamp - StaleSubmissionLease;
             await claimScope.ExecuteWithContextAsync(async db =>
             {
                 var claimedRows = await db.Orders
@@ -137,7 +153,8 @@ public class FulfilmentService(
                         && (o.FulfilmentProviderReference == null || o.FulfilmentProviderReference == "")
                         && !(o.Status == OrderStatus.Processing
                              && o.FulfilmentProviderConfigurationId != null
-                             && (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == "")))
+                             && (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == "")
+                             && o.DateUpdated > claimStaleCutoff))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(o => o.FulfilmentProviderConfigurationId, providerConfig.Id)
                         .SetProperty(o => o.Status, OrderStatus.Processing)
@@ -208,84 +225,128 @@ public class FulfilmentService(
                 orderId, registeredProvider.Metadata.Key);
         }
 
-        // Phase 3: Short persist transaction - record outcome so order is never stranded in Processing
-        var persistToken = cancellationToken.IsCancellationRequested ? CancellationToken.None : cancellationToken;
-        Order? persistedOrder;
-        using (var persistScope = efCoreScopeProvider.CreateScope())
+        // Phase 3: Short persist transaction with transient retry - record outcome so order is never stranded in Processing
+        Order? persistedOrder = null;
+        Exception? persistException = null;
+        for (var attempt = 1; attempt <= MaxOutcomePersistAttempts; attempt++)
         {
-            persistedOrder = await persistScope.ExecuteWithContextAsync(async db =>
+            try
             {
-                var trackedOrder = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, persistToken);
-                if (trackedOrder == null)
+                using (var persistScope = efCoreScopeProvider.CreateScope())
                 {
-                    return null;
-                }
-
-                if (providerException != null)
-                {
-                    trackedOrder.FulfilmentErrorMessage = providerException.Message;
-                    trackedOrder.FulfilmentRetryCount++;
-                    trackedOrder.DateUpdated = DateTime.UtcNow;
-
-                    if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                    persistedOrder = await persistScope.ExecuteWithContextAsync(async db =>
                     {
-                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
-                    }
-                }
-                else if (providerResult!.Success)
-                {
-                    trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
-                    trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
-                    trackedOrder.FulfilmentErrorMessage = null;
-                    trackedOrder.DateUpdated = DateTime.UtcNow;
-
-                    if (providerResult.ExtendedData.Count > 0)
-                    {
-                        foreach (var kvp in providerResult.ExtendedData)
+                        var trackedOrder = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
+                        if (trackedOrder == null)
                         {
-                            trackedOrder.ExtendedData[$"Fulfilment:{kvp.Key}"] = kvp.Value;
+                            return null;
                         }
-                    }
-                }
-                else
-                {
-                    trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
-                    if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
-                    {
-                        trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
-                    }
-                    trackedOrder.FulfilmentRetryCount++;
-                    trackedOrder.DateUpdated = DateTime.UtcNow;
 
-                    var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
-                    if (!isRetryableError)
-                    {
-                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
-                        // Prevent retry job from re-processing non-retryable failures.
-                        trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
-                        logger.LogError(
-                            "Order {OrderId} fulfilment failed with non-retryable error code {ErrorCode}. Error: {Error}",
-                            orderId,
-                            providerResult.ErrorCode,
-                            providerResult.ErrorMessage);
-                    }
-                    else if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
-                    {
-                        trackedOrder.Status = OrderStatus.FulfilmentFailed;
-                        logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
-                            orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
-                    }
-                    else
-                    {
-                        logger.LogWarning("Order {OrderId} fulfilment attempt {RetryCount} failed. Error: {Error}. Will retry.",
-                            orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
-                    }
+                        if (providerException != null)
+                        {
+                            trackedOrder.FulfilmentErrorMessage = providerException.Message;
+                            trackedOrder.FulfilmentRetryCount++;
+                            trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                            if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                            {
+                                trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                            }
+                        }
+                        else if (providerResult!.Success)
+                        {
+                            trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
+                            trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
+                            trackedOrder.FulfilmentErrorMessage = null;
+                            trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                            if (providerResult.ExtendedData.Count > 0)
+                            {
+                                foreach (var kvp in providerResult.ExtendedData)
+                                {
+                                    trackedOrder.ExtendedData[$"Fulfilment:{kvp.Key}"] = kvp.Value;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
+                            if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
+                            {
+                                trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
+                            }
+                            trackedOrder.FulfilmentRetryCount++;
+                            trackedOrder.DateUpdated = DateTime.UtcNow;
+
+                            var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
+                            if (!isRetryableError)
+                            {
+                                trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                // Prevent retry job from re-processing non-retryable failures.
+                                trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
+                                logger.LogError(
+                                    "Order {OrderId} fulfilment failed with non-retryable error code {ErrorCode}. Error: {Error}",
+                                    orderId,
+                                    providerResult.ErrorCode,
+                                    providerResult.ErrorMessage);
+                            }
+                            else if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                            {
+                                trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
+                                    orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
+                            }
+                            else
+                            {
+                                logger.LogWarning("Order {OrderId} fulfilment attempt {RetryCount} failed. Error: {Error}. Will retry.",
+                                    orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
+                            }
+                        }
+
+                        await db.SaveChangesAsync(CancellationToken.None);
+                        return trackedOrder;
+                    });
+                    persistScope.Complete();
                 }
 
-                await db.SaveChangesAsync(persistToken);
-                return trackedOrder;
-            });
-            persistScope.Complete();
+                persistException = null;
+                break;
+            }
+            catch (Exception ex) when (attempt < MaxOutcomePersistAttempts)
+            {
+                persistException = ex;
+                var delayMs = attempt * 150;
+                logger.LogWarning(
+                    ex,
+                    "Failed to persist fulfilment submission outcome for order {OrderId} (provider {ProviderKey}, reference {ProviderReference}, attempt {Attempt}/{MaxAttempts}). Retrying in {DelayMs}ms.",
+                    orderId,
+                    registeredProvider.Metadata.Key,
+                    providerResult?.ProviderReference ?? "(none)",
+                    attempt,
+                    MaxOutcomePersistAttempts,
+                    delayMs);
+                await Task.Delay(delayMs, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                persistException = ex;
+                logger.LogCritical(
+                    ex,
+                    "Failed to persist fulfilment submission outcome for order {OrderId} after {MaxAttempts} attempts. Provider={ProviderKey}, ProviderSuccess={ProviderSuccess}, ProviderReference={ProviderReference}, ProviderError={ProviderError}. Order will become eligible for stale-lease recovery after {LeaseMinutes}m.",
+                    orderId,
+                    MaxOutcomePersistAttempts,
+                    registeredProvider.Metadata.Key,
+                    providerResult?.Success ?? false,
+                    providerResult?.ProviderReference ?? "(none)",
+                    providerException?.Message ?? providerResult?.ErrorMessage ?? "(none)",
+                    StaleSubmissionLease.TotalMinutes);
+            }
+        }
+
+        if (persistException != null)
+        {
+            result.AddErrorMessage($"Failed to persist fulfilment submission outcome for order {orderId}: {persistException.Message}");
+            return result;
         }
 
         if (persistedOrder == null)
@@ -316,10 +377,19 @@ public class FulfilmentService(
         return result;
     }
 
-    private static bool IsSubmissionInProgress(Order order) =>
+    private static bool HasUnresolvedInFlightClaim(Order order) =>
         order.Status == OrderStatus.Processing &&
         order.FulfilmentProviderConfigurationId.HasValue &&
+        string.IsNullOrEmpty(order.FulfilmentProviderReference) &&
         string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage);
+
+    private static bool IsSubmissionInProgress(Order order, DateTime staleCutoffUtc) =>
+        HasUnresolvedInFlightClaim(order) &&
+        order.DateUpdated > staleCutoffUtc;
+
+    private static bool IsStaleSubmissionClaim(Order order, DateTime staleCutoffUtc) =>
+        HasUnresolvedInFlightClaim(order) &&
+        order.DateUpdated <= staleCutoffUtc;
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> RetrySubmissionAsync(Guid orderId, CancellationToken cancellationToken = default)
@@ -340,19 +410,21 @@ public class FulfilmentService(
             return result;
         }
 
-        // Can only retry failed orders or orders with errors
-        if (order.Status != OrderStatus.FulfilmentFailed &&
-            string.IsNullOrEmpty(order.FulfilmentErrorMessage))
-        {
-            result.AddErrorMessage("Order is not in a retryable state.");
-            result.ResultObject = order;
-            return result;
-        }
-
         // Already has a provider reference - can't retry
         if (!string.IsNullOrEmpty(order.FulfilmentProviderReference))
         {
             result.AddWarningMessage("Order has already been submitted successfully.");
+            result.ResultObject = order;
+            return result;
+        }
+
+        // Can only retry failed orders, orders with errors, or stale in-flight submission claims
+        var staleCutoffUtc = DateTime.UtcNow - StaleSubmissionLease;
+        if (order.Status != OrderStatus.FulfilmentFailed &&
+            string.IsNullOrEmpty(order.FulfilmentErrorMessage) &&
+            !IsStaleSubmissionClaim(order, staleCutoffUtc))
+        {
+            result.AddErrorMessage("Order is not in a retryable state.");
             result.ResultObject = order;
             return result;
         }
@@ -454,6 +526,7 @@ public class FulfilmentService(
             order = await scope.ExecuteWithContextAsync(async db =>
             {
                 var tracked = await db.Orders
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
                     .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken);
 
@@ -462,6 +535,7 @@ public class FulfilmentService(
                     // Some providers emit our internal order ID in webhooks instead of the provider reference.
                     // Fallback so those events still resolve to the correct order.
                     tracked = await db.Orders
+                        .ApplyStoreScope(storeContext, o => o.StoreId)
                         .Include(o => o.Invoice)
                         .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
                 }
@@ -573,8 +647,9 @@ public class FulfilmentService(
         {
             (order, shipment) = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Find the order
+                // Find the order within active store scope
                 var foundOrder = await db.Orders
+                    .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
                     .Include(o => o.Shipments)
                     .Include(o => o.LineItems)
@@ -584,6 +659,7 @@ public class FulfilmentService(
                 if (foundOrder == null && Guid.TryParse(update.ProviderReference, out var orderId))
                 {
                     foundOrder = await db.Orders
+                        .ApplyStoreScope(storeContext, o => o.StoreId)
                         .Include(o => o.Invoice)
                         .Include(o => o.Shipments)
                         .Include(o => o.LineItems)
@@ -767,6 +843,7 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId)
                 .Where(o => o.Status == OrderStatus.Processing ||
                             o.Status == OrderStatus.PartiallyShipped ||
@@ -816,22 +893,33 @@ public class FulfilmentService(
     public async Task<IReadOnlyList<Order>> GetOrdersReadyForRetryAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
+        var staleCutoff = now - StaleSubmissionLease;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
-                .Where(o => o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed)
-                .Where(o => !string.IsNullOrEmpty(o.FulfilmentErrorMessage))
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
                 .Where(o => o.FulfilmentProviderConfigurationId != null)
+                .Where(o =>
+                    ((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
+                     !string.IsNullOrEmpty(o.FulfilmentErrorMessage)) ||
+                    (o.Status == OrderStatus.Processing &&
+                     string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                     o.DateUpdated <= staleCutoff))
                 .AsNoTracking()
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        // Filter by delay (done in memory as delay calculation depends on retry count)
+        // Filter by delay (done in memory as delay calculation depends on retry count).
+        // Stale in-flight claims have already exceeded StaleSubmissionLease and are immediately eligible.
         return orders.Where(o =>
         {
+            if (IsStaleSubmissionClaim(o, staleCutoff))
+            {
+                return true;
+            }
+
             var lastAttempt = o.DateUpdated;
             var delay = _settings.GetNextRetryDelay(o.FulfilmentRetryCount - 1);
             return now >= lastAttempt.Add(delay);
@@ -864,25 +952,162 @@ public class FulfilmentService(
                 .ToListAsync(cancellationToken);
         }
 
-        var fulfilmentLineItems = lineItems
-            .Where(IsShippableLineItem)
-            .Select(li => new FulfilmentLineItem
+        var shippableLines = lineItems.Where(IsShippableLineItem).ToList();
+        var shippableProductIds = shippableLines
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        // Preload ExplodeComponents bundles so 3PL fulfilment payloads contain exact pickable component SKUs
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
+        if (shippableProductIds.Count > 0)
         {
-            LineItemId = li.Id,
-            Sku = li.Sku ?? "",
-            Name = li.Name ?? "",
-            Quantity = li.Quantity,
-            UnitPrice = li.Amount,
-            UnitPriceInStoreCurrency = li.AmountInStoreCurrency ?? (
-                invoice != null &&
-                !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
-                !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
-                !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                invoice.PricingExchangeRate is > 0m
-                    ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
-                    : li.Amount),
-            ExtendedData = li.ExtendedData
-        }).ToList();
+            var bundleProducts = await db.Products
+                .AsNoTracking()
+                .Where(p => shippableProductIds.Contains(p.Id) &&
+                            p.IsBundle &&
+                            p.BundleFulfilmentMode == Products.Models.BundleFulfilmentMode.ExplodeComponents)
+                .Select(p => p.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var bundleId in bundleProducts)
+            {
+                var leafQuantities = new Dictionary<Guid, int>();
+                var queue = new Queue<(Guid ProdId, int Mult, HashSet<Guid> Path)>();
+                queue.Enqueue((bundleId, 1, [bundleId]));
+                var visited = 0;
+                while (queue.Count > 0 && visited < 256)
+                {
+                    var (curr, mult, path) = queue.Dequeue();
+                    visited++;
+                    var comps = await db.ProductBundleComponents
+                        .AsNoTracking()
+                        .Include(c => c.ComponentProduct)
+                        .Where(c => c.BundleProductId == curr && !c.IsOptional && c.Quantity > 0)
+                        .OrderBy(c => c.SortOrder)
+                        .ToListAsync(cancellationToken);
+                    foreach (var comp in comps)
+                    {
+                        var nextQty = Math.Max(1, comp.Quantity) * mult;
+                        if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: Products.Models.BundleFulfilmentMode.ExplodeComponents } &&
+                            !path.Contains(comp.ComponentProductId))
+                        {
+                            var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
+                            queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                        }
+                        else
+                        {
+                            leafQuantities[comp.ComponentProductId] = leafQuantities.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                        }
+                    }
+                }
+
+                if (leafQuantities.Count > 0)
+                {
+                    var leafIds = leafQuantities.Keys.ToList();
+                    var leafMeta = await db.Products
+                        .AsNoTracking()
+                        .Where(p => leafIds.Contains(p.Id))
+                        .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
+                        .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                    explodedBundles[bundleId] = leafQuantities
+                        .Where(kvp => leafMeta.ContainsKey(kvp.Key))
+                        .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
+                        .ToList();
+                }
+            }
+        }
+
+        var fulfilmentLineItems = new List<FulfilmentLineItem>();
+        foreach (var li in shippableLines)
+        {
+            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0)
+            {
+                // Allocate the bundle's unit price proportionally across component SKUs for 3PL customs/commercial invoices
+                var bundleStoreUnitPrice = li.AmountInStoreCurrency ?? (
+                    invoice != null &&
+                    !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                    !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                    !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                    invoice.PricingExchangeRate is > 0m
+                        ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
+                        : li.Amount);
+
+                var totalWeight = comps.Sum(c => Math.Max(0m, c.ComponentRetailPrice) * Math.Max(1, c.QtyPerBundle));
+                var totalUnits = comps.Sum(c => Math.Max(1, c.QtyPerBundle));
+                var remainingBundleValue = li.Amount;
+                var remainingStoreValue = bundleStoreUnitPrice;
+
+                for (var idx = 0; idx < comps.Count; idx++)
+                {
+                    var comp = comps[idx];
+                    var compQtyPerBundle = Math.Max(1, comp.QtyPerBundle);
+                    var isLast = idx == comps.Count - 1;
+
+                    decimal allocatedValuePerBundle;
+                    decimal allocatedStoreValuePerBundle;
+                    if (isLast)
+                    {
+                        allocatedValuePerBundle = Math.Max(0m, remainingBundleValue);
+                        allocatedStoreValuePerBundle = Math.Max(0m, remainingStoreValue);
+                    }
+                    else
+                    {
+                        var share = totalWeight > 0m
+                            ? (Math.Max(0m, comp.ComponentRetailPrice) * compQtyPerBundle) / totalWeight
+                            : (decimal)compQtyPerBundle / Math.Max(1, totalUnits);
+                        allocatedValuePerBundle = Math.Min(remainingBundleValue, Math.Round(li.Amount * share, 2, MidpointRounding.AwayFromZero));
+                        allocatedStoreValuePerBundle = Math.Min(remainingStoreValue, Math.Round(bundleStoreUnitPrice * share, 2, MidpointRounding.AwayFromZero));
+                        remainingBundleValue -= allocatedValuePerBundle;
+                        remainingStoreValue -= allocatedStoreValuePerBundle;
+                    }
+
+                    var compUnitPrice = Math.Round(allocatedValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
+                    var compStoreUnitPrice = Math.Round(allocatedStoreValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
+
+                    var compExt = new Dictionary<string, object>(li.ExtendedData)
+                    {
+                        ["ParentBundleLineItemId"] = li.Id.ToString(),
+                        ["ParentBundleSku"] = li.Sku ?? "",
+                        ["ParentBundleName"] = li.Name ?? "",
+                        ["BundleComponentProductId"] = comp.ComponentId.ToString()
+                    };
+
+                    fulfilmentLineItems.Add(new FulfilmentLineItem
+                    {
+                        LineItemId = li.Id,
+                        Sku = comp.Sku,
+                        Name = comp.Name,
+                        Quantity = compQtyPerBundle * Math.Max(1, li.Quantity),
+                        UnitPrice = compUnitPrice,
+                        UnitPriceInStoreCurrency = compStoreUnitPrice,
+                        ExtendedData = compExt
+                    });
+                }
+
+                continue;
+            }
+
+            fulfilmentLineItems.Add(new FulfilmentLineItem
+            {
+                LineItemId = li.Id,
+                Sku = li.Sku ?? "",
+                Name = li.Name ?? "",
+                Quantity = li.Quantity,
+                UnitPrice = li.Amount,
+                UnitPriceInStoreCurrency = li.AmountInStoreCurrency ?? (
+                    invoice != null &&
+                    !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                    !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                    !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                    invoice.PricingExchangeRate is > 0m
+                        ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
+                        : li.Amount),
+                ExtendedData = li.ExtendedData
+            });
+        }
 
         var shippingAddress = MapToFulfilmentAddress(invoice?.ShippingAddress);
 

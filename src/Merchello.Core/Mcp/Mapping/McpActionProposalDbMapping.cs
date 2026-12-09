@@ -11,6 +11,8 @@ public class McpActionProposalDbMapping : IEntityTypeConfiguration<McpActionProp
         builder.ToTable("merchelloMcpActionProposals");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
 
         builder.Property(x => x.ActionKind)
             .IsRequired();

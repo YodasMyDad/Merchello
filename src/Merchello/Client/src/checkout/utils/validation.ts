@@ -3,6 +3,34 @@ import type { AddressDto } from "../types/checkout.types.js";
 export const MIN_POSTAL_CODE_LENGTH = 3;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PATTERN = /^\+?[\d\s\-()]*\d[\d\s\-()]*$/;
+
+/**
+ * ISO 3166-1 alpha-2 countries where postal codes are optional or not used
+ * (aligned with CheckoutValidator.PostalCodeOptionalCountries).
+ */
+export const POSTAL_CODE_OPTIONAL_COUNTRIES: ReadonlySet<string> = new Set([
+  "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BQ", "BS", "BW", "BZ",
+  "CD", "CF", "CG", "CI", "CM", "CW", "DJ", "DM", "ER", "FJ", "GA", "GD",
+  "GH", "GM", "GQ", "GY", "HK", "IE", "JM", "KI", "KM", "KN", "KP", "KW",
+  "LC", "LY", "ML", "MO", "MR", "MS", "MU", "MW", "NR", "NU", "PA", "QA",
+  "RW", "SB", "SC", "SL", "SO", "SR", "ST", "SX", "SY", "TD", "TG", "TK",
+  "TL", "TO", "TT", "TV", "UG", "VU", "YE", "ZW",
+]);
+
+export function isPostalCodeRequired(countryCode: string | null | undefined): boolean {
+  if (!countryCode?.trim()) {
+    return true;
+  }
+  return !POSTAL_CODE_OPTIONAL_COUNTRIES.has(countryCode.trim().toUpperCase());
+}
+
+export function isValidPhone(phone: string | null | undefined): boolean {
+  if (!phone) {
+    return false;
+  }
+  return PHONE_PATTERN.test(phone.trim());
+}
 
 export function isValidEmail(email: string | null | undefined): boolean {
   if (!email) {
@@ -79,11 +107,13 @@ export function validateAddressFields(
   if (options.requireRegion && !address.regionCode?.trim() && !address.countyState?.trim()) {
     errors[`${prefix}.regionCode`] = "State or region is required.";
   }
-  if (!address.postalCode?.trim()) {
+  if (isPostalCodeRequired(address.countryCode) && !address.postalCode?.trim()) {
     errors[`${prefix}.postalCode`] = "Postal code is required.";
   }
   if (options.requirePhone && !address.phone?.trim()) {
     errors[`${prefix}.phone`] = "Phone number is required.";
+  } else if (address.phone?.trim() && !isValidPhone(address.phone)) {
+    errors[`${prefix}.phone`] = "Please enter a valid phone number.";
   }
 
   return errors;
@@ -93,15 +123,22 @@ export function hasCompleteAddress(
   address: AddressDto,
   requirePhone: boolean,
 ): boolean {
+  const postalOk = !isPostalCodeRequired(address.countryCode) || Boolean(address.postalCode?.trim());
   const baseComplete = Boolean(
     address.countryCode?.trim() &&
       address.name?.trim() &&
       address.addressOne?.trim() &&
       address.townCity?.trim() &&
-      address.postalCode?.trim(),
+      postalOk,
   );
   if (!baseComplete) {
     return false;
   }
-  return !requirePhone || Boolean(address.phone?.trim());
+  if (requirePhone && !address.phone?.trim()) {
+    return false;
+  }
+  if (address.phone?.trim() && !isValidPhone(address.phone)) {
+    return false;
+  }
+  return true;
 }

@@ -44,6 +44,11 @@ public sealed class StageProductImportTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Write);
         }
 
+        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        {
+            return storeDenied;
+        }
+
         if (!Enum.TryParse<DataSyncEntityType>(args.EntityType, ignoreCase: true, out var entityType) ||
             (entityType != DataSyncEntityType.Products && entityType != DataSyncEntityType.Inventory))
         {

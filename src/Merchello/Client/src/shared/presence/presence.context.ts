@@ -11,9 +11,22 @@ import {
 } from "@umbraco-cms/backoffice/external/signalr";
 import { MERCHELLO_PRESENCE_CONTEXT } from "./presence.context-token.js";
 import type { PresenceUser } from "./presence.types.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const HUB_PATH = "/umbraco/merchello/presenceHub";
+
+function buildHubUrl(): string {
+  const storeId = getActiveStoreId();
+  if (storeId && storeId.toLowerCase() !== ALL_STORES_TOKEN) {
+    return `${HUB_PATH}?storeId=${encodeURIComponent(storeId)}`;
+  }
+  return HUB_PATH;
+}
 
 export class MerchelloPresenceContext extends UmbContextBase {
   #connection?: HubConnection;
@@ -33,8 +46,17 @@ export class MerchelloPresenceContext extends UmbContextBase {
     return this.#currentUserKey;
   }
 
+  #handleStoreChanged = (): void => {
+    if (this.#destroyed || !this.#connection) return;
+    void this.#reconnectForActiveStore();
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, MERCHELLO_PRESENCE_CONTEXT);
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
 
     this.consumeContext(UMB_CURRENT_USER_CONTEXT, (context) => {
       this.observe(context?.currentUser, (user) => {
@@ -83,11 +105,24 @@ export class MerchelloPresenceContext extends UmbContextBase {
 
   override destroy(): void {
     this.#destroyed = true;
+    if (typeof window !== "undefined") {
+      window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
     this.#stopHeartbeat();
     this.#leaveCurrentEntity()
       .finally(() => this.#disconnect())
       .catch(() => {});
     super.destroy();
+  }
+
+  async #reconnectForActiveStore(): Promise<void> {
+    const entityToRejoin = this.#currentEntityKey;
+    await this.#leaveCurrentEntity();
+    await this.#disconnect();
+    if (this.#destroyed) return;
+    if (entityToRejoin) {
+      await this.joinEntity(entityToRejoin);
+    }
   }
 
   async #leaveCurrentEntity(): Promise<void> {
@@ -131,7 +166,7 @@ export class MerchelloPresenceContext extends UmbContextBase {
       const tokenFn = config?.token;
 
       connection = new HubConnectionBuilder()
-        .withUrl(HUB_PATH, {
+        .withUrl(buildHubUrl(), {
           withCredentials: true,
           accessTokenFactory: async () => {
             const token = tokenFn ? await tokenFn() : undefined;

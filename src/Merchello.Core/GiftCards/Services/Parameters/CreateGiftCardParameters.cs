@@ -1,0 +1,29 @@
+using Merchello.Core.GiftCards.Models;
+
+namespace Merchello.Core.GiftCards.Services.Parameters;
+
+public class CreateGiftCardParameters
+{
+    public decimal InitialBalance { get; set; }
+    public string? CurrencyCode { get; set; }
+    public GiftCardType CardType { get; set; } = GiftCardType.Digital;
+    public bool IsReloadable { get; set; }
+    public bool ActivateImmediately { get; set; } = true;
+    public bool GeneratePin { get; set; }
+    public string? CustomCode { get; set; }
+    public string? CodePrefix { get; set; } = "GC-";
+    public string? Pin { get; set; }
+    public Guid? PurchasedByCustomerId { get; set; }
+    public Guid? IssuedToCustomerId { get; set; }
+    public string? RecipientEmail { get; set; }
+    public string? RecipientName { get; set; }
+    public string? PersonalMessage { get; set; }
+    public Guid? SourceInvoiceId { get; set; }
+    public Guid? SourceLineItemId { get; set; }
+    public DateTime? ActivationDate { get; set; }
+    public DateTime? ExpirationDate { get; set; }
+    public string? PhysicalCardNumber { get; set; }
+    public string? BatchNumber { get; set; }
+    public string? PerformedBy { get; set; }
+    public Dictionary<string, object>? ExtendedData { get; set; }
+}

@@ -596,4 +596,73 @@ public class CustomersApiController(
 
         return Ok(result.ResultObject);
     }
+
+    [HttpPost("customers/{id:guid}/addresses")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CreateCustomerAddress(
+        Guid id,
+        [FromBody] CreateCustomerAddressDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerAddressService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer address service is unavailable.");
+        }
+
+        var result = await customerAddressService.CreateAsync(id, dto, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var msg = result.Messages.FirstOrDefault()?.Message ?? "Unable to create address.";
+            return msg.Contains("not found", StringComparison.OrdinalIgnoreCase) ? NotFound(msg) : BadRequest(msg);
+        }
+
+        return StatusCode(StatusCodes.Status201Created, result.ResultObject);
+    }
+
+    [HttpPut("customers/{id:guid}/addresses/{addressId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<CustomerAddressDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateCustomerAddress(
+        Guid id,
+        Guid addressId,
+        [FromBody] UpdateCustomerAddressDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerAddressService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer address service is unavailable.");
+        }
+
+        var result = await customerAddressService.UpdateAsync(id, addressId, dto, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var msg = result.Messages.FirstOrDefault()?.Message ?? "Unable to update address.";
+            return msg.Contains("not found", StringComparison.OrdinalIgnoreCase) ? NotFound(msg) : BadRequest(msg);
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpDelete("customers/{id:guid}/addresses/{addressId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteCustomerAddress(
+        Guid id,
+        Guid addressId,
+        CancellationToken ct = default)
+    {
+        if (customerAddressService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer address service is unavailable.");
+        }
+
+        var deleted = await customerAddressService.DeleteAsync(id, addressId, ct);
+        return deleted ? NoContent() : NotFound();
+    }
 }

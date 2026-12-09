@@ -229,7 +229,7 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
             RefundTransactionId = "re_ext_40",
             OriginalTransactionId = "pi_orig_100",
             Amount = 40m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             WebhookEventId = "evt_ref_1",
             Reason = "requested_by_customer"
         });
@@ -247,7 +247,7 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
             RefundTransactionId = "re_ext_40",
             OriginalTransactionId = "pi_orig_100",
             Amount = 40m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             WebhookEventId = "evt_ref_1_retry"
         });
 
@@ -262,7 +262,7 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
             RefundTransactionId = "pi_orig_100",
             OriginalTransactionId = "pi_orig_100",
             Amount = 100m,
-            CurrencyCode = "USD",
+            CurrencyCode = invoice.CurrencyCode,
             WebhookEventId = "mollie_cum_100",
             IsCumulativeAmount = true
         });

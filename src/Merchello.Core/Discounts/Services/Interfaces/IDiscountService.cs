@@ -29,6 +29,13 @@ public interface IDiscountService
     Task<Discount?> GetByCodeAsync(string code, CancellationToken ct = default);
 
     /// <summary>
+    /// Gets a discount by code, optionally allowing single-use bulk coupon codes held solely
+    /// by an unpaid non-cancelled invoice for <paramref name="excludeBasketId"/> during checkout retries (H25).
+    /// </summary>
+    Task<Discount?> GetByCodeAsync(string code, Guid? excludeBasketId, CancellationToken ct = default) =>
+        GetByCodeAsync(code, ct);
+
+    /// <summary>
     /// Creates a new discount.
     /// </summary>
     Task<CrudResult<Discount>> CreateAsync(CreateDiscountParameters parameters, CancellationToken ct = default);
@@ -183,4 +190,47 @@ public interface IDiscountService
     /// Gets aggregated usage summary for multiple discounts.
     /// </summary>
     Task<List<Dtos.DiscountUsageSummaryDto>> GetUsageSummaryAsync(DiscountReportParameters parameters, CancellationToken ct = default);
+
+    // =====================================================
+    // Bulk Coupon Code Pools (Default Interface Methods for backwards compatibility)
+    // =====================================================
+
+    /// <summary>
+    /// Generates a batch of unique coupon codes for a discount bulk-code pool.
+    /// </summary>
+    Task<CrudResult<List<DiscountCouponCode>>> GenerateBulkCouponCodesAsync(
+        GenerateBulkCouponCodesParameters parameters,
+        CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<List<DiscountCouponCode>>());
+
+    /// <summary>
+    /// Queries bulk coupon codes belonging to a discount.
+    /// </summary>
+    Task<PaginatedList<DiscountCouponCode>> GetBulkCouponCodesAsync(
+        Guid discountId,
+        int page = 1,
+        int pageSize = 50,
+        string? batchName = null,
+        bool? redeemedOnly = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(new PaginatedList<DiscountCouponCode>([], 0, page, pageSize));
+
+    /// <summary>
+    /// Revokes an individual bulk coupon code so it can no longer be redeemed.
+    /// </summary>
+    Task<CrudResult<bool>> RevokeBulkCouponCodeAsync(
+        Guid discountId,
+        Guid couponCodeId,
+        CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<bool>());
+
+    /// <summary>
+    /// Atomically redeems an individual bulk coupon code for an invoice.
+    /// </summary>
+    Task<bool> TryRedeemBulkCouponCodeAsync(
+        string code,
+        Guid? customerId,
+        Guid invoiceId,
+        CancellationToken ct = default) =>
+        Task.FromResult(false);
 }

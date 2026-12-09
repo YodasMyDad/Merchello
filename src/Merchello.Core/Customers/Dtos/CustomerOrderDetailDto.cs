@@ -1,0 +1,30 @@
+using Merchello.Core.Locality.Dtos;
+
+namespace Merchello.Core.Customers.Dtos;
+
+public class CustomerOrderDetailDto
+{
+    public Guid Id { get; set; }
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public DateTime DateCreated { get; set; }
+    public AddressDto? BillingAddress { get; set; }
+    public AddressDto? ShippingAddress { get; set; }
+    public List<CustomerOrderLineItemDto> LineItems { get; set; } = [];
+    public decimal SubTotal { get; set; }
+    public decimal Discount { get; set; }
+    public decimal Shipping { get; set; }
+    public decimal PaymentFee { get; set; }
+    public decimal Tax { get; set; }
+    public decimal Total { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string CurrencySymbol { get; set; } = string.Empty;
+    public string FormattedSubTotal { get; set; } = string.Empty;
+    public string FormattedDiscount { get; set; } = string.Empty;
+    public string FormattedShipping { get; set; } = string.Empty;
+    public string FormattedPaymentFee { get; set; } = string.Empty;
+    public string FormattedTax { get; set; } = string.Empty;
+    public string FormattedTotal { get; set; } = string.Empty;
+    public string PaymentStatus { get; set; } = string.Empty;
+    public string FulfillmentStatus { get; set; } = string.Empty;
+    public List<CustomerShipmentDto> Shipments { get; set; } = [];
+}

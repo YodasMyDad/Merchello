@@ -75,6 +75,12 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = source.IsTaxable,
             LineItemType = source.LineItemType,
             DependantLineItemSku = source.DependantLineItemSku,
+            FrozenUnitPrice = source.FrozenUnitPrice,
+            PriceFrozenAtUtc = source.PriceFrozenAtUtc,
+            PresentmentUnitPriceOverride = source.PresentmentUnitPriceOverride,
+            PriceListId = source.PriceListId,
+            CustomPropertiesJson = source.CustomPropertiesJson,
+            ProtectedExtendedDataJson = source.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
@@ -136,6 +142,40 @@ public class LineItemFactory(ICurrencyService currencyService)
     }
 
     /// <summary>
+    /// Creates a payment processing fee / surcharge line item for an order.
+    /// </summary>
+    public LineItem CreatePaymentFee(
+        Guid orderId,
+        string name,
+        string sku,
+        decimal amount,
+        bool isTaxable,
+        decimal taxRate,
+        Guid? taxGroupId,
+        string providerAlias,
+        string methodAlias)
+    {
+        return new LineItem
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            OrderId = orderId,
+            Name = name,
+            Sku = sku,
+            Quantity = 1,
+            Amount = amount,
+            LineItemType = LineItemType.PaymentFee,
+            IsTaxable = isTaxable,
+            TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
+            ExtendedData = new Dictionary<string, object>
+            {
+                [Constants.ExtendedDataKeys.PaymentFeeProviderAlias] = providerAlias,
+                [Constants.ExtendedDataKeys.PaymentFeeMethodAlias] = methodAlias
+            }
+        };
+    }
+
+    /// <summary>
     /// Creates an order line item from a basket line item with allocated quantity and amount.
     /// Used during order creation when basket items may be split across multiple orders.
     /// </summary>
@@ -164,6 +204,10 @@ public class LineItemFactory(ICurrencyService currencyService)
             TaxRate = basketLineItem.TaxRate,
             TaxGroupId = basketLineItem.TaxGroupId,
             DependantLineItemSku = basketLineItem.DependantLineItemSku,
+            FrozenUnitPrice = basketLineItem.FrozenUnitPrice,
+            PriceFrozenAtUtc = basketLineItem.PriceFrozenAtUtc,
+            CustomPropertiesJson = basketLineItem.CustomPropertiesJson,
+            ProtectedExtendedDataJson = basketLineItem.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(basketLineItem.ExtendedData)
         };
     }
@@ -195,6 +239,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             TaxRate = addonItem.TaxRate,
             TaxGroupId = addonItem.TaxGroupId,
             DependantLineItemSku = addonItem.DependantLineItemSku,
+            CustomPropertiesJson = addonItem.CustomPropertiesJson,
+            ProtectedExtendedDataJson = addonItem.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(addonItem.ExtendedData)
         };
     }
@@ -258,6 +304,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = source.IsTaxable,
             TaxRate = source.TaxRate,
             DependantLineItemSku = source.DependantLineItemSku,
+            CustomPropertiesJson = source.CustomPropertiesJson,
+            ProtectedExtendedDataJson = source.ProtectedExtendedDataJson,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
@@ -304,6 +352,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = quantity,
             Amount = source.Amount,
             LineItemType = source.LineItemType,
+            CustomPropertiesJson = source.CustomPropertiesJson,
             ExtendedData = source.ExtendedData != null
                 ? new Dictionary<string, object>(source.ExtendedData)
                 : []

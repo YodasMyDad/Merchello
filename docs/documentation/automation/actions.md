@@ -1,0 +1,76 @@
+---
+title: Actions Reference (30 Actions)
+description: Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
+---
+
+# Actions Reference
+
+`Umbraco.Community.Merchello.Automate` provides **30 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` (with optional **`StoreId`** scoping on subscription actions and entity-resolved scoping on order/invoice/customer actions), and delegates directly to Merchello's single-source-of-truth domain services.
+
+## Orders & Invoices (6 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.getOrder` | **Get Order** | `Merchello.Orders.Read` | `found` *(default)*, `notFound` | `OrderId` `${...}` | `found`, `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `warehouseName`, `status`, `shippingCost`, `shippingProviderKey`, `shippingServiceName`, `fulfilmentProviderReference`, `lineItems` |
+| `merchello.getInvoice` | **Get Invoice** | `Merchello.Orders.Read` | `found` *(default)*, `notFound` | `InvoiceId` `${...}` | `found`, `invoiceId`, `invoiceNumber`, `customerId`, `customerEmail`, `sourceType`, `paymentStatus`, `subTotal`, `tax`, `total`, `balanceDue`, `currencyCode`, `totalInStoreCurrency`, `balanceDueInStoreCurrency`, `storeCurrencyCode`, `isCancelled`, `riskScore`, `orders` |
+| `merchello.searchInvoices` | **Search Invoices** | `Merchello.Orders.Read` | Default | `Search`, `CustomerId`, `PaymentStatus`, `FulfillmentStatus`, `CancellationStatus`, `SourceType`, `DateFromUtc`, `DateToUtc`, `MaxResults` *(clamped to `MaxSearchResults`)* | `totalCount`, `returnedCount`, `hasMore`, `invoices[]` *(ready for Automate `For Each`)* |
+| `merchello.updateOrderStatus` | **Update Order Status** | `Merchello.Orders.Write` | Default | `OrderId` `${...}`, `NewStatus` *(dropdown)*, `Reason`, `SuppressReTrigger` *(default `true`)* | `orderId`, `previousStatus`, `newStatus`, `changed` *(no-op when already in target status)* |
+| `merchello.addInvoiceNote` | **Add Invoice Note** | `Merchello.Orders.Write` | Default | `InvoiceId` `${...}`, `Text` `${...}`, `VisibleToCustomer` | `invoiceId`, `text`, `visibleToCustomer`, `authorName`, `dateCreatedUtc` |
+| `merchello.cancelInvoice` | **Cancel Invoice** | `Merchello.Orders.Write` | Default | `InvoiceId` `${...}`, `Reason` `${...}`, `SuppressReTrigger` *(default `true`)* | `invoiceId`, `cancelledOrderCount`, `reason` |
+
+## Fulfilment & Shipments (2 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.submitOrderToFulfilment` | **Submit / Retry Fulfilment** | `Merchello.Orders.Fulfil` | `submitted` *(default)*, `failed` | `OrderId` `${...}`, `Mode` (`Submit` / `Retry`), `RequirePaidInvoice` | `orderId`, `submitted`, `providerReference`, `errorMessage` |
+| `merchello.updateShipmentStatus` | **Update Shipment Status** | `Merchello.Orders.Fulfil` | Default | `ShipmentId` `${...}`, `NewStatus` *(dropdown)*, `Carrier`, `TrackingNumber`, `TrackingUrl`, `SuppressReTrigger` *(default `true`)* | `shipmentId`, `orderId`, `previousStatus`, `newStatus`, `carrier`, `trackingNumber`, `trackingUrl` |
+
+## Customers & Segments (5 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.getCustomer` | **Get Customer** | `Merchello.Customers.Read` | `found` *(default)*, `notFound` | Lookup by `CustomerId`, `Email`, or Umbraco `MemberKey` `${...}` | `found`, `customerId`, `email`, `firstName`, `lastName`, `phone`, `memberKey`, `acceptsMarketing`, `isFlagged`, `taxExempt`, `hasAccountTerms`, `tags`, `orderCount`, `totalSpendInStoreCurrency` |
+| `merchello.checkCustomerSegment` | **Check Customer Segment** | `Merchello.Customers.Read` | `inSegment` *(default)*, `notInSegment` | `CustomerId` `${...}`, `Segment` *(Customer Segment Picker — manual & automated)* | `customerId`, `segmentId`, `isMember` |
+| `merchello.addCustomerTag` | **Add / Remove Customer Tag** | `Merchello.Customers.Write` | Default | `CustomerId` `${...}`, `Tag` `${...}`, `Mode` (`Add`/`Remove`), `SuppressReTrigger` *(default `true`)* | `customerId`, `tag`, `mode`, `changed`, `tags` |
+| `merchello.updateCustomerFlags` | **Update Customer Flags** | `Merchello.Customers.Write` | Default | `CustomerId` `${...}`, tri-state `IsFlagged`, `AcceptsMarketing`, `TaxExempt`, `AppendNote`, `SuppressReTrigger` *(default `true`)* | `customerId`, `isFlagged`, `acceptsMarketing`, `taxExempt` |
+| `merchello.manageCustomerSegment` | **Add / Remove Customer Segment Member** | `Merchello.Customers.Write` | Default | `CustomerId` `${...}`, `Manual Customer Segment` *(Manual-Only Segment Picker)*, `Mode` (`Add`/`Remove`), `Notes` | `customerId`, `segmentId`, `mode` *(validates manual segment)* |
+
+## Inventory & Catalog (5 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.getProductStock` | **Get Product Stock** | `Merchello.Catalog.Read` | `inStock` *(default)*, `lowStock`, `outOfStock` | `ProductId` `${...}`, optional `Warehouse` *(Warehouse Picker)* | `productId`, `warehouseId`, `trackStock`, `totalStock`, `totalReserved`, `totalAvailable`, `effectiveLowStockThreshold`, `stockState`, `warehouses[]` |
+| `merchello.adjustStock` | **Adjust / Set Warehouse Stock** | `Merchello.Catalog.Write` | Default | `ProductId` `${...}`, `Warehouse` *(Warehouse Picker)*, `Mode` (`AdjustDelta` / `SetAbsolute`), `Quantity`, `Reason`, `SuppressReTrigger` *(default `true`)* | `productId`, `warehouseId`, `mode`, `quantity`, `availableStock` *(preserves `InventoryMovement` audit ledger)* |
+| `merchello.getLowStockProducts` | **Get Low Stock Products** | `Merchello.Catalog.Read` | Default | Optional `Warehouse` *(Warehouse Picker)*, `MaxResults` *(clamped to `MaxSearchResults`)* | `warehouseId`, `totalCount`, `returnedCount`, `hasMore`, `products[]` |
+| `merchello.rebuildProductFeed` | **Rebuild Product Feed** | `Merchello.Catalog.Write` | `rebuilt` *(default)*, `failed` | `Product Feed` *(Product Feed Picker)* `${...}` | `feedId`, `success`, `productItemCount`, `promotionCount`, `warningCount`, `warnings`, `generatedAtUtc`, `error` |
+| `merchello.regenerateDownloadLinks` | **Regenerate Download Links** | `Merchello.Orders.Write` | Default | `InvoiceId` `${...}`, optional `NewExpiryDays` | **Zero Secret Tokens:** `invoiceId`, `linkCount`, `fileNames`, `earliestExpiryUtc` |
+
+## Payments & Financial Operations (4 Actions)
+
+!!! warning "Financial Safety Switch"
+    `Capture Payment`, `Void Authorization`, and `Process Refund` require **`Merchello:Automate:AllowFinancialMutations = true`** in `appsettings.json`. `Create Payment Link` does not move funds directly and is enabled by default.
+
+| Alias | Display Name | Required Permission & Guardrails | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.capturePayment` | **Capture Payment** | `Merchello.Orders.Write` + **`AllowFinancialMutations = true`** | Default | `PaymentId` `${...}`, optional `Amount`, `IsManualCapture`, optional `IdempotencyKey` | `paymentId`, `invoiceId`, `amount`, `currencyCode`, `amountInStoreCurrency`, `storeCurrencyCode`, `transactionId`, `paymentSuccess`, `dateCreatedUtc` |
+| `merchello.voidAuthorization` | **Void Authorization** | `Merchello.Orders.Write` + **`AllowFinancialMutations = true`** | Default | `PaymentId` `${...}`, optional `Reason`, `IsManualVoid` | `paymentId`, `invoiceId`, `transactionId`, `reason`, `voidedAtUtc` |
+| `merchello.processRefund` | **Process Refund** | `Merchello.Payments.Refund` + **`AllowFinancialMutations = true`** + **`IRefundAuthorizationService` Refund Cap** | Default | `PaymentId` `${...}`, optional `Amount`, `Reason` `${...}`, `IsManualRefund`, optional `IdempotencyKey` | `refundPaymentId`, `originalPaymentId`, `invoiceId`, `refundAmount`, `currencyCode`, `refundAmountInStoreCurrency`, `storeCurrencyCode`, `reason`, `transactionId`, `isManualRefund`, `refundedAtUtc` |
+| `merchello.createPaymentLink` | **Create Payment Link** | `Merchello.Orders.Write` | Default | `InvoiceId` `${...}`, optional `ProviderAlias` *(auto-selects first enabled payment-link provider if blank)* | `invoiceId`, `paymentUrl`, `providerLinkId`, `providerAlias`, `providerDisplayName`, `amount`, `currencyCode`, `createdAtUtc` |
+
+## Discounts, Reporting & Extensibility (3 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.createUniqueDiscountCode` | **Generate Single-Use Discount Code** | `Merchello.Discounts.Write` | Default | `Name`, `CodePrefix`, `ValueType` (`Percentage`/`FixedAmount`), `Value`, optional `ExpiresInHours`, `MinimumPurchaseAmount`, `CustomerId` `${...}`, `TotalUsageLimit` *(default `1`)* | `discountId`, `name`, `code`, `valueType`, `value`, `startsAtUtc`, `endsAtUtc` |
+| `merchello.getSalesSummary` | **Get Sales Summary** | `Merchello.Reports.Read` | Default | `Period` (`Today`, `Yesterday`, `Last7Days`, `Last30Days`, `Custom`), optional `StartDateUtc` / `EndDateUtc` | `period`, `startDateUtc`, `endDateUtc`, `storeCurrencyCode`, `grossSales`, `grossSalesChangePercent`, `returningCustomerRate`, `ordersFulfilled`, `totalOrders`, `ordersToday`, `itemsOrderedToday`, `ordersFulfilledToday`, `outstandingInvoiceCount`, `overdueInvoiceCount`, `totalOutstandingValue` |
+| `merchello.invokeMerchelloAction` | **Invoke Merchello Action** | Target `ActionMetadata.RequiredPermission` *(verified at runtime)* | Default | `Merchello Action` *(Server-Side Action Picker)* `${...}`, optional entity GUIDs (`InvoiceId`, `OrderId`, `ProductRootId`, `ProductId`, `CustomerId`, `WarehouseId`, `SupplierId`) | `actionKey`, `success`, `message` |
+
+## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (5 Actions)
+
+| Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
+| --- | --- | --- | --- | --- | --- |
+| `merchello.setOrderCustomStatus` | **Set Order Custom Status** | `Merchello.Orders.Write` | Default | `OrderId` `${...}`, `CustomStatusAlias` `${...}`, optional `StoreId` | `orderId`, `customStatusAlias`, `mappedOrderStatus`, `updated` |
+| `merchello.issueGiftCard` | **Issue Gift Card** | `Merchello.Discounts.Write` | Default | `InitialBalance`, `CurrencyCode`, `CardType`, `RecipientEmail` `${...}`, `RecipientName`, `CustomerId`, optional `ExpiresInDays`, `StoreId` | `giftCardId`, `code`, `initialBalance`, `currencyCode`, `status` *(never exposes sensitive pins)* |
+| `merchello.createDraftOrderPaymentLink` | **Create Draft Order Payment Link** | `Merchello.Orders.Write` | Default | `DraftOrderId` `${...}`, optional `ProviderAlias`, `StoreId` | `draftOrderId`, `paymentUrl`, `providerAlias`, `expiresAtUtc` |
+| `merchello.pauseSubscription` | **Pause Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, optional `ResumeAtUtc`, `StoreId` | `subscriptionId`, `status`, `isPaused`, `resumeAtUtc` |
+| `merchello.cancelSubscription` | **Cancel Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, `CancelAtPeriodEnd`, optional `Reason`, `StoreId` | `subscriptionId`, `status`, `cancelledAtUtc` |

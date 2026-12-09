@@ -21,7 +21,9 @@ import {
 } from "@permissions/services/permissions.store.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import "@extensions/components/merchello-extension-slots.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 
 @customElement("merchello-customers-list")
 export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
@@ -37,6 +39,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _includeAnonymized = false;
   @state() private _canWriteCustomers = false;
   @state() private _canReadOrders = false;
+  @state() private _selectedCustomers: Set<string> = new Set();
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
@@ -55,9 +58,16 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  #handleStoreChanged = (): void => {
+    this._selectedCustomers = new Set();
+    this._page = 1;
+    void this._initializeAndLoad();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._syncPermissions();
     this.#unsubscribePermissions = subscribePermissions(() => {
       this._syncPermissions();
@@ -68,6 +78,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this.#unsubscribePermissions?.();
     this.#unsubscribePermissions = undefined;
     if (this._searchDebounceTimer) {
@@ -355,6 +366,15 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             </uui-input>
           </div>
           <div class="header-actions">
+            <merchello-bulk-actions-slot
+              target="customers"
+              .selectedIds=${Array.from(this._selectedCustomers)}
+              .storeId=${getActiveStoreId() ?? null}
+              @merchello-bulk-action=${() => {
+                this._selectedCustomers = new Set();
+                void this._loadCustomers();
+              }}
+            ></merchello-bulk-actions-slot>
             <uui-toggle
               label="Show anonymized customers"
               .checked=${this._includeAnonymized}
@@ -389,8 +409,27 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     `;
   }
 
+  private _toggleCustomerSelection(customerId: string, checked: boolean): void {
+    const next = new Set(this._selectedCustomers);
+    if (checked) {
+      next.add(customerId);
+    } else {
+      next.delete(customerId);
+    }
+    this._selectedCustomers = next;
+  }
+
+  private _toggleAllCustomers(checked: boolean): void {
+    if (checked) {
+      this._selectedCustomers = new Set(this._customers.map((c) => c.id));
+    } else {
+      this._selectedCustomers = new Set();
+    }
+  }
+
   private _renderCustomerRow(customer: CustomerListItemDto): unknown {
     const customerName = this._getCustomerName(customer);
+    const isSelected = this._selectedCustomers.has(customer.id);
 
     return html`
       <uui-table-row
@@ -398,6 +437,14 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         tabindex="0"
         @click=${(e: Event) => this._handleRowClick(e, customer)}
         @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, customer)}>
+        <uui-table-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
+          <uui-checkbox
+            label=${`Select ${customerName}`}
+            .checked=${isSelected}
+            @change=${(e: Event) =>
+              this._toggleCustomerSelection(customer.id, (e.target as HTMLInputElement).checked)}
+          ></uui-checkbox>
+        </uui-table-cell>
         <uui-table-cell>
           <div class="customer-info">
             <div class="customer-name-row">
@@ -464,10 +511,19 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderCustomersTable(): unknown {
+    const allSelected =
+      this._customers.length > 0 && this._customers.every((c) => this._selectedCustomers.has(c.id));
     return html`
       <div class="table-container">
         <uui-table class="customers-table">
           <uui-table-head>
+            <uui-table-head-cell class="select-cell">
+              <uui-checkbox
+                label="Select all customers"
+                .checked=${allSelected}
+                @change=${(e: Event) => this._toggleAllCustomers((e.target as HTMLInputElement).checked)}
+              ></uui-checkbox>
+            </uui-table-head-cell>
             <uui-table-head-cell>Name</uui-table-head-cell>
             <uui-table-head-cell>Email</uui-table-head-cell>
             <uui-table-head-cell class="center" title="Active and completed orders (excludes cancelled)">Orders</uui-table-head-cell>
