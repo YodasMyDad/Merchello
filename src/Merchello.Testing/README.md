@@ -2,10 +2,13 @@
 
 Fluent test builders and an isolated SQLite `InMemoryMerchelloTestHost` for unit-testing custom Merchello checkout rules, composable discount rule providers, price adjusters, tax calculators, and store configuration sync pipelines — without booting Umbraco CMS.
 
+Supports **Merchello `2.x`** (Umbraco 17 LTS, `[17.4.0, 18.0.0)`) and **`3.x`** (Umbraco 18, `[18.0.0, 19.0.0)`).
+
 ## Install
 
 ```bash
-dotnet add package Umbraco.Community.Merchello.Testing
+# Umbraco 17 LTS (2.x) — use --version 3.* for Umbraco 18
+dotnet add package Umbraco.Community.Merchello.Testing --version 2.*
 ```
 
 ## Quick Start
@@ -45,9 +48,11 @@ await host.SeedAsync(db =>
 
 ## Included Builders & Host
 
-- `StoreBuilder` — build single-store or multi-store `MerchelloStore` records (gross/net tax, price freezing, rounding, invoice templates).
-- `CustomerBuilder` — build retail, B2B `TaxExempt`, or Net-30 account-terms `Customer` records.
-- `ProductBuilder` — build standard, digital, subscription, scheduled, or bundle `ProductRoot` + `Product` records.
-- `BasketBuilder` — build baskets with products, custom lines, discounts, shipping, and currency/tax flags.
-- `InvoiceBuilder` — build invoices with orders, line items, locked FX rates (`*InStoreCurrency`), and payments.
-- `InMemoryMerchelloTestHost` — isolated SQLite `MerchelloDbContext` + generic `IEFCoreScopeProvider<MerchelloDbContext>`, `ICurrencyService`, `ITaxCalculationService`, `LineItemFactory`, `IStoreConfigSyncService`, and configurable `IExchangeRateCache` mock.
+- `StoreBuilder` — single-store or multi-store `MerchelloStore` records (gross/net tax, price freezing, rounding, invoice templates).
+- `CustomerBuilder` — retail, B2B `TaxExempt`, or Net-30 account-terms `Customer` records.
+- `ProductBuilder` — standard, digital, subscription, scheduled, or bundle `ProductRoot` + `Product` records.
+- `BasketBuilder` — baskets with products, custom lines, discounts, shipping, and currency/tax flags.
+- `InvoiceBuilder` — invoices with orders, line items, locked FX rates (`*InStoreCurrency`), and payments.
+- `InMemoryMerchelloTestHost` — isolated SQLite `MerchelloDbContext` + `IEFCoreScopeProvider<MerchelloDbContext>`, `ICurrencyService`, `ITaxCalculationService`, `LineItemFactory`, `IStoreConfigSyncService`, and configurable `IExchangeRateCache` mock.
+
+Documentation: [Automated Testing Guide](https://YodasMyDad.github.io/Merchello/extending/automated-testing/).

@@ -118,9 +118,17 @@ function Get-DocMetadata {
         }
     }
 
+    # Optimize body for LLM consumption (strip presentation HTML, screenshots, and trailing Related/Next links)
+    $llmBody = $body.Trim()
+    $llmBody = [regex]::Replace($llmBody, '(?s)<figure\b[^>]*>.*?</figure>', '')
+    $llmBody = [regex]::Replace($llmBody, '(?m)^\s*<div\b[^>]*>\s*$|^\s*</div>\s*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(?m)^\s*!\[[^\]]*\]\([^\)]+\)\s*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(?s)\r?\n##\s+(?:Related Guides|Next Steps|Related Documentation|See Also)\b.*$', '')
+    $llmBody = [regex]::Replace($llmBody, '(\r?\n){3,}', "`n`n").Trim()
+
     return [PSCustomObject]@{
         Description = $description
-        Body        = $body.Trim()
+        Body        = $llmBody
     }
 }
 
@@ -206,9 +214,8 @@ foreach ($doc in $resolvedDocs) {
 }
 $llmsLines.Add("")
 
-# 2. Build docs/documentation/llms-full.txt (curated key guides concatenated)
+# 2. Build docs/documentation/llms-full.txt (curated key guides concatenated, presentation HTML stripped)
 $curatedPaths = @(
-    "index.md",
     "getting-started/installation.md",
     "getting-started/project-structure.md",
     "getting-started/build-your-store.md",
@@ -233,9 +240,8 @@ $curatedPaths = @(
     "global-commerce/markets-and-price-lists.md",
     "global-commerce/multi-language.md",
     "shopping/basket-service.md",
-    "shopping/basket-api.md",
     "checkout/checkout-flow.md",
-    "checkout/checkout-api.md",
+    "checkout/checkout-steps.md",
     "orders/draft-orders-and-quotes.md",
     "orders/custom-statuses-and-documents.md",
     "discounts/discounts-overview.md",
@@ -246,13 +252,16 @@ $curatedPaths = @(
     "ai/mcp-server.md",
     "ai/developer-setup-with-ai.md",
     "ai/umbraco-ai.md",
+    "automation/index.md",
     "extending/extension-manager.md",
     "extending/discount-rules-and-adapters.md",
+    "notifications/notification-system.md",
     "extending/config-sync-and-devops.md",
     "extending/automated-testing.md",
     "extending/ui-extension-manifests.md",
     "extending/creating-payment-providers.md",
     "api/storefront-api.md",
+    "api/checkout-api.md",
     "api/admin-api.md"
 )
 

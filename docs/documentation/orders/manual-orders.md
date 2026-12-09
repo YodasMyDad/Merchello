@@ -6,86 +6,46 @@ description: Create draft, phone, and B2B backoffice orders, set payment due dat
 
 Create phone, B2B, or sales-assisted orders directly from the backoffice via `IInvoiceService.CreateManualOrderAsync()` (`POST /umbraco/api/v1/orders/manual`).
 
-## Checkout vs Manual Orders
-
 | Aspect | Checkout Order | Manual Order |
-| --- | --- | --- |
+|--------|----------------|--------------|
 | `BasketId` | Checkout basket GUID | `null` |
-| `Source.Type` | `"web"` | `"draft"` (`Constants.InvoiceSources.Draft`; `"manual"` is a legacy alias) |
-| `Channel` | `"Online Store"` | `"Manual order"` (`Constants.InvoiceChannels.ManualOrder`) |
+| `Source.Type` / `Channel` | `"web"` / `"Online Store"` | `"draft"` (`Constants.InvoiceSources.Draft`; legacy `"manual"`) / `"Manual order"` (`Constants.InvoiceChannels.ManualOrder`) |
 | Payment | Collected at checkout | Recorded later (manual payment, batch mark-paid, or payment link) |
-| Customer | Auto-created from billing email | Picked via customer lookup (`GET /orders/customer-lookup`) or auto-created from billing email |
+| Customer | Auto-created from billing email | Customer lookup (`GET /orders/customer-lookup`) or auto-created from billing email |
 
 ## Creating a Manual Order
 
-`OrdersApiController.CreateManualOrder` validates [`CreateManualOrderDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Dtos/CreateManualOrderDto.cs) (requiring billing `name`, `email`, `addressOne`, `townCity`, `postalCode`, `countryCode`) and calls `IInvoiceService.CreateManualOrderAsync()`:
+`OrdersApiController.CreateManualOrder` validates [`CreateManualOrderDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Dtos/CreateManualOrderDto.cs) (requiring billing `name`, `email`, `addressOne`, `townCity`, `postalCode`, `countryCode`):
 
 ```http
 POST /umbraco/api/v1/orders/manual
 Content-Type: application/json
 
 {
-  "billingAddress": {
-    "name": "Jane Doe",
-    "email": "jane@example.com",
-    "addressOne": "10 High Street",
-    "townCity": "London",
-    "postalCode": "SW1A 1AA",
-    "countryCode": "GB"
-  },
+  "billingAddress": { "name": "Jane Doe", "email": "jane@example.com", "addressOne": "10 High Street", "townCity": "London", "postalCode": "SW1A 1AA", "countryCode": "GB" },
   "shippingAddress": null,
-  "customItems": [
-    {
-      "name": "Consultancy - design review",
-      "sku": "CONS-001",
-      "price": 450.00,
-      "cost": 150.00,
-      "quantity": 1,
-      "taxGroupId": "00000000-0000-0000-0000-000000000000",
-      "isPhysicalProduct": false
-    }
-  ]
+  "customItems": [{ "name": "Consultancy - design review", "sku": "CONS-001", "price": 450.00, "cost": 150.00, "quantity": 1, "taxGroupId": "00000000-0000-0000-0000-000000000000", "isPhysicalProduct": false }]
 }
 ```
 
-What `CreateManualOrderAsync()` does:
+`CreateManualOrderAsync()`: (1) calls `ICustomerService.GetOrCreateByEmailAsync()` (copies billing to shipping when `null`), (2) creates the draft invoice in store currency via `InvoiceFactory.CreateManual()` (`Source.Type = "draft"`, `Channel = "Manual order"`, initial timeline note), (3) if `customItems` are supplied, creates an order (`shippingCost: 0`) calculating initial tax from `TaxGroup.TaxPercentage` (omitting `taxGroupId` marks items non-taxable; empty `customItems` leaves `invoice.Orders` empty until edited), and (4) returns `OperationResult<CreateManualOrderResultDto>` (`InvoiceId`, `InvoiceNumber`).
 
-1. Calls `ICustomerService.GetOrCreateByEmailAsync()` from the billing address email (uses billing address as shipping address when `shippingAddress` is `null`).
-2. Creates the draft invoice in store currency via `InvoiceFactory.CreateManual()` with `Source.Type = "draft"`, `Channel = "Manual order"`, and an initial timeline note.
-3. If `customItems` are supplied, creates an initial order (`shippingCost: 0`) and calculates initial subtotal and tax from each item's `TaxGroup.TaxPercentage` (custom items without `taxGroupId` are non-taxable). If `customItems` is empty, `invoice.Orders` starts empty until items are added via the edit flow.
-4. Returns `OperationResult<CreateManualOrderResultDto>` with the new `InvoiceId` and `InvoiceNumber`.
+!!! warning "Factories & tax groups"
+    Add catalog products, discounts, shipping, and authoritative tax through [Invoice Editing](invoice-editing.md), which uses [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs). Never instantiate `new LineItem {}` directly ([Factories](../advanced/factories.md)).
 
-!!! warning "Factories and tax groups"
-    Add catalog products, discounts, shipping costs, and full tax recalculation through the [invoice edit flow](invoice-editing.md), which delegates entity creation to [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs). Never instantiate `new LineItem {}` directly (see [Factories](../advanced/factories.md)). Set `TaxGroupId` on custom items so tax providers can tax them; omitting it marks the item non-taxable.
-
-## Draft Workflow and Source Tracking
+## Workflow, Due Dates &amp; Source Tracking
 
 1. **Create:** `POST /umbraco/api/v1/orders/manual` creates the unpaid draft invoice.
-2. **Edit:** add catalog products, adjust shipping, apply discounts, and recalculate authoritative tax via [Invoice Editing](invoice-editing.md).
-3. **Set due date (optional):** for account customers (`HasAccountTerms = true`), `InvoiceFactory.CreateManual()` supports optional `hasAccountTerms`/`paymentTermsDays` parameters; on invoices created via `CreateManualOrderAsync()`, set `DueDate` via `IInvoiceService.SetDueDateAsync(invoiceId, dueDate)` to drive [Customer Statements](statements.md) and [Invoice Reminders](../payments/payment-links.md#invoice-reminders).
-4. **Collect payment:** mark paid manually ([Payment System Overview](../payments/payment-system-overview.md)), send a [Payment Link](../payments/payment-links.md), or batch-mark paid.
+2. **Edit:** Add catalog items, shipping, discounts, and tax via [Invoice Editing](invoice-editing.md).
+3. **Set due date:** `InvoiceFactory.CreateManual()` accepts optional `hasAccountTerms`/`paymentTermsDays`; on manual orders, set `DueDate` via `IInvoiceService.SetDueDateAsync(invoiceId, dueDate)` to drive [Customer Statements](statements.md) and [Invoice Reminders](../payments/payment-links.md#invoice-reminders).
+4. **Collect payment:** Mark paid manually ([Payment System Overview](../payments/payment-system-overview.md)), send a [Payment Link](../payments/payment-links.md), or batch-mark paid.
+5. **Source tracking:** For API/POS/UCP orders, set `invoice.Source` using `Constants.InvoiceSources` (`Draft`, `Ucp`, `Api`, `Pos`, `Mobile`, `Import`, `Other`) with `DisplayName`, `SourceName`, `SourceId`, and `SessionId` ([Invoice Source Tracking](orders-overview.md#invoice-source-tracking)).
 
-For programmatic integrations (API, POS, UCP), set `Invoice.Source` using `Constants.InvoiceSources` (`Draft`, `Ucp`, `Api`, `Pos`, `Mobile`, `Import`, `Other`) so revenue-by-channel reporting stays accurate. See [Invoice Source Tracking](orders-overview.md#invoice-source-tracking).
+## Batch Mark-as-Paid &amp; Invoice Notes
 
-```csharp
-invoice.Source = new InvoiceSource
-{
-    Type = Constants.InvoiceSources.Pos,
-    DisplayName = "Point of Sale",
-    SourceName = "Terminal A",
-    SourceId = terminalId,
-    SessionId = posSessionId
-};
-```
+Settle multiple B2B invoices in one bank transfer via `POST /umbraco/api/v1/orders/batch-mark-paid` (`IPaymentService.BatchMarkAsPaidAsync()`):
 
-## Batch Mark-as-Paid
-
-For B2B account customers settling multiple invoices in one bank transfer, [`OrdersApiController.BatchMarkAsPaid`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs) delegates to `IPaymentService.BatchMarkAsPaidAsync()`:
-
-```http
-POST /umbraco/api/v1/orders/batch-mark-paid
-Content-Type: application/json
-
+```json
 {
   "invoiceIds": ["<guid-1>", "<guid-2>"],
   "paymentMethod": "Bank Transfer",
@@ -94,18 +54,14 @@ Content-Type: application/json
 }
 ```
 
-`invoiceIds` and `paymentMethod` are required; `reference` and `dateReceived` are optional. Each invoice receives a payment for its remaining balance calculated by `IPaymentService.CalculatePaymentStatus()`.
+`invoiceIds` and `paymentMethod` are required (`reference`, `dateReceived` optional). Each invoice receives a payment for its remaining balance from `IPaymentService.CalculatePaymentStatus()`.
 
-## Invoice Notes
-
-Record internal or customer-visible timeline notes via `IInvoiceService.AddNoteAsync()` (or `POST /umbraco/api/v1/orders/{invoiceId}/notes`) rather than mutating `invoice.Notes`:
+Record timeline notes via `IInvoiceService.AddNoteAsync()` or `POST /umbraco/api/v1/orders/{invoiceId}/notes` (never mutate `invoice.Notes`):
 
 ```csharp
 await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
 {
-    InvoiceId = invoiceId,
-    Text = "Phone order: applied 10% loyalty discount.",
-    VisibleToCustomer = false,
-    AuthorName = currentUser.Name
+    InvoiceId = invoiceId, Text = "Phone order: applied 10% loyalty discount.",
+    VisibleToCustomer = false, AuthorName = currentUser.Name
 }, ct);
 ```

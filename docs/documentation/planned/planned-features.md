@@ -38,10 +38,10 @@ Line-item self-service and staff RMA workflow (`Return`, `ReturnLineItem`, `Retu
 `AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.
 
 ### Global Config-Driven Rate Limiting v2
-Extends the existing `IRateLimiter` / `"downloads"` policy into centralized HTTP middleware with configurable per-route buckets and standard rate-limit headers.
+Extends the existing `IRateLimiter` (26+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.
 
 ### Beyond-Parity Enterprise Differentiators
-Landed-cost DDP duties, automated smart collections, supplier purchase orders, BOPIS (Buy Online Pick Up In Store), carrier label printing, B2B company hierarchies / VIES validation, and risk/fraud rule scoring.
+15 post-parity capabilities in [`v19-enterprise-roadmap.md`](https://github.com/YodasMyDad/Merchello/blob/main/docs/future/v19-enterprise-roadmap.md): deep financial reports, catalog/order bulk ops, backorders, smart collections, cycle counts, supplier purchase orders, BOPIS/local delivery, carrier label printing, store credit wallet, fraud rule engine, M2M Admin API keys, back-in-stock waitlists, server-side CAPI, enterprise B2B hierarchies/VIES, and landed-cost DDP duties.
 
 ## Related Guides
 

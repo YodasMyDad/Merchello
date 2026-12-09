@@ -53,7 +53,7 @@ Merchello registers a native Umbraco granular permission (`MerchelloRefundCap`, 
 - **Multi-group precedence:** When a user belongs to multiple groups with `Merchello.Payments.Refund`, any group without a refund cap grants unlimited refunds; if all refund-granting groups define caps, the highest `MaxRefundAmount` applies (and cumulative enforcement applies only if every highest-cap group requires it).
 - **UI & API enforcement:** `POST /umbraco/api/v1/payments/{id}/preview-refund` returns `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason` so the refund modal warns operators immediately. `POST /umbraco/api/v1/payments/{id}/refund` re-evaluates the cap server-side via `IRefundAuthorizationService` before contacting any payment provider and returns `403 Forbidden` (`ProblemDetails`) if exceeded.
 
-See [Refunds](../payments/refunds.md#role-based-refund-caps) for API response fields and examples.
+See [Refunds](../payments/refunds.md#backoffice-api-rbac-refund-caps) for API response fields and examples.
 
 ## Configuration & Rollout Modes (`Merchello:Authorization`)
 
@@ -96,15 +96,15 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 
 - **Server-side actions (`IMerchelloAction`):** Set `RequiredPermission` on [`ActionMetadata`](../advanced/actions-system.md) (for example, `MerchelloPermissions.Orders.Write`). `ActionsApiController` automatically filters `GET /umbraco/api/v1/actions` and blocks `POST /umbraco/api/v1/actions/execute` when the caller lacks the required verb.
 - **Custom Umbraco manifests:** Gate backoffice workspace views, actions, or dashboards using the built-in `Merchello.Condition.Permission` Umbraco extension condition (`permissions` / `match: "any" | "all"`).
-- **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read and guarded staging verbs per tool via `IMerchelloAIToolAuthorizer` (see [Copilot Tools, Scopes & Knowledge Set](../ai/umbraco-ai-copilot-tools.md)).
-- **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Automation Workspaces, Security & Permissions](../automation/security-and-permissions.md)).
+- **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read and guarded staging verbs per tool via `IMerchelloAIToolAuthorizer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)).
+- **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Umbraco Automate Overview](../automation/index.md)).
 
 ## Related Guides
 
 - [Admin API Overview](../api/admin-api.md)
 - [Refunds](../payments/refunds.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
-- [Automation Security & Permissions](../automation/security-and-permissions.md)
-- [Umbraco.AI Copilot Tools & Scopes](../ai/umbraco-ai-copilot-tools.md)
+- [Umbraco Automate Overview](../automation/index.md)
+- [Umbraco.AI Integration](../ai/umbraco-ai.md)
 - [Configuration Reference](../getting-started/configuration-reference.md)
 - [Upgrading Guide](../getting-started/upgrading.md)

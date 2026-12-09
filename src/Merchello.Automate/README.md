@@ -2,18 +2,18 @@
 
 Native [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) integration for **Merchello** on Umbraco 17 LTS and Umbraco 18.
 
-Build visual, event-driven, and scheduled ecommerce workflows right inside the Umbraco Backoffice—with human-in-the-loop approvals, conditional branching, single-use discount generation, multi-warehouse stock alerts, B2B payment links, and strict Umbraco RBAC + refund-cap guardrails.
+Build visual, event-driven, and scheduled ecommerce workflows inside the Umbraco Backoffice — with human-in-the-loop approvals, conditional branching, single-use discount generation, multi-warehouse stock alerts, B2B payment links, and strict Umbraco RBAC + refund-cap guardrails.
 
 ## What's Included
 
-- **36 Store-Aware Event-Driven Commerce Triggers** (`Merchello` group) with optional `StoreId` filtering (empty = all stores), covering Orders & Custom Order Sub-Statuses, Invoices (including derived `Invoice Paid`, `Invoice Due Soon`, and `Invoice Overdue`), Gift Cards (`Created`, `Redeemed`), B2B Draft Orders (`Created`, `Converted`), Subscriptions (`Created`, `Renewed`, `Cancelled`), Payments & Disputes, Shipments & Fulfilment, Inventory & Low Stock, Catalog Products, Customers & **Zero-PII GDPR Erasure**, Abandoned Checkout Recovery, Discounts, Digital Product Delivery *(zero secret tokens)*, and Exchange-Rate Outage Alerts.
-- **30 Store-Scoped Commerce Actions** (`Merchello` group) with optional `StoreId` scoping and rich named branching outcomes (`Found`/`Not Found`, `In Segment`/`Not In Segment`, `In Stock`/`Low Stock`/`Out of Stock`, `Submitted`/`Failed`, `Rebuilt`/`Failed`), covering order/invoice/customer reads and mutations, custom sub-status updates, gift card issuance, draft order payment links, subscription pause/cancel, fulfilment submission/retry, warehouse stock queries & adjustments, single-use discount code generation, bounded invoice search, low-stock & sales summary digests, product feed rebuilds, digital download link regeneration, payment link creation, and calling existing server-side `IMerchelloAction` plugins.
-- **5 Zero-Dependency Backoffice Pickers** (shipped passively in `Umbraco.Community.Merchello`): Store Picker, Warehouse Picker, Customer Segment Picker (including manual-only filtering), Product Feed Picker, and Server-Side Action Picker—storing portable GUIDs/keys compatible with `Umbraco.Deploy.Automate` while retaining full `${...}` dynamic binding support.
+- **36 Store-Aware Event Triggers** (`Merchello` group, optional `StoreId` filter): Orders & Custom Order Sub-Statuses, Invoices (including derived `Invoice Paid`, `Invoice Due Soon`, `Invoice Overdue`), Gift Cards (`Created`, `Redeemed`), B2B Draft Orders (`Created`, `Converted`), Subscriptions (`Created`, `Renewed`, `Cancelled`), Payments & Disputes, Shipments & Fulfilment, Inventory & Low Stock, Products, Customers & **Zero-PII GDPR Erasure**, Abandoned Checkout Recovery, Discounts, Digital Delivery *(zero secret tokens)*, and Exchange-Rate Outage Alerts.
+- **30 Store-Scoped Commerce Actions** (`Merchello` group, optional `StoreId` scope) with named branching outcomes (`Found`/`Not Found`, `In Segment`/`Not In Segment`, `In Stock`/`Low Stock`/`Out of Stock`, `Submitted`/`Failed`, `Rebuilt`/`Failed`): order/invoice/customer reads and mutations, custom sub-status updates, gift card issuance, draft order payment links, subscription pause/cancel, fulfilment submit/retry, warehouse stock queries & adjustments, single-use discount code generation, bounded invoice search, low-stock & sales summary digests, product feed rebuilds, digital download link regeneration, payment link creation, and invoking server-side `IMerchelloAction` plugins.
+- **5 Zero-Dependency Backoffice Pickers** (shipped passively in `Umbraco.Community.Merchello`): Store, Warehouse, Customer Segment (with manual-only filtering), Product Feed, and Server-Side Action pickers — storing portable GUIDs compatible with `Umbraco.Deploy.Automate` plus `${...}` dynamic binding support.
 - **Enterprise Security & Guardrails:**
-  - Every trigger dispatch and action execution enforces the Workspace Service Account's `Merchello.Section` access and granular `Merchello.*` Umbraco User Group permissions (`MerchelloTriggerDispatchAuthorizer` + `MerchelloAutomateAuthorizationMiddleware`).
-  - Money-movement actions (`Capture Payment`, `Void Authorization`, `Process Refund`) are **disabled by default** (`Merchello:Automate:AllowFinancialMutations = false`). Even when explicitly opted in, `Process Refund` enforces native store-currency **`MerchelloRefundCap`** limits and per-invoice cumulative anti-split checks via `IRefundAuthorizationService`.
-  - Built-in loop protection via Umbraco Automate's `SkipOnCycle` origin-chain tracking plus per-action `SuppressReTrigger` (`MerchelloAutomateRecursionContext`).
-  - Zero-overhead notification bridge (`[NotificationHandlerPriority(2250)]`) that short-circuits without querying the database when no automation subscribes to a trigger or while seed data is installing.
+  - Every trigger dispatch and action enforces the Workspace Service Account's `Merchello.Section` access and granular `Merchello.*` Umbraco User Group permissions (`MerchelloTriggerDispatchAuthorizer` + `MerchelloAutomateAuthorizationMiddleware`).
+  - Money-movement actions (`Capture Payment`, `Void Authorization`, `Process Refund`) are **disabled by default** (`Merchello:Automate:AllowFinancialMutations = false`). When opted in, `Process Refund` enforces store-currency **`MerchelloRefundCap`** limits and cumulative per-invoice anti-split checks via `IRefundAuthorizationService`.
+  - Loop protection via Umbraco Automate's `SkipOnCycle` origin-chain tracking plus per-action `SuppressReTrigger` (`MerchelloAutomateRecursionContext`).
+  - Zero-overhead notification bridge (`[NotificationHandlerPriority(2250)]`) that short-circuits without DB queries when no workflow subscribes or while seed data installs.
 
 ## Version Compatibility
 
@@ -24,19 +24,19 @@ Build visual, event-driven, and scheduled ecommerce workflows right inside the U
 
 ## Installation
 
-Install `Umbraco.Community.Merchello.Automate` matching your Merchello major version alongside `Umbraco.Community.Merchello` and `Umbraco.Automate`:
+Install matching major versions alongside `Umbraco.Community.Merchello` and `Umbraco.Automate`:
 
 ```bash
-# Umbraco 17 LTS (Merchello v2)
+# Umbraco 17 LTS (Merchello 2.x)
 dotnet add package Umbraco.Automate --version 17.*
-dotnet add package Umbraco.Community.Merchello.Automate --version 2.4.0
+dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
 
-# Umbraco 18 (Merchello v3)
+# Umbraco 18 (Merchello 3.x)
 dotnet add package Umbraco.Automate --version 18.*
-dotnet add package Umbraco.Community.Merchello.Automate --version 3.4.0
+dotnet add package Umbraco.Community.Merchello.Automate --version 3.*
 ```
 
-Configure Umbraco Automate's database connection (for example sharing Umbraco's connection string locally in `appsettings.Development.json`):
+Configure Umbraco Automate's database connection (e.g., sharing Umbraco's connection string locally in `appsettings.Development.json`):
 
 ```json
 {
@@ -48,6 +48,6 @@ Configure Umbraco Automate's database connection (for example sharing Umbraco's 
 }
 ```
 
-No extra `Program.cs` wiring is required. `MerchelloAutomateComposer` automatically registers the notification bridge, RBAC middleware, trigger authorizer, and options via Umbraco's `IComposer` discovery, and Umbraco Automate discovers all 36 triggers and 30 actions automatically via `IDiscoverable`.
+Zero `Program.cs` wiring required — `MerchelloAutomateComposer` registers the notification bridge, RBAC middleware, trigger authorizer, and options via `IComposer`, and Umbraco Automate discovers all 36 triggers and 30 actions via `IDiscoverable`.
 
 Full documentation: [Merchello Automation Documentation](https://YodasMyDad.github.io/Merchello/automation/).

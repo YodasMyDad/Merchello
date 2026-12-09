@@ -1,162 +1,134 @@
 ---
-description: Understand Merchello's priority-ordered notification pipeline, cancelable before-events, and fault-isolated event handling.
+description: Merchello's priority-ordered notification pipeline, custom INotificationAsyncHandler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
 ---
 
-# Notification and Event System
+# Notification System & Handlers
 
-Merchello publishes domain events via Umbraco's notification pipeline wrapped by [`IMerchelloNotificationPublisher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/MerchelloNotificationPublisher.cs), adding priority-ordered execution, shared per-event state, and graceful handler fault isolation. Built-in [Email](../email/email-overview.md) and [Webhook](../webhooks/webhooks-overview.md) integrations are themselves notification handlers.
+Merchello publishes domain events via Umbraco's notification pipeline wrapped by [`IMerchelloNotificationPublisher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/MerchelloNotificationPublisher.cs), adding `[NotificationHandlerPriority]` ordering, shared per-event `State`, cancelable short-circuiting, and fault isolation. Built-in [Email](../email/email-overview.md), [Webhook](../webhooks/webhooks-overview.md), search indexing, and [Automate](../automation/index.md) integrations are themselves notification handlers.
 
-## Base Classes
+## Notification Handlers vs Outbound Webhooks
 
-All Merchello notifications inherit one of three base classes in [`Merchello.Core/Notifications/Base`](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core/Notifications/Base):
+| Need | **Notification Handler** (C#) | **[Outbound Webhook](../webhooks/webhooks-overview.md)** (HTTP) |
+| --- | --- | --- |
+| Validate/block before save (`CancelOperation`) | **Yes** (`*Creating`/`*Saving`/`*Changing`) | No (post-event only) |
+| Mutate entity or enrich `notification.State` | **Yes** | No |
+| Query/update local Merchello or Umbraco DB in-process | **Yes** | No |
+| Push events to ERP, CRM, Slack, or microservice | Avoid if slow/unreliable | **Yes**: DB queue, retries, backoff, HMAC, delivery logs |
+| Never slow down checkout / payment confirmation | Fast local work only | **Yes**: async via `OutboundDeliveryJob` |
 
-| Base Class | Purpose | Cancelable | Carries `Entity` |
+## Base Notification Types
+
+All notifications inherit one of three base classes in [`Merchello.Core/Notifications/Base`](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core/Notifications/Base):
+
+| Base Class | When Published | Cancelable | Payload |
 | --- | --- | --- | --- |
-| `MerchelloNotification` | Post-event ("after") observation; exposes `IDictionary<string, object?> State` | No | No |
-| `MerchelloCancelableNotification<TEntity>` | Pre-event ("before") validation or entity mutation; `Cancel`, `CancelReason`, `CancelOperation(reason)` | Yes | Yes (`Entity`) |
-| `MerchelloSimpleCancelableNotification` | Pre-event ("before") cancellation without a single modifiable entity (e.g., stock ops) | Yes | No |
+| `MerchelloCancelableNotification<TEntity>` | Before (`*Creating`, `*Saving`, `*Deleting`, `*Changing`) | Yes (`Cancel`, `CancelReason`, `CancelOperation(reason)`) | `Entity` (+ typed alias e.g. `Order`, `Product`, `Invoice`) + `State` |
+| `MerchelloSimpleCancelableNotification` | Before (no single entity, e.g. stock ops) | Yes (`CancelOperation(reason)`) | Operation-specific properties + `State` |
+| `MerchelloNotification` | After (`*Created`, `*Saved`, `*Deleted`, `*Changed`) | No (read-only) | Typed properties (`Order`, `Product`, `Payment`) + `State` |
 
-## Subscribing & Canceling
+!!! note "Payload names"
+    "After" notifications expose typed properties (`notification.Order`, `notification.Product`, `notification.Payment`) rather than `Entity`. Product notifications wrap `ProductRoot` (variants are on `ProductRoot.Products`).
 
-Implement `INotificationAsyncHandler<T>` and register it in startup:
+## Writing, Canceling, State Sharing & Registration
 
-```csharp
-[NotificationHandlerPriority(2000)]
-public class SyncOrderToErpHandler(ILogger<SyncOrderToErpHandler> logger)
-    : INotificationAsyncHandler<OrderCreatedNotification>
-{
-    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
-    {
-        try
-        {
-            // Sync notification.Order to external ERP
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "ERP sync failed for order {OrderId}", notification.Order.Id);
-        }
-    }
-}
-
-// In Program.cs / Composer:
-builder.AddNotificationAsyncHandler<OrderCreatedNotification, SyncOrderToErpHandler>();
-```
-
-To block a "before" operation, call `CancelOperation(reason)` (publishing short-circuits as soon as `notification.Cancel` is `true`):
+Implement `INotificationAsyncHandler<T>`, decorate with `[NotificationHandlerPriority(N)]`, and catch/log locally. Notification handlers are **not** auto-discovered by [Extension Manager](../extending/extension-manager.md) — register explicitly via `IComposer` or `Program.cs` ([`MerchelloBuilderExtensions.Notifications.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Notifications.cs)):
 
 ```csharp
+// 1. Before-event validation (100-500) & mutation
 [NotificationHandlerPriority(100)]
-public class ValidateInvoiceHandler : INotificationAsyncHandler<InvoiceSavingNotification>
+public class ValidateProductHandler : INotificationAsyncHandler<ProductCreatingNotification>
 {
-    public Task HandleAsync(InvoiceSavingNotification notification, CancellationToken ct)
+    public Task HandleAsync(ProductCreatingNotification n, CancellationToken ct)
     {
-        if (notification.Entity.Total <= 0)
-        {
-            notification.CancelOperation("Invoice total must be greater than zero");
-        }
+        if (n.Product.Products.Any(v => v.Price < 0)) n.CancelOperation("Variant price cannot be negative.");
         return Task.CompletedTask;
     }
 }
-```
 
-## Handler Priorities
-
-[`[NotificationHandlerPriority(int)]`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/NotificationHandlerPriorityAttribute.cs) controls execution order. **Lower numbers run first**; omitted attributes default to **`1000`**.
-
-### Priority Ranges
-
-| Range | Purpose | Examples |
-| ---: | --- | --- |
-| `100–500` | Validation | Business-rule checks, cancel invalid operations |
-| `1000` | Business logic | Default priority, core processing, startup handlers |
-| `1500–1900` | Post-processing | Digital downloads (`1500`), abandoned checkout conversion (`1500`), 3PL submission/cancel (`1800`), auto-shipment (`1900`), post-purchase upsells (`1900`) |
-| `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler` |
-| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (runs right before email dispatch) |
-| `2100` | Email | `EmailNotificationHandler` |
-| `2200` | Webhooks & analytics | `WebhookNotificationHandler`, `UpsellConversionHandler` |
-| `2250` | Umbraco Automate bridge | `MerchelloAutomateNotificationBridgeHandler` *(optional [`Umbraco.Community.Merchello.Automate`](../automation/index.md) package)* |
-| `2300` | Auto-add upsells | `AutoAddUpsellHandler`, `AutoAddRemovalTracker` |
-| `3000` | Commerce protocols | `UcpOrderWebhookHandler` |
-
-!!! note "Build-time analyzer enforcement"
-    [`NotificationHandlerPriorityRangeAnalyzer`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.ArchitectureAnalyzers/Analyzers/NotificationHandlerPriorityRangeAnalyzer.cs) (`MERCH020`) checks handlers whose class name matches a standard category (`Digital` -> `1500`, `Fulfilment` -> `1800–1900`, `Timeline`/`Audit` -> `2000`, `Email` -> `2100`, `Webhook` -> `2200`, `Ucp`/`Protocol` -> `3000`).
-
-## The `State` Dictionary
-
-Every `MerchelloNotification` carries a `State` dictionary so earlier-priority handlers can pass data to later-priority handlers processing the **same notification instance** (for example, `UpsellEmailEnrichmentHandler` at `2050` populates `notification.State["UpsellSuggestions"]` on `OrderCreatedNotification` before `EmailNotificationHandler` runs at `2100`):
-
-```csharp
+// 2. Side-effect handler + State sharing (2050 producer -> 2150 consumer on SAME notification instance)
 [NotificationHandlerPriority(2050)]
-public class EnrichOrderHandler : INotificationAsyncHandler<OrderCreatedNotification>
+public class EnrichOrderHandler(ILogger<EnrichOrderHandler> logger) : INotificationAsyncHandler<OrderCreatedNotification>
 {
-    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+    public Task HandleAsync(OrderCreatedNotification n, CancellationToken ct)
     {
-        notification.State["CustomPromoCode"] = "WELCOME10";
+        try { n.State["erpRegion"] = "EU"; }
+        catch (Exception ex) { logger.LogError(ex, "Enrichment failed for {OrderId}", n.Order.Id); }
         return Task.CompletedTask;
     }
 }
 
-[NotificationHandlerPriority(2150)]
-public class ConsumeEnrichedOrderHandler : INotificationAsyncHandler<OrderCreatedNotification>
+// 3. Explicit IComposer registration
+public class MyNotificationComposer : IComposer
 {
-    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+    public void Compose(IUmbracoBuilder builder)
     {
-        if (notification.State.TryGetValue("CustomPromoCode", out var code))
-        {
-            // Use (string?)code
-        }
-        return Task.CompletedTask;
+        builder.AddNotificationAsyncHandler<ProductCreatingNotification, ValidateProductHandler>();
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, EnrichOrderHandler>();
     }
 }
 ```
 
-## Fault Tolerance
+## Critical Rules & Common Mistakes
 
-Side-effect handlers must always catch and log exceptions without rethrowing. While `MerchelloNotificationPublisher` catches unhandled exceptions per handler to keep remaining handlers running, the `MERCH017` Roslyn analyzer flags handlers that omit `try`/`catch`. Follow the pattern in [`EmailNotificationHandler.ProcessEmailsAsync`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194).
+!!! warning "Must Implement `INotificationAsyncHandler<T>` (Not `INotificationHandler<T>`)"
+    `MerchelloNotificationPublisher` resolves **only** `INotificationAsyncHandler<TNotification>`. Synchronous `INotificationHandler<T>` registrations compile without error but are **silently ignored**.
 
-## Available Notifications (168 Domain Classes)
+- **DI scope:** Publisher creates a fresh `IServiceScope` per publish; constructor-inject `Scoped` services safely.
+- **Short-circuiting:** `PublishCancelableAsync` returns `true` immediately on the first `CancelOperation(reason)`; higher-numbered handlers do not run. Place validators at `100–500`.
+- **State lifetime:** `notification.State` is scoped to one notification instance — never copied from `*Saving` to `*Saved`.
+- **Fault tolerance (`MERCH017`):** Always wrap side-effect handlers in `try`/`catch` and log without rethrowing (publisher also isolates exceptions per handler; `MERCH017` flags missing `try`/`catch`).
+- **Don't block checkout / avoid `*Saved` recursion / EF scope rules:** Offload slow HTTP calls to [Outbound Webhooks](../webhooks/webhooks-overview.md) or [Background Jobs](../background-jobs/background-jobs.md); guard re-saves in `*Saved` handlers; never call `BeginTransactionAsync()` inside `EFCoreScope` or parallelize DB calls with `Task.WhenAll` ([Umbraco EF Core Notes](../advanced/umbraco-ef-core.md)).
+
+## Handler Priorities & Lifecycle Sequences
+
+[`[NotificationHandlerPriority(int)]`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/NotificationHandlerPriorityAttribute.cs): **lower runs first** (default **`1000`**). Roslyn analyzer `MERCH020` (`NotificationHandlerPriorityRangeAnalyzer`) checks class-name ranges (`Digital` → `1500`, `Fulfilment` → `1800–1900`, `Timeline`/`Audit` → `2000`, `Email` → `2100`, `Webhook` → `2200`, `Ucp`/`Protocol` → `3000`).
+
+| Priority | Stage | Built-In Handlers |
+| ---: | --- | --- |
+| `100–500` | Validation / pre-mutation | Custom validators (`CancelOperation`) & entity enrichment |
+| `1000` | Core business logic | Default priority, startup handlers |
+| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
+| `1550` | Specialized fulfilment | `GiftCardPurchaseFulfilmentHandler` (idempotently issues/activates purchased `LineItemType.GiftCard` on Paid), `SubscriptionCheckoutHandler` (provisions recurring `Subscription` records) |
+| `1600` | Risk / disputes | `PaymentDisputeOrderHoldHandler` (puts unshipped orders `OnHold` on `PaymentDisputeOpened`) |
+| `1700` | Post-purchase upsells | `PaymentPostPurchaseHandler` (opens post-purchase hold window before 3PL `1800`) |
+| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
+| `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on cancel/paid) |
+| `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler` |
+| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `OrderCreatedNotification.State["UpsellSuggestions"]`) |
+| `2100` | Email dispatch | `EmailNotificationHandler` (**30** notifications across **34** email topics) |
+| `2150` | Search indexing | `SearchIndexNotificationHandler` (syncs active `ISearchProvider` on `ProductCreated`/`Saved`/`Deleted`) |
+| `2200` | Webhooks & analytics | `WebhookNotificationHandler` (**60** notifications across **56** webhook topics), `UpsellConversionHandler` |
+| `2250` | Bridges & tracking | `AutoAddRemovalTracker` (tracks removed auto-add upsells), `MerchelloAutomateNotificationBridgeHandler` *(optional [`Umbraco.Community.Merchello.Automate`](../automation/index.md))* |
+| `2300` | Auto-add upsells | `AutoAddUpsellHandler` (auto-adds upsell items on `BasketItemAdded`) |
+| `3000` | Commerce protocols | `UcpOrderWebhookHandler` (ES256-signed UCP order/shipment webhooks) |
+
+### Key Lifecycle Sequences
+
+- **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating`
+- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
+- **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
+- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, cancels payment links, emails/webhooks)
+
+## Available Notifications (196 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):
 
 | Domain | Notifications |
 | --- | --- |
-| **Full CRUD (6)** | `Product`, `Customer` (+`CustomerPasswordResetRequested`, `CustomersMerging*`/`CustomersMerged`, `CustomerDataExporting*`/`CustomerDataExported`, `CustomerErasing*`/`CustomerErased`), `CustomerSegment`, `Discount` (+`StatusChanging*`/`Changed`), `UpsellRule` (+`StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
-| **Invoices & Orders** | `Invoice` (`Saving*`/`Saved`, `Deleting*`/`Deleted`, `Cancelling*`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`), `OrderGroupingModifying*`/`OrderGrouping` |
+| **Full CRUD (6 each)** | `Product`, `Customer` (+ `CustomerPasswordResetRequested`, `CustomersMerging*`/`Merged`, `CustomerDataExporting*`/`Exported`, `CustomerErasing*`/`Erased`), `CustomerSegment`, `Discount` (+ `StatusChanging*`/`Changed`), `UpsellRule` (+ `StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
+| **Invoices & Orders** | `Invoice` (`Saving*`/`Saved`, `Deleting*`/`Deleted`, `Cancelling*`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`, `OrderCustomStatusChanging*`/`OrderCustomStatusChanged`), `OrderGroupingModifying*`/`OrderGrouping` |
 | **Payments & Shipments** | `Payment` (`Creating*`/`Created`, `Capturing*`/`Captured`, `Voiding*`/`Voided`, `Refunding*`/`Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating*`/`Created`, `Deleting*`/`Deleted`), `Shipment` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`) |
 | **Basket & Checkout** | `BasketCreated`, `BasketClearing*`/`Cleared`, `BasketItemAdding*`/`Added`, `BasketItemRemoving*`/`Removed`, `BasketItemQuantityChanging*`/`Changed`, `BasketCurrencyChanging*`/`Changed`, `CheckoutAddressesChanging*`/`Changed`, `ShippingSelectionChanging*`/`Changed`, `DiscountCodeApplying*`/`Applied`/`Removed`, `StockValidationFailedAtCheckout` |
 | **Abandoned Checkout** | `CheckoutAbandoned`, `CheckoutAbandonedFirst`, `CheckoutAbandonedReminder`, `CheckoutAbandonedFinal`, `CheckoutRecovered`, `CheckoutRecoveryConverted` |
-| **Inventory** | `StockReserving*`/`Reserved`, `StockReleasing*`/`Released`, `StockAllocating*`/`Allocated`, `StockAdjusted`, `LowStock` |
+| **Gift Cards (13)** | `GiftCardCreating*`/`Created`, `GiftCardActivating*`/`Activated`, `GiftCardRedeeming*`/`Redeemed`, `GiftCardReloading*`/`Reloaded`, `GiftCardBalanceAdjusted`, `GiftCardSuspended`, `GiftCardCancelled`, `GiftCardExpiring`, `GiftCardExpired` |
+| **Draft Orders (4)** | `DraftOrderCreated`, `DraftOrderLinkSent`, `DraftOrderConverted`, `DraftOrderExpired` |
+| **Subscriptions (9)** | `SubscriptionCreating*`/`Created`, `SubscriptionCancelling*`/`Cancelled`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionEnded` |
+| **Inventory (8)** | `StockReserving*`/`Reserved`, `StockReleasing*`/`Released`, `StockAllocating*`/`Allocated`, `StockAdjusted`, `LowStock` |
 | **Fulfilment, Digital & FX** | `FulfilmentSubmitting*`/`Submitted`, `FulfilmentSubmissionAttemptFailed`, `FulfilmentSubmissionFailed`, `FulfilmentInventoryUpdated`, `FulfilmentProductSynced`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` |
 | **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` |
 
-Browse all discovered notifications (including custom `MerchelloNotification` subclasses defined in host and plugin assemblies) and registered handlers live in the backoffice under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`), complete with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority-number search.
-
-## Built-In Handlers
-
-| Handler | Priority | Responsibility |
-| --- | ---: | --- |
-| [`AbandonedCheckoutConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Handlers/AbandonedCheckoutConversionHandler.cs) | `1500` | Completes abandoned checkout tracking on `PaymentCreatedNotification` and Purchase Order `InvoiceSavedNotification` (deletes never-abandoned rows, converts genuinely abandoned carts) |
-| [`DigitalProductPaymentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DigitalProducts/Handlers/DigitalProductPaymentHandler.cs) | `1500` | Creates download links and auto-completes digital-only orders |
-| [`PaymentDisputeOrderHoldHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Handlers/PaymentDisputeOrderHoldHandler.cs) | `1600` | Automatically places unshipped orders `OnHold` on `PaymentDisputeOpenedNotification` |
-| [`FulfilmentOrderSubmissionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentOrderSubmissionHandler.cs) | `1800` | Submits paid orders to 3PL providers (Supplier Direct respects trigger policy) |
-| [`FulfilmentCancellationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentCancellationHandler.cs) | `1800` | Cancels orders at 3PL on cancellation status change |
-| [`FulfilmentAutoShipmentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentAutoShipmentHandler.cs) | `1900` | Creates preparing shipment after internal/Supplier Direct submission |
-| [`PaymentPostPurchaseHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/PaymentPostPurchaseHandler.cs) | `1900` | Opens post-purchase upsell window after payment |
-| [`InvoiceTimelineHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/Handlers/InvoiceTimelineHandler.cs) | `2000` | Logs order/shipment/payment events to invoice timeline |
-| [`FulfilmentTimelineHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentTimelineHandler.cs) | `2000` | Logs fulfilment submission/failure events to timeline |
-| [`UpsellEmailEnrichmentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellEmailEnrichmentHandler.cs) | `2050` | Attaches upsell recommendations to `OrderCreatedNotification.State` |
-| [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) | `2100` | Queues and attempts bounded inline dispatch for email deliveries (26 notifications across 30 topics) |
-| [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) | `2200` | Queues outbound webhooks (42 notifications across 39 topics) |
-| [`UpsellConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellConversionHandler.cs) | `2200` | Attributes upsell conversions on `OrderCreatedNotification` |
-| [`AutoAddUpsellHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/AutoAddUpsellHandler.cs) | `2300` | Auto-adds configured upsell items on `BasketItemAddedNotification` |
-| [`AutoAddRemovalTracker`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/AutoAddRemovalTracker.cs) | `2300` | Prevents re-adding shopper-removed auto-add upsells |
-| [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) | `3000` | Sends ES256-signed UCP order/shipment webhooks to agents |
+Browse all discovered notifications (including custom subclasses in host/plugin assemblies) and handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
 
 ## Related Topics
 
-- [Writing Custom Notification Handlers](../extending/notification-handlers.md)
-- [Email System](../email/email-overview.md)
-- [Outbound Webhooks](../webhooks/webhooks-overview.md)
-- [Fulfilment System](../fulfilment/fulfilment-overview.md)
-- [UCP Protocol](../ucp/ucp-overview.md)
-- [Internal Events, Jobs & Caching Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md)
+- [Email System](../email/email-overview.md) · [Outbound Webhooks](../webhooks/webhooks-overview.md) · [Fulfilment](../fulfilment/fulfilment-overview.md) · [Extension Manager](../extending/extension-manager.md) · [Umbraco EF Core Notes](../advanced/umbraco-ef-core.md) · [UCP Protocol](../ucp/ucp-overview.md) · [Internal Events Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md)

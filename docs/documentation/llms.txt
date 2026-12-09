@@ -20,38 +20,32 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Start Here - Getting Started
 
-- [Installing Merchello](https://YodasMyDad.github.io/Merchello/getting-started/installation/): Install Merchello on Umbraco 17 LTS (v2.x) or Umbraco 18 (v3.x) via the Starter Site template or NuGet package, configure Program.cs, and place your first test order.
-- [How Merchello Works](https://YodasMyDad.github.io/Merchello/getting-started/project-structure/): Understand how Merchello fits into an Umbraco 17 LTS / 18 site, what lives in Umbraco vs Merchello, the 12 pluggable extension points, and the solution architecture.
+- [Installing Merchello](https://YodasMyDad.github.io/Merchello/getting-started/installation/): Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
+- [How Merchello Works](https://YodasMyDad.github.io/Merchello/getting-started/project-structure/): Understand how Merchello fits into an Umbraco 17 LTS / 18 site, what lives in Umbraco vs Merchello, all 17 pluggable extension points, 50 factories, and the solution architecture.
 - [Starter Site Walkthrough](https://YodasMyDad.github.io/Merchello/getting-started/starter-site-walkthrough/): Visual tour of the Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18, with storefront screenshots, URL request map, controllers, views, ViewComponents, and extending patterns.
 - [Build Your Store](https://YodasMyDad.github.io/Merchello/getting-started/build-your-store/): Step-by-step developer guide to adding category listings, virtual product pages, Add to Basket, a mini-cart badge, and a basket page to an existing Umbraco site with Merchello.
 - [Seed Data](https://YodasMyDad.github.io/Merchello/getting-started/seed-data/): Populate a local development Merchello store with realistic Simple Mode or Advanced Mode sample products, tax, shipping, customers, discounts, and orders using DbSeeder.
-- [Configuration Reference](https://YodasMyDad.github.io/Merchello/getting-started/configuration-reference/): Merchello configuration guide with a clear separation between Backoffice Store Settings and appsettings.json infrastructure configuration, starter recipes, and full technical reference.
-- [Headless & SPA Guide](https://YodasMyDad.github.io/Merchello/getting-started/headless-spa-guide/): End-to-end guide to running Merchello in headless / SPA mode with Next.js, Nuxt, React, Vue, or Vite, covering same-origin vs split-origin cookies, CORS, Umbraco Delivery API, custom catalog endpoints, checkout payments, order confirmation, and digital downloads.
+- [Configuration Reference](https://YodasMyDad.github.io/Merchello/getting-started/configuration-reference/): Authoritative Merchello appsettings.json infrastructure configuration reference, starter recipes, and separation from Backoffice Store Settings.
+- [Headless & SPA Guide](https://YodasMyDad.github.io/Merchello/getting-started/headless-spa-guide/): End-to-end guide to running Merchello headless with Next.js, Nuxt, React, Vue, or Vite, covering same-origin vs split-origin cookies, CORS, Umbraco Delivery API, built-in catalog/search APIs, checkout payments, and order confirmation.
 - [Go-Live Checklist](https://YodasMyDad.github.io/Merchello/getting-started/go-live-checklist/): Pre-launch production checklist for Merchello stores covering currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
-- [Upgrading (v1.x to v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/): Upgrade Merchello from v1.x to v2.x (Umbraco 17 LTS) or v3.x (Umbraco 18), including quick triage table, step-by-step checklist, breaking changes, and security hardening notes.
+- [Upgrading (v1.x to v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/): Upgrade Merchello from v1.x to 2.x (Umbraco 17 LTS) or 3.x (Umbraco 18), including automated Upgrade Assistant, pre-flight CLI scanner, step-by-step checklist, breaking changes, and security hardening.
 
 ## Storefront & Merchandising - Drop-In Storefront & Checkout
 
 - [Drop-In Widgets & Account Portal](https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/): Zero-CDN self-hosted web components for Mini-Cart, Customer Account Portal, and Checkout—working across Razor, React, Vue, Next.js, and static sites.
 - [Storefront Context](https://YodasMyDad.github.io/Merchello/storefront/storefront-context/): Manage customer shipping location, display currency, exchange rates, tax display rules, and location-aware stock availability via IStorefrontContextService and the Storefront API.
-- [Price Display](https://YodasMyDad.github.io/Merchello/storefront/price-display/): Render tax-inclusive and multi-currency product prices in Merchello Razor views and JavaScript storefronts without duplicating money math or breaking rounding.
+- [Price Display](https://YodasMyDad.github.io/Merchello/storefront/price-display/): Render net, gross (tax-inclusive), and multi-currency product prices in Merchello Razor views and JavaScript storefronts without double-taxing or breaking rounding.
 - [Product Availability](https://YodasMyDad.github.io/Merchello/storefront/product-availability/): Evaluate region-aware product and basket stock availability in Merchello, display accurate stock badges, and avoid untracked-stock and N+1 query pitfalls.
 - [Basket Service (C#)](https://YodasMyDad.github.io/Merchello/shopping/basket-service/): Manage server-side baskets in C# and Razor with ICheckoutService, including anonymous-to-member basket merging, add-ons, concurrency retries, and currency preferences.
-- [Basket API (JavaScript)](https://YodasMyDad.github.io/Merchello/shopping/basket-api/): Integrate Add to Cart, mini-cart badges, quantity updates, item availability, and shipping estimates in JavaScript using Merchello's cookie-backed Storefront Basket API.
-- [Checkout Flow](https://YodasMyDad.github.io/Merchello/checkout/checkout-flow/): Choose between Merchello's built-in /checkout flow and headless Checkout API, understand when inventory is reserved and invoices are created, and review payment integration types.
+- [Checkout Flow, Session & Auth](https://YodasMyDad.github.io/Merchello/checkout/checkout-flow/): Choose between Merchello's built-in /checkout flow and headless Checkout API, manage HttpContext.Session state and fingerprinted shipping quotes, and handle guest/member authentication and password resets.
+- [Addresses, Shipping & Discounts](https://YodasMyDad.github.io/Merchello/checkout/checkout-steps/): Capture and validate checkout addresses with address lookup, quote and save flat-rate or live carrier shipping selections, and apply promo codes, automatic discounts, and gift cards.
 - [Customizing Checkout Views](https://YodasMyDad.github.io/Merchello/checkout/checkout-razor/): Customize Merchello's built-in checkout step by step, from no-code branding and analytics hooks to named Razor slots, confirmation redirects, and full view overrides.
 - [Express Checkout](https://YodasMyDad.github.io/Merchello/checkout/express-checkout/): Enable Apple Pay, Google Pay, PayPal, Link, and Venmo express checkout in Merchello in 3 steps with zero frontend code, or integrate express endpoints into a headless storefront.
-- [Session Management](https://YodasMyDad.github.io/Merchello/checkout/checkout-session/): Understand how Merchello stores in-flight checkout state in HttpContext.Session, including sliding/absolute timeouts, shipping selections, and 30-minute fingerprinted shipping quotes.
-- [Checkout Addresses](https://YodasMyDad.github.io/Merchello/checkout/checkout-addresses/): Capture customer email, billing and shipping addresses, and trigger destination-based tax, shipping, and discount recalculations.
-- [Shipping Selection](https://YodasMyDad.github.io/Merchello/checkout/checkout-shipping/): Learn how Merchello groups basket items into shipments, quotes flat-rate and live carrier rates (FedEx, UPS, DHL Express, EasyPost, Shipmondo), validates 30-minute quotes, and maps selections onto orders.
-- [Checkout Discounts](https://YodasMyDad.github.io/Merchello/checkout/checkout-discounts/): Apply and remove promo codes, refresh automatic discounts, and integrate Google Auto Discounts during checkout via ICheckoutDiscountService and the Checkout API.
-- [Checkout Authentication](https://YodasMyDad.github.io/Merchello/checkout/checkout-authentication/): Support guest checkout, Umbraco member sign-in, inline account creation, digital product account gating, password resets, and anti-brute-force rate limits in Merchello checkout.
-- [Checkout API Walkthrough](https://YodasMyDad.github.io/Merchello/checkout/checkout-api/): Step-by-step client integration guide for Merchello's Checkout API, covering initialization, addresses, shipping selection, discounts, authentication, payment flows, cookies, and rate limits.
 
 ## Storefront & Merchandising - Catalog & Products
 
 - [Products Overview](https://YodasMyDad.github.io/Merchello/products/products-overview/): Understand Merchello's two-level ProductRoot and Product data model, product URLs, storefront queries, shipping restrictions, and how to create simple, variant, add-on, and digital products.
-- [Variants, Options, and Add-ons](https://YodasMyDad.github.io/Merchello/products/variants-and-options/): Configure variant options that generate distinct SKUs versus add-on modifiers with price, cost, and weight adjustments.
+- [Variants, Options, and Add-ons](https://YodasMyDad.github.io/Merchello/products/variants-and-options/): Configure variant options that generate distinct SKUs versus add-on modifiers with price, cost, weight adjustments, and custom personalization inputs.
 - [Product Bundles & Kits](https://YodasMyDad.github.io/Merchello/products/bundles/): Sell fixed kits and configurable component bundles with dynamic warehouse floor-stock calculation, atomic component inventory reservation, COGS rollups, and exploded packing slips.
 - [Multi-Gateway Subscriptions](https://YodasMyDad.github.io/Merchello/products/subscriptions/): Sell recurring plans and mixed carts across Stripe Billing, PayPal Subscriptions, and Braintree Recurring Billing with trials, pause/resume, self-service portal, and Automate triggers.
 - [Gift Cards & Store Credit](https://YodasMyDad.github.io/Merchello/products/gift-cards/): Issue digital, physical, and store-credit gift cards with full ledger history, split-tender checkout redemption, GDPR anonymization, and AI/Automate support.
@@ -60,11 +54,10 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Product Page Routing](https://YodasMyDad.github.io/Merchello/products/product-routing/): Learn how Merchello routes virtual product URLs to Razor views without Umbraco content nodes, how to customize controllers or URL prefixes, and how to troubleshoot 404 errors.
 - [Building Product Views](https://YodasMyDad.github.io/Merchello/products/product-views/): Build Razor product views in Umbraco with MerchelloProductViewModel, including customer-aware pricing, images, rich text, stock badges, interactive variant selection, and Add to Basket JavaScript.
 - [Element Type Properties](https://YodasMyDad.github.io/Merchello/products/element-type-properties/): Attach Umbraco Element Types to Merchello products to render Rich Text, Block List, Media Picker, and custom Umbraco properties with full value converter support.
-- [Product Collections](https://YodasMyDad.github.io/Merchello/products/collections-and-categories/): Organize products into many-to-many collections for storefront category pages, navigation menus, and merchandising.
+- [Product Types & Collections](https://YodasMyDad.github.io/Merchello/products/collections-and-categories/): Classify products with single-assignment Product Types and organize them into many-to-many Collections for storefront categories, filtering, and merchandising.
 - [Product Filters](https://YodasMyDad.github.io/Merchello/products/product-filters/): Configure faceted product filter groups and query filtered variants on storefront category pages.
-- [Product Types](https://YodasMyDad.github.io/Merchello/products/product-types/): Classify products into logical product types for catalog organization, filtering, and storefront view selection.
 - [Inventory and Stock](https://YodasMyDad.github.io/Merchello/products/inventory-and-stock/): Track per-warehouse product stock, reservations, allocations, and concurrency-safe updates through IInventoryService.
-- [Product Import / Export (DataSync)](https://YodasMyDad.github.io/Merchello/products/product-import-export/): Bulk import and export Merchello products using Shopify-compatible or Merchello Extended CSV profiles with background validation, image downloading, and run tracking.
+- [Product Import / Export (DataSync)](https://YodasMyDad.github.io/Merchello/products/product-import-export/): Bulk import and export Merchello products using Shopify-compatible or Merchello Extended CSV profiles with background validation, image downloading, AI staging, and run tracking.
 
 ## Storefront & Merchandising - Global & Multi-Store
 
@@ -73,31 +66,28 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Multi-Language & Localization](https://YodasMyDad.github.io/Merchello/global-commerce/multi-language/): Translate Merchello products, URLs (with hreflang), collections, filters, shipping options, checkout copy, and transactional emails across all Umbraco languages.
 - [Multi-Currency Overview](https://YodasMyDad.github.io/Merchello/multi-currency/multi-currency-overview/): Multi-currency storefront display, checkout exchange-rate locking, store-currency reporting, and currency rounding rules in Merchello.
 - [Exchange Rate Providers](https://YodasMyDad.github.io/Merchello/multi-currency/exchange-rate-providers/): Configure pluggable exchange rate providers (including the built-in Frankfurter ECB provider) and rate caching.
-- [Tax Overview (Gross & Net)](https://YodasMyDad.github.io/Merchello/tax/tax-overview/): Learn how Merchello calculates product tax using Tax Groups, geographic overrides, tax-inclusive vs tax-exclusive display, and the 4 built-in tax providers.
+- [Tax Overview (Gross & Net)](https://YodasMyDad.github.io/Merchello/tax/tax-overview/): Learn how Merchello calculates product tax using Tax Groups, geographic overrides, tax-inclusive vs tax-exclusive display, the tax orchestration pipeline, and the 4 built-in tax providers.
 - [Shipping Tax](https://YodasMyDad.github.io/Merchello/tax/shipping-tax/): Configure shipping tax for UK/EU VAT, US states, or external tax engines using Merchello's centralized shipping tax modes and regional overrides.
 - [Tax Providers](https://YodasMyDad.github.io/Merchello/tax/tax-providers/): Compare Merchello's 4 built-in tax providers (Manual, Avalara AvaTax, Stripe Tax, TaxJar), map Tax Groups safely, test credentials, and activate in the backoffice.
 
 ## Storefront & Merchandising - Store Setup & Governance
 
-- [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, display settings, policies, branding, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
+- [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, gross/net tax display, policies, branding, 10 backoffice settings tabs, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
 - [Permissions & Roles (RBAC)](https://YodasMyDad.github.io/Merchello/store-configuration/permissions-and-rbac/): Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 18 capability permissions, store-currency refund caps, rollout modes, and zero-breaking-change upgrades.
 - [Countries and Regions](https://YodasMyDad.github.io/Merchello/store-configuration/countries-and-regions/): Query Merchello's built-in ISO country and subdivision catalog for checkout addresses, warehouse regions, shipping rates, and tax lookups.
-- [Warehouses](https://YodasMyDad.github.io/Merchello/store-configuration/warehouses/): Configure Merchello warehouses for physical inventory, ship-from origins, delivery service regions, priority selection, and per-warehouse carrier overrides.
-- [Suppliers](https://YodasMyDad.github.io/Merchello/store-configuration/suppliers/): Configure Merchello suppliers (vendors) to group warehouses, apply fulfilment defaults, enable Supplier Direct drop-ship delivery, or drive vendor-based order grouping.
+- [Warehouses & Suppliers](https://YodasMyDad.github.io/Merchello/store-configuration/warehouses/): Configure Merchello warehouses and suppliers for physical inventory, ship-from origins, delivery service regions, priority selection, carrier overrides, and Supplier Direct drop-ship fulfilment.
 
 ## Operations & Growth - Orders & Fulfilment
 
 - [Orders Overview](https://YodasMyDad.github.io/Merchello/orders/orders-overview/): Understand Merchello's Invoice, Order, and Shipment hierarchy, order status transitions, and invoice source tracking.
 - [Draft Orders & B2B Quotes](https://YodasMyDad.github.io/Merchello/orders/draft-orders-and-quotes/): Build staff-created quotes and B2B draft orders with custom line items, negotiated discounts, expiration dates, payment links, and one-click conversion to live invoices.
-- [Custom Statuses & Print/Export PDFs](https://YodasMyDad.github.io/Merchello/orders/custom-statuses-and-documents/): Define custom fulfillment sub-statuses (with email/webhook/Automate triggers) and generate PDF Invoices, Packing Slips, Pick Lists, and CSV/XML exports.
+- [Custom Statuses, PDFs & Exports](https://YodasMyDad.github.io/Merchello/orders/custom-statuses-and-documents/): Define custom fulfilment sub-statuses with email/webhook/Automate triggers, render PDF Invoices/Packing Slips/Pick Lists and CSV/XML exports, and build custom PDFsharp documents via IPdfService.
 - [Invoice Editing](https://YodasMyDad.github.io/Merchello/orders/invoice-editing/): Edit unpaid Merchello invoices. Adjust quantities, add products or custom items, apply discounts, override shipping, and recalculate tax.
 - [Manual Orders](https://YodasMyDad.github.io/Merchello/orders/manual-orders/): Create draft, phone, and B2B backoffice orders, set payment due dates, record timeline notes, and batch mark invoices paid.
 - [Customer Statements](https://YodasMyDad.github.io/Merchello/orders/statements/): Generate B2B customer statements, aged debtor summaries, PDF exports, and outstanding balance reports using IStatementService.
-- [Shipping Overview](https://YodasMyDad.github.io/Merchello/shipping/shipping-overview/): Choose between flat-rate and live carrier shipping, understand Simple vs Advanced mode setup, and follow Merchello's shipping architecture and selection key contract.
+- [Shipping Overview & Grouping](https://YodasMyDad.github.io/Merchello/shipping/shipping-overview/): Choose between flat-rate and live carrier shipping, understand Simple vs Advanced mode, order grouping strategies, package configuration, HS codes, and Merchello's selection key contract.
 - [Flat Rate Shipping](https://YodasMyDad.github.io/Merchello/shipping/flat-rate-shipping/): Configure flat-rate shipping options with destination rates, weight-tier surcharges, postcode rules, common recipes, and troubleshooting steps.
 - [Dynamic Shipping Providers](https://YodasMyDad.github.io/Merchello/shipping/dynamic-shipping-providers/): Compare and configure live carrier shipping providers (FedEx, UPS, DHL Express, EasyPost, Shipmondo), test sandbox quotes, and troubleshoot missing rates.
-- [Order Grouping](https://YodasMyDad.github.io/Merchello/shipping/order-grouping/): Understand how Merchello splits baskets into shipping groups, when to customize grouping via notifications vs a custom strategy, and the OrderGroupingContext contract.
-- [Package Configuration](https://YodasMyDad.github.io/Merchello/shipping/package-configuration/): Configure product package weights, box dimensions, variant overrides, multi-box items, add-on weights, and customs HS codes for shipping rates.
 - [Shipments](https://YodasMyDad.github.io/Merchello/shipping/shipments/): Track physical order fulfilment through Preparing, Shipped, Delivered, and Cancelled shipment lifecycles.
 - [Fulfilment Overview](https://YodasMyDad.github.io/Merchello/fulfilment/fulfilment-overview/): Understand Merchello's fulfilment architecture, Advanced Mode requirement, built-in ShipBob and Supplier Direct providers, webhooks, polling, and retries.
 - [ShipBob 3PL](https://YodasMyDad.github.io/Merchello/fulfilment/shipbob/): Connect Merchello to ShipBob for automated 3PL order submission, webhook shipment tracking, polling fallback, and product/inventory sync.
@@ -105,16 +95,15 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Operations & Growth - Payments
 
-- [Payment System Overview](https://YodasMyDad.github.io/Merchello/payments/payment-system-overview/): Understand Merchello's three-layer payment architecture, checkout integration modes, webhook deduplication, payment status calculation, and multi-currency rules.
-- [17 Built-in Providers](https://YodasMyDad.github.io/Merchello/payments/payment-providers/): Compare Merchello's 17 built-in payment providers (including Buckaroo, Nets Easy, Opayo, Kustom, Standalone Klarna, Gift Card, and Zero-Value Checkout), configure credentials and webhooks, and go live.
+- [Payment System Overview](https://YodasMyDad.github.io/Merchello/payments/payment-system-overview/): Understand Merchello's three-layer payment architecture, checkout integration modes, webhook deduplication, capture/void, payment status calculation, and multi-currency rules.
+- [17 Built-in Providers](https://YodasMyDad.github.io/Merchello/payments/payment-providers/): Compare Merchello's 17 built-in payment providers, configure credentials and webhooks, test in sandbox mode, and go live.
 - [Saved Payment Methods](https://YodasMyDad.github.io/Merchello/payments/saved-payment-methods/): Enable card and wallet vaulting, build a My Account Add Card flow, and charge saved payment methods during checkout or off-session.
 - [Payment Links](https://YodasMyDad.github.io/Merchello/payments/payment-links/): Generate shareable backoffice payment links across supported providers and automate due-soon and overdue invoice reminder emails.
-- [Refunds](https://YodasMyDad.github.io/Merchello/payments/refunds/): Issue full or partial gateway refunds, record manual refunds in the backoffice or API, and check refund capabilities across all 10 payment providers.
+- [Refunds](https://YodasMyDad.github.io/Merchello/payments/refunds/): Issue full or partial gateway refunds, record manual refunds in the backoffice or API, enforce RBAC refund caps, and check capabilities across all 17 payment providers.
 
 ## Operations & Growth - Customers & Promotions
 
-- [Customer Management](https://YodasMyDad.github.io/Merchello/customers/customer-management/): How Merchello creates and matches customers at checkout, links Umbraco members, and manages B2B account terms and tags.
-- [Customer Segments](https://YodasMyDad.github.io/Merchello/customers/customer-segments/): Group customers into manual or automated criteria-based segments to target Merchello discounts and promotions.
+- [Customers & Segments](https://YodasMyDad.github.io/Merchello/customers/customer-management/): How Merchello creates and matches customers at checkout, links Umbraco members, manages B2B account terms and tags, and groups buyers into manual or automated segments.
 - [GDPR, Privacy & Merging](https://YodasMyDad.github.io/Merchello/customers/gdpr-and-privacy/): Manage customer lifecycle operations in Merchello including manual customer creation, hardened deletion, atomic customer merging, GDPR Art. 15/20 DSAR data exports, and GDPR Art. 17 Right-to-Erasure PII anonymization.
 - [Discount Engine](https://YodasMyDad.github.io/Merchello/discounts/discounts-overview/): Configure and evaluate code-based and automatic discounts in Merchello across product discounts, order discounts, Buy-X-Get-Y, and free shipping with segment targeting and stacking rules.
 - [Upsells Overview](https://YodasMyDad.github.io/Merchello/upsells/upsells-overview/): Configure and render product recommendations, checkout order bumps, auto-add upsells, one-click post-purchase offers, and rate-limited upsell analytics events in Merchello.
@@ -125,17 +114,12 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Email System](https://YodasMyDad.github.io/Merchello/email/email-overview/): How Merchello renders Razor/MJML transactional emails securely in an isolated DefaultHttpContext, resolves tokens and PDF/CSV attachments, and retries queued deliveries.
 - [Outbound Webhooks](https://YodasMyDad.github.io/Merchello/webhooks/webhooks-overview/): Send signed HTTP webhooks for store events using Merchello's shared outbound delivery queue, signing, and retry pipeline.
 - [Reporting and Analytics](https://YodasMyDad.github.io/Merchello/reporting/reporting-overview/): Merchello reporting and analytics API reference covering store-currency KPIs, sales/COGS breakdowns, time-series validation, best sellers, and order CSV exports.
-- [Product Feeds (Google & OpenAI)](https://YodasMyDad.github.io/Merchello/product-feeds/product-feeds-overview/): Configure, validate, and serve cached Google Shopping (XML + Promotions) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) product feeds with rich options and 18 built-in value resolvers.
+- [Product Feeds & Auto Discount](https://YodasMyDad.github.io/Merchello/product-feeds/product-feeds-overview/): Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) product feeds with 18 built-in value resolvers.
 
 ## AI & Agents
 
 - [AI Overview](https://YodasMyDad.github.io/Merchello/ai/): Native Umbraco.AI integration, Built-In OAuth 2.1 MCP Server with guarded setup proposals, and Universal Commerce Protocol (UCP) in Merchello.
-
-## AI & Agents - Umbraco.AI Package
-
-- [Overview & Installation](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for contextual Copilot tools, Prompt editing on products/discounts/emails/upsells, and MerchelloKnowledgeSet on Umbraco 17 LTS and 18.
-- [Entity Adapters & Prompts](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai-entity-adapters/): Reference for Merchello's 6 Umbraco.AI frontend and backend entity adapters, Product Type subtypes, TipTap AI toolbar support, and staged property editing.
-- [Copilot Tools, Scopes & Knowledge Set](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai-copilot-tools/): Complete reference for all 25 Merchello Umbraco.AI Copilot tools, 7 RBAC tool scopes, multi-store filtering, guarded Backoffice staging tools, and MerchelloKnowledgeSet.
+- [Umbraco.AI Package](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, TipTap & Element Type prompts, 25 RBAC-gated Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
 
 ## AI & Agents - Built-In MCP Server
 
@@ -148,16 +132,10 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Automation
 
-- [Automation Overview](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — 36 store-aware triggers, 30 actions, 5 Backoffice pickers, human approvals, scheduled digests, and RBAC-enforced guardrails.
-
-## Automation - Umbraco Automate Package
-
-- [Installation & Database Setup](https://YodasMyDad.github.io/Merchello/automation/installation/): Install Umbraco.Community.Merchello.Automate alongside Umbraco.Automate, configure SQLite or SQL Server persistence, and tune Merchello:Automate appsettings options.
-- [Workspaces, Security & Permissions](https://YodasMyDad.github.io/Merchello/automation/security-and-permissions/): How Umbraco.Community.Merchello.Automate enforces Umbraco Workspace Service Accounts, Merchello granular RBAC verbs, AllowFinancialMutations opt-in, store-currency refund caps, and GDPR zero-PII guarantees.
+- [Overview, Setup & Security](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 5 Backoffice pickers.
 - [Triggers Reference](https://YodasMyDad.github.io/Merchello/automation/triggers/): Complete reference for all 36 store-aware Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, StoreId filters, and output bindings.
 - [Actions Reference](https://YodasMyDad.github.io/Merchello/automation/actions/): Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
-- [Workflow Recipes & Cookbook](https://YodasMyDad.github.io/Merchello/automation/recipes/): Step-by-step merchant automation recipes for Merchello + Umbraco Automate: high-value order approval holds, abandoned-cart single-use coupons, low-stock alerts, overdue B2B payment links, daily digests, and GDPR erasure propagation.
-- [Loop Prevention & Custom Extensions](https://YodasMyDad.github.io/Merchello/automation/extending-and-loops/): How Merchello prevents infinite automation loops, bridges custom IMerchelloAction plugins, supports custom Automate triggers/actions, and maintains Umbraco Deploy portability.
+- [Recipes, Extending & Loop Prevention](https://YodasMyDad.github.io/Merchello/automation/extending-and-loops/): Production workflow recipes, dual-layer loop prevention, invoking IMerchelloAction plugins, authoring custom Automate actions with singleton DI safety, ActionTestHarness testing, and Deploy-portable Backoffice pickers.
 
 ## Extending & DevOps - Agency DevOps & Testing
 
@@ -167,18 +145,17 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Extending & DevOps - Core Extensibility
 
-- [Extension Manager](https://YodasMyDad.github.io/Merchello/extending/extension-manager/): How Merchello discovers plugins with ExtensionManager, when to register pluginAssemblies for .NET lazy loading, DI activation rules, and troubleshooting.
+- [Extension Manager](https://YodasMyDad.github.io/Merchello/extending/extension-manager/): How Merchello discovers plugins with ExtensionManager, when to pass pluginAssemblies for .NET lazy loading, DI activation rules, and troubleshooting.
 - [Discount Rules, Price Adjusters & Adapters](https://YodasMyDad.github.io/Merchello/extending/discount-rules-and-adapters/): Extend Merchello's pricing and promotion pipeline with custom IDiscountRuleProvider rules, IPriceAdjuster / IAmountAdjuster hooks, and external IProductAdapter / IProductPricingResolver implementations.
-- [Notification System](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Understand Merchello's priority-ordered notification pipeline, cancelable before-events, and fault-isolated event handling.
-- [Notification Handlers](https://YodasMyDad.github.io/Merchello/extending/notification-handlers/): Write and register custom Merchello notification handlers with INotificationAsyncHandler, handler priorities, cancelable short-circuiting rules, and lifecycle sequences.
+- [Notification System & Handlers](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Merchello's priority-ordered notification pipeline, custom INotificationAsyncHandler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
 - [Actions System](https://YodasMyDad.github.io/Merchello/advanced/actions-system/): Add custom server-side, file-download, or Lit sidebar actions to Merchello backoffice entity dropdowns via IMerchelloAction and ExtensionManager.
-- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS and Umbraco 18, covering Simple vs Advanced modes, Setup Wizard, providers, Umbraco.AI adapters, and section auth.
+- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS and Umbraco 18, covering Simple vs Advanced modes, Setup Wizard, all 7 provider families, 10 settings tabs, Umbraco.AI, and RBAC.
 
 ## Extending & DevOps - Custom Providers
 
-- [Custom Payment Providers](https://YodasMyDad.github.io/Merchello/extending/creating-payment-providers/): Build a custom Merchello payment provider by extending PaymentProviderBase, integrating HostedFields or Widget adapters, handling webhooks idempotently, and testing in the backoffice.
-- [Custom Shipping Providers](https://YodasMyDad.github.io/Merchello/extending/creating-shipping-providers/): Build a custom Merchello shipping provider extending ShippingProviderBase, handle metric packages and currency conversion, map service categories, and avoid live-rate pitfalls.
-- [Custom Tax Providers](https://YodasMyDad.github.io/Merchello/extending/creating-tax-providers/): Build a custom Merchello tax provider extending TaxProviderBase, handle checkout estimates vs committed invoices, configure shipping tax modes, and test in the backoffice.
+- [Custom Payment Providers](https://YodasMyDad.github.io/Merchello/extending/creating-payment-providers/): Build a custom Merchello payment provider extending PaymentProviderBase, integrate HostedFields/Widget adapters, handle webhooks idempotently, and test in Backoffice.
+- [Custom Shipping Providers](https://YodasMyDad.github.io/Merchello/extending/creating-shipping-providers/): Build a custom Merchello shipping provider extending ShippingProviderBase, handle metric packages and fail-closed currency conversion, map service categories, and avoid live-rate pitfalls.
+- [Custom Tax Providers](https://YodasMyDad.github.io/Merchello/extending/creating-tax-providers/): Build a custom Merchello tax provider extending TaxProviderBase, handle checkout estimates vs committed invoices, configure shipping tax modes, and test in Backoffice.
 - [Custom Fulfilment Providers](https://YodasMyDad.github.io/Merchello/extending/creating-fulfilment-providers/): Build a custom Merchello 3PL fulfilment provider extending FulfilmentProviderBase, follow the post-order lifecycle, avoid HttpClient caching anti-patterns, and handle webhooks safely.
 - [Custom Exchange Rate Providers](https://YodasMyDad.github.io/Merchello/extending/creating-exchange-rate-providers/): Implement IExchangeRateProvider to supply custom or real-time currency exchange rates for Merchello storefronts and invoices.
 - [Custom Address Lookup Providers](https://YodasMyDad.github.io/Merchello/extending/creating-address-lookup-providers/): Build a custom checkout address autocomplete provider by extending AddressLookupProviderBase.
@@ -188,29 +165,26 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## API & Architecture - API Reference
 
-- [Storefront API](https://YodasMyDad.github.io/Merchello/api/storefront-api/): Complete Storefront API reference for Merchello baskets, location and currency cookies, product availability, upsells, and customer saved payment methods.
-- [Checkout API Reference](https://YodasMyDad.github.io/Merchello/api/checkout-api/): Complete Merchello Checkout API reference covering headless checkout sequencing, addresses, shipping selection, discounts, rate limits, payments, and post-purchase upsells.
+- [Storefront, Catalog & Downloads API](https://YodasMyDad.github.io/Merchello/api/storefront-api/): Complete Storefront API reference covering baskets (with JS recipes), location/currency cookies, headless catalog & search, customer account portal, upsells, saved payment methods, and HMAC-signed digital downloads.
+- [Checkout API Reference](https://YodasMyDad.github.io/Merchello/api/checkout-api/): Complete Merchello Checkout API walkthrough and endpoint reference covering cookies, headless sequencing, addresses, shipping, discounts, gift cards, accounts, payments, express checkout, and post-purchase upsells.
 - [Admin API](https://YodasMyDad.github.io/Merchello/api/admin-api/): Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
-- [Webhook API](https://YodasMyDad.github.io/Merchello/api/webhook-api/): Reference for Merchello inbound payment and 3PL fulfilment webhooks (security, idempotency, retries) and outbound webhook subscription, signing, and delivery management APIs.
-- [Downloads API](https://YodasMyDad.github.io/Merchello/api/downloads-api/): Authenticated Downloads API endpoints for serving HMAC-SHA256 signed digital product downloads to Umbraco members.
+- [Webhook API](https://YodasMyDad.github.io/Merchello/api/webhook-api/): Reference for Merchello inbound payment and 3PL fulfilment webhooks (including multi-store routes, security, idempotency, retries) and outbound webhook management endpoints.
 - [OpenAPI / Swagger](https://YodasMyDad.github.io/Merchello/api/openapi-swagger/): Explore Merchello's merchello and merchello-storefront OpenAPI documents on Umbraco 17 (Swashbuckle) and Umbraco 18 (Microsoft.AspNetCore.OpenApi) and generate TypeScript clients.
 
 ## API & Architecture - Operations
 
 - [Health Checks](https://YodasMyDad.github.io/Merchello/health-checks/health-checks/): Run built-in Merchello configuration and catalog health checks to detect go-live readiness issues, missing warehouses, unpublished variants, and missing product media.
-- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 20 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 24 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 - [Caching](https://YodasMyDad.github.io/Merchello/caching/caching/): Use Merchello's tag-based ICacheService cache-aside API and multi-server MerchelloCacheRefresher invalidation.
 
 ## API & Architecture - Architecture & Internals
 
-- [Factories](https://YodasMyDad.github.io/Merchello/advanced/factories/): Reference for Merchello's 27 singleton domain entity factories registered in MerchelloBuilderExtensions.Services.cs and how to build custom factories.
+- [Factories](https://YodasMyDad.github.io/Merchello/advanced/factories/): Reference for Merchello's 50 singleton domain entity factories registered in MerchelloBuilderExtensions.Services.cs and MerchelloBuilderExtensions.Mcp.cs, plus custom factory guidelines.
 - [CrudResult Pattern](https://YodasMyDad.github.io/Merchello/advanced/crud-result-pattern/): How Merchello services return business validation errors and warnings without exceptions using CrudResult<T> and CrudResultExtensions.
-- [Entity Relationships](https://YodasMyDad.github.io/Merchello/advanced/entity-relationships/): Complete MerchelloDbContext entity map covering all 53 DbSets, Invoice-Order-Shipment relationships, stock lifecycle, and scaffolded planned tables.
-- [Asset Pipeline](https://YodasMyDad.github.io/Merchello/advanced/checkout-asset-pipeline/): How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, static checkout scripts, and 10 standalone IIFE payment adapters.
-- [Google Auto Discount](https://YodasMyDad.github.io/Merchello/advanced/google-auto-discount/): How Merchello validates Google Shopping Auto Discount (?pv2) JWTs, persists encrypted discount cookies, and applies offers automatically at add-to-basket.
-- [Rate Limiting](https://YodasMyDad.github.io/Merchello/advanced/rate-limiting/): How Merchello protects downloads, UCP protocol endpoints, checkout sign-in, discount codes, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
-- [PDF Generation](https://YodasMyDad.github.io/Merchello/advanced/pdf-generation/): Generate PDF documents in Merchello using PDFsharp through IPdfService and domain services such as customer statements.
-- [Umbraco EF Core Notes](https://YodasMyDad.github.io/Merchello/advanced/umbraco-ef-core/): Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll and nested transactions, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
+- [Entity Relationships](https://YodasMyDad.github.io/Merchello/advanced/entity-relationships/): Complete MerchelloDbContext entity map covering all 86 DbSets across catalog, multi-store, pricing, localization, commerce, DataSync, MCP, and scaffolded 4.x tables.
+- [Asset Pipeline](https://YodasMyDad.github.io/Merchello/advanced/checkout-asset-pipeline/): How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, storefront drop-in widgets, static checkout scripts, and 10 standalone IIFE payment adapters.
+- [Rate Limiting](https://YodasMyDad.github.io/Merchello/advanced/rate-limiting/): How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in, discount codes, gift cards, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
+- [Umbraco EF Core Notes](https://YodasMyDad.github.io/Merchello/advanced/umbraco-ef-core/): Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
 
 ## API & Architecture - Roadmap
 

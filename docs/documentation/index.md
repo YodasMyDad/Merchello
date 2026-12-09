@@ -295,7 +295,7 @@ All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `
 
     ---
 
-    Zero-secret Config Sync (`uSync`, `Deploy`, JSON), `Merchello.Testing` fluent builders, Backoffice UI Extension Manifests, custom discount rules, external `IProductAdapter`s, and 16+ plugin contracts.
+    Zero-secret Config Sync (`uSync`, `Deploy`, JSON), `Merchello.Testing` fluent builders, Backoffice UI Extension Manifests, custom discount rules, external `IProductAdapter`s, and 17 plugin contracts.
 
     [Config Sync &amp; DevOps](extending/config-sync-and-devops.md) &middot; [Automated Testing](extending/automated-testing.md) &middot; [UI Extension Manifests](extending/ui-extension-manifests.md) &middot; [Extension Manager](extending/extension-manager.md)
 

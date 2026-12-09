@@ -1,11 +1,11 @@
 ---
-description: Install Merchello on Umbraco 17 LTS (v2.x) or Umbraco 18 (v3.x) via the Starter Site template or NuGet package, configure Program.cs, and place your first test order.
+description: Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
 ---
 
 # Installing Merchello
 
 <p class="merch-lead">
-  Install Merchello either as a ready-to-run <strong>Starter Site template</strong> or as a <strong>NuGet package</strong> inside an existing Umbraco project. Both options share Umbraco's existing database (SQLite or SQL Server) and run EF Core migrations automatically on startup.
+  Install Merchello as a ready-to-run <strong>Starter Site template</strong> or as a <strong>NuGet package</strong> inside an existing Umbraco project. Both share Umbraco's SQLite or SQL Server database and apply EF Core migrations automatically on startup.
 </p>
 
 ## Which Option Should I Pick?
@@ -16,21 +16,21 @@ description: Install Merchello on Umbraco 17 LTS (v2.x) or Umbraco 18 (v3.x) via
 
     ---
 
-    **Best for:** Brand-new stores, local demos, or learning Merchello patterns quickly.
+    **Best for:** Brand-new stores, demos, or learning Merchello patterns quickly.
 
-    Includes a full Umbraco project with Merchello pre-wired, sample Razor views (Home, Category, Product, Basket), 8 ViewComponents, and pre-exported uSync starter content.
+    Includes a pre-wired Umbraco project with Razor storefront views, 8 ViewComponents, and pre-exported uSync starter content.
 
-    [:octicons-arrow-right-24: Jump to Starter Site instructions](#option-1-starter-site-template-new-projects)
+    [:octicons-arrow-right-24: Starter Site instructions](#option-1-starter-site-template-new-projects)
 
 -   :material-package-variant-plus:{ .lg .middle .merch-icon } **Option 2: NuGet Package**
 
     ---
 
-    **Best for:** Adding ecommerce to an existing Umbraco site or building a custom/headless storefront.
+    **Best for:** Existing Umbraco sites or custom Razor / headless SPA storefronts.
 
-    Adds the Merchello backoffice section, automatic DB migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views while keeping your own Razor/SPA frontend.
+    Adds the Merchello backoffice section, migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views.
 
-    [:octicons-arrow-right-24: Jump to NuGet instructions](#option-2-nuget-package-existing-project)
+    [:octicons-arrow-right-24: NuGet instructions](#option-2-nuget-package-existing-project)
 
 </div>
 
@@ -39,37 +39,25 @@ description: Install Merchello on Umbraco 17 LTS (v2.x) or Umbraco 18 (v3.x) via
 - **.NET 10 SDK** (`net10.0`)
 - **Umbraco 17 LTS (`17.4.0+`)** or **Umbraco 18 (`18.0.0+`)**
 
-Each Merchello major version targets one Umbraco CMS major release line. All 6 NuGet packages (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, and `.StarterSite`) ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
+Each Merchello major version targets one Umbraco major release line. All **10 lockstep NuGet packages** (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, `.Automate`, `.uSync`, `.Deploy`, `.Testing`, and `.StarterSite`) publish together on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
-| Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
+| Merchello Line | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* |
 | --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.4.0` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.4.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
 
 !!! tip "Upgrading an existing v1.x store?"
-    Merchello automatically detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes for user groups, settings import, secret encryption, and providers. Run the pre-flight CLI scanner (`.\scripts\upgrade-v1-to-v2.ps1`) before building and see the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md).
+    Merchello auto-detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes. Run `.\scripts\upgrade-v1-to-v2.ps1` before building and see the [Upgrading Guide (v1.x → 2.x / 3.x)](./upgrading.md).
 
 ## Option 1: Starter Site Template (New Projects)
 
-Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content.
-
-=== "Umbraco 17 LTS (v2.x)"
-
-    ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.4.0
-    dotnet new merchello-starter -n MyStore
-    ```
-
-=== "Umbraco 18 (v3.x)"
-
-    ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@3.4.0
-    dotnet new merchello-starter -n MyStore
-    ```
-
-The template appends `.Web` automatically (`MyStore.Web`). Override the project name with `--projectName`:
+Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content. Install the latest `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18:
 
 ```bash
+# Install the latest Starter Site template (append ::<version> to target a specific 2.x or 3.x release)
+dotnet new install Umbraco.Community.Merchello.StarterSite
+dotnet new merchello-starter -n MyStore
+# Optional: override the default MyStore.Web project name
 dotnet new merchello-starter -n MyStore --projectName MyCustomProjectName
 ```
 
@@ -77,27 +65,19 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` matching your Umbraco major version. If your site uses [Umbraco.AI](https://github.com/umbraco/Umbraco.AI), you can also add the optional `Umbraco.Community.Merchello.AI` companion package. It adds native AI entity adapters, 18 permission-gated Copilot tools across 7 scopes (15 read-only + 3 guarded Backoffice staging tools), and the `MerchelloKnowledgeSet` (requires `Umbraco.AI.Core`).
+Install `Umbraco.Community.Merchello` (pick a `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18) plus any optional companion packages you need:
 
-=== "Umbraco 17 LTS (v2.x)"
+```bash
+# Core ecommerce package (pulls .Core, .Core.Sqlite, and .Core.SqlServer transitively)
+dotnet add package Umbraco.Community.Merchello
 
-    ```bash
-    dotnet add package Umbraco.Community.Merchello --version 2.4.0
-
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
-    dotnet add package Umbraco.AI --version 17.*
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
-    ```
-
-=== "Umbraco 18 (v3.x)"
-
-    ```bash
-    dotnet add package Umbraco.Community.Merchello --version 3.4.0
-
-    # Optional: Umbraco.AI integration (install alongside Umbraco.AI matching your Umbraco major version)
-    dotnet add package Umbraco.AI --version 18.*
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
-    ```
+# Optional companion packages (match your Merchello major version: 2.x for Umbraco 17, 3.x for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello.AI       # 6 entity adapters, 25 RBAC Copilot tools (22 read + 3 staging), KnowledgeSet
+dotnet add package Umbraco.Community.Merchello.Automate # 36 store-aware triggers & 30 actions for Umbraco Automate
+dotnet add package Umbraco.Community.Merchello.uSync    # Zero-PII/zero-secret store config sync
+dotnet add package Umbraco.Community.Merchello.Deploy   # Umbraco Deploy UDI artifact connector
+dotnet add package Umbraco.Community.Merchello.Testing  # Test project only: fluent builders & InMemoryMerchelloTestHost
+```
 
 ### Register in `Program.cs`
 
@@ -125,30 +105,22 @@ app.UseUmbraco()
 await app.RunAsync();
 ```
 
-1.  Optional: pass external `pluginAssemblies` to `.AddMerchello(pluginAssemblies)` if custom providers live in assemblies not yet loaded at startup.
+1.  Pass external `pluginAssemblies` to `.AddMerchello(pluginAssemblies)` if custom providers live in assemblies not yet loaded at startup.
 
 !!! info "Shared database: no extra connection string needed"
-    Merchello shares Umbraco's database (SQLite or SQL Server) via `UseUmbracoDatabaseProvider` and creates its own prefixed tables automatically on first boot.
+    Merchello shares Umbraco's SQLite or SQL Server database via `UseUmbracoDatabaseProvider` and creates its prefixed EF Core tables automatically on first boot.
 
 ??? info "What `AddMerchello()` registers under the hood"
-    `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent (duplicate calls are ignored) and wires up:
+    `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent and registers:
 
-    - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 18 `Merchello:*` configuration sections (including `Merchello:Mcp` and `Merchello:DataSync`).
-    - **Services & factories:** All application services, singleton domain factories, `ExtensionManager` (12 plugin interfaces), built-in MCP server services (OAuth 2.1 + PKCE, scoped API keys, 63 MCP tools, 7 resources, 8 prompts, guarded proposal engine), and outbound SSRF-safe `HttpClient`s.
-    - **Startup & security handlers:**
-        1. `RunMerchMigration`: applies SQLite or SQL Server EF Core migrations.
-        2. `EnsureBuiltInPaymentProvidersHandler`: ensures the Manual Payment provider is enabled so Purchase Order works immediately.
-        3. `EnsureAdminSectionAccessHandler`: grants the `Merchello.Section` section to the built-in `Administrators` group once on first run.
-        4. `EnsureMerchelloPermissionsHandler`: performs a one-time idempotent backfill granting all 18 granular `Merchello.*` permissions to existing `Merchello.Section` user groups on upgrade.
-        5. `MerchelloUserGroupPrivilegeGuardHandler`: prevents non-Administrator users from escalating Merchello permissions or refund caps when saving User Groups.
-        6. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
-        7. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
-    - **Virtual routing:** Registers `ProductContentFinder` (when `EnableProductRendering` is `true`) for root-level product URLs and `CheckoutContentFinder` (when `EnableCheckout` is `true`) for `/checkout/*`.
-    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence & DataSync progress hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and 20 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
+    - **Database & config:** `MerchelloDbContext` and 17 `IOptions<T>` types (18 bindings across `Merchello:*`, incl. `DataSync`, `Mcp`, `Authorization`).
+    - **Services, factories & plugins:** Application services, **50** singleton domain factories, `ExtensionManager` (**17** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 63 tools, 7 resources, 8 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
+    - **Startup & security handlers:** `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler` (enables Manual/Purchase Order), `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler` (idempotent 18-verb backfill), `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, and `LogStoreConfigurationDiagnosticsHandler`.
+    - **Routing, host & jobs:** Optional `ProductContentFinder`/`CheckoutContentFinder`, `SectionAccessMerchello` + granular RBAC policies, 3 ASP.NET rate limiters (`downloads`, `ucp`, `mcp-oauth`), OpenAPI docs (`merchello`, `merchello-storefront`), SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and **24** hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 
-`appsettings.json` is for **infrastructure, routing, and secrets** only. You do not need to duplicate store name, currency, tax display, or checkout branding in `appsettings.json`. For a fresh local install, a minimal `"Merchello"` section is all you need:
+`appsettings.json` holds **infrastructure, routing, and secrets** only — all merchant settings (store identity, base currency, tax display, policies, checkout branding, Store Mode) live in Backoffice (**Merchello > Store Settings**; see [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](./configuration-reference.md)). For local development:
 
 ```json
 {
@@ -158,21 +130,16 @@ await app.RunAsync();
 }
 ```
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `InstallSeedData` | `false` | Shows the **Install Sample Data** panel on the Merchello backoffice root workspace (dev/testing only; disable in production). |
-| `DownloadTokenSecret` | `""` | Required in production only if you sell digital products (set via environment variables or Key Vault; see [Configuration Reference](./configuration-reference.md)). |
-
-**Single source of truth for store settings:** All merchant-facing settings (store identity, base currency (`StoreCurrencyCode`), default shipping country, display toggles (`DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`), policies, checkout branding, email sender/theme, and **Store Mode**: **Simple Mode** for single-location stores or **Advanced Mode** for multi-warehouse/3PL setups) are configured once in the first-run **Setup Wizard** and managed under **Merchello > Settings** (persisted in `MerchelloStore`). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](./configuration-reference.md).
+- `InstallSeedData` (`false` by default): enables dev sample seeding (**never enable in production**).
+- `DownloadTokenSecret` (`""` by default): required in production only for digital products (min 32 chars via env vars / Key Vault).
 
 !!! warning "Choose your base currency carefully"
-    All product prices and basket amounts are stored in your store's base currency (`StoreCurrencyCode`, chosen during the Setup Wizard) and converted on-the-fly for display currency (see [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)). Merchello locks the base currency once your first order is created.
+    Product prices and baskets store amounts in `StoreCurrencyCode` (chosen during Setup Wizard) and convert on the fly for display ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)). Merchello locks `StoreCurrencyCode` permanently once your first invoice exists.
 
-## First-Run Setup
+## First-Run Quickstart
 
-1. **Boot the app** (`dotnet run`) and complete the Umbraco install wizard.
-2. **Verify backoffice access:** The built-in **Administrators** group receives **Merchello** section access automatically on first run. For any other user groups (Editors, Store Managers, or API service users), go to **Users > User Groups**, enable **Merchello** under **Allowed Sections**, select the desired **Merchello permissions** (and optional store-currency Refund Cap), and save. See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
-3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location streamlined UI) with a guided Setup Wizard and a Getting Started checklist on the Overview dashboard. You can switch to **Advanced Mode** (multi-warehouse, suppliers, 3PL fulfilment) anytime under **Merchello > Settings**.
+1. **Boot & verify access:** Run `dotnet run`, finish Umbraco setup, and verify non-Admin groups have **Merchello** enabled under **Users > User Groups** with desired `Merchello.*` permissions ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
+2. **Run the Setup Wizard:** Open the **Merchello** section to configure Simple vs Advanced Mode, currency, tax defaults, and initial shipping (or click **Set up with AI** to use `/merchello/mcp`).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -196,16 +163,12 @@ await app.RunAsync();
 
 ![Merchello Overview Dashboard and Getting Started Checklist](../assets/screenshots/backoffice-overview.png){ loading=lazy }
 
-<figcaption><strong>Merchello Overview Dashboard:</strong> Re-launch the Setup Wizard anytime, track store readiness in the Getting Started checklist, and monitor monthly orders, revenue, products, and customers.</figcaption>
+<figcaption><strong>Merchello Overview Dashboard:</strong> Re-launch the Setup Wizard anytime, track readiness in the Getting Started checklist, and monitor monthly store KPIs.</figcaption>
 </figure>
 </div>
 
-4. **Import starter content (Starter Site template only):** Open **Settings > uSync** and run an import to load the sample document types, templates, and content tree (`Home`, `Clothing`, `Accessories`, `Bags & Totes`, `Digital Products`, `Basket`).
-5. **Install sample data (optional, dev only):** Check **Install sample store data** on Step 5 of the Setup Wizard, or open the **Merchello** root node (`Merchello > Settings`) and click **Install Sample Data**. The panel disappears automatically once seeding finishes (and skips safely if products already exist; see [Seed Data](./seed-data.md)). Seeded collections use deterministic IDs matching the Starter Site's uSync categories, so all category pages populate automatically.
-6. **Place a test order:** Browse your storefront, open a product page (e.g. `/classic-cotton-t-shirt` with Simple Mode seed data, or `/classic-cotton-tee` in Advanced Mode), add an item to the basket, and head to `/checkout`. At payment, select **Purchase Order** and enter any test PO number (such as `PO-2026-0042`) to complete the order. *(The pre-enabled Manual Payment provider exposes **Purchase Order** in checkout by default, while **Manual Payment** itself is reserved for backoffice recording of cash, check, and bank transfers.)*
-
-!!! info "Adding Merchello to a brand-new empty Umbraco site?"
-    Umbraco only executes custom `IContentFinder` routes (such as `/checkout` and virtual root-level product URLs) once the site has **at least one published Umbraco content node**. Until then, Umbraco displays its default *No Published Content* screen on frontend URLs (while `/umbraco` backoffice and `/api/merchello/storefront/*` REST APIs work immediately).
+3. **Starter content & sample data (dev only):** For the Starter Site template, run **Settings > uSync** import (see [Starter Site Walkthrough](./starter-site-walkthrough.md)) and optionally enable sample data on Step 5 of the Setup Wizard or under **Store Settings** (see [Seed Data](./seed-data.md)).
+4. **Place a test order:** Open a product page, add to basket, visit `/checkout`, and complete payment with **Purchase Order** (any PO number, e.g. `PO-2026-0042`). *(Note: Umbraco executes custom `IContentFinder` routes like `/checkout` and product URLs only after at least one published Umbraco content node exists; `/umbraco` and `/api/merchello/*` work immediately.)*
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -233,11 +196,8 @@ await app.RunAsync();
 </figure>
 </div>
 
-!!! warning "Never install seed data in production"
-    Keep `InstallSeedData` set to `false` in staging and production environments.
-
-!!! tip "Setting up or coding with Claude, ChatGPT, or Cursor?"
-    Merchello publishes machine-readable docs at `/llms.txt` and `/llms-full.txt`, ships an installable Agent Skill (`skills/merchello-umbraco-setup/`), and includes a **Built-In MCP Server** (`/merchello/mcp`) that can walk you through store setup, stage DataSync catalog imports, and guide zero-secret payment setup. See [Developer Setup with AI](../ai/developer-setup-with-ai.md) and [Built-In MCP Server](../ai/mcp-server.md).
+!!! tip "Coding or setting up with Claude, ChatGPT, or Cursor?"
+    Merchello publishes `/llms.txt` and `/llms-full.txt`, ships an Agent Skill (`skills/merchello-umbraco-setup/`), and includes a **Built-In MCP Server** (`/merchello/mcp`). See [Developer Setup with AI](../ai/developer-setup-with-ai.md) and [Built-In MCP Server](../ai/mcp-server.md).
 
 ## Next Steps
 
@@ -247,19 +207,19 @@ await app.RunAsync();
 
     ---
 
-    Understand what lives in Umbraco vs Merchello and explore the 12 pluggable extension points.
+    Understand Umbraco vs Merchello boundaries and explore all 17 pluggable extension points.
 
 -   :material-hammer-wrench:{ .lg .middle .merch-icon } **[Build Your Store](./build-your-store.md)**
 
     ---
 
-    Step-by-step code walkthrough to build category, product, mini-cart, and basket pages on your site.
+    Step-by-step code walkthrough for category, product, mini-cart, and basket pages.
 
 -   :material-storefront-outline:{ .lg .middle .merch-icon } **[Starter Site Walkthrough](./starter-site-walkthrough.md)**
 
     ---
 
-    Visual tour of the controllers, Razor views, ViewComponents, and routing inside `Merchello.Site`.
+    Guided tour of controllers, Razor views, ViewComponents, and routing in `Merchello.Site`.
 
 -   :material-check-decagram-outline:{ .lg .middle .merch-icon--emerald } **[Go-Live Checklist](./go-live-checklist.md)**
 

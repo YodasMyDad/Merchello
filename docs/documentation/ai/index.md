@@ -15,7 +15,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 
     Use Umbraco's native **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly inside Merchello products, orders, customer segments, discounts, emails, and upsells—backed by 6 entity adapters, 25 permission-gated tools, and 7 scopes.
 
-    [:octicons-arrow-right-24: Overview & Installation](umbraco-ai.md) &nbsp;&middot;&nbsp; [Entity Adapters](umbraco-ai-entity-adapters.md) &nbsp;&middot;&nbsp; [Copilot Tools & Knowledge Set](umbraco-ai-copilot-tools.md)
+    [:octicons-arrow-right-24: Overview, Adapters & Copilot Tools](umbraco-ai.md) &nbsp;&middot;&nbsp; [Entity Adapters](umbraco-ai.md#entity-adapters-prompts) &nbsp;&middot;&nbsp; [Copilot Tools & Knowledge Set](umbraco-ai.md#copilot-tools-scopes-knowledge-set)
 
 -   :material-shield-lock-outline:{ .lg .middle .merch-icon } **Built-In OAuth 2.1 MCP Server**
 

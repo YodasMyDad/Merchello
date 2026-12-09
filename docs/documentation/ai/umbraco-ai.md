@@ -1,43 +1,38 @@
 ---
-title: Umbraco.AI Overview & Installation
-description: Install and configure Umbraco.Community.Merchello.AI for contextual Copilot tools, Prompt editing on products/discounts/emails/upsells, and MerchelloKnowledgeSet on Umbraco 17 LTS and 18.
+title: Umbraco.AI Integration
+description: Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, TipTap & Element Type prompts, 25 RBAC-gated Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
 ---
 
 # Umbraco.AI Integration
 
-Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS and Umbraco 18, allowing editors and merchants to use Umbraco's **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the exact same UX as native Umbraco CMS content.
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS and Umbraco 18 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
 
 ## Two-Layer Zero-Coupling Architecture
 
-Integration is split cleanly into two layers so core Merchello has **zero runtime dependency** on Umbraco.AI:
+Core Merchello has **zero runtime dependency** on Umbraco.AI:
 
 1. **`Umbraco.Community.Merchello` (Built-In Frontend Support):**
-   - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/` (`Products`, `Orders`, `Customer Segments`, `Discounts`, `Emails`, `Upsells`). When Umbraco.AI is not installed, Umbraco's extension registry safely ignores them.
-   - Exposes Umbraco 17.8+ reactive workspace identity (`unique`, `name`, `UmbEntityContext`) and `UMB_CONTENT_WORKSPACE_CONTEXT` / `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT` primitives on the Product workspace so `Umbraco.AI.Prompt` attaches to product fields, TipTap descriptions, and custom Element Type properties automatically.
-   - Provides `en` localization labels and descriptions (`uaiToolScope_*`) for Merchello's AI tool scopes.
+   - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
+   - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
+   - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
+   - Provides `en` localization keys (`uaiToolScope_*`) for Merchello's tool scopes.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
-   - Registers 6 backend `IAIEntityAdapter` implementations (including Product Type subtypes for Prompt scoping).
-   - Auto-registers **7 `AIToolScopeBase` scopes** and **25 permission-gated `AIToolBase` commerce tools** (22 read-only + 3 guarded Backoffice staging tools sharing Merchello's MCP proposal & DataSync guardrails).
-   - Auto-registers **`MerchelloKnowledgeSet`** (`id: "merchello"`), supplying Merchello's domain model, pricing/multi-currency rules, SEO conventions, and zero-secret setup rules to LLMs on demand.
+   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping).
+   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
 
-## Version Compatibility
+## Compatibility & Installation
 
 | `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
 | --- | --- | --- |
 | **`2.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
 | **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
 
-## Installation
-
-Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to enable:
-
 === "Umbraco 17 LTS (Merchello 2.x)"
 
     ```bash
     dotnet add package Umbraco.AI --version 17.*
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.4.0
-
-    # Optional add-ons
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.*
+    # Optional add-ons:
     dotnet add package Umbraco.AI.Prompt --version 17.*
     dotnet add package Umbraco.AI.Agent.Copilot --version 17.*
     ```
@@ -46,27 +41,91 @@ Install `Umbraco.Community.Merchello.AI` matching your Merchello major version a
 
     ```bash
     dotnet add package Umbraco.AI --version 18.*
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.4.0
-
-    # Optional add-ons
+    dotnet add package Umbraco.Community.Merchello.AI --version 3.*
+    # Optional add-ons:
     dotnet add package Umbraco.AI.Prompt --version 18.*
     dotnet add package Umbraco.AI.Agent.Copilot --version 18.*
     ```
 
-!!! note "Install `Umbraco.AI` alongside `Umbraco.Community.Merchello.AI`"
-    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts so it stays decoupled from specific database or LLM provider packages. Your host site must install `Umbraco.AI` (plus at least one AI provider package such as `Umbraco.AI.OpenAI` or `Umbraco.AI.Anthropic`) to supply runtime services and persistence.
+!!! note "Host dependencies & automatic composition"
+    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello adapter/tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
 
-## Automatic Composition & Singleton DI Safety
+---
 
-No manual `Program.cs` registration is required:
+## Entity Adapters & Prompts
 
-- `MerchelloAIComposer` automatically invokes `builder.AddMerchelloAI()` during Umbraco startup to register the 6 backend entity adapters and `IMerchelloAIToolAuthorizer`.
-- Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` automatically via `IDiscoverable`.
-- Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello AI adapter and tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per invocation—preventing captive scoped DbContext bugs.
+Entity adapters let Prompts and Contextual Copilot inspect the open Merchello record and — for editorial entities — stage property updates into the open form for review before clicking **Save** (**no direct DB writes**; normal Backoffice write permissions apply on save). `MerchelloOrderEntityAdapter` redacts payment tokens, webhook secrets, and raw gateway payloads.
 
-## Deep-Dive Guides
+| Entity | Alias | Backend Adapter | Contextual Read | Staged Edits & Save | Prompt Subtypes |
+| --- | --- | --- | --- | --- | --- |
+| **Products** | `merchello-products` | `MerchelloProductEntityAdapter` | Root metadata, TipTap description, SEO, options, variants, Element Type properties | Yes (`rootName`, `description`, `pageTitle`, `metaDescription`, `rootUrl`, `canonicalUrl`, feed fields, Element Type properties) | **Yes** (by Merchello Product Type) |
+| **Orders / Invoices** | `merchello-orders` | `MerchelloOrderEntityAdapter` | Invoice number, totals (presentment & store), payment status, orders, line items *(zero secrets)* | Read-only (financial ledger protection) | — |
+| **Customer Segments** | `merchello-customers` | `MerchelloCustomerEntityAdapter` | Segment name, type (`Manual`/`Automated`), criteria, match mode, member count | Read-only | — |
+| **Discounts** | `merchello-discounts` | `MerchelloDiscountEntityAdapter` | Rules, method (`Code`/`Automatic`), schedule, usage limits, status | Yes (`name`, `description`, `code`, `value`, `feedAutoDiscountName`) | — |
+| **Emails** | `merchello-emails` | `MerchelloEmailEntityAdapter` | Topic, template path, enabled state, delivery stats | Yes (`name`, `subjectExpression`, `description`) | — |
+| **Upsells** | `merchello-upsells` | `MerchelloUpsellEntityAdapter` | Trigger rules, placements, status, analytics summary | Yes (`name`, `heading`, `message`, `description`) | — |
 
-- **[Entity Adapters & Prompts](umbraco-ai-entity-adapters.md):** Supported entities, editable vs read-only properties, Product Type subtypes, TipTap & Element Type editing, and workspace context mechanics.
-- **[Copilot Tools, Scopes & Knowledge Set](umbraco-ai-copilot-tools.md):** Complete reference for all 25 tools, 7 permission scopes, RBAC enforcement, guarded setup staging, and `MerchelloKnowledgeSet`.
-- **[Built-In MCP Server](mcp-server.md):** Connecting external clients (Claude, ChatGPT, Cursor) over OAuth 2.1 + PKCE.
-- **[Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md):** Configuring Umbraco User Group permissions consumed by `IMerchelloAIToolAuthorizer`.
+**Recommended Prompt Recipes:**
+
+- **SEO Title & Meta (`merchello-products`):** read `rootName`, `description`, variant attributes, `shoppingFeedBrand` → 50–60 char `pageTitle` and 140–160 char `metaDescription`.
+- **Product Copy (`merchello-products`, Physical subtype):** turn specs/Element Type attributes into semantic HTML for the TipTap `description` field.
+- **Abandoned Cart Subject (`merchello-emails`):** craft `subjectExpression` preserving Merchello merge tokens.
+- **Upsell Pitch (`merchello-upsells`):** refine `heading` and `message` for Product Page, Checkout Bump, or Post-Purchase placement.
+- **Order Support Summary (`merchello-orders`, Copilot):** summarize split-warehouse orders, payment balance, and outstanding shipments.
+
+---
+
+## Copilot Tools, Scopes & Knowledge Set
+
+All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page), accept optional `storeKey`/`storeId` multi-store filtering, and enforce live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
+
+1. Verifies `Merchello.Section` access and per-store User Group access.
+2. Verifies the exact required `Merchello.*` capability verb.
+3. Prunes cross-entity fields when secondary permissions are absent (e.g., `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`).
+
+### Read-Only Commerce Scopes (6 Scopes / 22 Tools)
+
+| Scope ID | Required Permission | Tools |
+| --- | --- | --- |
+| `merchello-analytics-read` | `Reports.Read` *(or `Settings.Read` for overview)* | `merchello_get_store_overview` (KPIs, currency, today's orders, outstanding/overdue), `merchello_get_sales_analytics` (gross sales, returning rate, fulfilled/total over window) |
+| `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts`, `merchello_get_datasync_overview`, `merchello_list_markets` (regional Markets, currencies, rounding) |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts`, `merchello_get_draft_order`, `merchello_search_draft_orders`, `merchello_search_subscriptions` |
+| `merchello-customers-read` | `Merchello.Customers.Read` *(+ `Orders.Read` for orders)* | `merchello_search_customers` (non-anonymized), `merchello_get_customer` (profile, tags, flags, lifetime spend, segments, optional `recentOrders`) |
+| `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_discounts`, `merchello_get_gift_card` (balance, status, ledger), `merchello_search_gift_cards` |
+| `merchello-setup-read` | `Settings.Read` *(or `Providers.Manage` for providers)* | `merchello_get_setup_status`, `merchello_get_health_checks`, `merchello_get_providers_overview` *(secrets masked)*, `merchello_list_stores` (Multi-Store) |
+
+### Opt-In Guarded Staging Scope (`merchello-setup-stage`, 3 Tools)
+
+Separated from read scopes so admins explicitly control which agents can propose changes. Delegates to `IMcpProposalService` / `IDataSyncService` with `CredentialKind = "copilot"`, inheriting all **[10 MCP write guardrails](mcp-server.md#security-architecture-10-write-guardrails)**:
+
+| Tool ID | Required Permission | Guarded Workflow |
+| --- | --- | --- |
+| `merchello_stage_store_setup` | `Merchello.Settings.Write` | Stages settings, tax groups, warehouses, or flat-rate shipping as a `Pending` Backoffice Proposal with diff preview and typed confirmation (`APPLY SETUP`). |
+| `merchello_stage_product_import` | `Merchello.Catalog.Write` | Stages structured products or CSV rows into an uncommitted `DataSyncSession` for review and Commit/Revert in **Merchello > Import & Export**. |
+| `merchello_stage_provider_handoff` | `Merchello.Providers.Manage` | Hard-rejects any secret/API key in tool input; stages non-sensitive provider fields and returns a Backoffice Handoff link where the merchant enters secrets into encrypted storage. |
+
+!!! warning "Secrets are hard-rejected in Copilot chat"
+    Never paste Stripe keys, PayPal secrets, carrier tokens, or SMTP passwords into Copilot — `merchello_stage_provider_handoff` rejects sensitive keys/patterns immediately before anything reaches proposals or audit logs.
+
+### Merchello Commerce Knowledge Set (`MerchelloKnowledgeSet`, `id: "merchello"`)
+
+Auto-discovered by Umbraco.AI; provides four on-demand domain modules to Prompts and Copilot:
+
+1. **`catalog-and-variants`** — `ProductRoot` vs `Product` variants, `IsVariant` vs add-on options, digital products, TipTap HTML and SEO length guidelines (`pageTitle` 50–60 chars, `metaDescription` 140–160 chars).
+2. **`orders-payments-fulfilment`** — `Invoice` (+ `Source`) vs multi-warehouse `Order`s, `IPaymentService.CalculatePaymentStatus()` source of truth, stock reserve/allocate/release lifecycle.
+3. **`pricing-currency-promotions`** — store vs presentment currency, locked `PricingExchangeRate`, discount methods/categories, upsell placements, email templates.
+4. **`setup-datasync-and-mcp-handoff`** — zero-secret handoff rules, diff-previewed proposals, DataSync sessions, Store Settings single-owner model.
+
+### Configuring Tool Scopes in Backoffice
+
+1. In the **AI** section, edit your **Copilot** or custom **Agent**.
+2. Enable only the read scopes that role needs (e.g., `Merchello Catalog (Read)` + `Merchello Analytics (Read)` for merchandisers).
+3. Enable **`Merchello Setup & Import (Staged)`** (`merchello-setup-stage`) only on admin agents whose users hold `Settings.Write`, `Catalog.Write`, or `Providers.Manage`.
+4. Attach the **`Merchello Commerce`** knowledge set.
+
+## Related Guides
+
+- [Built-In MCP Server & 10 Guardrails](mcp-server.md)
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Element Type Properties on Products](../products/element-type-properties.md)
+- [Backoffice UI Overview](../backoffice/backoffice-overview.md)

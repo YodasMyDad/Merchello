@@ -152,8 +152,7 @@ Content-Type: application/json
 
 ## Related Topics
 
-- [Customer Management](./customer-management.md)
-- [Customer Segments](./customer-segments.md)
+- [Customers & Segments](./customer-management.md)
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Notification System](../notifications/notification-system.md)

@@ -30,7 +30,7 @@ Display and invoice creation query `IExchangeRateCache` in **opposite directions
 | Invoice creation (checkout) | `GetRateQuoteAsync(presentment, store)` = `1.25` (`GBP → USD`) | `Round(storeAmount / pricingRate)` | `$120.00 / 1.25 = £96.00` |
 | Reporting (`*InStoreCurrency`) | Locked `Invoice.PricingExchangeRate` = `1.25` | `Round(presentmentAmount * pricingRate)` | `£96.00 * 1.25 = $120.00` |
 
-See [architecture.md (Section 4)](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#4-multi-currency--tax-inclusive-display) for the complete worked example and tax-inclusive math.
+See [architecture.md (Section 4)](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#4-multi-currency-price-lists--store-isolation) for the complete worked example and tax-inclusive math.
 
 ## Rate Locking at Invoice Creation
 
@@ -75,7 +75,7 @@ All subsequent invoice edits, payments, and refunds use this locked rate so the 
 
 ## Store Currency Equivalents
 
-Reporting queries sum the `*InStoreCurrency` fields across `Invoice`, `Order`, and `LineItem` without historical FX lookups (see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#multi-currency-fields-matrix)):
+Reporting queries sum the `*InStoreCurrency` fields across `Invoice`, `Order`, and `LineItem` without historical FX lookups (see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#4-multi-currency-price-lists--store-isolation)):
 
 | Entity | Presentment Field | Store Currency Reporting Field |
 |--------|-------------------|--------------------------------|

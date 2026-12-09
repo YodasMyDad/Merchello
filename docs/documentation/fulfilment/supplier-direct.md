@@ -105,5 +105,5 @@ Configure per-supplier delivery settings in the backoffice (**Merchello > Suppli
 
 - [Fulfilment System Overview](fulfilment-overview.md): provider resolution, retry schedule, and background jobs
 - [ShipBob Integration](shipbob.md): REST 3PL fulfilment with webhook tracking
-- [Suppliers](../store-configuration/suppliers.md): managing suppliers and linked warehouses
+- [Warehouses & Suppliers](../store-configuration/warehouses.md): managing suppliers and linked warehouses
 - [Email System](../email/email-overview.md): configuring the `fulfilment.supplier_order` email template
