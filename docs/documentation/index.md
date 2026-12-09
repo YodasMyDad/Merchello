@@ -263,9 +263,9 @@ All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `
 
     ---
 
-    Run multiple regional brands, exact per-currency fixed Price Lists (`£19.99`/`$24.99`/`€22.99`), Gross/Net VAT with B2B exemption stripping, and localized URLs (`hreflang`) from one Umbraco install.
+    Run multiple regional brands, per-store checkouts, exact per-currency fixed Price Lists (`£19.99`/`$24.99`/`€22.99`), Gross/Net VAT with B2B exemption stripping, and localized URLs (`hreflang`) from one Umbraco install.
 
-    [Multi-Store](global-commerce/multi-store.md) &middot; [Markets &amp; Price Lists](global-commerce/markets-and-price-lists.md) &middot; [Multi-Language](global-commerce/multi-language.md) &middot; [Tax](tax/tax-overview.md)
+    [Multi-Store Setup](global-commerce/multi-store.md) &middot; [Storefront &amp; Routing](global-commerce/multi-store-storefront.md) &middot; [Markets &amp; Price Lists](global-commerce/markets-and-price-lists.md) &middot; [Multi-Language](global-commerce/multi-language.md) &middot; [Tax](tax/tax-overview.md)
 
 -   :material-shopping-outline:{ .lg .middle .merch-icon } **Catalog, Subscriptions &amp; Widgets**
 

@@ -32,11 +32,13 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets**.
-2. Click **Create Market**, choose a **Name** &amp; **Alias** (e.g., `European Union`, `eu`), select covered **Countries** (`DE`, `FR`, `NL`, `BE`, etc.), pick the **Currency** (`EUR`), optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
+In multi-store installations, Markets and Price Lists are **scoped per store**—select the target store in the sidebar **Active Store** switcher first.
+
+1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets &amp; Price Lists**.
+2. Click **Create Market**, enter a **Name** (the **Alias** auto-slugifies, e.g., `European Union` &rarr; `european-union`), add covered **Countries** using the Country picker dropdown (rendered as removable chips), pick the **Currency** from the dropdown, optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
 3. Switch to the **Price Lists** tab to create fixed per-currency or B2B price lists:
-   - Assign a Price List to a **Market**, a **Customer Segment**, or an **Umbraco Member Group** (B2B/VIP tiers).
-   - Enter exact SKU prices directly in the inline grid, including optional `CompareAtPrice` and `MinQuantity` bulk breaks.
+   - Assign a Price List to a **Market** (dropdown), a **Customer Segment** (dropdown), or an **Umbraco Member Group** (B2B/VIP tiers).
+   - Select any Price List and use **Select Product Variant...** (Merchello's built-in Product Picker modal) to add exact SKU price overrides with optional `CompareAtPrice` and `MinQuantity` bulk breaks. Saved overrides display the product name and SKU directly in the table.
 
 !!! tip "Zero Impact on Existing Single-Currency Stores"
     If no Markets or Price Lists are created, Merchello falls back automatically to your store's base prices and live `ICurrencyConversionService` FX rates with zero configuration overhead.
@@ -64,7 +66,8 @@ var resolved = await priceResolutionService.ResolveProductPriceAsync(
 
 ## Related Guides
 
-- [Multi-Store Guide](multi-store.md)
+- [Multi-Store Overview &amp; Backoffice Setup](multi-store.md)
+- [Multi-Store Storefront, Routing &amp; Checkout](multi-store-storefront.md)
 - [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)
 - [Tax Overview (Gross &amp; Net)](../tax/tax-overview.md)
 - [Price Display](../storefront/price-display.md)

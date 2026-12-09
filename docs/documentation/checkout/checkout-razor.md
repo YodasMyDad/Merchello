@@ -10,7 +10,7 @@ Merchello's checkout views live in its Razor Class Library (`~/App_Plugins/Merch
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Settings** (**Store**, **Checkout**, and **Policies** tabs):
+Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Store Settings** (**Store**, **Checkout**, and **Policies** tabs; in multi-store setups, click **Customize Checkout** directly from **Merchello → Stores**):
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -32,7 +32,7 @@ Configure store branding, colors, fonts, legal policies, and consent checkboxes 
 
 ### Level 2: Custom Analytics & Tracking Scripts
 
-Set **Custom Script URL** in **Merchello → Settings → Checkout** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
+Set **Custom Script URL** in **Merchello → Store Settings → Checkout** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
 
 ```javascript
 // wwwroot/js/checkout-analytics.js
@@ -136,7 +136,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ## Next Steps
 
-- [Checkout Flow, Session & Authentication](./checkout-flow.md)
+- [Checkout Flow, Session & Authentication](./checkout-flow.md) · [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)
 - [Express Checkout](./express-checkout.md)
 - [Store Settings & Modes](../store-configuration/store-settings.md) & [Configuration Reference](../getting-started/configuration-reference.md)
 - [Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md)

@@ -55,6 +55,14 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 !!! warning "Protect API User Credentials"
     Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
 
+### Multi-Store Scoping (`X-Merchello-Store`)
+
+On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API calls to target a specific store:
+
+- **Default behavior:** If omitted, requests resolve to the default store (or the user's first accessible store if the default store is restricted to another User Group).
+- **Cross-store aggregate reads:** Pass `X-Merchello-Store: all` on supported list/reporting endpoints (such as `GET /orders`) when the caller has access to 2+ stores.
+- **Strict isolation errors:** Targeting an unknown or archived store returns **`404 Not Found`**; targeting a store outside your User Group's `AllowedUserGroupKeys` returns **`403 Forbidden`**; saving `PUT /settings` with a mismatched `StoreKey` returns **`409 Conflict`**. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
+
 ---
 
 ## Pagination, Filtering & Error Conventions

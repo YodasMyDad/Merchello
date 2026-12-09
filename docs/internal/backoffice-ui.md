@@ -26,7 +26,7 @@ Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/sr
 ## 4. Property Actions & Entity Pickers
 
 - **Product fields:** Host inside `<umb-property-dataset .value=${...} @change=${...}>`, render `<umb-property alias="..." label="..." property-editor-ui-alias="..." .config=${[]}>`, keep `alias` identical across DTO, dataset, and `propertyAction` manifests (`forPropertyEditorUis`).
-- **Entity inputs:** Prefer `umb-input-{document,media,document-type,media-type,language}` and `umb-user-group-input` over custom pickers.
+- **Entity inputs & zero-GUID rule (CRITICAL):** Never ask merchants or editors to find and paste raw GUIDs anywhere in the Backoffice UI. Prefer `umb-input-{document,media,document-type,media-type,language}`, `umb-user-group-input`, `MERCHELLO_PRODUCT_PICKER_MODAL`, or populated `<uui-select>` dropdowns over text inputs.
 
 ## 5. Tokens & Status Badge Contrast (CRITICAL)
 
@@ -46,7 +46,7 @@ Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/sr
 
 - **Grouped Sidebar (`src/section/manifest.ts`):** 4 native `sectionSidebarApp` (`kind: "menu"`) groups (**Sales**, **Catalog & Marketing**, **Logistics** [reactive `Merchello.Condition.StoreMode`], **Configuration & Developer**).
 - **Zero-Empty-Group RBAC Invariant:** Every group's `Merchello.Condition.Permission` `match`/`matchAny` MUST equal the **exact union** of its child `menuItem` verbs (`src/section/manifest.test.ts`).
-- **Multi-Store Switcher:** Hidden in single-store mode; when multiple stores exist, store switching dispatches `merchello:before-store-change` (interceptable by `MerchelloSaveShortcutController` when dirty) and propagates `X-Merchello-Store` header on API requests.
+- **Multi-Store Switcher & Configuration Order:** Under **Configuration & Developer**, `Stores` (`500`) sits above `Store Settings` (`450`, always editing the active store with headline/save-button store naming and an `All Stores` store-picker guard). The sidebar **Active Store** switcher stays hidden in single-store mode; when multiple stores exist, store switching dispatches `merchello:before-store-change` (interceptable by `MerchelloSaveShortcutController` when dirty), emits `merchello:store-changed`, propagates `X-Merchello-Store` on API requests, and reconnects SignalR hubs with `?storeId=`.
 - **Trees:** Manage state in tree context managers, preserve `ancestors`, reload via `UmbRequestReload{ChildrenOf,StructureFor}EntityEvent`.
 
 ## 8. Routing, Manifests & Workspace Edge Cases

@@ -28,7 +28,7 @@ await fetch('/api/merchello/storefront/currency', {
 });
 ```
 
-For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`) → `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
+For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`; include `X-Merchello-Store` on multi-store sites) → `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
 
 ## `IStorefrontContextService` in C# and Razor
 
@@ -67,14 +67,15 @@ Location resolution priority (cached in `HttpContext.Items`): (1) same-request `
 
 ## Cookies Reference
 
-| Cookie (`Constants.Cookies`) | Purpose | Default Flags (30-day expiry) |
-|------------------------------|---------|-------------------------------|
-| `Merchello.ShippingCountry` | Selected ISO country code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.Currency` | Selected ISO 4217 currency code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `MerchBasketId` | Links anonymous visitor to a persisted basket | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+| Cookie (`Constants.Cookies`) | Purpose | Multi-Store Non-Default Name | Default Flags (30-day expiry) |
+|------------------------------|---------|------------------------------|-------------------------------|
+| `Merchello.ShippingCountry` | Selected ISO country code | `Merchello.ShippingCountry_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `Merchello.ShippingRegion_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.Currency` | Selected ISO 4217 currency code | `Merchello.Currency_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `MerchBasketId` | Links anonymous visitor to a persisted basket | `MerchBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.ConfirmationToken` | Signed order receipt cookie | `Merchello.ConfirmationToken_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Strict` |
 
-For split-origin SPAs, override `SameSite`, `Domain`, and `Path` globally via `Merchello:Cookies` in `appsettings.json` (`"SameSite": "None"` enforces `Secure = true` and aligns `SessionOptions.Cookie`; see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
+Single-store installations and the default store (`default`) keep exact legacy cookie names; non-default stores automatically append `_{storeKey}` via `StorefrontCookieHelper.ResolveCookieName` so shared-host path-prefix storefronts (`/uk`, `/eu`) never collide ([Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)). For split-origin SPAs, override `SameSite`, `Domain`, and `Path` globally via `Merchello:Cookies` in `appsettings.json` (`"SameSite": "None"` enforces `Secure = true` and aligns `SessionOptions.Cookie`; see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ## Next Steps
 

@@ -50,6 +50,17 @@ Notify the mini-cart after custom Add-to-Bag calls:
 window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
 ```
 
+### Multi-Store Usage
+
+Both `<merchello-mini-cart>` and `<merchello-account-portal>` automatically read `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=` and send `X-Merchello-Store` on every API request. You can also pass `store-key` explicitly (useful when embedding across path-prefix or headless storefronts):
+
+```html
+<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout" credentials="include"></merchello-mini-cart>
+<merchello-account-portal store-key="uk" login-url="/uk/login" checkout-url="/uk/checkout" credentials="include"></merchello-account-portal>
+```
+
+See [Multi-Store Storefront, Routing &amp; Checkout](../global-commerce/multi-store-storefront.md).
+
 ## Account Portal REST Endpoints (`/api/merchello/account`)
 
 All routes enforce authenticated Umbraco Member identity (`401` JSON when unauthenticated) and strict customer-ownership checks (`IsAnonymized == false`, `CustomerId` isolation):

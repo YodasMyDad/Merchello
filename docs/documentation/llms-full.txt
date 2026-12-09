@@ -345,7 +345,7 @@ SOURCE: docs/documentation/getting-started/build-your-store.md
   Once you have <a href="../installation/">installed <code>Umbraco.Community.Merchello</code></a> and called <code>.AddMerchello()</code> in <code>Program.cs</code>, Merchello already provides the <strong>backoffice</strong>, <strong>REST APIs</strong>, <strong>virtual product routing</strong>, and <strong>built-in <code>/checkout/*</code></strong>.
 </p>
 
-To turn an existing Umbraco site into a shop, add four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart** (or drop in [`<merchello-mini-cart>`](../storefront/drop-in-widgets.md)), and a **Basket page**. *(Building a headless SPA instead? See [Headless & SPA Guide](./headless-spa-guide.md).)*
+To turn an existing Umbraco site into a shop, add four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart** (or drop in [`<merchello-mini-cart>`](../storefront/drop-in-widgets.md)), and a **Basket page**. *(Building a headless SPA? See [Headless & SPA Guide](./headless-spa-guide.md). Running multiple regional or B2B stores? See [Multi-Store Overview & Setup](../global-commerce/multi-store.md) and [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md).)*
 
 ## Step 1: Prepare Catalog Essentials
 
@@ -818,14 +818,19 @@ npx @openapitools/openapi-generator-cli generate \
 
 ## 4. End-to-End SPA Flow
 
-Wrap `fetch` once so `credentials: 'include'` is always sent:
+Wrap `fetch` once so `credentials: 'include'` (and `X-Merchello-Store` on multi-store sites) is always sent:
 
 ```ts
 const API_BASE = import.meta.env.VITE_MERCHELLO_API_BASE ?? ''; // '' for same-origin proxy
+const STORE_KEY = import.meta.env.VITE_MERCHELLO_STORE_KEY ?? ''; // optional: 'uk', 'eu', etc.
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include', ...init,
-    headers: { 'Content-Type': 'application/json', ...init.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(STORE_KEY ? { 'X-Merchello-Store': STORE_KEY } : {}),
+      ...init.headers,
+    },
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
@@ -891,7 +896,7 @@ flowchart LR
 
 | Umbraco Commerce Concept | Merchello Equivalent | Notes &amp; Improvements |
 | --- | --- | --- |
-| **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar Store Switcher (auto-hidden on single-store installs), hostname/path domain bindings, Global vs. Store Override providers, per-store RBAC. |
+| **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar **Active Store** switcher (auto-hidden on single-store installs; includes **All Stores** triage view), hostname/path/Umbraco root domain bindings, built-in catalog/warehouse pickers, Global vs. Store Override providers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, and per-store User Group RBAC. |
 | **Tax-Inclusive Prices (`PricesIncludeTax`)** | `MerchelloStore.PricesIncludeTax` &amp; `Market.PricesIncludeTax` | Penny-accurate VAT back-out, automatic B2B `TaxExempt` VAT stripping, optional EU OSS/IOSS cross-border dynamic VAT. |
 | **Per-Currency Product Prices** | **Markets &amp; Fixed Price Lists** (`IPriceResolutionService`) | Exact fixed prices (`£19.99` / `$24.99` / `€22.99`) preserved to checkout with zero reverse-FX rounding drift, plus Member Group &amp; Segment tiers. |
 | **Content-Node Products / `IProductAdapter`** | Dedicated `ProductRoot`/`Product` tables OR external `IProductAdapter` | Zero CMS tree bloat by default, plus pluggable `IProductAdapter` &amp; `IProductPricingResolver` if you keep products in Umbraco nodes or an ERP. |
@@ -910,10 +915,10 @@ flowchart LR
 
 ## Merchant Setup Checklist
 
-1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Settings**.
-2. **Create Additional Stores (if multi-store):** Open **Settings &gt; Stores** to add regional stores, bind domains/Umbraco roots, and configure per-store currencies and gross/net tax flags.
-3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets**, define country groups, exact fixed per-currency prices, and B2B member-group price lists.
-4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Settings &gt; Providers**.
+1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Overview** (or **Store Settings**).
+2. **Create Additional Stores (if multi-store):** Open **Merchello &gt; Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
+3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets &amp; Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
+4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Merchello &gt; Providers** (globally or as per-store overrides).
 5. **Import Catalog &amp; Customers:** Use **Catalog &amp; Marketing &gt; Import / Export (DataSync)** to bulk-import products, variants, and customers cleanly via CSV or custom `IImportSourceAdapter`.
 
 !!! tip "Keep CMS-Node Products If You Want"
@@ -967,6 +972,7 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 - [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello > Store Settings** — it locks permanently once the first invoice exists.
 - [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings > Store** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
 - [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Policies**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, and `LowStockThreshold`.
+- [ ] **Multi-store setups only:** Verify every store under **Merchello > Stores** has its production **Domains & Routing** (hostnames / path prefixes / Umbraco site roots), per-store `WebsiteUrl` & currency lock, per-store **User Group** access restrictions, and store-scoped webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` and `/fulfilment/{key}/{storeKey}`) for any **Store Override** providers ([Multi-Store Guide](../global-commerce/multi-store.md)).
 
 ## 2. Security & Data Protection
 
@@ -1016,6 +1022,9 @@ SOURCE: docs/documentation/store-configuration/store-settings.md
 # Store Settings & Modes
 
 All merchant-facing store settings live in **Merchello > Configuration & Developer > Store Settings** (persisted in `MerchelloStore` and read via `IMerchelloStoreSettingsService`). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) stay in [`appsettings.json`](../getting-started/configuration-reference.md).
+
+!!! info "Multi-Store Scope: Store Settings Always Edits the Active Store"
+    Under **Configuration & Developer**, **Stores** manages your storefront directory (creating stores, domains/roots, catalog & warehouse restrictions, staff access, and provider overrides), while **Store Settings** always configures the **single store currently selected** in the sidebar **Active Store** switcher (shown in the workspace headline and Save button, with an inline quick-switcher). If **All Stores** is selected in the sidebar, Store Settings prompts you to choose a specific store first so you never overwrite the wrong store. The **Search Providers** tab is system-wide. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
 
 ## Backoffice Settings Tabs (10) & Defaults
 
@@ -1253,6 +1262,17 @@ Notify the mini-cart after custom Add-to-Bag calls:
 window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
 ```
 
+### Multi-Store Usage
+
+Both `<merchello-mini-cart>` and `<merchello-account-portal>` automatically read `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=` and send `X-Merchello-Store` on every API request. You can also pass `store-key` explicitly (useful when embedding across path-prefix or headless storefronts):
+
+```html
+<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout" credentials="include"></merchello-mini-cart>
+<merchello-account-portal store-key="uk" login-url="/uk/login" checkout-url="/uk/checkout" credentials="include"></merchello-account-portal>
+```
+
+See [Multi-Store Storefront, Routing &amp; Checkout](../global-commerce/multi-store-storefront.md).
+
 ## Account Portal REST Endpoints (`/api/merchello/account`)
 
 All routes enforce authenticated Umbraco Member identity (`401` JSON when unauthenticated) and strict customer-ownership checks (`IsAnonymized == false`, `CustomerId` isolation):
@@ -1297,7 +1317,7 @@ await fetch('/api/merchello/storefront/currency', {
 });
 ```
 
-For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`) → `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
+For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`; include `X-Merchello-Store` on multi-store sites) → `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
 
 ## `IStorefrontContextService` in C# and Razor
 
@@ -1336,14 +1356,15 @@ Location resolution priority (cached in `HttpContext.Items`): (1) same-request `
 
 ## Cookies Reference
 
-| Cookie (`Constants.Cookies`) | Purpose | Default Flags (30-day expiry) |
-|------------------------------|---------|-------------------------------|
-| `Merchello.ShippingCountry` | Selected ISO country code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.Currency` | Selected ISO 4217 currency code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `MerchBasketId` | Links anonymous visitor to a persisted basket | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+| Cookie (`Constants.Cookies`) | Purpose | Multi-Store Non-Default Name | Default Flags (30-day expiry) |
+|------------------------------|---------|------------------------------|-------------------------------|
+| `Merchello.ShippingCountry` | Selected ISO country code | `Merchello.ShippingCountry_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `Merchello.ShippingRegion_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.Currency` | Selected ISO 4217 currency code | `Merchello.Currency_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
+| `MerchBasketId` | Links anonymous visitor to a persisted basket | `MerchBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+| `Merchello.ConfirmationToken` | Signed order receipt cookie | `Merchello.ConfirmationToken_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Strict` |
 
-For split-origin SPAs, override `SameSite`, `Domain`, and `Path` globally via `Merchello:Cookies` in `appsettings.json` (`"SameSite": "None"` enforces `Secure = true` and aligns `SessionOptions.Cookie`; see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
+Single-store installations and the default store (`default`) keep exact legacy cookie names; non-default stores automatically append `_{storeKey}` via `StorefrontCookieHelper.ResolveCookieName` so shared-host path-prefix storefronts (`/uk`, `/eu`) never collide ([Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)). For split-origin SPAs, override `SameSite`, `Domain`, and `Path` globally via `Merchello:Cookies` in `appsettings.json` (`"SameSite": "None"` enforces `Secure = true` and aligns `SessionOptions.Cookie`; see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ================================================================================
 TITLE: Price Display
@@ -1641,10 +1662,10 @@ flowchart LR
 
 ## Merchant Setup (Backoffice First)
 
-1. Open any product variant under **Catalog &amp; Marketing &gt; Products** and select the **Bundle** tab.
-2. Enable **This product is a bundle** and choose **Pre-Packed** or **Explode Components**.
-3. Pick component SKUs, set the required **Quantity** per bundle, optional **Is Optional** flag (for configurable kits), and optional **Price Adjustment**.
-4. Review the live **Computed Warehouse Availability** table and save.
+1. Open any product under **Catalog &amp; Marketing &gt; Products** (select the target variant if the product has multiple variants) and open the **Product Bundle &amp; Kit Configuration** panel.
+2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components** from the fulfilment mode selector.
+3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are automatically excluded), then set the required **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
+4. Review the live **Component COGS** and **Available Floor Stock** metrics and click **Save Bundle Configuration**.
 
 !!! tip "Automatic COGS Rollup"
     When `ExplodeComponents` is active, Merchello can compute the bundle's total component cost of goods automatically so margin reports stay accurate even when component costs change.
@@ -2132,133 +2153,519 @@ With [Built-In MCP Server](../ai/mcp-server.md) and **Allow AI Write Proposals**
 - Committing (`POST /umbraco/api/v1/data-sync/sessions/{id}/commit`) is **Backoffice-only** — inspect the grid and dry-run diff, click **Commit & Import Products**, and retain 1-click **Revert Run** safety.
 
 ================================================================================
-TITLE: Multi-Store Guide
+TITLE: Multi-Store Overview & Setup
 SECTION: Storefront & Merchandising - Global & Multi-Store
 URL: https://YodasMyDad.github.io/Merchello/global-commerce/multi-store/
 SOURCE: docs/documentation/global-commerce/multi-store.md
 ================================================================================
 
-# Multi-Store Guide
+# Multi-Store Overview &amp; Backoffice Setup
 
-Scaling from one brand to regional storefronts (UK, EU, US) or separate B2C and B2B portals shouldn't mean maintaining separate Umbraco databases—or paying per-domain license fees.
+<p class="merch-lead">
+  Run unlimited regional brands, country storefronts (UK, EU, US), or separate B2C and B2B portals inside a single Umbraco installation—with zero per-domain license fees and zero UI clutter on single-store sites.
+</p>
 
-Merchello's **Multi-Store architecture** lets you manage unlimited stores inside one Umbraco installation while staying completely invisible on single-store sites (the Backoffice Store Switcher only appears once you have 2 or more active stores).
+!!! tip "Looking for storefront routing, Razor views, cookies, AJAX headers &amp; checkout overrides?"
+    This page covers the **architecture, mental model, and Backoffice configuration**. Once your stores are created, continue to **[Multi-Store Storefront, Routing &amp; Checkout](multi-store-storefront.md)** for the end-to-end developer guide (Umbraco roots, path prefixes, Razor/SPA wiring, per-store checkout templates, local testing, and troubleshooting).
 
-## Request Resolution &amp; Isolation Flow
+---
 
-```mermaid
-flowchart TD
-    Req["Incoming HTTP Request / API Call / Background Job"] --> H1{"1. Explicit Header/Query?\nX-Merchello-Store or ?storeId="}
-    H1 -- Yes --> Scoped["IStoreContext\nActive StoreId &amp; StoreKey"]
-    H1 -- No --> H2{"2. Umbraco Root / Store Picker\nMerchello.PropertyEditorUi.StorePicker"}
-    H2 -- Yes --> Scoped
-    H2 -- No --> H3{"3. Domain + Path Prefix\nuk.brand.com or brand.com/de"}
-    H3 -- Yes --> Scoped
-    H3 -- No --> Def["4. Default Store (storeKey: 'default')"]
-    Def --> Scoped
-    Scoped --> Iso["Store-Isolated Services:\nSettings, Markets, Providers, Webhooks,\nCache Keys (merchello:s:{id}:...), RBAC"]
-```
+## Multi-Store vs. Markets vs. Multi-Language
+
+Before creating a second store, choose the right tool for your business model—or combine them:
+
+| Requirement | Use **Multi-Language** | Use **Markets &amp; Price Lists** | Use **Multi-Store** |
+| --- | :---: | :---: | :---: |
+| Translate product names, descriptions, URLs, and emails | **Yes** | No | Optional *(combine with Multi-Language)* |
+| Sell from **one** base currency/ledger with exact regional display prices (`£19.99` / `€22.99` / `$24.99`) or B2B Member Group prices | No | **Yes** | Optional *(each store can have its own Markets &amp; Price Lists)* |
+| Separate **base accounting currencies** (`GBP` vs `EUR` vs `USD`) and separate financial reporting | No | No | **Yes** |
+| Separate **legal entities**, tax registrations, or Gross vs. Net catalog pricing rules | No | Tax display override only | **Yes** |
+| Separate **invoice numbering** (`UK-0001` vs `EU-0001`), store branding, email templates, and checkout themes | No | No | **Yes** |
+| Separate **payment gateway accounts** (e.g. UK Stripe Ltd vs. US Stripe Inc) or fulfilment credentials | No | No | **Yes** *(Global + Store Overrides)* |
+| Separate **catalog subsets**, **warehouse restrictions**, or **regional Backoffice staff permissions** | No | No | **Yes** |
+
+!!! example "Common Enterprise Combination"
+    A European brand often creates **two stores**—**UK Retail (`uk`, GBP, Gross VAT)** and **EU Flagship (`eu`, EUR, Gross VAT)**—then enables **[Multi-Language](multi-language.md)** (`de-DE`, `fr-FR`, `nl-NL`) and **[Markets &amp; Fixed Price Lists](markets-and-price-lists.md)** (for B2B wholesale tiers) inside the `eu` store.
+
+---
 
 ## Shared vs. Store-Scoped Mental Model
 
-| Scope | What Belongs Here | Why |
+Merchello uses a **shared-core, isolated-operations** model so teams never duplicate product catalogs needlessly while keeping every storefront's finances, orders, and integrations cleanly separated:
+
+| Scope | Entities &amp; Configuration | How It Behaves |
 | --- | --- | --- |
-| **Shared (with optional Store restrictions)** | Products (`ProductRoot`/`Product`), Warehouses, Customers, Tax Groups | Share one master catalog and inventory pool across brands, or restrict specific stores to assigned products/warehouses (`RestrictCatalogToAssignedProducts`, `RestrictWarehousesToAssigned`). |
-| **Store-Scoped** | Store Settings (currency, gross/net tax, branding, invoice prefix), Domains, Markets &amp; Price Lists, Baskets, Invoices, Orders, Draft Orders, Gift Cards, Subscriptions, Discounts, Upsells, Email Templates, Webhooks, Custom Order Statuses, Document Templates | Each brand/region keeps clean financial separation, its own numbering (`UK-0001` vs `US-0001`), its own emails, and isolated analytics. |
-| **Global + Store Override** | Payment, Shipping, Tax, Fulfilment, and Exchange Rate Providers | Configure credentials once globally and share them across stores, or override any provider per store (for example, distinct Stripe accounts for UK Ltd vs. US Inc). |
+| **Shared (with optional Store Allow-Lists)** | Products (`ProductRoot` / `Product`), Warehouses, Customers, Tax Groups, Search Index | Maintain one master catalog and inventory pool across all brands, or restrict individual stores to a curated subset of products (`RestrictCatalogToAssignedProducts`) and/or warehouses (`RestrictWarehousesToAssigned`). |
+| **Store-Scoped** | **Store Settings** (currency, Gross/Net VAT, branding, checkout theme, policies, invoice prefix, email sender, UCP, MCP), **Domains &amp; Routing**, **Markets &amp; Price Lists**, **Baskets**, **Invoices &amp; Orders**, **Draft Orders**, **Subscriptions**, **Gift Cards**, **Discounts &amp; Promo Codes**, **Upsells**, **Abandoned Checkouts**, **Email Templates**, **Outbound Webhooks**, **Custom Order Statuses**, **Document Templates**, **Analytics** | Complete operational and financial isolation per storefront. Two stores can even run identical promo codes (e.g. `WELCOME10`) with completely different rules and values without collisions. |
+| **Global Default + Store Override** | **Payment**, **Shipping**, **Tax**, **Fulfilment**, **Exchange Rate**, and **Address Lookup** Providers | Configure credentials once under **Global** to share across all stores, or override any provider for a specific store with completely isolated encrypted credentials and provider instances. |
 
-## Merchant Setup (Backoffice First)
+---
 
-Under **Configuration &amp; Developer**, **Stores** sits at the top as your storefront directory, followed by **Store Settings** (which always configures the currently selected store), **Providers**, **Emails**, and **Webhooks**.
+## How the Backoffice Works in Multi-Store Mode
 
-1. Open **Merchello &gt; Stores** and click **Create Store**.
-2. Enter a **Display Name** (the **Store Key** auto-slugifies, e.g., `UK Flagship` &rarr; `uk-flagship`, or customize to `uk`, `eu`, `b2b`), select **Store Currency**, **Default Shipping Country**, and **Store Mode**—optionally cloning non-secret settings and templates from an existing store and setting an initial **Hostname**, **Path Prefix**, or **Umbraco Site Root**.
-3. Click **Manage** on any store to configure its **General &amp; Access**, **Domains &amp; Routing**, **Catalog &amp; Warehouses**, and **Provider Overrides** tabs:
-   - **Tip for local, staging, and production parity:** Leave **Hostname** blank (or `*`) and set **Path Prefix** to `/uk` or `/eu` to create a host-agnostic path-prefix binding that matches any host automatically without per-environment DB edits.
-   - Use **Settings** or **Customize Checkout** directly from the store row/header to jump straight into that store's **Store Settings**.
-4. Under **Manage &gt; Catalog &amp; Warehouses**, leave toggles off to share the master catalog/warehouses, or enable **Restrict catalog to assigned products** / **Restrict warehouses to assigned** and pick specific items via the Product Picker.
-5. Once 2+ active stores exist, the **Active Store** switcher appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized (displaying a **Store** badge column in **Orders** and **Overview**). If **All Stores** is active when visiting **Store Settings**, Merchello displays a store selector rather than silently editing the default store. Workspaces with unsaved changes can intercept switches via the cancelable `merchello:before-store-change` window event, and Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) automatically reconnect scoped with `?storeId=` when the active store changes.
-6. Configure **Per-Store Staff Access** under **General &amp; Access** by checking allowed **Umbraco User Groups** (`AllowedUserGroupKeys`). Leaving all unchecked allows all Merchello-authorized staff to access that store.
-7. Discount codes (for example `WELCOME10`) are scoped per store, so each regional storefront can run its own discount value and rules under the same promo code without collisions.
+Single-store installations stay completely uncluttered: the sidebar **Active Store** switcher stays hidden until you have **two or more active stores**. Once you create a second store, four UI affordances keep multi-store work unmistakable:
+
+```mermaid
+flowchart LR
+    Switcher["Sidebar: Active Store Switcher\n(Default Store | UK Flagship | EU B2B | All Stores)"] --> Context["Sends X-Merchello-Store header\non Backoffice API &amp; SignalR calls"]
+    Context --> StoresDir["Configuration &gt; Stores\nDirectory: Create, Domains,\nCatalog/Warehouses, Overrides"]
+    Context --> Settings["Configuration &gt; Store Settings\nALWAYS edits the active store\n(Headline &amp; Save button show store name)"]
+    Context --> Providers["Configuration &gt; Providers\nGlobal Defaults vs. Store Overrides"]
+    Context --> Ops["Sales, Catalog &amp; Analytics\nScoped to active store\n(or Store badge column in All Stores)"]
+```
+
+### `Stores` vs. `Store Settings` (Under Configuration &amp; Developer)
+
+Under **Merchello &gt; Configuration &amp; Developer**, **Stores** sits at the top, followed directly by **Store Settings**:
+
+- **Stores** is your **multi-store directory and routing hub**: create or archive stores, bind domains/path prefixes/Umbraco site roots, restrict catalog products or warehouses using built-in pickers, manage per-store Umbraco User Group access, and inspect or revert provider overrides. Each store row also gives direct **Settings** and **Customize Checkout** shortcuts.
+- **Store Settings** always edits the **single store currently selected** in the sidebar **Active Store** switcher:
+  - The workspace header and primary save button explicitly name the store you are editing (for example, `Store Settings — UK Flagship` and `Save UK Flagship Settings`), alongside an inline quick-switcher.
+  - Saving validates that the payload's `StoreKey` still matches your active store (`409 Conflict` if changed in another tab), preventing accidental cross-store overwrites.
+  - **Exception:** The **Search Providers** tab is **system-wide** (shared across all stores) and displays an explicit scope notice.
+
+### Using `All Stores` Mode
+
+Authorized staff with access to 2+ stores (or Umbraco Administrators) see **All Stores** in the sidebar switcher:
+
+- **Read &amp; aggregate views** such as **Overview** and **Orders** show combined cross-store data with a **Store** badge column so operators can triage incoming orders across every storefront from one queue.
+- **Store-specific configuration screens** (such as **Store Settings**) refuse to guess a target store when **All Stores** is selected—instead, they show an interactive store picker so you choose the exact store to edit before making changes.
+
+### Safe Store Switching &amp; Live Presence
+
+- **Unsaved changes guard:** Switching stores dispatches a cancelable `merchello:before-store-change` browser event so workspaces with unsaved edits prompt you before discarding changes.
+- **Real-time reload &amp; SignalR:** Confirmed switches emit `merchello:store-changed`, reload active workspaces (including **Overview** KPIs), and reconnect Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) scoped with `?storeId=`.
+
+---
+
+## Step-by-Step Backoffice Setup
+
+Follow these steps to add a second (or third) storefront—for example, keeping **Default Store (`default`, USD)** and adding **UK Flagship (`uk`, GBP)** and **EU B2B (`eu`, EUR)**.
+
+### 1. Create the Store
+
+1. Open **Merchello &gt; Configuration &amp; Developer &gt; Stores** and click **Create Store**.
+2. Fill in the core identity fields:
+   - **Display Name:** e.g. `UK Flagship` (the **Store Key** auto-slugifies, e.g. `uk-flagship`, or customize to a short URL-safe key like `uk`).
+   - **Store Currency:** Base accounting currency for baskets, invoices, and reporting (e.g. `GBP`). *(Remember: currency locks permanently once the store's first invoice is created.)*
+   - **Default Shipping Country:** Initial destination country before a shopper picks one (e.g. `GB`).
+   - **Store Mode:** `Simple` (single managed warehouse) or `Advanced` (multi-warehouse, suppliers, 3PL).
+   - **Clone Settings From (optional):** Copy non-transactional, non-secret settings and templates (email templates, custom statuses, document templates, policies, branding) from an existing store to jump-start setup.
+   - **Initial Routing (optional):** Set a **Hostname**, **Path Prefix** (e.g. `/uk`), **Culture** (e.g. `en-GB`), and/or **Umbraco Site Root** right on creation.
+
+### 2. Configure General Metadata &amp; Staff Access
+
+Click **Manage** on a store to open its four configuration tabs. On **General &amp; Access**:
+
+- Update **Display Name**, **Store Mode**, **Active** status, and **Sort Order** (controls order in the sidebar switcher).
+- Administrators can promote a store to **Default Store** if needed.
+- Under **Per-Store Staff Access**, check which **Umbraco User Groups** (`AllowedUserGroupKeys`) may access this store:
+  - **All unchecked (default):** Every staff member with `Merchello.Section` access can work in this store.
+  - **One or more groups checked:** Only members of those User Groups (plus Umbraco Administrators) see this store in the switcher or can query its Backoffice APIs. Non-admin users attempting to pass another store's `X-Merchello-Store` header receive **`403 Forbidden`**.
+
+### 3. Bind Domains, Path Prefixes &amp; Umbraco Site Roots
+
+Open **Manage &gt; Domains &amp; Routing** to map incoming storefront traffic to this store:
+
+| Field | Purpose | Example |
+| --- | --- | --- |
+| **Hostname** | Exact host (with or without port), or leave **blank / `*`** for host-agnostic matching across `localhost`, staging, and production | `uk.brand.com` or *(blank)* |
+| **Path Prefix** | Leading URL segment prefix matched on segment boundaries | `/uk`, `/eu`, `/b2b` |
+| **Umbraco Site Root** | Dropdown of published/draft Umbraco root Content nodes (`GET /umbraco/api/v1/stores/options`) | `UK Store (/uk)` |
+| **Culture** | Optional default culture hint for this domain binding | `en-GB`, `de-DE` |
+| **Primary** | Marks the preferred binding when generating store URLs | Enabled |
+
+!!! tip "Zero-Config Parity Across Local, Staging &amp; Production"
+    If you use path prefixes (`/uk`, `/eu`), leave **Hostname** blank (or `*`). That single binding works identically on `https://localhost:44350/uk`, `https://staging.brand.com/uk`, and `https://brand.com/uk` without editing database rows per environment.
+
+*(Need help deciding between dedicated hostnames, shared-host path prefixes, Umbraco roots, and the Store Picker property editor? See [Choosing a Routing Topology](multi-store-storefront.md#choosing-your-routing-topology).)*
+
+### 4. Scope Catalog Products &amp; Warehouses (Optional)
+
+Open **Manage &gt; Catalog &amp; Warehouses**:
+
+- **Warehouses:** Leave **Restrict warehouses to assigned list** unchecked to allow all warehouses, or enable it and check the specific warehouses that fulfil orders for this store.
+- **Catalog:** Leave **Restrict catalog to assigned products** unchecked to share the full master catalog, or enable it and click **Select Products** to pick products using Merchello's built-in **Product Picker** modal (showing product name, SKU, and product type).
+  - Products not assigned to a restricted store are automatically excluded from that store's catalog queries, search results, and virtual product routes (visiting `/uk/{unassigned-slug}` returns **`404 Not Found`**).
+  - You can also manage which restricted stores include a product via `GET` / `PUT /umbraco/api/v1/products/{productRootId}/stores`.
+
+### 5. Configure Per-Store Settings &amp; Checkout Branding
+
+Click **Settings** or **Customize Checkout** on the store row (or switch into the store via the top-left **Active Store** switcher and open **Store Settings**):
+
+1. **Store tab:** Set store identity (`Name`, `Email`, `Phone`, `Address`, `Logo`), canonical `WebsiteUrl`, `InvoiceNumberPrefix` (e.g. `UK-`, `EU-`), `DisplayPricesIncTax`, `PricesIncludeTax` (Gross vs. Net catalog pricing), and `ShippingPricesIncludeTax`.
+2. **Checkout &amp; Policies tabs:** Customize header image/color (header text contrast adjusts automatically), logo position/width, brand colors, fonts, `BillingPhoneRequired`, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies—checking your changes live in the built-in **Live Checkout Preview**.
+3. **Email tab:** Set store-specific `DefaultFromAddress`, `DefaultFromName`, and MJML branding.
+
+### 6. Configure Global vs. Store-Override Providers &amp; Webhooks
+
+Open **Merchello &gt; Providers** (Payments, Shipping, Tax, Fulfilment, Exchange Rates, Address Lookup):
+
+- **Global Defaults:** Configure a provider once globally (for example, your shared Frankfurter FX or ShipBob account) and every store inherits it automatically.
+- **Store Overrides:** Switch to a specific store (e.g. `UK Flagship`) and save store-specific provider credentials (for example, a UK Stripe merchant account with its own publishable key, secret key, and webhook signing secret). Merchello partitions provider caches by `storeId` and instantiates isolated provider instances so credentials never leak between stores.
+- **Inspect or Revert:** Under **Stores &gt; Manage &gt; Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** anytime to drop a store override.
+
+!!! warning "Store-Scoped Inbound Webhook URLs Are Mandatory for Store Overrides"
+    Whenever a store uses a **Store Override** for a payment or 3PL fulfilment provider, register the **store-scoped webhook URL** shown in **Stores &gt; Manage &gt; Provider Overrides** with your gateway:
+
+    - **Payment webhooks:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` *(e.g. `/umbraco/merchello/webhooks/payments/stripe/uk`)*
+    - **Fulfilment webhooks:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}`
+
+    Sending a store-override gateway's events to the global `/webhooks/payments/{providerAlias}` endpoint will fail signature validation because Merchello would check against the global secret instead of the store's isolated secret.
+
+---
+
+## Admin API, AI, Automate &amp; DevOps in Multi-Store
+
+### Admin API (`/umbraco/api/v1/*`)
+
+- Pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API requests to target a specific store.
+- Pass `X-Merchello-Store: all` on read-only aggregate endpoints (like `GET /orders` or reporting) when your API user has access to 2+ stores.
+- Targeting an unknown or archived store returns **`404 Not Found`**; targeting a store outside your User Group's `AllowedUserGroupKeys` returns **`403 Forbidden`**.
+- By-ID endpoints for orders, invoices, shipments, payments, and actions enforce store-scope checks (`MatchesStoreScope`) so a request scoped to `uk` cannot read or mutate an `eu` invoice.
+
+### `Umbraco.AI` &amp; `Umbraco.Automate`
+
+- **`Umbraco.Community.Merchello.AI`:** Every Copilot tool accepts optional `storeKey` / `storeId` filtering and enforces per-store User Group access via `IMerchelloAIToolAuthorizer`.
+- **`Umbraco.Community.Merchello.Automate`:** All **36** triggers expose `StoreId` and `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), `MerchelloAutomateAuthorizationMiddleware` enforces per-store access across all **30** actions, and store-targeted actions include the built-in **Store Picker**.
+
+### Config Sync (`uSync` &amp; `Deploy`)
+
+- **Core Config Sync (**Store Settings &gt; Config Sync**):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
+- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (or `.json`), making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
+
+---
+
+================================================================================
+TITLE: Multi-Store Storefront, Routing & Checkout
+SECTION: Storefront & Merchandising - Global & Multi-Store
+URL: https://YodasMyDad.github.io/Merchello/global-commerce/multi-store-storefront/
+SOURCE: docs/documentation/global-commerce/multi-store-storefront.md
+================================================================================
+
+# Multi-Store Storefront, Routing &amp; Checkout
+
+<p class="merch-lead">
+  Once your stores are created in the Backoffice, this guide shows how to wire Umbraco content roots, URLs, Razor templates, headless SPAs, storefront cookies, drop-in widgets, and per-store checkout views so every storefront works seamlessly end to end.
+</p>
+
+!!! info "New to Multi-Store?"
+    Start with **[Multi-Store Overview &amp; Backoffice Setup](multi-store.md)** first to understand Multi-Store vs. Markets/Multi-Language, `Stores` vs. `Store Settings`, provider overrides, and staff RBAC.
+
+---
+
+## Request Resolution Priority
+
+On every incoming HTTP request, `MerchelloStoreContextMiddleware` (and `StoreRoutingHelper` during Umbraco `UseRouting` for virtual product/checkout routes) resolves the active `IStoreContext` in strict priority order:
+
+```mermaid
+flowchart TD
+    Req["Incoming HTTP Request"] --> P1{"1. Explicit Header or Query?\nX-Merchello-Store or ?storeId=\n(storeKey or Guid)"}
+    P1 -- Yes --> Found["Resolve Target Store\n(404 if unknown/archived)"]
+    P1 -- No --> P2{"2. Specific Path-Prefix Match?\nWhen Umbraco only matched catch-all /\n(e.g. /uk or /eu in merchelloStoreDomains)"}
+    P2 -- Yes --> Found
+    P2 -- No --> P3{"3. Umbraco Site Root?\nmerchelloStorePicker property on root\nOR merchelloStoreDomains.UmbracoRootKey"}
+    P3 -- Yes --> Found
+    P3 -- No --> P4{"4. Hostname + Longest Path Prefix?\nExact host first, then host-agnostic blank/*"}
+    P4 -- Yes --> Found
+    P4 -- No --> Def["5. Default Store\n(IsDefault = true / storeKey: 'default')"]
+    Def --> Found
+    Found --> Scoped["IStoreContext Active\n• Isolated Store Settings &amp; Providers\n• Scoped Cookies ({cookie}_{storeKey})\n• Scoped Cache Keys (merchello:s:{id}:...)\n• Stashed PathPrefix &amp; UmbracoRootKey"]
+```
+
+!!! note "Why Path-Prefix Store Bindings Beat a Catch-All `/` Root"
+    If your primary Umbraco site sits at `/` (no path prefix) and you configure a second store with path prefix `/eu` (with or without its own Umbraco root), visiting `/eu/canvas-tote-bag` or `/eu/checkout` automatically matches the `eu` store instead of falling back to the `/` root's default store.
+
+---
+
+## Choosing Your Routing Topology
+
+Merchello supports three storefront topologies—and you can mix them in the same Umbraco installation:
+
+| Topology | Example URLs | Best For | Umbraco Setup Required |
+| --- | --- | --- | --- |
+| **Option A: Dedicated Hostnames + Umbraco Site Roots** | `https://us.brand.com/`<br>`https://uk.brand.com/`<br>`https://eu.brand.com/` | Separate brands or regional sites with distinct domains and editorial content trees | One Umbraco root node per store + **Culture and Hostnames** + bind Hostname &amp; Site Root in **Merchello &gt; Stores** |
+| **Option B: Shared Hostname + Path Prefixes + Umbraco Site Roots** | `https://brand.com/`<br>`https://brand.com/uk/`<br>`https://brand.com/eu/` | Regional storefronts on one domain—with identical local/staging/prod URLs | One Umbraco root node per store + **Culture and Hostnames** (`/uk`, `/eu`) + blank/`*` Hostname &amp; `/uk` Path Prefix in **Merchello &gt; Stores** |
+| **Option C: Path Prefix Without Extra Umbraco Roots (or Headless SPA)** | `/eu/{product-slug}`<br>`/eu/checkout`<br>or SPA sending `X-Merchello-Store: eu` | Headless frontends (Next.js/Nuxt/Vue), B2B checkout portals, or fast multi-currency checkouts sharing one CMS tree | **Zero extra Umbraco roots**—set blank/`*` Hostname + `/eu` Path Prefix in **Merchello &gt; Stores** (or pass `X-Merchello-Store` from your SPA) |
+
+=== "Option A: Dedicated Hostnames + Roots"
+
+    1. In Umbraco **Content**, create a root node per storefront (for example **US Store**, **UK Flagship**, **EU Store**).
+    2. Right-click each root node &rarr; **Culture and Hostnames** and assign its domain (`us.brand.com`, `uk.brand.com`, `eu.brand.com`).
+    3. Link each root to its Merchello store in **either** place:
+       - **In Merchello (recommended):** Open **Merchello &gt; Stores &gt; Manage &gt; Domains &amp; Routing**, enter the **Hostname** (`uk.brand.com`), leave **Path Prefix** empty, and select **UK Flagship** in the **Umbraco Site Root** dropdown.
+       - **On the Document Type (optional):** Add a property with alias `merchelloStorePicker` using the built-in **Merchello Store Picker** (`Merchello.PropertyEditorUi.StorePicker`) property editor to your site root Document Type and pick the store on each root node.
+    4. Product pages (`https://uk.brand.com/canvas-tote-bag`) and checkout (`https://uk.brand.com/checkout`) automatically resolve to `uk`.
+
+=== "Option B: Shared Host + Path Prefixes + Roots"
+
+    1. In Umbraco **Content**, create your primary root node (`Home`) plus regional root nodes (e.g. `UK Store`, `EU Store`).
+    2. Right-click `UK Store` &rarr; **Culture and Hostnames** and assign `/uk` (and `/eu` on `EU Store`).
+    3. In **Merchello &gt; Stores &gt; UK Flagship &gt; Manage &gt; Domains &amp; Routing**:
+       - Leave **Hostname** blank *(or `*`)* so the binding works on `localhost`, staging, and production.
+       - Set **Path Prefix** to `/uk`.
+       - Select **UK Store** under **Umbraco Site Root**.
+    4. Virtual Merchello routes resolve automatically under the store prefix:
+       - Product detail: `/uk/{product-slug}` and `/uk/{product-slug}/{variant-slug}`
+       - Checkout: `/uk/checkout`, `/uk/checkout/confirmation/{invoiceId}`, `/uk/checkout/post-purchase/{invoiceId}`
+       - Payment completion &amp; recovery redirects preserve `/uk` automatically so confirmation cookies stay aligned.
+
+=== "Option C: Path Prefix Only / Headless SPA"
+
+    1. In **Merchello &gt; Stores &gt; EU B2B &gt; Manage &gt; Domains &amp; Routing**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
+    2. Virtual routes (`/eu/{product-slug}` and `/eu/checkout`) resolve the `eu` store immediately without creating a duplicate Umbraco tree. If a shopper visits `/eu/checkout` with an empty basket and no Umbraco root exists at `/eu/`, Merchello redirects safely to `/`.
+    3. For a fully headless SPA (`EnableCheckout: false`, `EnableProductRendering: false`), map each frontend locale/domain to its `storeKey` and include `X-Merchello-Store: {storeKey}` on every `/api/merchello/*` request.
+
+---
+
+## Wiring Your Storefront (Razor, AJAX, Cookies &amp; Widgets)
+
+This is the single most important developer detail in multi-store setups: **your HTML pages live under `/uk/...` or `uk.brand.com`, while Merchello's REST endpoints always live under `/api/merchello/*`**.
+
+On shared-host path-prefix stores (`/uk`, `/eu`), an AJAX call to `POST /api/merchello/storefront/basket/add` does **not** have `/uk` in its URL path—so your frontend **must** pass the active store key in the `X-Merchello-Store` header (or `?storeId=`).
+
+### 1. Emit Store Context Metadata in Your Master Layout
+
+Inject `IStoreContext` into your master layout (see `StorefrontCurrencyViewComponent` and `StorefrontSiteHelper` in [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) for the complete reference implementation):
+
+```razor
+@using System.Text.Json
+@using Merchello.Core
+@inject Merchello.Core.Settings.Services.Interfaces.IStoreContext StoreContext
+@{
+    var storeKey = StoreContext.CurrentStoreKey;
+    var pathPrefix = Context.Items[Constants.MultiStore.StorePathPrefixHttpContextItemKey] as string ?? "";
+    var homeUrl = string.IsNullOrEmpty(pathPrefix) ? "/" : pathPrefix;
+    var basketUrl = string.IsNullOrEmpty(pathPrefix) ? "/basket" : $"{pathPrefix}/basket";
+    var checkoutUrl = string.IsNullOrEmpty(pathPrefix) ? "/checkout" : $"{pathPrefix}/checkout";
+}
+
+<meta name="merchello-store" content="@storeKey" />
+<script>
+  window.merchelloStore = @Html.Raw(JsonSerializer.Serialize(new
+  {
+      storeId = StoreContext.CurrentStoreId,
+      storeKey,
+      pathPrefix,
+      homeUrl,
+      basketUrl,
+      checkoutUrl
+  }));
+</script>
+```
+
+Merchello's built-in checkout SPA, Starter Site `merchello-api.js`, and Drop-In Web Components all automatically detect `<meta name="merchello-store">` and `window.merchelloStore`.
+
+### 2. Build Store-Aware Product, Basket &amp; Checkout Links
+
+When rendering links in Razor (category cards, product grids, header navigation, basket CTA):
+
+- Prefix virtual product URLs with the active store's `pathPrefix`:
+  ```razor
+  @{
+      var prefix = Context.Items[Merchello.Core.Constants.MultiStore.StorePathPrefixHttpContextItemKey] as string ?? "";
+      var productUrl = $"{prefix}/{product.ProductRoot!.RootUrl}";
+      var checkoutUrl = $"{prefix}/checkout";
+  }
+  <a href="@productUrl">@product.ProductRoot.RootName</a>
+  <a href="@checkoutUrl">Proceed to Checkout</a>
+  ```
+- For dedicated-hostname stores (`uk.brand.com`), `pathPrefix` is empty (`""`), so the exact same code cleanly produces `/canvas-tote-bag` and `/checkout`.
+- On virtual product pages (`MerchelloProductViewModel`), `Model.GetVariantUrl(variant)` automatically preserves the active store prefix.
+
+### 3. Propagate `X-Merchello-Store` on Every Storefront &amp; Checkout API Call
+
+Wrap `fetch()` once so every `/api/merchello/*` request automatically carries cookies (`credentials: "include"`) and `X-Merchello-Store`:
+
+```javascript
+function getActiveStoreKey() {
+  return (
+    window.merchelloStore?.storeKey ||
+    document.querySelector('meta[name="merchello-store"]')?.getAttribute("content")?.trim() ||
+    null
+  );
+}
+
+export async function merchelloFetch(url, options = {}) {
+  const storeKey = getActiveStoreKey();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(storeKey ? { "X-Merchello-Store": storeKey } : {}),
+    ...options.headers,
+  };
+
+  const res = await fetch(url, { credentials: "include", ...options, headers });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.errorMessage || data.message || `HTTP ${res.status}`);
+  return data;
+}
+```
+
+Inspect `GET /api/merchello/storefront/context` (with `X-Merchello-Store` or `?storeId=`) anytime to verify the resolved store in JSON:
+
+```json
+{
+  "store": {
+    "id": "9f1a...",
+    "storeKey": "uk",
+    "displayName": "UK Flagship",
+    "storeCurrencyCode": "GBP",
+    "storeCurrencySymbol": "£",
+    "pathPrefix": "/uk"
+  },
+  "country": { "code": "GB", "name": "United Kingdom" },
+  "currency": { "currencyCode": "GBP", "currencySymbol": "£", "decimalPlaces": 2 },
+  "displayPricesIncTax": true,
+  "basket": { "itemCount": 2, "formattedDisplayTotal": "£49.98" }
+}
+```
+
+### 4. Store-Isolated Cookies (Automatic)
+
+Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs of the same browser, `StorefrontCookieHelper.ResolveCookieName` automatically isolates non-default store cookies by appending `_{storeKey}` (lowercase), while keeping exact legacy names on single-store installs and the default store:
+
+| Purpose | Single-Store / Default Store (`default`) | Non-Default Store (e.g. `uk`) |
+| --- | --- | --- |
+| Guest Basket ID (`HttpOnly`) | `MerchBasketId` | `MerchBasketId_uk` |
+| Display Currency Override | `Merchello.Currency` | `Merchello.Currency_uk` |
+| Shipping Country | `Merchello.ShippingCountry` | `Merchello.ShippingCountry_uk` |
+| Shipping State / Region | `Merchello.ShippingRegion` | `Merchello.ShippingRegion_uk` |
+| Signed Confirmation Token (`HttpOnly`) | `Merchello.ConfirmationToken` | `Merchello.ConfirmationToken_uk` |
+
+### 5. Drop-In Web Components (`<merchello-mini-cart>` &amp; `<merchello-account-portal>`)
+
+Both self-hosted widgets auto-detect `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=`, and automatically attach `X-Merchello-Store` to their API calls. You can also pass an explicit `store-key` attribute:
+
+```html
+<script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
+<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout"></merchello-mini-cart>
+
+<script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+<merchello-account-portal store-key="uk" checkout-url="/uk/checkout" login-url="/uk/login"></merchello-account-portal>
+```
+
+---
 
 ## Customizing Checkout Per Store
 
-Every store owns its own checkout experience at both the merchant (no-code) and developer (Razor/CSS) levels:
+Every store gets its own independent checkout experience across all three customization layers:
 
-- **Per-Store Branding &amp; Policies (No Code):** Switch into a store (or click **Customize Checkout** in **Merchello &gt; Stores**) to open **Store Settings &gt; Checkout** and **Policies** for that specific store. Store name, logo, header image/color, logo position, brand colors, heading/body fonts, billing phone requirement, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies are all stored per store—with a **Live Checkout Preview** built right into the tab.
-- **Per-Store Razor View &amp; Layout Overrides (Developer):** Drop store-specific overrides under `~/Views/Checkout/{storeKey}/` (for example `~/Views/Checkout/uk/SinglePage.cshtml`, `~/Views/Checkout/uk/_Layout.cshtml`, or `~/Views/Checkout/eu/Confirmation.cshtml`). Merchello automatically probes `Checkout/{storeKey}/{ViewName}` first and falls back transparently to shared `~/Views/Checkout/{ViewName}.cshtml` and built-in RCL views.
-- **Per-Store CSS Scoping:** The built-in checkout layout stamps `data-store-key="{storeKey}"` on `<body>`, so shared stylesheets can also target individual brands with `body[data-store-key="uk"] { ... }`. See [Customizing Checkout Views](../checkout/checkout-razor.md).
+### Layer 1: No-Code Per-Store Branding &amp; Policies (Recommended First)
 
-!!! warning "Store-Scoped Inbound Webhooks"
-    When using a **Store Override** payment or fulfilment provider (e.g., a separate Stripe account for your EU store), copy the store-scoped webhook URL shown in **Manage &gt; Provider Overrides**:
-    `/umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}`
-    so Merchello validates signatures against that exact store's isolated webhook secret.
+Open **Merchello &gt; Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings &gt; Checkout** and **Policies**):
 
-## Storefront &amp; Umbraco Multi-Root Setup (Developer Guide)
+- Brand colors (`Primary`, `Accent`, `Background`, `Text`, `Error`), header background color/image (header text automatically picks high-contrast dark or light ink), logo image/width/alignment, heading &amp; body fonts.
+- `BillingPhoneRequired`, custom analytics script URL (e.g. separate GA4 container per brand), confirmation redirect URL (e.g. `/uk/thank-you`), Order Terms checkbox, and Terms/Privacy modal content.
+- Validate changes instantly using the built-in **Live Checkout Preview**.
 
-You can wire multiple storefronts using either dedicated Umbraco site roots, host-agnostic path prefixes, or a mix of both:
+### Layer 2: Per-Store CSS Overrides (`data-store-key`)
 
-### Option A: Multiple Umbraco Site Roots (Recommended for Regional Content)
+Merchello's built-in `Checkout/_Layout.cshtml` stamps `data-store-key="{storeKey}"` on `<body>`:
 
-1. In Umbraco **Content**, create a second site root node (for example **UK Store**) alongside your primary root.
-2. Right-click the root node &rarr; **Culture and Hostnames**, and assign either a dedicated hostname (`uk.example.com`) or a path prefix (`/uk`).
-3. Link the root to its Merchello store in either place:
-   - In **Merchello &gt; Stores &gt; Manage &gt; Domains**, select the root in **Umbraco Site Root** (and optionally set **Path Prefix** `/uk` or **Hostname**), **or**
-   - Add a **Merchello Store Picker** (`Merchello.PropertyEditorUi.StorePicker`) property to your site root Document Type and select the store on the node.
-4. Virtual Merchello routes resolve automatically under the store prefix:
-   - Product pages: `/uk/{product-slug}` (products outside a store's restricted catalog automatically return `404` on `/uk/...`).
-   - Built-in checkout: `/uk/checkout`, `/uk/checkout/confirmation/{invoiceId}`, `/uk/checkout/post-purchase/{invoiceId}`.
-   - Payment completion redirects automatically preserve the `/uk` prefix so confirmation tokens match the store's isolated cookie.
-
-### Option B: Host-Agnostic Path Prefix (No Extra Umbraco Root Required)
-
-For headless frontends, B2B portals, or quick multi-currency checkouts that share one Umbraco content tree:
-
-1. In **Merchello &gt; Stores &gt; Manage &gt; Domains**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
-2. Virtual product pages (`/eu/{product-slug}`) and checkout (`/eu/checkout`) resolve the `eu` store automatically on `localhost`, staging, and production without needing a separate Umbraco root node. If a shopper hits `/eu/checkout` with an empty basket and no Umbraco root exists at `/eu/`, Merchello safely redirects back to `/`.
-
-### Client-Side Store Context, Cookies &amp; Drop-In Widgets
-
-- **Isolated Storefront Cookies:** Non-default stores automatically suffix storefront cookies with `_{storeKey}` (e.g., `merchello_basket_id_uk`, `merchello_currency_uk`, `merchello_shipping_country_uk`, `merchello_confirmation_token_uk`). Single-store sites and the default store keep exact legacy cookie names (`merchello_basket_id`, etc.). Shoppers can open `/` (USD) and `/uk` (GBP) in the same browser with completely independent baskets and currencies.
-- **Propagating `X-Merchello-Store` on AJAX Calls:** Because `/api/merchello/storefront/*` and `/api/merchello/checkout/*` endpoints live under `/api/...` (not `/uk/...`), include the `X-Merchello-Store: {storeKey}` header (or `?storeId={storeKey}` query parameter) on client-side API requests:
-  - Emit `<meta name="merchello-store" content="@storeKey" />` (and optionally `window.merchelloStore = { storeKey, homeUrl, basketUrl, checkoutUrl }`) in your site layout—Merchello's built-in checkout SPA and `merchello-api.js` read these automatically.
-  - Inspect `GET /api/merchello/storefront/context` (with `X-Merchello-Store` or `?storeId=`) to read the resolved `store` object (`id`, `storeKey`, `displayName`, `storeCurrencyCode`, `storeCurrencySymbol`, `pathPrefix`) alongside `country`, `currency`, and `basket`.
-- **Drop-In Web Components (`<merchello-mini-cart>`, `<merchello-account-portal>`):** Both widgets auto-detect `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=`, or you can pass an explicit attribute:
-
-```html
-<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout"></merchello-mini-cart>
-<merchello-account-portal store-key="uk"></merchello-account-portal>
+```css
+/* Shared stylesheet targeting only the UK or EU B2B checkout */
+body[data-store-key="eu"] .checkout-header {
+  border-bottom-width: 3px;
+}
 ```
 
-## Developer Customization (C#)
+### Layer 3: Convention-Based Per-Store Razor View &amp; Layout Overrides
 
-### Scoping Background Work or Custom Services to a Store
+Drop store-specific Razor overrides under `~/Views/Checkout/{storeKey}/` in your host web project. `MerchelloCheckoutController` automatically checks the store-scoped folder first and falls back cleanly for any file you omit:
+
+1. `~/Views/Checkout/{storeKey}/{ViewName}.cshtml` *(e.g. `~/Views/Checkout/uk/SinglePage.cshtml`, `~/Views/Checkout/uk/_Layout.cshtml`, `~/Views/Checkout/eu/Confirmation.cshtml`)*
+2. `~/Views/Checkout/{ViewName}.cshtml` *(shared override across all stores)*
+3. `~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override)*
+4. Embedded RCL view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
+
+This lets you override just `SinglePage.cshtml` (to add UK-specific `data-checkout-slot` trust badges) or `Confirmation.cshtml` (for EU B2B VAT invoice messaging) while sharing `_Layout.cshtml` across all stores. See [Customizing Checkout Views](../checkout/checkout-razor.md) for named slots and required CSS custom properties.
+
+---
+
+## Testing Multi-Store Locally on `localhost`
+
+You do not need custom DNS or multiple ports to test 2 or 3 stores locally:
+
+1. Boot your Umbraco site on a single local URL (e.g. `https://localhost:44350`).
+2. Create **UK Flagship** (`uk`, `GBP`, Gross VAT) with blank Hostname and Path Prefix `/uk`, and **EU B2B** (`eu`, `EUR`, Net VAT) with blank Hostname and Path Prefix `/eu`.
+3. Open three tabs in the same browser:
+   - `https://localhost:44350/` (Default Store, `USD`)
+   - `https://localhost:44350/uk` (or `/uk/{product-slug}` and `/uk/checkout`, `GBP`)
+   - `https://localhost:44350/eu` (or `/eu/{product-slug}` and `/eu/checkout`, `EUR`)
+4. Verify in DevTools &rarr; Application &rarr; Cookies that `MerchBasketId`, `MerchBasketId_uk`, and `MerchBasketId_eu` stay completely independent, complete a Purchase Order checkout on `/uk/checkout`, and confirm the order appears only under **UK Flagship** (and with the **UK Flagship** badge under **All Stores**).
+
+*(Want to test dedicated hostnames locally too? Add `127.0.0.1 uk.merchello.local eu.merchello.local` to your OS `hosts` file and bind those hostnames under **Stores &gt; Manage &gt; Domains &amp; Routing**.)*
+
+---
+
+## C# Developer Patterns (Background Jobs, Services &amp; Caching)
+
+### Iterating Active Stores in Background Jobs or Scheduled Tasks
+
+Always push an explicit `IStoreContext.BeginScope(...)` per store inside a fresh DI scope, and execute store iterations **sequentially** (never wrap EF-backed store loops in `Task.WhenAll`, which corrupts `AsyncLocal` `EFCoreScope` state):
 
 ```csharp
-public class CustomStoreReportJob(
-    IMerchelloMultiStoreService multiStoreService,
-    IStoreContext storeContext,
-    IMerchelloStoreSettingsService storeSettingsService)
+public class CustomStoreDigestJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<CustomStoreDigestJob> logger)
 {
-    public async Task RunForAllStoresAsync(CancellationToken ct)
+    public async Task RunAsync(CancellationToken ct)
     {
-        var stores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        using var rootScope = scopeFactory.CreateScope();
+        var multiStore = rootScope.ServiceProvider.GetRequiredService<IMerchelloMultiStoreService>();
+        var stores = await multiStore.GetAllStoresAsync(includeInactive: false, ct);
+
         foreach (var store in stores)
         {
+            using var storeScope = scopeFactory.CreateScope();
+            var storeContext = storeScope.ServiceProvider.GetRequiredService<IStoreContext>();
+            var settingsService = storeScope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
+
             using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
             {
-                var settings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                // Runs completely isolated to `store` (settings, providers, cache keys)
+                var runtime = await settingsService.GetRuntimeSettingsAsync(ct);
+                logger.LogInformation(
+                    "Processed store {StoreKey} ({Currency})",
+                    store.StoreKey,
+                    runtime.Merchello.StoreCurrencyCode);
             }
         }
     }
 }
 ```
 
-### Multi-Store AI &amp; Automation
+### Multi-Store Cache Keys
 
-- **`Umbraco.AI`:** Every Merchello Copilot tool accepts optional `storeKey` / `storeId` filtering and enforces per-store User Group access via `IMerchelloAIToolAuthorizer`.
-- **`Umbraco.Automate`:** All 36 triggers expose `StoreId` &amp; `StoreKey` outputs with an optional `StoreId` trigger filter (leave blank to match all stores), `MerchelloAutomateAuthorizationMiddleware` enforces per-store User Group access across all 30 actions, and store-targeted actions (such as `Pause Subscription` and `Cancel Subscription`) accept an optional `StoreId` setting using the built-in **Store Picker**.
+When caching custom store-specific data through `ICacheService`, namespace keys using `StoreCacheKeyHelper.BuildKey` (producing `merchello:s:{storeId:N}:{domain}:{key}`) so stores never serve stale data to one another and `MerchelloCacheRefresher` invalidates keys cleanly across load-balanced servers.
+
+---
+
+## Troubleshooting &amp; Common Pitfalls
+
+??? question "My `/uk` product page works, but clicking Add to Basket adds to the Default Store's basket instead"
+    Your page URL has `/uk`, but `POST /api/merchello/storefront/basket/add` does not. Emit `<meta name="merchello-store" content="@StoreContext.CurrentStoreKey" />` in your layout and include `X-Merchello-Store: {storeKey}` (or `?storeId={storeKey}`) on every `/api/merchello/*` `fetch()` call.
+
+??? question "A product returns `404` on `/uk/canvas-tote-bag` even though `/canvas-tote-bag` loads"
+    Open **Merchello &gt; Stores &gt; UK Flagship &gt; Manage &gt; Catalog &amp; Warehouses**. If **Restrict catalog to assigned products** is enabled, only products picked in that allow-list are routable and searchable on `uk`.
+
+??? question "My UK Stripe (or ShipBob) webhook returns `400 Bad Request` on signature verification"
+    Store-override providers use isolated encrypted secrets. Update the webhook endpoint in that gateway's dashboard to include the store key suffix:
+    `/umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` (or `/fulfilment/{providerKey}/{storeKey}`).
+
+??? question "I got `409 Conflict` when clicking Save in Store Settings"
+    `SettingsApiController` checks that the saved form's `StoreKey` matches the current `X-Merchello-Store` header. If you switched stores in another browser tab while editing settings, reload the tab so you don't overwrite the wrong store's configuration.
+
+??? question "Store Settings asks me to select a store instead of showing the form"
+    You currently have **All Stores** selected in the sidebar **Active Store** switcher. Pick the specific store you want to configure (either in the prompt or in the sidebar switcher).
+
+??? question "My second Umbraco site root doesn't have a `/uk/basket` page—will navigation 404?"
+    In `Merchello.Site`, `StorefrontSiteHelper.ResolveBasketUrl` automatically falls back to `/basket?storeId=uk` when a secondary site root has no `Basket` child node. In custom sites, either add a Basket node under each Umbraco root or pass `?storeId={storeKey}` when linking to a shared Basket page (and remember that `/uk/checkout` is virtual and requires zero CMS nodes).
+
+??? question "Can two stores use the same discount code like `WELCOME10`?"
+    Yes. Discount code uniqueness is enforced per store, so `default` (`$10 off`), `uk` (`£10 off`), and `eu` (`10% off`) can all run `WELCOME10` independently.
+
+---
 
 ================================================================================
 TITLE: Markets & Fixed Price Lists
@@ -2296,11 +2703,13 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets**.
-2. Click **Create Market**, choose a **Name** &amp; **Alias** (e.g., `European Union`, `eu`), select covered **Countries** (`DE`, `FR`, `NL`, `BE`, etc.), pick the **Currency** (`EUR`), optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
+In multi-store installations, Markets and Price Lists are **scoped per store**—select the target store in the sidebar **Active Store** switcher first.
+
+1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets &amp; Price Lists**.
+2. Click **Create Market**, enter a **Name** (the **Alias** auto-slugifies, e.g., `European Union` &rarr; `european-union`), add covered **Countries** using the Country picker dropdown (rendered as removable chips), pick the **Currency** from the dropdown, optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
 3. Switch to the **Price Lists** tab to create fixed per-currency or B2B price lists:
-   - Assign a Price List to a **Market**, a **Customer Segment**, or an **Umbraco Member Group** (B2B/VIP tiers).
-   - Enter exact SKU prices directly in the inline grid, including optional `CompareAtPrice` and `MinQuantity` bulk breaks.
+   - Assign a Price List to a **Market** (dropdown), a **Customer Segment** (dropdown), or an **Umbraco Member Group** (B2B/VIP tiers).
+   - Select any Price List and use **Select Product Variant...** (Merchello's built-in Product Picker modal) to add exact SKU price overrides with optional `CompareAtPrice` and `MinQuantity` bulk breaks. Saved overrides display the product name and SKU directly in the table.
 
 !!! tip "Zero Impact on Existing Single-Currency Stores"
     If no Markets or Price Lists are created, Merchello falls back automatically to your store's base prices and live `ICurrencyConversionService` FX rates with zero configuration overhead.
@@ -4913,10 +5322,10 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Cookie / Header | Purpose |
 | --- | --- |
-| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. |
-| `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). |
-| `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). |
-| `X-Merchello-Store` / `Accept-Language` | Optional multi-store routing and culture negotiation headers (supported on catalog endpoints). |
+| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
+| `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). Suffixed with `_{storeKey}` on non-default stores. |
+| `X-Merchello-Store` / `?storeId=` / `Accept-Language` | Multi-store routing (`storeKey` or store `Guid`) supported across **all** `/api/merchello/storefront/*`, `/api/merchello/checkout/*`, and `/api/merchello/account/*` endpoints (returns `404` for unknown/archived stores), plus culture negotiation via `Accept-Language`. |
 | `X-Merchello-Api-Key` | Optional store-level API key when configured for `/api/merchello/storefront/catalog/*`. |
 
 !!! warning "Headless / SPA Fetch Calls Must Include Cookies"
@@ -4938,7 +5347,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Method | Route | Request / Query | Response (`200` unless noted) |
 | --- | --- | --- | --- |
-| `GET` | `/context` | — | Single-call bootstrap: `{ country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, basket: BasketCountDto }` |
+| `GET` | `/context` | — | Single-call bootstrap: `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket: BasketCountDto }` |
 | `POST` | `/basket/add` | `{ productId, quantity, addons?: [{ optionId, valueId }] }` *(pass variant `Product.Id`, not `ProductRoot.Id`; auto-applies active [Google Auto Discount](../product-feeds/product-feeds-overview.md) cookie)* | `BasketOperationResultDto`: `{ success, message, itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` (`400` if missing/out of stock/invalid add-ons) |
 | `GET` | `/basket` | `?includeAvailability=false&countryCode=&regionCode=` | `StorefrontBasketDto`: `items[]` (`id`, `sku`, `name`, `productRootName`, `selectedOptions[]`, `quantity`, `unitPrice`, `lineTotal`, `displayUnitPrice`, `displayLineTotal`, `formattedDisplayLineTotal`, `taxRate`, `isTaxable`, `lineItemType`, `dependentLineItemSku`, `parentLineItemId`), store totals (`subTotal`, `discount`, `tax`, `shipping`, `total`, `isTaxEstimated`, `currencySymbol`), display totals (`displaySubTotal`, `displayDiscount`, `displayTax`, `displayShipping`, `displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `itemCount`, `isEmpty`, `allItemsAvailable`, `itemAvailability` |
 | `GET` | `/basket/count` | — | `BasketCountDto`: `{ itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` |
@@ -5292,6 +5701,14 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 
 !!! warning "Protect API User Credentials"
     Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
+
+### Multi-Store Scoping (`X-Merchello-Store`)
+
+On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API calls to target a specific store:
+
+- **Default behavior:** If omitted, requests resolve to the default store (or the user's first accessible store if the default store is restricted to another User Group).
+- **Cross-store aggregate reads:** Pass `X-Merchello-Store: all` on supported list/reporting endpoints (such as `GET /orders`) when the caller has access to 2+ stores.
+- **Strict isolation errors:** Targeting an unknown or archived store returns **`404 Not Found`**; targeting a store outside your User Group's `AllowedUserGroupKeys` returns **`403 Forbidden`**; saving `PUT /settings` with a mismatched `StoreKey` returns **`409 Conflict`**. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
 
 ---
 

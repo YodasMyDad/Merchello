@@ -146,7 +146,8 @@ nav:
       - Inventory and Stock: products/inventory-and-stock.md
       - Product Import / Export (DataSync): products/product-import-export.md
     - Global & Multi-Store:
-      - Multi-Store Guide: global-commerce/multi-store.md
+      - Multi-Store Overview & Setup: global-commerce/multi-store.md
+      - Multi-Store Storefront, Routing & Checkout: global-commerce/multi-store-storefront.md
       - Markets & Fixed Price Lists: global-commerce/markets-and-price-lists.md
       - Multi-Language & Localization: global-commerce/multi-language.md
       - Multi-Currency Overview: multi-currency/multi-currency-overview.md

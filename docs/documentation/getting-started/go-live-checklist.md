@@ -17,6 +17,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 - [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello > Store Settings** — it locks permanently once the first invoice exists.
 - [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings > Store** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
 - [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Policies**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, and `LowStockThreshold`.
+- [ ] **Multi-store setups only:** Verify every store under **Merchello > Stores** has its production **Domains & Routing** (hostnames / path prefixes / Umbraco site roots), per-store `WebsiteUrl` & currency lock, per-store **User Group** access restrictions, and store-scoped webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` and `/fulfilment/{key}/{storeKey}`) for any **Store Override** providers ([Multi-Store Guide](../global-commerce/multi-store.md)).
 
 ## 2. Security & Data Protection
 

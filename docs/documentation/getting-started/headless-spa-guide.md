@@ -132,14 +132,19 @@ npx @openapitools/openapi-generator-cli generate \
 
 ## 4. End-to-End SPA Flow
 
-Wrap `fetch` once so `credentials: 'include'` is always sent:
+Wrap `fetch` once so `credentials: 'include'` (and `X-Merchello-Store` on multi-store sites) is always sent:
 
 ```ts
 const API_BASE = import.meta.env.VITE_MERCHELLO_API_BASE ?? ''; // '' for same-origin proxy
+const STORE_KEY = import.meta.env.VITE_MERCHELLO_STORE_KEY ?? ''; // optional: 'uk', 'eu', etc.
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include', ...init,
-    headers: { 'Content-Type': 'application/json', ...init.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(STORE_KEY ? { 'X-Merchello-Store': STORE_KEY } : {}),
+      ...init.headers,
+    },
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
@@ -182,6 +187,6 @@ For full request/response DTOs and status codes, see [Storefront API Reference](
 
 ## Related Guides
 
-- [Headless Catalog API & Product Search](../products/product-search.md) | [Drop-In Widgets](../storefront/drop-in-widgets.md)
+- [Headless Catalog API & Product Search](../products/product-search.md) | [Drop-In Widgets](../storefront/drop-in-widgets.md) | [Multi-Store Storefront & Routing](../global-commerce/multi-store-storefront.md)
 - [Storefront API Reference](../api/storefront-api.md) | [Checkout API Reference](../api/checkout-api.md)
 - [OpenAPI / Swagger Documentation](../api/openapi-swagger.md) | [Configuration Reference](./configuration-reference.md)
