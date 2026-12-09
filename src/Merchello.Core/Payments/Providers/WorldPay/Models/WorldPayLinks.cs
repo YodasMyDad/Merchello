@@ -13,6 +13,12 @@ internal class WorldPayLinks
     [JsonPropertyName("payments:partialSettle")]
     public WorldPayLink? PartialSettle { get; set; }
 
+    [JsonPropertyName("payments:refund")]
+    public WorldPayLink? Refund { get; set; }
+
+    [JsonPropertyName("payments:partialRefund")]
+    public WorldPayLink? PartialRefund { get; set; }
+
     [JsonPropertyName("payments:events")]
     public WorldPayLink? Events { get; set; }
 }

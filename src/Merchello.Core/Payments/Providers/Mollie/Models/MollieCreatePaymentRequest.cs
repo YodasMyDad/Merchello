@@ -22,4 +22,10 @@ internal sealed class MollieCreatePaymentRequest
     public string? CaptureMode { get; set; }
 
     public string? ProfileId { get; set; }
+
+    public bool? Testmode { get; set; }
+
+    public List<MolliePaymentLine>? Lines { get; set; }
+
+    public MollieAddress? BillingAddress { get; set; }
 }

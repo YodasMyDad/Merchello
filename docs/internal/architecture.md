@@ -84,7 +84,7 @@ Basket (store currency) → IOrderGroupingStrategy.GroupItemsAsync() (warehouse 
 
 - **Service regions:** empty = global; `(US, null, Exclude=false)` = all US; `(US, HI, Exclude=true)` = excludes HI; state overrides country.
 - **Asset pipeline (`src/Merchello/Client`, `npm run build` → `wwwroot/App_Plugins/Merchello/`):**
-  - `build:checkout` (`vite.checkout.config.ts` + `scripts/build-checkout-adapters.mjs` + Tailwind): `Client/src/checkout/*` (Light-DOM Lit + TS + DOMPurify, zero CDN) → `js/checkout/checkout-app.js`, 10 IIFE `js/checkout/adapters/*.js`, `css/checkout.css` (unhashed).
+  - `build:checkout` (`vite.checkout.config.ts` + `scripts/build-checkout-adapters.mjs` + Tailwind): `Client/src/checkout/*` (Light-DOM Lit + TS + DOMPurify, zero CDN) → `js/checkout/checkout-app.js`, 11 IIFE `js/checkout/adapters/*.js`, `css/checkout.css` (unhashed).
   - `build:widgets` (`scripts/build-storefront-widgets.mjs`): `Client/src/storefront-widgets/*` → `js/storefront/{account-portal,mini-cart}.js` (unhashed).
   - `build:backoffice`: hashed `merchello.js` + chunks + copies `Client/public/` (`js/checkout/{analytics,confirmation,post-purchase}.js`, `img/*`).
 

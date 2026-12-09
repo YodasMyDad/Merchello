@@ -19,6 +19,9 @@ public class ShipmondoQuote
     [JsonPropertyName("product_name")]
     public string? ProductName { get; set; }
 
+    [JsonPropertyName("service_codes")]
+    public string? ServiceCodes { get; set; }
+
     [JsonPropertyName("price_before_vat")]
     public decimal? PriceBeforeVat { get; set; }
 

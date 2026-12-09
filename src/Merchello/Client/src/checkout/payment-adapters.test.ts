@@ -69,7 +69,7 @@ describe("Payment & Express Adapters", () => {
     expect(extracted.billingAddress?.line1).toBe("1 Infinite Loop");
   });
 
-  it("PayPal Express adapter reads paymentIntentId fallback and quotes shipping on address change", async () => {
+  it("PayPal Express adapter reads paymentIntentId fallback and patches order server-side on address change", async () => {
     let capturedButtonConfig: Record<string, unknown> = {};
     vi.stubGlobal("paypal", {
       FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
@@ -83,29 +83,35 @@ describe("Payment & Express Adapters", () => {
       }),
     });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("/paypal/patch-order")) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            isShippable: true,
+            currencyCode: "USD",
+            decimalPlaces: 2,
+            subTotal: 40,
+            discount: 0,
+            tax: 4,
+            shipping: 10,
+            total: 54,
+            totalMinorUnits: 5400,
+            selectedSelectionKey: "so:1",
+            selectedShippingOptions: {},
+            shippingOptions: [],
+          }),
+        };
+      }
+      return {
         ok: true,
         json: async () => ({ paymentIntentId: "PAYPAL-ORDER-999" }),
-      }),
-    );
-
-    const quoteMock = vi.fn().mockResolvedValue({
-      success: true,
-      isShippable: true,
-      currencyCode: "USD",
-      decimalPlaces: 2,
-      subTotal: 40,
-      discount: 0,
-      tax: 4,
-      shipping: 10,
-      total: 54,
-      totalMinorUnits: 5400,
-      selectedSelectionKey: "so:1",
-      selectedShippingOptions: {},
-      shippingOptions: [],
+      };
     });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const quoteMock = vi.fn();
 
     const host: ExpressHostApi = {
       isProcessing: false,
@@ -144,19 +150,20 @@ describe("Payment & Express Adapters", () => {
     const orderId = await createOrder();
     expect(orderId).toBe("PAYPAL-ORDER-999");
 
-    // onShippingAddressChange calls /express/quote and patches PayPal order amount
-    const patchMock = vi.fn().mockResolvedValue(undefined);
+    // onShippingAddressChange calls server-side /paypal/patch-order (actions.order.patch is undefined in PayPal JS SDK v5)
+    const rejectMock = vi.fn();
     const onShippingAddressChange = capturedButtonConfig.onShippingAddressChange as (
       data: unknown,
       actions: unknown,
     ) => Promise<void>;
     await onShippingAddressChange(
-      { shippingAddress: { countryCode: "US", state: "NY", postalCode: "10001", city: "New York" } },
-      { reject: vi.fn(), order: { patch: patchMock } },
+      { orderID: "PAYPAL-ORDER-999", shippingAddress: { countryCode: "US", state: "NY", postalCode: "10001", city: "New York" } },
+      { reject: rejectMock },
     );
 
-    expect(quoteMock).toHaveBeenCalledOnce();
-    expect(patchMock).toHaveBeenCalledOnce();
+    const patchCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/paypal/patch-order"));
+    expect(patchCall).toBeDefined();
+    expect(rejectMock).not.toHaveBeenCalled();
     await paypalUnifiedAdapter.teardownAll?.();
   });
 
@@ -589,9 +596,11 @@ describe("Payment & Express Adapters", () => {
     });
     const wpSubmitPromise = worldpayPaymentAdapter.submit("inv-4", { idempotencyKey: "pay-wp-4" });
     await new Promise((r) => setTimeout(r, 10));
+    const threeDsIframe = document.querySelector<HTMLIFrameElement>("#worldpay-3ds-iframe");
     window.dispatchEvent(
       new MessageEvent("message", {
         origin: "https://challenge.worldpay.test",
+        source: threeDsIframe?.contentWindow ?? null,
         data: { type: "3ds-challenge-complete" },
       }),
     );

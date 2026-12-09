@@ -384,12 +384,23 @@ public class ShippingProvidersApiController(
 
         // 3. Build the shipping quote request
         var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
+        var destinationAddress = new Core.Locality.Models.Address
+        {
+            AddressOne = "Test Street 1",
+            TownCity = request.City,
+            PostalCode = request.PostalCode,
+            CountryCode = request.CountryCode,
+            CountyState = !string.IsNullOrWhiteSpace(request.RegionCode)
+                ? new Core.Locality.Models.CountyState { RegionCode = request.RegionCode }
+                : new Core.Locality.Models.CountyState()
+        };
         var quoteRequest = new ShippingQuoteRequest
         {
             CountryCode = request.CountryCode,
             RegionCode = request.RegionCode,
             PostalCode = request.PostalCode,
             City = request.City,
+            DestinationAddress = destinationAddress,
             OriginWarehouseId = warehouse.Id,
             OriginAddress = warehouse.Address,
             ItemsSubtotal = request.ItemsSubtotal,
@@ -469,7 +480,7 @@ public class ShippingProvidersApiController(
                     TotalCost = sl.TotalCost,
                     CurrencyCode = sl.CurrencyCode,
                     TransitTime = sl.TransitTime?.TotalDays > 0
-                        ? $"{(int)sl.TransitTime.Value.TotalDays} day{((int)sl.TransitTime.Value.TotalDays != 1 ? "s" : "")}"
+                        ? $"{(int)Math.Ceiling(sl.TransitTime.Value.TotalDays)} day{((int)Math.Ceiling(sl.TransitTime.Value.TotalDays) != 1 ? "s" : "")}"
                         : null,
                     EstimatedDeliveryDate = sl.EstimatedDeliveryDate,
                     Description = sl.Description,

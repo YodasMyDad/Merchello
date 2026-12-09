@@ -751,6 +751,9 @@ public class DefaultOrderGroupingStrategy(
 
         try
         {
+            // Compute group subtotal for carrier declared/customs value on international lanes
+            var groupSubtotal = group.LineItems.Sum(li => li.Amount * li.Quantity);
+
             // Fetch quotes from dynamic providers (FedEx, UPS, etc.)
             var quotes = await shippingQuoteService.GetQuotesForWarehouseAsync(
                 new GetWarehouseQuotesParameters
@@ -763,7 +766,8 @@ public class DefaultOrderGroupingStrategy(
                     DestinationPostal = context.ShippingAddress.PostalCode,
                     DestinationCity = context.ShippingAddress.TownCity,
                     DestinationAddress = context.ShippingAddress,
-                    Currency = storeCurrencyCode
+                    Currency = storeCurrencyCode,
+                    ItemsSubtotal = groupSubtotal
                 },
                 cancellationToken);
 

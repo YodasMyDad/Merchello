@@ -90,4 +90,19 @@ public interface ICheckoutPaymentsOrchestrationService
         SelectPaymentMethodDto request,
         CancellationToken ct = default) =>
         Task.FromResult(CheckoutApiResult.BadRequest("Payment method selection is not configured."));
+
+    /// <summary>
+    /// Re-quotes the active basket server-side and patches an in-progress PayPal Express order.
+    /// Default interface implementation preserves backward compatibility.
+    /// </summary>
+    Task<CheckoutApiResult> PatchPayPalExpressOrderAsync(
+        PatchPayPalExpressOrderDto request,
+        CancellationToken ct = default) =>
+        Task.FromResult(CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+        {
+            Success = false,
+            IsShippable = false,
+            ErrorCode = "NOT_SUPPORTED",
+            ErrorMessage = "PayPal Express order patching is not configured."
+        }));
 }

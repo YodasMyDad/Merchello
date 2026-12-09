@@ -7,6 +7,9 @@ namespace Merchello.Core.Shipping.Providers.Shipmondo.Models;
 /// </summary>
 public class ShipmondoParcel
 {
+    [JsonPropertyName("quantity")]
+    public int Quantity { get; set; } = 1;
+
     [JsonPropertyName("weight")]
     public int Weight { get; set; }
 

@@ -375,6 +375,7 @@ public class ShippingProviderManager(
             }
 
             ClearCache();
+            await InvalidateShippingQuotesCacheAsync(cancellationToken);
             return result;
         }
         catch (DbUpdateException ex)

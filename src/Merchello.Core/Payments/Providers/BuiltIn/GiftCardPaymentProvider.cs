@@ -50,6 +50,11 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.InvoiceId == Guid.Empty)
+        {
+            return Task.FromResult(PaymentSessionResult.Failed("Invoice ID is required."));
+        }
+
         return Task.FromResult(new PaymentSessionResult
         {
             Success = true,
@@ -65,6 +70,11 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
         ProcessPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.InvoiceId == Guid.Empty)
+        {
+            return PaymentResult.Failed("Invoice ID is required.");
+        }
+
         var formData = request.FormData ?? new Dictionary<string, string>();
         formData.TryGetValue("giftCardCode", out var code);
         formData.TryGetValue("giftCardPin", out var pin);
@@ -80,6 +90,10 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
             return PaymentResult.Failed("Gift card redemption amount must be greater than zero.");
         }
 
+        var transactionReference = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            ? $"gc-pay-{request.IdempotencyKey.Trim()}"
+            : $"gc-pay-{request.InvoiceId:N}-{Guid.NewGuid():N}";
+
         var redemption = await giftCardService.RedeemAsync(new RedeemGiftCardParameters
         {
             Code = code,
@@ -87,7 +101,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
             Amount = amount,
             CurrencyCode = request.CurrencyCode,
             InvoiceId = request.InvoiceId,
-            TransactionReference = $"gc-pay-{request.InvoiceId:N}-{code.Trim().ToUpperInvariant()}",
+            TransactionReference = transactionReference,
             Description = $"Checkout payment for invoice {request.InvoiceId}"
         }, cancellationToken);
 
@@ -112,22 +126,30 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
 
         // TransactionId format: gc:{giftCardId:N}:{txId:N}
         var parts = request.TransactionId.Split(':');
-        if (parts.Length < 2 || !Guid.TryParse(parts[1], out var giftCardId))
+        if (parts.Length < 2 ||
+            !string.Equals(parts[0], "gc", StringComparison.OrdinalIgnoreCase) ||
+            !Guid.TryParse(parts[1], out var giftCardId) ||
+            giftCardId == Guid.Empty)
         {
             return RefundResult.Failure("Unable to resolve gift card from transaction reference.");
         }
 
-        var amount = request.Amount ?? 0m;
+        var amount = request.Amount ?? request.OriginalAmount ?? 0m;
         if (amount <= 0m)
         {
             return RefundResult.Failure("Refund amount must be greater than zero.");
         }
+
+        var refundReference = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            ? $"gc-ref-{request.IdempotencyKey.Trim()}"
+            : null;
 
         var refundResult = await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
         {
             GiftCardId = giftCardId,
             Amount = amount,
             PaymentId = request.PaymentId,
+            TransactionReference = refundReference,
             Description = string.IsNullOrWhiteSpace(request.Reason) ? "Payment refunded to gift card" : request.Reason
         }, cancellationToken);
 

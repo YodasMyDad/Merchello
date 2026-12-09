@@ -12,4 +12,7 @@ public class ShipmondoErrorResponse
 
     [JsonPropertyName("message")]
     public string? Message { get; set; }
+
+    [JsonPropertyName("errors")]
+    public List<string>? Errors { get; set; }
 }

@@ -48,13 +48,32 @@ function setError(message: string): void {
   el.classList.toggle("hidden", !message);
 }
 
+const VALID_EMV_3DS_COLOR_DEPTHS: readonly number[] = [1, 4, 8, 15, 16, 24, 32, 48];
+
+function clampEmvColorDepth(rawDepth: number): string {
+  if (!Number.isFinite(rawDepth) || rawDepth <= 0) {
+    return "24";
+  }
+
+  let selected = VALID_EMV_3DS_COLOR_DEPTHS[0];
+  for (const candidate of VALID_EMV_3DS_COLOR_DEPTHS) {
+    if (candidate <= rawDepth) {
+      selected = candidate;
+    } else {
+      break;
+    }
+  }
+
+  return String(selected);
+}
+
 function collectDeviceData(): Record<string, string> {
   return {
     userAgent: navigator.userAgent,
     browserLanguage: navigator.language || "en-GB",
     screenHeight: String(window.screen.height),
     screenWidth: String(window.screen.width),
-    colorDepth: String(window.screen.colorDepth),
+    colorDepth: clampEmvColorDepth(window.screen.colorDepth),
     timeZone: String(new Date().getTimezoneOffset()),
     acceptHeader: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
   };
@@ -149,8 +168,9 @@ function showChallengeIframe(challengeData: Record<string, unknown>): Promise<st
 
     const onMessage = (event: MessageEvent): void => {
       if (!allowedOrigins.has(event.origin)) return;
+      if (event.source !== iframe.contentWindow) return;
       const data = event.data as { MessageType?: string; type?: string } | null;
-      if (data && (data.MessageType === "profile.completed" || data.type === "3ds-challenge-complete")) {
+      if (data && data.type === "3ds-challenge-complete") {
         settled = true;
         cleanup();
         resolve(reference);
@@ -203,6 +223,7 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
 
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
     try {
+      worldpayPaymentAdapter.teardown?.();
       currentSession = session;
       currentContainer = container;
       const config = (session.sdkConfiguration ?? {}) as { merchantId?: string };

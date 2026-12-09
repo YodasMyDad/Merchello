@@ -67,8 +67,13 @@ public class ShipmondoShippingProvider(
             ### 3. Configure Settings
 
             - **Environment**: Choose **Sandbox (Testing)** (`sandbox.shipmondo.com`) or **Production (Live)** (`app.shipmondo.com`)
-            - **Carrier Codes**: Optionally restrict returned quotes to specific carrier codes (comma-separated, e.g., `gls,postnord,dao,bring,dhl`)
+            - **Carrier Codes**: Optionally restrict returned quotes to specific Shipmondo carrier codes (comma-separated, e.g., `gls,pdk,dao,bring,dhl,ups` — note Shipmondo uses `pdk`/`pse`/`pno` for PostNord Denmark/Sweden/Norway)
             - **Include VAT in Rates**: Leave unchecked (recommended) so Merchello receives tax-exclusive net rates (`price_before_vat`) and calculates shipping tax consistently (`RatesIncludeTax = false`). When enabled, Shipmondo's VAT-inclusive `price` is used and `RatesIncludeTax` is automatically set to `true` so Merchello does not double-tax shipping.
+
+            ### 4. Agreement & Product Discovery Notes
+
+            - `POST /api/public/v3/quotes/list` returns live estimate quotes under Shipmondo's freight agreements
+            - Available services per route are discovered dynamically via `GET /api/public/v3/products` when configured
             """,
         ConfigCapabilities = new ProviderConfigCapabilities
         {
@@ -84,13 +89,16 @@ public class ShipmondoShippingProvider(
         new ShippingServiceType { Code = "gls:GLSDK_HD", DisplayName = "GLS HomeDelivery", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "gls:GLSDK_SD", DisplayName = "GLS ShopDelivery", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "gls:GLSDK_BP", DisplayName = "GLS BusinessParcel", ProviderKey = "shipmondo" },
-        new ShippingServiceType { Code = "postnord:PDK_MC", DisplayName = "PostNord MyPack Collect", ProviderKey = "shipmondo" },
-        new ShippingServiceType { Code = "postnord:PDK_MH", DisplayName = "PostNord MyPack Home", ProviderKey = "shipmondo" },
+        new ShippingServiceType { Code = "pdk:PDK_MC", DisplayName = "PostNord MyPack Collect (DK)", ProviderKey = "shipmondo" },
+        new ShippingServiceType { Code = "pdk:PDK_MH", DisplayName = "PostNord MyPack Home (DK)", ProviderKey = "shipmondo" },
+        new ShippingServiceType { Code = "pse:PSE_MC", DisplayName = "PostNord MyPack Collect (SE)", ProviderKey = "shipmondo" },
+        new ShippingServiceType { Code = "pno:PNO_MC", DisplayName = "PostNord MyPack Collect (NO)", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "dao:DAO_DIRECT", DisplayName = "DAO Direct", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "dao:DAO_SHOP", DisplayName = "DAO Pakkeshop", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "bring:BRING_PP", DisplayName = "Bring PickUp Parcel", ProviderKey = "shipmondo" },
         new ShippingServiceType { Code = "bring:BRING_HD", DisplayName = "Bring Home Delivery", ProviderKey = "shipmondo" },
-        new ShippingServiceType { Code = "dhl:DHLEX_EXP", DisplayName = "DHL Express Worldwide", ProviderKey = "shipmondo" }
+        new ShippingServiceType { Code = "dhl:DHLEX_EXP", DisplayName = "DHL Express Worldwide", ProviderKey = "shipmondo" },
+        new ShippingServiceType { Code = "ups:UPS_STD", DisplayName = "UPS Standard", ProviderKey = "shipmondo" }
     ];
 
     private static readonly Dictionary<string, ShippingServiceType> ServiceTypeLookup =
@@ -111,7 +119,7 @@ public class ShipmondoShippingProvider(
         [
             new ProviderConfigurationField
             {
-                Key = "apiUser",
+                Key = Constants.ShippingProviders.ConfigKeys.ApiUser,
                 Label = "API User",
                 Description = "Your Shipmondo API User from Settings → API → Access",
                 FieldType = ConfigurationFieldType.Text,
@@ -119,7 +127,7 @@ public class ShipmondoShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "apiKey",
+                Key = Constants.ShippingProviders.ConfigKeys.ApiKey,
                 Label = "API Key",
                 Description = "Your Shipmondo API Key from Settings → API → Access",
                 FieldType = ConfigurationFieldType.Password,
@@ -142,16 +150,16 @@ public class ShipmondoShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "carrierCodes",
+                Key = Constants.ShippingProviders.ConfigKeys.CarrierCodes,
                 Label = "Carrier Codes (Optional)",
-                Description = "Optional comma-separated Shipmondo carrier codes to include (e.g., gls,postnord,dao,bring,dhl)",
+                Description = "Optional comma-separated Shipmondo carrier codes to include (e.g., gls,pdk,dao,bring,dhl,ups)",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
-                Placeholder = "gls,postnord,dao,bring,dhl"
+                Placeholder = "gls,pdk,dao,bring,dhl"
             },
             new ProviderConfigurationField
             {
-                Key = "includeVat",
+                Key = Constants.ShippingProviders.ConfigKeys.IncludeVat,
                 Label = "Include VAT in Rates",
                 Description = "Uses tax-exclusive price_before_vat when disabled (recommended) or VAT-inclusive price when enabled",
                 FieldType = ConfigurationFieldType.Checkbox,
@@ -204,18 +212,18 @@ public class ShipmondoShippingProvider(
                 var settings = ParseSettings(configuration.SettingsJson);
                 if (settings != null)
                 {
-                    var apiUser = settings.GetValueOrDefault("apiUser")?.Trim();
-                    var apiKey = settings.GetValueOrDefault("apiKey");
+                    var apiUser = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ApiUser)?.Trim();
+                    var apiKey = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ApiKey);
                     var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment)?.Trim()
                         ?? Constants.ShippingProviders.Environments.Sandbox;
 
                     if (!string.IsNullOrWhiteSpace(apiUser) && !string.IsNullOrWhiteSpace(apiKey))
                     {
-                        var includeVat = settings.GetValueOrDefault("includeVat")
+                        var includeVat = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.IncludeVat)
                             ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
 
                         var carrierCodesFilter = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        var carrierCodesRaw = settings.GetValueOrDefault("carrierCodes");
+                        var carrierCodesRaw = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.CarrierCodes);
                         if (!string.IsNullOrWhiteSpace(carrierCodesRaw))
                         {
                             carrierCodesFilter = carrierCodesRaw
@@ -319,7 +327,7 @@ public class ShipmondoShippingProvider(
                 };
             }
 
-            List<ShippingServiceLevel> serviceLevels = [];
+            Dictionary<string, ShippingServiceLevel> serviceLevelsByCode = new(StringComparer.OrdinalIgnoreCase);
             var rateLookup = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
             var missingCurrencyErrors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -378,6 +386,10 @@ public class ShipmondoShippingProvider(
 
                     totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                 }
+                else
+                {
+                    totalCost = _currencyService.Round(totalCost, requestCurrency);
+                }
 
                 var serviceCode = $"{carrierCode}:{productCode}";
                 var serviceName = !string.IsNullOrWhiteSpace(quote.Description)
@@ -393,22 +405,45 @@ public class ShipmondoShippingProvider(
                     ProviderKey = metadata.Key
                 };
 
-                serviceLevels.Add(new ShippingServiceLevel
+                var extendedProperties = new Dictionary<string, string>
+                {
+                    ["carrierCode"] = carrierCode,
+                    ["productCode"] = productCode
+                };
+
+                if (!string.IsNullOrWhiteSpace(quote.ServiceCodes))
+                {
+                    extendedProperties["serviceCodes"] = quote.ServiceCodes.Trim();
+                }
+
+                var trackingUrlTemplate = ResolveTrackingUrlTemplate(carrierCode);
+                if (!string.IsNullOrWhiteSpace(trackingUrlTemplate))
+                {
+                    extendedProperties["trackingUrlTemplate"] = trackingUrlTemplate;
+                }
+
+                var candidate = new ShippingServiceLevel
                 {
                     ServiceCode = serviceCode,
                     ServiceName = serviceName,
                     TotalCost = totalCost,
                     CurrencyCode = requestCurrency,
                     ServiceType = serviceType,
-                    ExtendedProperties = new Dictionary<string, string>
-                    {
-                        ["carrierCode"] = carrierCode,
-                        ["productCode"] = productCode
-                    }
-                });
+                    ExtendedProperties = extendedProperties
+                };
+
+                // Keep cheapest quote if Shipmondo returns duplicate entries for the same carrier:product
+                if (!serviceLevelsByCode.TryGetValue(serviceCode, out var existing) ||
+                    candidate.TotalCost < existing.TotalCost)
+                {
+                    serviceLevelsByCode[serviceCode] = candidate;
+                }
             }
 
-            serviceLevels = serviceLevels.OrderBy(s => s.TotalCost).ToList();
+            var serviceLevels = serviceLevelsByCode.Values
+                .OrderBy(s => s.TotalCost)
+                .ThenBy(s => s.ServiceCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             return new ShippingRateQuote
             {
@@ -526,14 +561,85 @@ public class ShipmondoShippingProvider(
     }
 
     /// <inheritdoc />
-    public override Task<IReadOnlyList<ShippingServiceType>?> GetAvailableServicesAsync(
+    public override async Task<IReadOnlyList<ShippingServiceType>?> GetAvailableServicesAsync(
         string originCountryCode,
         string originPostalCode,
         string destinationCountryCode,
         string? destinationPostalCode = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.FromResult<IReadOnlyList<ShippingServiceType>?>(SupportedServiceTypes);
+        var config = _config;
+        if (config != null &&
+            !string.IsNullOrWhiteSpace(originCountryCode) &&
+            !string.IsNullOrWhiteSpace(destinationCountryCode))
+        {
+            try
+            {
+                var products = await config.ApiClient.GetProductsAsync(
+                    originCountryCode,
+                    destinationCountryCode,
+                    cancellationToken);
+
+                if (products is { Count: > 0 })
+                {
+                    Dictionary<string, ShippingServiceType> discovered = new(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var product in products)
+                    {
+                        if (product.Available == false ||
+                            string.IsNullOrWhiteSpace(product.Code) ||
+                            string.IsNullOrWhiteSpace(product.Carrier?.Code))
+                        {
+                            continue;
+                        }
+
+                        var carrierCode = product.Carrier.Code.Trim();
+                        var productCode = product.Code.Trim();
+
+                        if (config.CarrierCodesFilter.Count > 0 && !config.CarrierCodesFilter.Contains(carrierCode))
+                        {
+                            continue;
+                        }
+
+                        var serviceCode = $"{carrierCode}:{productCode}";
+                        if (discovered.ContainsKey(serviceCode))
+                        {
+                            continue;
+                        }
+
+                        var known = ServiceTypeLookup.GetValueOrDefault(serviceCode);
+                        var carrierDisplay = !string.IsNullOrWhiteSpace(product.Carrier.Name)
+                            ? product.Carrier.Name.Trim()
+                            : carrierCode.ToUpperInvariant();
+                        var productDisplay = !string.IsNullOrWhiteSpace(product.Name)
+                            ? product.Name.Trim()
+                            : productCode;
+
+                        discovered[serviceCode] = known ?? new ShippingServiceType
+                        {
+                            Code = serviceCode,
+                            DisplayName = $"{carrierDisplay} {productDisplay}",
+                            ProviderKey = "shipmondo"
+                        };
+                    }
+
+                    if (discovered.Count > 0)
+                    {
+                        return discovered.Values.ToList();
+                    }
+                }
+            }
+            catch (HttpRequestException)
+            {
+                // Fall back to static supported service types on network failure
+            }
+            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Fall back to static supported service types on HTTP timeout
+            }
+        }
+
+        return SupportedServiceTypes;
     }
 
     /// <inheritdoc />
@@ -596,13 +702,32 @@ public class ShipmondoShippingProvider(
         };
     }
 
+    private static string? ResolveTrackingUrlTemplate(string carrierCode)
+    {
+        return carrierCode.Trim().ToLowerInvariant() switch
+        {
+            "gls" => "https://gls-group.com/GROUP/en/parcel-tracking?match={trackingNumber}",
+            "pdk" or "pse" or "pno" or "pfi" or "postnord" => "https://tracking.postnord.com/tracking.html?id={trackingNumber}",
+            "dao" => "https://www.dao.as/privat/find-din-pakke?stregkode={trackingNumber}",
+            "bring" => "https://tracking.bring.com/tracking/{trackingNumber}",
+            "dhl" or "dhl_express" or "dhl_freight" => "https://www.dhl.com/en/express/tracking.html?AWB={trackingNumber}",
+            "ups" => "https://www.ups.com/track?tracknum={trackingNumber}",
+            "fedex" => "https://www.fedex.com/fedextrack/?trknbr={trackingNumber}",
+            "dpd" => "https://tracking.dpd.de/parcelstatus?query={trackingNumber}",
+            "bpost" => "https://track.bpost.cloud/btr/web/#/search?itemCode={trackingNumber}",
+            "df" or "danske_fragtmaend" => "https://www.fragt.dk/track-and-trace/?id={trackingNumber}",
+            _ => null
+        };
+    }
+
     private static ShipmondoAddress BuildSenderAddress(Address? origin)
     {
         return new ShipmondoAddress
         {
-            Address1 = TrimOrNull(origin?.AddressOne),
-            ZipCode = TrimOrNull(origin?.PostalCode),
-            City = TrimOrNull(origin?.TownCity),
+            Address1 = TrimOrEmpty(origin?.AddressOne),
+            Address2 = TrimOrNull(origin?.AddressTwo),
+            ZipCode = TrimOrEmpty(origin?.PostalCode),
+            City = TrimOrEmpty(origin?.TownCity),
             CountryCode = !string.IsNullOrWhiteSpace(origin?.CountryCode)
                 ? origin.CountryCode.Trim().ToUpperInvariant()
                 : "DK"
@@ -617,9 +742,10 @@ public class ShipmondoShippingProvider(
 
         return new ShipmondoAddress
         {
-            Address1 = TrimOrNull(destination?.AddressOne),
-            ZipCode = TrimOrNull(destination?.PostalCode ?? request.PostalCode),
-            City = TrimOrNull(destination?.TownCity ?? request.City),
+            Address1 = TrimOrEmpty(destination?.AddressOne),
+            Address2 = TrimOrNull(destination?.AddressTwo),
+            ZipCode = TrimOrEmpty(destination?.PostalCode ?? request.PostalCode),
+            City = TrimOrEmpty(destination?.TownCity ?? request.City),
             CountryCode = countryCode?.Trim().ToUpperInvariant() ?? string.Empty
         };
     }
@@ -636,6 +762,7 @@ public class ShipmondoShippingProvider(
 
                 return new ShipmondoParcel
                 {
+                    Quantity = 1,
                     Weight = weightGrams,
                     Length = hasDimensions ? (int)Math.Ceiling(pkg.LengthCm!.Value) : null,
                     Width = hasDimensions ? (int)Math.Ceiling(pkg.WidthCm!.Value) : null,
@@ -654,10 +781,14 @@ public class ShipmondoShippingProvider(
         [
             new ShipmondoParcel
             {
+                Quantity = 1,
                 Weight = Math.Max(1, (int)Math.Ceiling(fallbackWeightKg * 1000m))
             }
         ];
     }
+
+    private static string TrimOrEmpty(string? value)
+        => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
 
     private static string? TrimOrNull(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

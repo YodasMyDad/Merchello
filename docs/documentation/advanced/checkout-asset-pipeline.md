@@ -1,5 +1,5 @@
 ---
-description: How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, storefront drop-in widgets, static checkout scripts, and 10 standalone IIFE payment adapters.
+description: How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, storefront drop-in widgets, static checkout scripts, and 11 standalone IIFE payment adapters.
 ---
 
 # Checkout & Storefront Asset Pipeline
@@ -9,7 +9,7 @@ Merchello uses three Vite/esbuild frontend pipelines in `src/Merchello/Client` t
 | Pipeline | Script | Technology | Output URL | Purpose |
 | --- | --- | --- | --- | --- |
 | **Backoffice UI** | `npm run build:backoffice` | TypeScript, Lit, Vite | `/App_Plugins/Merchello/merchello.js` (+ hashed lazy chunks) | Umbraco admin panel |
-| **Checkout runtime** | `npm run build:checkout` | Light-DOM Lit, TS, DOMPurify, Tailwind CSS (zero CDN) | `/App_Plugins/Merchello/js/checkout/*`, `/App_Plugins/Merchello/css/checkout.css` (unhashed) | Storefront checkout & 10 IIFE payment adapters |
+| **Checkout runtime** | `npm run build:checkout` | Light-DOM Lit, TS, DOMPurify, Tailwind CSS (zero CDN) | `/App_Plugins/Merchello/js/checkout/*`, `/App_Plugins/Merchello/css/checkout.css` (unhashed) | Storefront checkout & 11 IIFE payment adapters |
 | **Storefront widgets** | `npm run build:widgets` | Standalone TS/Web Components | `/App_Plugins/Merchello/js/storefront/{account-portal,mini-cart}.js` (unhashed) | Drop-in Account Portal & Mini-Cart widgets |
 
 !!! warning
@@ -24,18 +24,18 @@ src/Merchello/
   Client/
     src/
       bundle.manifests.ts            # Backoffice UI entry point
-      checkout/                      # Light-DOM Lit checkout app + 10 IIFE adapters
+      checkout/                      # Light-DOM Lit checkout app + 11 IIFE adapters
         entry.ts                     # Compiled to checkout-app.js via vite.checkout.config.ts
         api/ engine/ components/ types/ utils/
         adapters/                    # stripe-{payment,card-elements,express}, braintree-{payment,express,local-payment},
-                                     # paypal-unified, worldpay-{payment,express}, shoppay-payment
+                                     # paypal-unified, worldpay-{payment,express}, shoppay-payment, opayo-payment
       storefront-widgets/            # Drop-in account-portal & mini-cart web components
     public/                          # Copied verbatim into wwwroot/App_Plugins/Merchello/
       umbraco-package.json
       img/{merchello,merchello-tag}.png
       js/checkout/{analytics,confirmation,post-purchase}.js
     scripts/
-      build-checkout-adapters.mjs    # Compiles all 10 TS adapters as standalone IIFE scripts
+      build-checkout-adapters.mjs    # Compiles all 11 TS adapters as standalone IIFE scripts
       build-storefront-widgets.mjs   # Compiles account-portal.js & mini-cart.js (unhashed)
     vite.config.ts                   # Backoffice build
     vite.checkout.config.ts          # Self-contained checkout-app.js build
@@ -50,7 +50,7 @@ Running `npm run build` inside `src/Merchello/Client` runs in order:
 2. `npm run build:backoffice` (`tsc && vite build`): bundles `src/bundle.manifests.ts` into `merchello.js` + hashed chunks, externalizes `/^@umbraco/`, clears `../wwwroot/App_Plugins/Merchello` (`emptyOutDir: true`), and copies `Client/public/` verbatim.
 3. `npm run build:checkout` (does not clear `outDir`):
    - `vite build --config vite.checkout.config.ts` → self-contained `wwwroot/App_Plugins/Merchello/js/checkout/checkout-app.js` (bundles Lit + DOMPurify, zero `@umbraco/*` or CDN deps).
-   - `node scripts/build-checkout-adapters.mjs` → 10 standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
+   - `node scripts/build-checkout-adapters.mjs` → 11 standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
    - `npx tailwindcss ...` → `wwwroot/App_Plugins/Merchello/css/checkout.css`.
 4. `npm run build:widgets` (`node scripts/build-storefront-widgets.mjs`): emits unhashed `wwwroot/App_Plugins/Merchello/js/storefront/account-portal.js` and `mini-cart.js` (see [Drop-In Widgets](../storefront/drop-in-widgets.md)).
 

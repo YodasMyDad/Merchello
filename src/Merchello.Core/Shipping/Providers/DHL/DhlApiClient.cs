@@ -45,7 +45,7 @@ public class DhlApiClient : IDisposable
 
         var handler = new HttpClientHandler
         {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
         };
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
@@ -76,16 +76,44 @@ public class DhlApiClient : IDisposable
 
     /// <summary>
     /// Builds a DHL Express MyDHL API POST /rates request payload.
+    /// Automatically disables <c>isCustomsDeclarable</c> on domestic routes, enables <c>nextBusinessDay</c>
+    /// rollover, requests committed delivery estimates (<c>QDDC</c>), and includes declared customs value
+    /// when customs declarable.
     /// </summary>
     public DhlRateRequest BuildRateRequest(
         DhlCustomerAddress shipper,
         DhlCustomerAddress receiver,
         List<DhlPackage> packages,
-        DateTime? utcNow = null)
+        DateTime? utcNow = null,
+        decimal declaredValue = 0m,
+        string? currencyCode = null)
     {
         var plannedShippingDate = (utcNow ?? DateTime.UtcNow)
             .AddDays(_plannedShippingDaysOffset)
             .ToString("yyyy-MM-dd'T'HH:mm:ss 'GMT+00:00'", CultureInfo.InvariantCulture);
+
+        var isDomestic = !string.IsNullOrWhiteSpace(shipper.CountryCode)
+            && string.Equals(shipper.CountryCode, receiver.CountryCode, StringComparison.OrdinalIgnoreCase);
+        var effectiveIsCustomsDeclarable = !isDomestic && _isCustomsDeclarable;
+
+        List<DhlMonetaryAmount>? monetaryAmount = null;
+        if (effectiveIsCustomsDeclarable)
+        {
+            var effectiveValue = Math.Max(1m, Math.Round(declaredValue > 0m ? declaredValue : 1m, 2, MidpointRounding.AwayFromZero));
+            var effectiveCurrency = !string.IsNullOrWhiteSpace(currencyCode)
+                ? currencyCode.Trim().ToUpperInvariant()
+                : "USD";
+
+            monetaryAmount =
+            [
+                new DhlMonetaryAmount
+                {
+                    TypeCode = "declaredValue",
+                    Value = effectiveValue,
+                    Currency = effectiveCurrency
+                }
+            ];
+        }
 
         return new DhlRateRequest
         {
@@ -102,9 +130,17 @@ public class DhlApiClient : IDisposable
                     Number = _accountNumber
                 }
             ],
+            PayerCountryCode = !string.IsNullOrWhiteSpace(shipper.CountryCode) ? shipper.CountryCode : null,
             PlannedShippingDateAndTime = plannedShippingDate,
             UnitOfMeasurement = "metric",
-            IsCustomsDeclarable = _isCustomsDeclarable,
+            IsCustomsDeclarable = effectiveIsCustomsDeclarable,
+            MonetaryAmount = monetaryAmount,
+            EstimatedDeliveryDate = new DhlEstimatedDeliveryDateRequest
+            {
+                IsRequested = true,
+                TypeCode = "QDDC"
+            },
+            NextBusinessDay = true,
             Packages = packages
         };
     }
@@ -121,6 +157,9 @@ public class DhlApiClient : IDisposable
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
         httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Basic", _basicAuthCredentials);
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        httpRequest.Headers.Add("Message-Reference", Guid.NewGuid().ToString("N"));
+        httpRequest.Headers.Add("Message-Reference-Date", DateTime.UtcNow.ToString("R", CultureInfo.InvariantCulture));
+        httpRequest.Headers.Add("Plugin-Name", "Merchello");
         httpRequest.Content = JsonContent.Create(request, options: JsonOptions);
 
         using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
@@ -198,9 +237,13 @@ public class DhlApiClient : IDisposable
             }
         }
 
+        var fallbackMessage = statusCode == HttpStatusCode.TooManyRequests
+            ? "DHL Express API rate limit exceeded (HTTP 429). Please retry shortly."
+            : $"DHL API error: {statusCode} - {content}";
+
         return new DhlRateResponse
         {
-            Errors = [$"DHL API error: {statusCode} - {content}"]
+            Errors = [fallbackMessage]
         };
     }
 

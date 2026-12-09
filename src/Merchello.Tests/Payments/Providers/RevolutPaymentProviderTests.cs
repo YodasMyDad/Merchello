@@ -56,7 +56,7 @@ public class RevolutPaymentProviderTests
         string? secretKey = "sk_sandbox_test_key",
         string? webhookSecret = "wsk_test_signing_secret",
         string? captureMode = "automatic",
-        string? apiVersion = "2025-12-04",
+        string? apiVersion = "2026-10-06",
         bool isTestMode = true)
     {
         var values = new Dictionary<string, string>();
@@ -146,8 +146,8 @@ public class RevolutPaymentProviderTests
         apiVersion.ShouldNotBeNull();
         apiVersion.FieldType.ShouldBe(ConfigurationFieldType.Text);
         apiVersion.IsRequired.ShouldBeFalse();
-        apiVersion.DefaultValue.ShouldBe("2025-12-04");
-        apiVersion.Placeholder.ShouldBe("2025-12-04");
+        apiVersion.DefaultValue.ShouldBe("2026-10-06");
+        apiVersion.Placeholder.ShouldBe("2026-10-06");
     }
 
     [Fact]
@@ -177,6 +177,9 @@ public class RevolutPaymentProviderTests
 
         var captureResult = await provider.CapturePaymentAsync("ord_123", 10m, "GBP");
         captureResult.Success.ShouldBeFalse();
+
+        var voidResult = await provider.VoidPaymentAsync("ord_123");
+        voidResult.Success.ShouldBeFalse();
 
         var refundResult = await provider.RefundPaymentAsync(new RefundRequest
         {
@@ -231,7 +234,7 @@ public class RevolutPaymentProviderTests
         await provider.ConfigureAsync(CreateConfig(
             secretKey: "sk_live_or_test",
             captureMode: "manual",
-            apiVersion: "2025-12-04",
+            apiVersion: null,
             isTestMode: isTestMode));
 
         var invoiceId = Guid.NewGuid();
@@ -242,8 +245,9 @@ public class RevolutPaymentProviderTests
             Currency = "gbp",
             CustomerEmail = "buyer@example.com",
             Description = "Order #1001",
-            ReturnUrl = "https://store.example/checkout/return",
-            CancelUrl = "https://store.example/checkout/cancel"
+            ReturnUrl = "https://store.example/checkout/return#summary",
+            CancelUrl = "https://store.example/checkout/cancel",
+            Metadata = new Dictionary<string, string> { ["channel"] = "web" }
         });
 
         result.Success.ShouldBeTrue();
@@ -256,17 +260,60 @@ public class RevolutPaymentProviderTests
         capturedRequest.RequestUri!.ToString().ShouldBe(expectedUrl);
         capturedRequest.Headers.Authorization!.Scheme.ShouldBe("Bearer");
         capturedRequest.Headers.Authorization.Parameter.ShouldBe("sk_live_or_test");
-        capturedRequest.Headers.GetValues("Revolut-Api-Version").Single().ShouldBe("2025-12-04");
+        capturedRequest.Headers.GetValues("Revolut-Api-Version").Single().ShouldBe("2026-10-06");
 
         capturedBody.ShouldNotBeNull();
         using var doc = JsonDocument.Parse(capturedBody);
         doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(4999L);
         doc.RootElement.GetProperty("currency").GetString().ShouldBe("GBP");
         doc.RootElement.GetProperty("capture_mode").GetString().ShouldBe("manual");
-        doc.RootElement.GetProperty("merchant_order_ext_ref").GetString().ShouldBe(invoiceId.ToString());
+        doc.RootElement.GetProperty("merchant_order_data").GetProperty("reference").GetString().ShouldBe(invoiceId.ToString());
+        doc.RootElement.TryGetProperty("merchant_order_ext_ref", out _).ShouldBeFalse();
         doc.RootElement.GetProperty("customer").GetProperty("email").GetString().ShouldBe("buyer@example.com");
         doc.RootElement.GetProperty("redirect_url").GetString()
-            .ShouldBe($"https://store.example/checkout/return?invoiceId={invoiceId}&provider=revolut");
+            .ShouldBe($"https://store.example/checkout/return?invoiceId={invoiceId}&provider=revolut#summary");
+        doc.RootElement.GetProperty("metadata").GetProperty("channel").GetString().ShouldBe("web");
+    }
+
+    [Theory]
+    [InlineData("JPY", 1500, 1500L)]
+    [InlineData("KWD", 12.500, 12500L)]
+    public async Task CreatePaymentSessionAsync_WithoutCurrencyService_UsesIso4217FallbackTable(
+        string currency,
+        decimal amount,
+        long expectedMinorUnits)
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """
+                {
+                  "id": "rev_fallback_curr",
+                  "state": "pending",
+                  "checkout_url": "https://checkout.revolut.com/pay/rev_fallback_curr"
+                }
+                """);
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var factoryMock = new Mock<IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateClient("Revolut")).Returns(httpClient);
+        var provider = new RevolutPaymentProvider(_loggerMock.Object, currencyService: null, factoryMock.Object);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = amount,
+            Currency = currency,
+            ReturnUrl = "https://store.example/return",
+            CancelUrl = "https://store.example/cancel"
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(capturedBody!);
+        doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(expectedMinorUnits);
     }
 
     [Fact]
@@ -366,6 +413,60 @@ public class RevolutPaymentProviderTests
         result.Success.ShouldBeFalse();
         result.Status.ShouldBe(PaymentResultStatus.Failed);
         result.ErrorMessage.ShouldBe("Order does not match the requested invoice.");
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_ReadsMerchantOrderDataReferenceAndRejectsMismatch()
+    {
+        var invoiceId = Guid.NewGuid();
+        var otherInvoiceId = Guid.NewGuid();
+        var responses = new Queue<string>(
+        [
+            $$"""
+              {
+                "id": "rev_ord_data_ok",
+                "state": "completed",
+                "amount": 3500,
+                "currency": "GBP",
+                "merchant_order_data": { "reference": "{{invoiceId}}" }
+              }
+              """,
+            $$"""
+              {
+                "id": "rev_ord_data_bad",
+                "state": "completed",
+                "amount": 3500,
+                "currency": "GBP",
+                "merchant_order_data": { "reference": "{{otherInvoiceId}}" }
+              }
+              """
+        ]);
+
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, responses.Dequeue())));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var okResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "revolut",
+            SessionId = "rev_ord_data_ok",
+            CurrencyCode = "GBP"
+        });
+        okResult.Success.ShouldBeTrue();
+        okResult.Status.ShouldBe(PaymentResultStatus.Completed);
+
+        var mismatchResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "revolut",
+            SessionId = "rev_ord_data_bad",
+            CurrencyCode = "GBP"
+        });
+        mismatchResult.Success.ShouldBeFalse();
+        mismatchResult.ErrorMessage.ShouldBe("Order does not match the requested invoice.");
     }
 
     [Fact]
@@ -574,6 +675,57 @@ public class RevolutPaymentProviderTests
         captureCalled.ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    public async Task CapturePaymentAsync_WhenOrderReturnsFailedOrCancelledState_ReturnsFailure(string terminalState)
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_cap_fail",
+                  "state": "{{terminalState}}",
+                  "amount": 1500,
+                  "currency": "GBP"
+                }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.CapturePaymentAsync("rev_ord_cap_fail", 15m, "GBP");
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(terminalState);
+    }
+
+    [Fact]
+    public async Task VoidPaymentAsync_CallsRevolutCancelOrderEndpoint()
+    {
+        HttpRequestMessage? capturedRequest = null;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            capturedRequest = req;
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "rev_ord_void_1",
+                  "state": "cancelled"
+                }
+                """));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.VoidPaymentAsync("rev_ord_void_1");
+
+        result.Success.ShouldBeTrue();
+        result.TransactionId.ShouldBe("rev_ord_void_1");
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.Method.ShouldBe(HttpMethod.Post);
+        capturedRequest.RequestUri!.ToString().ShouldBe("https://sandbox-merchant.revolut.com/api/orders/rev_ord_void_1/cancel");
+    }
+
     [Fact]
     public async Task RefundPaymentAsync_SendsExpectedBodyAndIdempotencyKeyHeader()
     {
@@ -621,7 +773,91 @@ public class RevolutPaymentProviderTests
         doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(1250L);
         doc.RootElement.GetProperty("currency").GetString().ShouldBe("GBP");
         doc.RootElement.GetProperty("description").GetString().ShouldBe("Damaged item");
-        doc.RootElement.GetProperty("merchant_order_ext_ref").GetString().ShouldBe("idem-refund-1");
+        doc.RootElement.GetProperty("merchant_order_data").GetProperty("reference").GetString().ShouldBe("idem-refund-1");
+        doc.RootElement.TryGetProperty("merchant_order_ext_ref", out _).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("""{ "id": "rev_ref_declined", "state": "completed", "amount": 1000, "currency": "GBP", "payments": [{ "id": "pay_1", "state": "declined", "decline_reason": "insufficient_funds" }] }""", "insufficient_funds")]
+    [InlineData("""{ "id": "rev_ref_failed_pay", "state": "processing", "amount": 1000, "currency": "GBP", "payments": [{ "id": "pay_2", "state": "failed" }] }""", "failed")]
+    [InlineData("""{ "id": "rev_ref_failed_ord", "state": "failed", "amount": 1000, "currency": "GBP" }""", "failed")]
+    [InlineData("""{ "id": "rev_ref_cancelled", "state": "cancelled", "amount": 1000, "currency": "GBP" }""", "cancelled")]
+    public async Task RefundPaymentAsync_WhenHttp200ContainsDeclinedOrFailedRefund_ReturnsFailure(
+        string responseJson,
+        string expectedErrorCode)
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, responseJson)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "rev_ord_rpay_1",
+            Amount = 10m,
+            CurrencyCode = "GBP"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(expectedErrorCode);
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_WhenAmountAndCurrencyOmitted_FetchesOrderToResolveFullRefund()
+    {
+        List<(HttpMethod Method, string Url, string Body)> requests = [];
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            var body = req.Content is not null ? await req.Content.ReadAsStringAsync() : string.Empty;
+            requests.Add((req.Method, req.RequestUri!.ToString(), body));
+
+            if (req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "id": "rev_ord_fullref",
+                      "state": "completed",
+                      "amount": 3000,
+                      "currency": "JPY"
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "rev_ref_full_jpy",
+                  "state": "completed",
+                  "amount": 3000,
+                  "currency": "JPY"
+                }
+                """);
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "rev_ord_fullref"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.RefundTransactionId.ShouldBe("rev_ref_full_jpy");
+        result.AmountRefunded.ShouldBe(3000m);
+
+        requests.Count.ShouldBe(2);
+        requests[0].Method.ShouldBe(HttpMethod.Get);
+        requests[0].Url.ShouldBe("https://sandbox-merchant.revolut.com/api/orders/rev_ord_fullref");
+        requests[1].Method.ShouldBe(HttpMethod.Post);
+        requests[1].Url.ShouldBe("https://sandbox-merchant.revolut.com/api/orders/rev_ord_fullref/refund");
+
+        using var doc = JsonDocument.Parse(requests[1].Body);
+        doc.RootElement.GetProperty("amount").GetInt64().ShouldBe(3000L);
+        doc.RootElement.GetProperty("currency").GetString().ShouldBe("JPY");
     }
 
     [Fact]
@@ -810,6 +1046,140 @@ public class RevolutPaymentProviderTests
         fetchedOrderCount.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData("DISPUTE_ACTION_REQUIRED", WebhookEventType.DisputeOpened, null)]
+    [InlineData("DISPUTE_UNDER_REVIEW", WebhookEventType.DisputeOpened, null)]
+    [InlineData("DISPUTE_WON", WebhookEventType.DisputeResolved, "won")]
+    [InlineData("DISPUTE_LOST", WebhookEventType.DisputeResolved, "lost")]
+    public async Task ProcessWebhookAsync_DisputeEvents_MapsDisputeOpenedAndResolved(
+        string disputeEvent,
+        WebhookEventType expectedEventType,
+        string? expectedOutcome)
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_disp_1",
+                  "state": "completed",
+                  "amount": 5500,
+                  "currency": "GBP",
+                  "merchant_order_data": { "reference": "{{invoiceId}}" }
+                }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var payload = $$"""
+            {
+              "event": "{{disputeEvent}}",
+              "timestamp": "2026-04-01T12:00:00Z",
+              "dispute_id": "rev_disp_99",
+              "order_id": "rev_ord_disp_1",
+              "reason": "fraudulent",
+              "due_by": "2026-04-08T12:00:00Z"
+            }
+            """;
+
+        var result = await provider.ProcessWebhookAsync(payload, new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(expectedEventType);
+        result.TransactionId.ShouldBe("rev_disp_99");
+        result.OriginalTransactionId.ShouldBe("rev_ord_disp_1");
+        result.Reason.ShouldBe("fraudulent");
+        result.DisputeOutcome.ShouldBe(expectedOutcome);
+        result.InvoiceId.ShouldBe(invoiceId);
+        result.Amount.ShouldBe(55.00m);
+        result.CurrencyCode.ShouldBe("GBP");
+    }
+
+    [Theory]
+    [InlineData("""{"event":"PAYOUT_INITIATED","payout_id":"po_12345","timestamp":"2026-04-01T10:00:00Z"}""")]
+    [InlineData("""{"event":"ORDER_PAYMENT_AUTHENTICATED","order_id":"rev_ord_auth_1","timestamp":"2026-04-01T10:05:00Z"}""")]
+    public async Task ProcessWebhookAsync_RecognizedNonOrderEvents_ReturnsSuccessUnknown(string payload)
+    {
+        var httpCalled = false;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            httpCalled = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync(payload, new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.Unknown);
+        httpCalled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_DeclinedAndFailedEvents_AppendsTimestampToEventId()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                { "id": "rev_ord_retry", "state": "pending", "amount": 2000, "currency": "GBP" }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var first = await provider.ProcessWebhookAsync(
+            """{"event":"ORDER_PAYMENT_DECLINED","order_id":"rev_ord_retry","timestamp":"2026-04-01T10:00:00.000Z"}""",
+            new Dictionary<string, string>());
+        var second = await provider.ProcessWebhookAsync(
+            """{"event":"ORDER_PAYMENT_DECLINED","order_id":"rev_ord_retry","timestamp":"2026-04-01T10:01:00.000Z"}""",
+            new Dictionary<string, string>());
+
+        first.Success.ShouldBeTrue();
+        second.Success.ShouldBeTrue();
+        first.EventId.ShouldBe("rev_ord_retry:ORDER_PAYMENT_DECLINED:2026-04-01T10:00:00.000Z");
+        second.EventId.ShouldBe("rev_ord_retry:ORDER_PAYMENT_DECLINED:2026-04-01T10:01:00.000Z");
+        first.EventId.ShouldNotBe(second.EventId);
+    }
+
+    [Theory]
+    [InlineData("ORDER_COMPLETED", "pending", false)]
+    [InlineData("ORDER_COMPLETED", "authorised", false)]
+    [InlineData("ORDER_COMPLETED", "failed", false)]
+    [InlineData("ORDER_AUTHORISED", "pending", false)]
+    [InlineData("ORDER_AUTHORISED", "cancelled", false)]
+    [InlineData("ORDER_AUTHORISED", "authorised", true)]
+    public async Task ProcessWebhookAsync_VerifiesAuthoritativeOrderStateAlignment(
+        string webhookEventName,
+        string authoritativeState,
+        bool expectedSuccess)
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_state_check",
+                  "state": "{{authoritativeState}}",
+                  "amount": 5000,
+                  "currency": "GBP",
+                  "merchant_order_data": { "reference": "{{invoiceId}}" }
+                }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync(
+            $$"""{"event":"{{webhookEventName}}","order_id":"rev_ord_state_check"}""",
+            new Dictionary<string, string>());
+
+        result.Success.ShouldBe(expectedSuccess);
+        if (expectedSuccess && webhookEventName == "ORDER_AUTHORISED" && authoritativeState == "authorised")
+        {
+            result.IsAuthorizedOnly.ShouldBeTrue();
+        }
+    }
+
     [Fact]
     public async Task WebhookSimulator_TemplatesAndOfflineRoundTrip_WorkWithoutNetworkCalls()
     {
@@ -824,12 +1194,16 @@ public class RevolutPaymentProviderTests
         await provider.ConfigureAsync(CreateConfig(webhookSecret: "wsk_sim_secret", isTestMode: true));
 
         var templates = await provider.GetWebhookEventTemplatesAsync();
-        templates.Count.ShouldBe(5);
+        templates.Count.ShouldBe(9);
         templates.ShouldContain(t => t.EventType == "ORDER_COMPLETED" && t.MerchelloEventType == WebhookEventType.PaymentCompleted);
         templates.ShouldContain(t => t.EventType == "ORDER_AUTHORISED" && t.MerchelloEventType == WebhookEventType.PaymentCompleted);
         templates.ShouldContain(t => t.EventType == "ORDER_PAYMENT_DECLINED" && t.MerchelloEventType == WebhookEventType.PaymentFailed);
         templates.ShouldContain(t => t.EventType == "ORDER_PAYMENT_FAILED" && t.MerchelloEventType == WebhookEventType.PaymentFailed);
         templates.ShouldContain(t => t.EventType == "ORDER_CANCELLED" && t.MerchelloEventType == WebhookEventType.PaymentCancelled);
+        templates.ShouldContain(t => t.EventType == "DISPUTE_ACTION_REQUIRED" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "DISPUTE_UNDER_REVIEW" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "DISPUTE_WON" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
+        templates.ShouldContain(t => t.EventType == "DISPUTE_LOST" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
 
         var invoiceId = Guid.NewGuid();
         var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
@@ -856,6 +1230,26 @@ public class RevolutPaymentProviderTests
         result.Amount.ShouldBe(42.50m);
         result.CurrencyCode.ShouldBe("EUR");
         result.EventId.ShouldBe("rev_sim_ord_1:ORDER_COMPLETED");
+
+        // Also round-trip a simulated dispute event offline
+        var (disputePayload, disputeHeaders) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "DISPUTE_WON",
+            TransactionId = "rev_sim_ord_2",
+            InvoiceId = invoiceId,
+            Amount = 42.50m,
+            Currency = "EUR"
+        });
+        (await provider.ValidateWebhookAsync(disputePayload, disputeHeaders)).ShouldBeTrue();
+        disputeHeaders["X-Merchello-Skip-Validation"] = "true";
+        var disputeResult = await provider.ProcessWebhookAsync(disputePayload, disputeHeaders);
+        httpCalled.ShouldBeFalse();
+        disputeResult.Success.ShouldBeTrue();
+        disputeResult.EventType.ShouldBe(WebhookEventType.DisputeResolved);
+        disputeResult.DisputeOutcome.ShouldBe("won");
+        disputeResult.OriginalTransactionId.ShouldBe("rev_sim_ord_2");
+        disputeResult.TransactionId.ShouldNotBeNull();
+        disputeResult.TransactionId!.StartsWith("rev_disp_", StringComparison.Ordinal).ShouldBeTrue();
     }
 
     private sealed class StubHttpMessageHandler(

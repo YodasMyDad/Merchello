@@ -35,7 +35,7 @@ public class ShipmondoApiClient : IDisposable
 
         var handler = new HttpClientHandler
         {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
         };
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
@@ -102,6 +102,50 @@ public class ShipmondoApiClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Queries available shipping products for an origin/destination country pair via Shipmondo GET /products.
+    /// Returns <see langword="null"/> on error so callers can fall back to the static catalog.
+    /// </summary>
+    public async Task<IReadOnlyList<ShipmondoProduct>?> GetProductsAsync(
+        string senderCountryCode,
+        string receiverCountryCode,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(senderCountryCode) || string.IsNullOrWhiteSpace(receiverCountryCode))
+        {
+            return null;
+        }
+
+        var origin = Uri.EscapeDataString(senderCountryCode.Trim().ToUpperInvariant());
+        var dest = Uri.EscapeDataString(receiverCountryCode.Trim().ToUpperInvariant());
+        var url = $"{BaseUrl}/products?sender_country_code={origin}&receiver_country_code={dest}&per_page=50";
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Basic", _basicAuthCredentials);
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<ShipmondoProduct>>(content, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static ShipmondoQuoteListResult BuildErrorResult(HttpStatusCode statusCode, string content)
     {
         if (!string.IsNullOrWhiteSpace(content))
@@ -109,15 +153,30 @@ public class ShipmondoApiClient : IDisposable
             try
             {
                 var errorResponse = JsonSerializer.Deserialize<ShipmondoErrorResponse>(content, JsonOptions);
-                var message = !string.IsNullOrWhiteSpace(errorResponse?.Error)
+                List<string> messages = [];
+
+                var primary = !string.IsNullOrWhiteSpace(errorResponse?.Error)
                     ? errorResponse.Error
                     : errorResponse?.Message;
 
-                if (!string.IsNullOrWhiteSpace(message))
+                if (!string.IsNullOrWhiteSpace(primary))
+                {
+                    messages.Add($"Shipmondo API error ({(int)statusCode}): {primary.Trim()}");
+                }
+
+                if (errorResponse?.Errors is { Count: > 0 })
+                {
+                    foreach (var err in errorResponse.Errors.Where(e => !string.IsNullOrWhiteSpace(e)))
+                    {
+                        messages.Add(err.Trim());
+                    }
+                }
+
+                if (messages.Count > 0)
                 {
                     return new ShipmondoQuoteListResult
                     {
-                        Errors = [$"Shipmondo API error ({(int)statusCode}): {message.Trim()}"]
+                        Errors = messages
                     };
                 }
             }
@@ -127,9 +186,13 @@ public class ShipmondoApiClient : IDisposable
             }
         }
 
+        var fallbackMessage = statusCode == HttpStatusCode.TooManyRequests
+            ? "Shipmondo API rate limit exceeded (HTTP 429). Please retry shortly."
+            : $"Shipmondo API error: {statusCode} - {content}";
+
         return new ShipmondoQuoteListResult
         {
-            Errors = [$"Shipmondo API error: {statusCode} - {content}"]
+            Errors = [fallbackMessage]
         };
     }
 

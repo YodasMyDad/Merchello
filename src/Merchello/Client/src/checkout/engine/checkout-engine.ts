@@ -2744,9 +2744,11 @@ export class CheckoutEngine extends EventTarget {
 
     this._cancelBackgroundWorkForSubmission();
     await this._paymentHost.teardownCurrentAdapter(true);
+    await this._teardownExpressAdapters();
     this._expressRequestId++;
     this._isExpressProcessing = false;
     this._isExpressRequestInFlight = false;
+    const previousExpressConfig = this._state.expressConfig;
     this._patch({
       phase: "idle",
       isShippingLoading: false,
@@ -2756,9 +2758,38 @@ export class CheckoutEngine extends EventTarget {
       paymentSession: null,
       invoiceId: null,
       paymentError: null,
+      expressConfig: null,
     });
 
     await this.refreshStateFromServer();
+    if (!this._isDisposed && !this._state.expressConfig && previousExpressConfig) {
+      this._patch({ expressConfig: previousExpressConfig });
+      this._syncExpressConfigAmounts();
+    }
+  }
+
+  private async _teardownExpressAdapters(): Promise<void> {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const adapters = window.MerchelloExpressAdapters ?? {};
+    const seen = new Set<unknown>();
+    for (const adapter of Object.values(adapters)) {
+      if (!adapter || seen.has(adapter)) {
+        continue;
+      }
+      seen.add(adapter);
+      try {
+        if (typeof adapter.teardownAll === "function") {
+          await adapter.teardownAll();
+        } else if (typeof adapter.teardown === "function") {
+          await adapter.teardown();
+        }
+      } catch {
+        // Ignore express adapter teardown errors during bfcache recovery
+      }
+    }
   }
 
   public async refreshStateFromServer(): Promise<void> {
@@ -3340,7 +3371,7 @@ export class CheckoutEngine extends EventTarget {
     }
     const win = window as unknown as { Stripe?: (key: string) => StripeInstance };
     if (typeof win.Stripe !== "function") {
-      await this._paymentHost.loadScript("https://js.stripe.com/v3/");
+      await this._paymentHost.loadScript("https://js.stripe.com/endive/stripe.js");
     }
     if (typeof win.Stripe !== "function") {
       throw new Error("Unable to load payment authentication library.");

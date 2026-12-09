@@ -18,4 +18,7 @@ public class FedExRateReplyDetail
 
     [JsonPropertyName("commit")]
     public FedExCommit? Commit { get; set; }
+
+    [JsonPropertyName("operationalDetail")]
+    public FedExOperationalDetail? OperationalDetail { get; set; }
 }

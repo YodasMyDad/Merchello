@@ -2235,6 +2235,7 @@ public class CheckoutExpressPaymentService(
                 CustomerName = invoice.BillingAddress?.Name,
                 PaymentMethodToken = request.PaymentMethodToken,
                 FormData = request.FormData,
+                IdempotencyKey = request.IdempotencyKey,
                 SavePaymentMethod = shouldSavePaymentMethod,
                 SetAsDefaultMethod = request.SetAsDefaultMethod
             };
@@ -2255,6 +2256,20 @@ public class CheckoutExpressPaymentService(
 
             if (!result.Success || result.ResultObject == null)
             {
+                var actionRequired = result.ResultObject?.PaymentResult?.ActionRequired;
+                if (result.ResultObject?.PaymentResult?.Status == PaymentResultStatus.RequiresAction && actionRequired != null)
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        RequiresAction = true,
+                        ActionUrl = actionRequired.RedirectUrl ?? actionRequired.ChallengeUrl,
+                        Status = "requires_action",
+                        ErrorMessage = result.ResultObject.PaymentResult.ErrorMessage ?? "Additional authentication is required."
+                    });
+                }
+
                 if (giftCardService != null && widgetRedeemedGiftCards.Count > 0)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -2281,12 +2296,40 @@ public class CheckoutExpressPaymentService(
                 return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                 {
                     Success = false,
+                    Status = "failed",
                     ErrorMessage = errorMessage
                 });
             }
 
             var payment = result.ResultObject;
             var postWidgetCt = CancellationToken.None;
+
+            // Async widget providers (e.g., Shop Pay PROCESSING receipt) return Pending while the provider
+            // finalizes settlement and delivers the authoritative webhook (orders/paid).
+            // Do NOT fail or reverse redeemed gift cards; route to /checkout/return to await settlement.
+            if (payment.PaymentResult?.Status == PaymentResultStatus.Pending)
+            {
+                primaryWidgetPaymentCommitted = true;
+                var pendingReturnUrl =
+                    $"/checkout/return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(providerAlias)}&transactionId={Uri.EscapeDataString(payment.PaymentResult.TransactionId ?? request.OrderId)}";
+
+                logger.LogInformation(
+                    "Widget order ({Provider}) {OrderId} accepted asynchronously (Pending) for invoice {InvoiceId}, TransactionId: {TransactionId}",
+                    providerAlias,
+                    request.OrderId,
+                    invoice.Id,
+                    payment.PaymentResult.TransactionId);
+
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = true,
+                    IsPending = true,
+                    Status = "pending",
+                    InvoiceId = invoice.Id,
+                    TransactionId = payment.PaymentResult.TransactionId ?? request.OrderId,
+                    RedirectUrl = pendingReturnUrl
+                });
+            }
 
             var (isWidgetCovered, postCaptureStatus) = await IsExpressInvoiceCoveredAsync(
                 invoice,
@@ -2484,9 +2527,10 @@ public class CheckoutExpressPaymentService(
         }
 
         if (!Uri.TryCreate(request.ValidationUrl, UriKind.Absolute, out var uri) ||
-            !uri.Host.EndsWith(".apple.com", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !IsAllowedApplePayValidationHost(uri.Host))
         {
-            logger.LogWarning("Apple Pay validation rejected: invalid URL host {Url}", request.ValidationUrl);
+            logger.LogWarning("Apple Pay validation rejected: invalid URL {Url}", request.ValidationUrl);
             return CheckoutApiResult.BadRequest(new { success = false, error = "Invalid validation URL." });
         }
 
@@ -2524,6 +2568,124 @@ public class CheckoutExpressPaymentService(
         }
 
         return CheckoutApiResult.Ok(merchantSession);
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> PatchPayPalExpressOrderAsync(
+        PatchPayPalExpressOrderDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.OrderId))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "INVALID_ORDER_ID",
+                ErrorMessage = "OrderId is required."
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.CountryCode))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "INVALID_SHIPPING_ADDRESS",
+                ErrorMessage = "CountryCode is required."
+            });
+        }
+
+        // Always recalculate shipping, tax, and totals server-side so the client never dictates prices
+        var quoteResult = await QuoteExpressCheckoutAsync(
+            new ExpressQuoteRequestDto
+            {
+                CountryCode = request.CountryCode,
+                RegionCode = request.RegionCode,
+                PostalCode = request.PostalCode,
+                TownCity = request.TownCity,
+                SelectedSelectionKey = request.SelectedSelectionKey,
+                SelectedShippingOptions = request.SelectedShippingOptions,
+                ProviderAlias = "paypal"
+            },
+            cancellationToken);
+
+        if (quoteResult.StatusCode >= 400 ||
+            quoteResult.Payload is not ExpressQuoteResponseDto quote ||
+            !quote.Success ||
+            !quote.IsShippable)
+        {
+            return quoteResult;
+        }
+
+        var provider = await providerManager.GetProviderAsync("paypal", requireEnabled: true, cancellationToken);
+        if (provider?.Provider is not global::Merchello.Core.Payments.Providers.PayPal.PayPalPaymentProvider payPalProvider)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                CurrencyCode = quote.CurrencyCode,
+                DecimalPlaces = quote.DecimalPlaces,
+                ErrorCode = "PROVIDER_UNAVAILABLE",
+                ErrorMessage = "PayPal provider is not available."
+            });
+        }
+
+        var (patched, patchError) = await payPalProvider.PatchExpressOrderAsync(
+            request.OrderId.Trim(),
+            quote.Total,
+            quote.CurrencyCode,
+            quote.Shipping,
+            quote.Tax,
+            quote.ShippingOptions,
+            cancellationToken);
+
+        if (!patched)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = quote.IsShippable,
+                CurrencyCode = quote.CurrencyCode,
+                DecimalPlaces = quote.DecimalPlaces,
+                ErrorCode = "PATCH_FAILED",
+                ErrorMessage = patchError ?? "Unable to update PayPal order for this shipping destination."
+            });
+        }
+
+        return CheckoutApiResult.Ok(quote);
+    }
+
+    private static bool IsAllowedApplePayValidationHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        // Official Apple Pay Web merchant validation domains (https://developer.apple.com/documentation/apple_pay_on_the_web/setting_up_your_server)
+        return host.Equals("apple-pay-gateway.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-nc-pod1.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-nc-pod2.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-nc-pod3.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-nc-pod4.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-nc-pod5.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-pr-pod1.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-pr-pod2.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-pr-pod3.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-pr-pod4.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-pr-pod5.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-sh-pod1.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-sh-pod2.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-sh-pod3.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-tj-pod1.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-tj-pod2.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-tj-pod3.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("apple-pay-gateway-cert.apple.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("cn-apple-pay-gateway-cert.apple.com", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)

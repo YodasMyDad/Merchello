@@ -31,13 +31,24 @@ public class PaymentCaptureResult
     public string? ErrorCode { get; init; }
 
     /// <summary>
+    /// When true, <see cref="TransactionId"/> represents a new gateway capture/charge identifier
+    /// that subsequent refunds and refund webhooks must reference instead of the original authorization ID
+    /// (e.g., PayPal Capture ID, Nets Easy Charge ID, Buckaroo Capture Transaction Key).
+    /// </summary>
+    public bool ReplacePaymentTransactionId { get; init; }
+
+    /// <summary>
     /// Creates a successful capture result.
     /// </summary>
-    public static PaymentCaptureResult Successful(string transactionId, decimal amount) => new()
+    public static PaymentCaptureResult Successful(
+        string transactionId,
+        decimal amount,
+        bool replacePaymentTransactionId = false) => new()
     {
         Success = true,
         TransactionId = transactionId,
-        AmountCaptured = amount
+        AmountCaptured = amount,
+        ReplacePaymentTransactionId = replacePaymentTransactionId
     };
 
     /// <summary>

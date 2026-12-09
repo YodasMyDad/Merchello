@@ -116,7 +116,9 @@ public class FlatRateShippingProvider(
         var storeCurrency = storeSettingsService != null
             ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
             : _settings.StoreCurrencyCode;
-        var requestCurrency = request.CurrencyCode ?? storeCurrency;
+        var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? request.CurrencyCode.Trim().ToUpperInvariant()
+            : storeCurrency;
         decimal? storeToRequestRate = null;
         if (!string.Equals(storeCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
         {
@@ -134,6 +136,7 @@ public class FlatRateShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = errors
             };
@@ -149,6 +152,7 @@ public class FlatRateShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = errors
             };
@@ -181,11 +185,10 @@ public class FlatRateShippingProvider(
 
             if (cost.HasValue)
             {
-                var totalCost = Math.Max(0, cost.Value);
-                if (storeToRequestRate.HasValue)
-                {
-                    totalCost = _currencyService.Round(totalCost * storeToRequestRate.Value, requestCurrency);
-                }
+                var totalCost = Math.Max(0m, cost.Value);
+                totalCost = storeToRequestRate.HasValue
+                    ? _currencyService.Round(totalCost * storeToRequestRate.Value, requestCurrency)
+                    : _currencyService.Round(totalCost, requestCurrency);
 
                 serviceLevels.Add(new ShippingServiceLevel
                 {
@@ -214,6 +217,7 @@ public class FlatRateShippingProvider(
         {
             ProviderKey = Metadata.Key,
             ProviderName = Metadata.DisplayName,
+            Metadata = Metadata,
             ServiceLevels = serviceLevels,
             Errors = errors
         };
@@ -359,12 +363,17 @@ public class FlatRateShippingProvider(
 
     private static DateTime? CalculateEstimatedDelivery(ShippingOptionSnapshot option)
     {
-        if (option.IsNextDay && option.NextDayCutOffTime.HasValue)
+        if (option.IsNextDay)
         {
             var now = DateTime.UtcNow;
-            return now.TimeOfDay < option.NextDayCutOffTime.Value
-                ? now.Date.AddDays(1)
-                : now.Date.AddDays(2);
+            if (option.NextDayCutOffTime.HasValue)
+            {
+                return now.TimeOfDay < option.NextDayCutOffTime.Value
+                    ? now.Date.AddDays(1)
+                    : now.Date.AddDays(2);
+            }
+
+            return now.Date.AddDays(1);
         }
 
         return option.DaysTo > 0

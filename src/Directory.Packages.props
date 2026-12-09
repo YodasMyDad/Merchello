@@ -62,7 +62,7 @@
     <PackageVersion Include="Amazon.Pay.API.SDK" Version="2.8.0" />
     <PackageVersion Include="Braintree" Version="5.42.0" />
     <PackageVersion Include="PayPalServerSDK" Version="2.4.0" />
-    <PackageVersion Include="Stripe.net" Version="52.4.2" />
+    <PackageVersion Include="Stripe.net" Version="53.2.1" />
     <!-- FTP/SFTP for Supplier Direct fulfilment provider -->
     <PackageVersion Include="FluentFTP" Version="55.1.0" />
     <PackageVersion Include="SSH.NET" Version="2026.0.1" />

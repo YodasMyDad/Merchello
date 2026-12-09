@@ -7,6 +7,9 @@ public class UpsRatedShipment
     [JsonPropertyName("Service")]
     public UpsService? Service { get; set; }
 
+    [JsonPropertyName("Zone")]
+    public string? Zone { get; set; }
+
     [JsonPropertyName("RatedShipmentAlert")]
     public List<UpsAlert>? RatedShipmentAlert { get; set; }
 

@@ -4,16 +4,16 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.UPS.Models;
-using Merchello.Core.Shared.Providers;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Shipping.Providers.UPS;
 
 /// <summary>
-/// UPS shipping provider with real-time rate quotes via UPS REST API.
+/// UPS shipping provider with real-time rate quotes and transit times via UPS Rating REST API v2409.
 /// </summary>
 public class UpsShippingProvider(
     IOptions<MerchelloSettings> settings,
@@ -22,14 +22,26 @@ public class UpsShippingProvider(
     IHttpClientFactory? httpClientFactory = null,
     IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService), IDisposable
 {
+    private const decimal KgToLbs = 2.20462262m;
+    private const decimal CmToInches = 0.39370079m;
+    private const int MaxUpsFieldLength = 35;
+    private const string TrackingUrlTemplate = "https://www.ups.com/track?tracknum={trackingNumber}";
+
+    private sealed record UpsRuntimeConfig(
+        UpsApiClient ApiClient,
+        string? PickupType,
+        string? CustomerClassification,
+        bool ResidentialDelivery);
+
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly Lock _configLock = new();
 
-    private UpsApiClient? _apiClient;
-    private bool _disposed;
+    private volatile UpsRuntimeConfig? _runtimeConfig;
+    private int _disposed;
 
     /// <inheritdoc />
     public override ShippingProviderMetadata Metadata => new()
@@ -38,7 +50,7 @@ public class UpsShippingProvider(
         DisplayName = "UPS",
         Icon = Constants.ShippingProviders.Icons.Truck,
         IconSvg = ProviderBrandLogoCatalog.Ups,
-        Description = "Real-time UPS shipping rates via UPS REST API",
+        Description = "Real-time UPS shipping rates and transit times via UPS Rating API v2409",
         SupportsRealTimeRates = true,
         SupportsTracking = true,
         SupportsLabelGeneration = false,
@@ -46,42 +58,33 @@ public class UpsShippingProvider(
         SupportsInternational = true,
         RequiresFullAddress = true,
         SetupInstructions = """
-            ## UPS API Setup Instructions
+            ## UPS API Setup Instructions (REST Rating API v2409)
 
             ### 1. Create a UPS Developer Account
 
             1. Go to [developer.ups.com](https://developer.ups.com)
-            2. Click "Get Started" and create an account
-            3. Link your UPS account (or create a new one)
+            2. Sign in and link your 6-character UPS shipper account number
 
             ### 2. Create an Application
 
-            1. Log into the UPS Developer Portal
-            2. Go to "Apps" and click "Add Apps"
-            3. Select the APIs you need:
-               - **OAuth** (required for authentication)
-               - **Rating** (required for shipping quotes)
+            1. Go to **Apps** and click **Add Apps**
+            2. Select the required APIs:
+               - **Authorization (OAuth)** — required for client credentials authentication
+               - **Rating** — required for real-time rates and Time-in-Transit (`Shoptimeintransit` v2409)
                - **Tracking** (optional)
-            4. Complete the application setup
+            3. Copy your **Client ID**, **Client Secret**, and **Account Number** (6 characters)
 
-            ### 3. Get Your Credentials
+            ### 3. Optional Enterprise Rating Options
 
-            After application approval, you'll receive:
-            - **Client ID**
-            - **Client Secret**
-            - **Account Number** (your UPS shipper number)
+            - **Use Negotiated Rates**: Requests account-specific contract rates (`NegotiatedRatesIndicator`)
+            - **Pickup Type**: Defaults to `01` (Daily Pickup); set `03` (Customer Counter) or `06` (One Time Pickup) to match your UPS agreement
+            - **Customer Classification**: Applies to US origins (`00` Shipper Number Rates, `01` Daily, `04` Retail, etc.)
+            - **Residential Delivery**: Marks destination addresses as residential for accurate residential surcharges and Saturday delivery transit calculations
 
-            ### 4. Testing
+            ### 4. Testing & Going Live
 
-            Use the Sandbox environment for testing:
-            - Your Client ID and Secret work for both environments
-            - Test addresses before going live
-            - Sandbox returns simulated rates
-
-            ### 5. Going Live
-
-            1. Switch to "Production" environment in settings
-            2. Your production rates will reflect your negotiated pricing
+            1. Start in **Sandbox (CIE)** (`wwwcie.ups.com`) to verify credentials and connectivity
+            2. Switch to **Production** (`onlinetools.ups.com`) for live negotiated and published rates
             """,
         ConfigCapabilities = new ProviderConfigCapabilities
         {
@@ -93,8 +96,7 @@ public class UpsShippingProvider(
     };
 
     /// <summary>
-    /// Static list of UPS service types. Defined once and reused for both
-    /// GetSupportedServiceTypesAsync and rate response mapping.
+    /// Static list of UPS Rating API v2409 service types.
     /// </summary>
     private static readonly IReadOnlyList<ShippingServiceType> SupportedServiceTypes =
     [
@@ -106,13 +108,23 @@ public class UpsShippingProvider(
         new ShippingServiceType { Code = "02", DisplayName = "UPS 2nd Day Air", ProviderKey = "ups" },
         new ShippingServiceType { Code = "12", DisplayName = "UPS 3 Day Select", ProviderKey = "ups" },
         new ShippingServiceType { Code = "03", DisplayName = "UPS Ground", ProviderKey = "ups" },
-        // International Services
+        // International & Global Services
         new ShippingServiceType { Code = "07", DisplayName = "UPS Worldwide Express", ProviderKey = "ups" },
         new ShippingServiceType { Code = "54", DisplayName = "UPS Worldwide Express Plus", ProviderKey = "ups" },
         new ShippingServiceType { Code = "08", DisplayName = "UPS Worldwide Expedited", ProviderKey = "ups" },
         new ShippingServiceType { Code = "65", DisplayName = "UPS Worldwide Saver", ProviderKey = "ups" },
         new ShippingServiceType { Code = "11", DisplayName = "UPS Standard", ProviderKey = "ups" },
-        new ShippingServiceType { Code = "96", DisplayName = "UPS Worldwide Express Freight", ProviderKey = "ups" }
+        new ShippingServiceType { Code = "96", DisplayName = "UPS Worldwide Express Freight", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "71", DisplayName = "UPS Worldwide Express Freight Midday", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "17", DisplayName = "UPS Worldwide Economy DDU", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "72", DisplayName = "UPS Worldwide Economy DDP", ProviderKey = "ups" },
+        // Regional & Access Point Services
+        new ShippingServiceType { Code = "70", DisplayName = "UPS Access Point Economy", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "74", DisplayName = "UPS Express 12:00", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "82", DisplayName = "UPS Today Standard", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "83", DisplayName = "UPS Today Dedicated Courier", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "85", DisplayName = "UPS Today Express", ProviderKey = "ups" },
+        new ShippingServiceType { Code = "86", DisplayName = "UPS Today Express Saver", ProviderKey = "ups" }
     ];
 
     /// <summary>
@@ -156,7 +168,7 @@ public class UpsShippingProvider(
             {
                 Key = Constants.ShippingProviders.ConfigKeys.AccountNumber,
                 Label = "Account Number",
-                Description = "Your UPS Account/Shipper Number (6 digits)",
+                Description = "Your 6-character UPS Account/Shipper Number",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = true,
                 Placeholder = "123456"
@@ -179,7 +191,52 @@ public class UpsShippingProvider(
             {
                 Key = Constants.ShippingProviders.ConfigKeys.UseNegotiatedRates,
                 Label = "Use Negotiated Rates",
-                Description = "Enable to use your negotiated/contract rates (requires valid account)",
+                Description = "Enable to request your negotiated/contract rates (requires valid UPS account)",
+                FieldType = ConfigurationFieldType.Checkbox,
+                IsRequired = false,
+                DefaultValue = "false"
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.PickupType,
+                Label = "Pickup Type",
+                Description = "How packages are tendered to UPS (affects rate calculation)",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = "01",
+                Options =
+                [
+                    new SelectOption { Value = "01", Label = "Daily Pickup (01)" },
+                    new SelectOption { Value = "03", Label = "Customer Counter (03)" },
+                    new SelectOption { Value = "06", Label = "One Time Pickup (06)" },
+                    new SelectOption { Value = "19", Label = "Letter Center (19)" },
+                    new SelectOption { Value = "20", Label = "Air Service Center (20)" }
+                ]
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.CustomerClassification,
+                Label = "Customer Classification (US Origins)",
+                Description = "Rate classification for US origin shipments (optional; defaults to UPS account setting)",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = "",
+                Options =
+                [
+                    new SelectOption { Value = "", Label = "UPS Default" },
+                    new SelectOption { Value = "00", Label = "Rates Associated with Shipper Number (00)" },
+                    new SelectOption { Value = "01", Label = "Daily Rates (01)" },
+                    new SelectOption { Value = "04", Label = "Retail Rates (04)" },
+                    new SelectOption { Value = "05", Label = "Regional Rates (05)" },
+                    new SelectOption { Value = "06", Label = "General List Rates (06)" },
+                    new SelectOption { Value = "53", Label = "Standard List Rates (53)" }
+                ]
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.ResidentialDelivery,
+                Label = "Residential Delivery",
+                Description = "Mark destinations as residential addresses (applies residential surcharges and Saturday delivery transit rules)",
                 FieldType = ConfigurationFieldType.Checkbox,
                 IsRequired = false,
                 DefaultValue = "false"
@@ -225,64 +282,77 @@ public class UpsShippingProvider(
     {
         await base.ConfigureAsync(configuration, cancellationToken);
 
-        // Dispose existing resources before reconfiguring
-        DisposeApiClient();
+        UpsRuntimeConfig? newConfig = null;
 
-        if (configuration?.SettingsJson == null)
+        if (configuration?.SettingsJson != null)
         {
-            return;
+            try
+            {
+                var settings = ParseSettings(configuration.SettingsJson);
+                if (settings != null)
+                {
+                    var clientId = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientId)?.Trim();
+                    var clientSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientSecret)?.Trim();
+                    var accountNumber = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.AccountNumber)?.Trim();
+                    var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment)?.Trim()
+                        ?? Constants.ShippingProviders.Environments.Sandbox;
+                    var useNegotiatedRates = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.UseNegotiatedRates)
+                        ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
+                    var pickupType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.PickupType)?.Trim();
+                    var customerClassification = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.CustomerClassification)?.Trim();
+                    var residentialDelivery = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ResidentialDelivery)
+                        ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
+
+                    if (!string.IsNullOrEmpty(clientId) &&
+                        !string.IsNullOrEmpty(clientSecret) &&
+                        !string.IsNullOrEmpty(accountNumber))
+                    {
+                        var useSandbox = environment.Equals(Constants.ShippingProviders.Environments.Sandbox, StringComparison.OrdinalIgnoreCase);
+
+                        var apiClient = _httpClientFactory != null
+                            ? new UpsApiClient(
+                                _httpClientFactory.CreateClient("UPS"),
+                                clientId,
+                                clientSecret,
+                                accountNumber,
+                                useSandbox,
+                                useNegotiatedRates)
+                            : new UpsApiClient(
+                                clientId,
+                                clientSecret,
+                                accountNumber,
+                                useSandbox,
+                                useNegotiatedRates);
+
+                        newConfig = new UpsRuntimeConfig(
+                            apiClient,
+                            string.IsNullOrWhiteSpace(pickupType) ? null : pickupType,
+                            string.IsNullOrWhiteSpace(customerClassification) ? null : customerClassification,
+                            residentialDelivery);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Configuration JSON is malformed - provider will remain unconfigured
+                newConfig = null;
+            }
         }
 
-        try
+        UpsRuntimeConfig? previousConfig;
+        lock (_configLock)
         {
-            var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(configuration.SettingsJson);
-            if (settings == null)
+            if (Volatile.Read(ref _disposed) != 0 && newConfig != null)
             {
+                newConfig.ApiClient.Dispose();
                 return;
             }
 
-            var clientId = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientId);
-            var clientSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientSecret);
-            var accountNumber = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.AccountNumber);
-            var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment) ?? Constants.ShippingProviders.Environments.Sandbox;
-            var useNegotiatedRates = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.UseNegotiatedRates)?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
-
-            if (string.IsNullOrEmpty(clientId) ||
-                string.IsNullOrEmpty(clientSecret) ||
-                string.IsNullOrEmpty(accountNumber))
-            {
-                return;
-            }
-
-            var useSandbox = environment.Equals(Constants.ShippingProviders.Environments.Sandbox, StringComparison.OrdinalIgnoreCase);
-
-            // Create API client using pooled named HttpClient when available
-            _apiClient = _httpClientFactory != null
-                ? new UpsApiClient(
-                    _httpClientFactory.CreateClient("UPS"),
-                    clientId,
-                    clientSecret,
-                    accountNumber,
-                    useSandbox,
-                    useNegotiatedRates)
-                : new UpsApiClient(
-                    clientId,
-                    clientSecret,
-                    accountNumber,
-                    useSandbox,
-                    useNegotiatedRates);
+            previousConfig = _runtimeConfig;
+            _runtimeConfig = newConfig;
         }
-        catch (JsonException)
-        {
-            // Configuration JSON is malformed - provider will remain unconfigured
-            DisposeApiClient();
-        }
-    }
 
-    private void DisposeApiClient()
-    {
-        _apiClient?.Dispose();
-        _apiClient = null;
+        previousConfig?.ApiClient.Dispose();
     }
 
     /// <inheritdoc />
@@ -293,7 +363,7 @@ public class UpsShippingProvider(
             return false;
 
         // Must be configured
-        if (_apiClient == null)
+        if (_runtimeConfig == null)
             return false;
 
         // Must have shippable items with weight, or pre-built packages (warehouse-level quotes)
@@ -306,45 +376,45 @@ public class UpsShippingProvider(
         ShippingQuoteRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!IsAvailableFor(request))
+        var runtime = _runtimeConfig;
+        if (request.IsEstimateMode || runtime == null)
             return null;
 
-        if (_apiClient == null)
-        {
-            return new ShippingRateQuote
-            {
-                ProviderKey = Metadata.Key,
-                ProviderName = Metadata.DisplayName,
-                ServiceLevels = [],
-                Errors = ["UPS provider is not configured. Please add API credentials."]
-            };
-        }
+        if (!request.Items.Any(i => i.IsShippable && (i.TotalWeightKg ?? 0) > 0) &&
+            !request.Packages.Any(p => p.WeightKg > 0))
+            return null;
 
         try
         {
-            // Determine request currency for conversion
             var storeCurrency = _storeSettingsService != null
                 ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
                 : _settings.StoreCurrencyCode;
             var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                ? request.CurrencyCode
+                ? request.CurrencyCode.Trim().ToUpperInvariant()
                 : storeCurrency;
             List<string> errors = [];
 
-            // Build origin address from warehouse
-            var origin = BuildUpsAddress(request.OriginAddress);
+            var origin = BuildUpsAddress(request.OriginAddress, residential: false);
+            var destination = BuildUpsAddress(request.DestinationAddress, request, runtime.ResidentialDelivery);
+            var packages = BuildPackages(request, origin.CountryCode, destination.CountryCode);
 
-            // Build destination address
-            var destination = BuildUpsAddress(request.DestinationAddress, request);
+            var shipperName = TruncateField(request.OriginAddress?.Company ?? request.OriginAddress?.Name);
+            var recipientName = TruncateField(request.DestinationAddress?.Company ?? request.DestinationAddress?.Name);
 
-            // Build packages from request
-            var packages = BuildPackages(request);
+            var rateRequest = runtime.ApiClient.BuildRateRequest(
+                origin,
+                destination,
+                packages,
+                includeTimeInTransit: true,
+                pickupType: runtime.PickupType,
+                customerClassification: runtime.CustomerClassification,
+                declaredValue: request.ItemsSubtotal,
+                currencyCode: requestCurrency,
+                shipperName: shipperName,
+                recipientName: recipientName);
 
-            // Request rates for all services
-            var rateRequest = _apiClient.BuildRateRequest(origin, destination, packages);
-            var response = await _apiClient.GetRatesAsync(rateRequest, cancellationToken);
+            var response = await runtime.ApiClient.GetRatesAsync(rateRequest, cancellationToken);
 
-            // Check for errors in response
             if (response.RateResponse?.Response?.ResponseStatus?.Code != "1")
             {
                 var alerts = response.RateResponse?.Response?.Alert;
@@ -354,14 +424,14 @@ public class UpsShippingProvider(
                     {
                         ProviderKey = Metadata.Key,
                         ProviderName = Metadata.DisplayName,
+                        Metadata = Metadata,
                         ServiceLevels = [],
                         Errors = alerts.Select(a => $"{a.Code}: {a.Description}").ToList()
                     };
                 }
             }
 
-            // Build service levels from response
-            List<ShippingServiceLevel> serviceLevels = [];
+            Dictionary<string, ShippingServiceLevel> serviceLevelsByCode = new(StringComparer.OrdinalIgnoreCase);
 
             if (response.RateResponse?.RatedShipment != null)
             {
@@ -371,16 +441,18 @@ public class UpsShippingProvider(
                 foreach (var rated in response.RateResponse.RatedShipment)
                 {
                     var serviceCode = rated.Service?.Code;
-                    if (serviceCode == null) continue;
+                    if (string.IsNullOrWhiteSpace(serviceCode)) continue;
 
-                    // Get charges (prefer negotiated rates if available)
+                    // Prefer negotiated rates when returned, otherwise fall back to published TotalCharges
                     var charges = rated.NegotiatedRateCharges?.TotalCharge ?? rated.TotalCharges;
                     if (charges?.MonetaryValue == null) continue;
 
                     if (!decimal.TryParse(charges.MonetaryValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var totalCost))
                         continue;
 
-                    var rateCurrency = charges.CurrencyCode ?? rated.TotalCharges?.CurrencyCode ?? "USD";
+                    var rateCurrency = !string.IsNullOrWhiteSpace(charges.CurrencyCode)
+                        ? charges.CurrencyCode
+                        : rated.TotalCharges?.CurrencyCode ?? "USD";
 
                     // Convert to request currency if needed; fail closed if exchange rate is missing or invalid
                     if (!string.Equals(rateCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
@@ -403,34 +475,24 @@ public class UpsShippingProvider(
 
                         totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
-
-                    // Parse transit days
-                    TimeSpan? transitTime = null;
-                    DateTime? estimatedDelivery = null;
-
-                    if (rated.GuaranteedDelivery?.BusinessDaysInTransit != null &&
-                        int.TryParse(rated.GuaranteedDelivery.BusinessDaysInTransit, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
+                    else
                     {
-                        transitTime = TimeSpan.FromDays(days);
+                        totalCost = _currencyService.Round(totalCost, requestCurrency);
                     }
 
-                    if (rated.TimeInTransit?.ServiceSummary?.EstimatedArrival?.Arrival?.Date != null)
-                    {
-                        if (DateTime.TryParseExact(
-                            rated.TimeInTransit.ServiceSummary.EstimatedArrival.Arrival.Date,
-                            "yyyyMMdd",
-                            CultureInfo.InvariantCulture,
-                            DateTimeStyles.None,
-                            out var arrivalDate))
-                        {
-                            estimatedDelivery = arrivalDate;
-                        }
-                    }
-
-                    // Resolve the concrete service type from our defined list
+                    var (transitTime, estimatedDelivery) = ParseTransitInfo(rated);
                     var serviceType = ServiceTypeLookup.GetValueOrDefault(serviceCode);
+                    var extendedProps = new Dictionary<string, string>
+                    {
+                        ["trackingUrlTemplate"] = TrackingUrlTemplate
+                    };
 
-                    serviceLevels.Add(new ShippingServiceLevel
+                    if (!string.IsNullOrWhiteSpace(rated.Zone))
+                    {
+                        extendedProps["zone"] = rated.Zone;
+                    }
+
+                    var candidate = new ShippingServiceLevel
                     {
                         ServiceCode = serviceCode,
                         ServiceName = serviceType?.DisplayName ?? rated.Service?.Description ?? serviceCode,
@@ -445,21 +507,28 @@ public class UpsShippingProvider(
                             DisplayName = rated.Service?.Description ?? serviceCode,
                             ProviderKey = Metadata.Key
                         },
-                        ExtendedProperties = new Dictionary<string, string>
-                        {
-                            ["trackingUrlTemplate"] = "https://www.ups.com/track?tracknum={trackingNumber}"
-                        }
-                    });
+                        ExtendedProperties = extendedProps
+                    };
+
+                    // Keep cheapest quote if UPS returns duplicate entries for the same service code
+                    if (!serviceLevelsByCode.TryGetValue(serviceCode, out var existing) ||
+                        candidate.TotalCost < existing.TotalCost)
+                    {
+                        serviceLevelsByCode[serviceCode] = candidate;
+                    }
                 }
             }
 
-            // Sort by cost
-            serviceLevels = serviceLevels.OrderBy(s => s.TotalCost).ToList();
+            var serviceLevels = serviceLevelsByCode.Values
+                .OrderBy(s => s.TotalCost)
+                .ThenBy(s => s.ServiceCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             return new ShippingRateQuote
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = serviceLevels,
                 Errors = errors
             };
@@ -470,6 +539,7 @@ public class UpsShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = [$"UPS API error: {ex.Message}"]
             };
@@ -480,6 +550,7 @@ public class UpsShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = [$"Error getting UPS rates: {ex.Message}"]
             };
@@ -497,24 +568,20 @@ public class UpsShippingProvider(
         IReadOnlyList<ShippingOptionSnapshot> shippingOptions,
         CancellationToken cancellationToken = default)
     {
-        // Get all UPS rates
         var quote = await GetRatesAsync(request, cancellationToken);
         if (quote == null)
             return null;
 
-        // Build lookup for service type -> shipping option (deduplicated for multi-item baskets)
         var optionsByServiceType = shippingOptions
             .Where(o => !string.IsNullOrEmpty(o.ServiceType))
             .GroupBy(o => o.ServiceType!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        // Filter to only requested service types and apply markup
         var serviceTypeSet = new HashSet<string>(serviceTypes, StringComparer.OrdinalIgnoreCase);
         List<ShippingServiceLevel> filteredLevels = [];
 
         foreach (var sl in quote.ServiceLevels)
         {
-            // Get the UPS service type from the concrete ServiceType property
             var upsType = sl.ServiceType?.Code;
             if (upsType is null || !serviceTypeSet.Contains(upsType))
                 continue;
@@ -525,7 +592,6 @@ public class UpsShippingProvider(
                 ? new Dictionary<string, string>(sl.ExtendedProperties)
                 : new Dictionary<string, string>();
 
-            // Apply markup if configured for this service type
             if (optionsByServiceType.TryGetValue(upsType, out var option))
             {
                 var markup = GetMarkupFromSettings(option.ProviderSettings);
@@ -535,20 +601,16 @@ public class UpsShippingProvider(
                     totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
                 }
 
-                // Use custom name from ShippingOption if provided
                 if (!string.IsNullOrEmpty(option.Name))
                 {
                     serviceName = option.Name;
                 }
 
-                // Add ShippingOptionId for downstream per-warehouse config lookups.
-                // Keep lowercase key for backward compatibility with any existing consumers.
                 var optionId = option.Id.ToString();
                 extendedProps["ShippingOptionId"] = optionId;
                 extendedProps["shippingOptionId"] = optionId;
             }
 
-            // Create new service level with potentially modified values
             filteredLevels.Add(new ShippingServiceLevel
             {
                 ServiceCode = sl.ServiceCode,
@@ -563,23 +625,24 @@ public class UpsShippingProvider(
             });
         }
 
-        // Sort by cost
         filteredLevels = filteredLevels.OrderBy(s => s.TotalCost).ToList();
 
         return new ShippingRateQuote
         {
             ProviderKey = quote.ProviderKey,
             ProviderName = quote.ProviderName,
+            Metadata = quote.Metadata ?? Metadata,
             ServiceLevels = filteredLevels,
+            IsFallbackRate = quote.IsFallbackRate,
+            FallbackReason = quote.FallbackReason,
             Errors = quote.Errors
         };
     }
 
     /// <inheritdoc />
     /// <remarks>
-    /// UPS approach: returns static supported service types.
-    /// The UPS Rate API uses "Shop" request type which returns all available services for the route,
-    /// so actual availability is determined at rate-fetching time.
+    /// UPS Rating API uses <c>Shoptimeintransit</c> which returns all available services for the route
+    /// at rate-fetching time, so static supported service types are returned for configuration discovery.
     /// </remarks>
     public override Task<IReadOnlyList<ShippingServiceType>?> GetAvailableServicesAsync(
         string originCountryCode,
@@ -592,36 +655,28 @@ public class UpsShippingProvider(
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// UPS dynamic: gets all rates from the Rate API (Shop request returns all services),
-    /// then applies warehouse config (exclusions and markup).
-    /// </remarks>
     public override async Task<ShippingRateQuote?> GetRatesForAllServicesAsync(
         ShippingQuoteRequest request,
         WarehouseProviderConfig warehouseConfig,
         CancellationToken cancellationToken = default)
     {
-        // Get all available rates from UPS
         var quote = await GetRatesAsync(request, cancellationToken);
         if (quote == null)
         {
             return null;
         }
 
-        // Apply warehouse config: exclusions and per-service markup
         List<ShippingServiceLevel> filteredLevels = [];
 
         foreach (var sl in quote.ServiceLevels)
         {
             var serviceCode = sl.ServiceType?.Code ?? sl.ServiceCode;
 
-            // Skip excluded services
             if (warehouseConfig.IsServiceExcluded(serviceCode))
             {
                 continue;
             }
 
-            // Apply markup
             var markupPercent = warehouseConfig.GetMarkupForService(serviceCode);
             var totalCost = sl.TotalCost;
 
@@ -645,18 +700,99 @@ public class UpsShippingProvider(
             });
         }
 
-        // Sort by cost
         filteredLevels = filteredLevels.OrderBy(s => s.TotalCost).ToList();
 
         return new ShippingRateQuote
         {
             ProviderKey = quote.ProviderKey,
             ProviderName = quote.ProviderName,
+            Metadata = quote.Metadata ?? Metadata,
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
             Errors = quote.Errors
         };
+    }
+
+    private static (TimeSpan? TransitTime, DateTime? EstimatedDeliveryDate) ParseTransitInfo(UpsRatedShipment rated)
+    {
+        TimeSpan? transitTime = null;
+        DateTime? estimatedDelivery = null;
+
+        var estimatedArrival = rated.TimeInTransit?.ServiceSummary?.EstimatedArrival;
+
+        // 1. Prefer TimeInTransit.ServiceSummary.EstimatedArrival.BusinessDaysInTransit (covers Ground + Air),
+        //    then GuaranteedDelivery.BusinessDaysInTransit, then TotalTransitDays.
+        if (TryParsePositiveDays(estimatedArrival?.BusinessDaysInTransit, out var transitDays) ||
+            TryParsePositiveDays(rated.GuaranteedDelivery?.BusinessDaysInTransit, out transitDays) ||
+            TryParsePositiveDays(estimatedArrival?.TotalTransitDays, out transitDays))
+        {
+            transitTime = TimeSpan.FromDays(transitDays);
+        }
+
+        // 2. Parse arrival date from TimeInTransit first, falling back to GuaranteedDelivery.ScheduledDeliveryDate.
+        if (!TryParseUpsDate(estimatedArrival?.Arrival?.Date, out var arrivalDate))
+        {
+            TryParseUpsDate(rated.GuaranteedDelivery?.ScheduledDeliveryDate, out arrivalDate);
+        }
+
+        if (arrivalDate.HasValue)
+        {
+            estimatedDelivery = arrivalDate.Value;
+        }
+
+        return (transitTime, estimatedDelivery);
+    }
+
+    private static bool TryParsePositiveDays(string? raw, out int days)
+    {
+        days = 0;
+        return !string.IsNullOrWhiteSpace(raw) &&
+            int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out days) &&
+            days > 0;
+    }
+
+    private static bool TryParseUpsDate(string? raw, out DateTime? parsed)
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        if (DateTime.TryParseExact(trimmed, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ||
+            DateTime.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+        {
+            parsed = dt;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static Dictionary<string, string>? ParseSettings(string settingsJson)
+    {
+        using var doc = JsonDocument.Parse(settingsJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            result[prop.Name] = prop.Value.ValueKind switch
+            {
+                JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
+                _ => prop.Value.GetRawText()
+            };
+        }
+
+        return result;
     }
 
     private static decimal GetMarkupFromSettings(string? providerSettingsJson)
@@ -668,8 +804,8 @@ public class UpsShippingProvider(
 
         try
         {
-            var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(providerSettingsJson);
-            if (settings?.TryGetValue("markup", out var markupStr) == true &&
+            var settings = ParseSettings(providerSettingsJson);
+            if (settings?.TryGetValue(Constants.ShippingProviders.ConfigKeys.Markup, out var markupStr) == true &&
                 decimal.TryParse(markupStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var markup))
             {
                 return markup;
@@ -683,99 +819,174 @@ public class UpsShippingProvider(
         return 0;
     }
 
-    private static UpsAddress BuildUpsAddress(Address? address, ShippingQuoteRequest? request = null)
+    private static UpsAddress BuildUpsAddress(
+        Address? address,
+        ShippingQuoteRequest? request = null,
+        bool residential = false)
     {
         if (address != null)
         {
             List<string> addressLines = [];
-            if (!string.IsNullOrEmpty(address.AddressOne))
-                addressLines.Add(address.AddressOne);
-            if (!string.IsNullOrEmpty(address.AddressTwo))
-                addressLines.Add(address.AddressTwo);
+            if (!string.IsNullOrWhiteSpace(address.AddressOne))
+                addressLines.Add(TruncateField(address.AddressOne)!);
+            if (!string.IsNullOrWhiteSpace(address.AddressTwo))
+                addressLines.Add(TruncateField(address.AddressTwo)!);
+
+            var stateCode = address.CountyState?.RegionCode;
 
             return new UpsAddress
             {
                 AddressLine = addressLines.Count > 0 ? addressLines : null,
-                City = address.TownCity,
-                StateProvinceCode = address.CountyState?.RegionCode,
-                PostalCode = address.PostalCode,
-                CountryCode = address.CountryCode ?? "US"
+                City = TruncateField(address.TownCity),
+                StateProvinceCode = string.IsNullOrWhiteSpace(stateCode) ? null : stateCode.Trim(),
+                PostalCode = string.IsNullOrWhiteSpace(address.PostalCode) ? null : address.PostalCode.Trim(),
+                CountryCode = !string.IsNullOrWhiteSpace(address.CountryCode) ? address.CountryCode.Trim().ToUpperInvariant() : "US",
+                ResidentialAddressIndicator = residential ? "Y" : null
             };
         }
 
-        // Fallback to request properties for destination
         if (request != null)
         {
             return new UpsAddress
             {
-                City = request.City,
-                StateProvinceCode = request.RegionCode,
-                PostalCode = request.PostalCode,
-                CountryCode = request.CountryCode
+                City = TruncateField(request.City),
+                StateProvinceCode = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim(),
+                PostalCode = string.IsNullOrWhiteSpace(request.PostalCode) ? null : request.PostalCode.Trim(),
+                CountryCode = !string.IsNullOrWhiteSpace(request.CountryCode) ? request.CountryCode.Trim().ToUpperInvariant() : "US",
+                ResidentialAddressIndicator = residential ? "Y" : null
             };
         }
 
-        return new UpsAddress { CountryCode = "US" };
+        return new UpsAddress
+        {
+            CountryCode = "US",
+            ResidentialAddressIndicator = residential ? "Y" : null
+        };
     }
 
-    private static List<UpsPackage> BuildPackages(ShippingQuoteRequest request)
+    private static List<UpsPackage> BuildPackages(
+        ShippingQuoteRequest request,
+        string originCountryCode,
+        string destinationCountryCode)
     {
-        // If pre-built packages exist, use them
+        // UPS requires LBS/IN for US and Puerto Rico origins (error 111057 otherwise), KGS/CM for other origins.
+        var useImperial = string.Equals(originCountryCode, "US", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(originCountryCode, "PR", StringComparison.OrdinalIgnoreCase);
+
+        // UPS requires package dimensions for GB->GB and PL->PL domestic quotes.
+        var requiresDimensions = string.Equals(originCountryCode, destinationCountryCode, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(originCountryCode, "GB", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(originCountryCode, "PL", StringComparison.OrdinalIgnoreCase));
+
         if (request.Packages.Count > 0)
         {
-            return request.Packages.Select(p => new UpsPackage
-            {
-                PackagingType = new UpsPackagingType { Code = "02" },
-                PackageWeight = new UpsPackageWeight
-                {
-                    UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "KGS" },
-                    Weight = p.WeightKg.ToString("F2", CultureInfo.InvariantCulture)
-                },
-                Dimensions = p.LengthCm.HasValue && p.WidthCm.HasValue && p.HeightCm.HasValue
-                             && p.LengthCm.Value > 0 && p.WidthCm.Value > 0 && p.HeightCm.Value > 0
-                    ? new UpsDimensions
-                    {
-                        UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "CM" },
-                        Length = Math.Ceiling(p.LengthCm.Value).ToString(CultureInfo.InvariantCulture),
-                        Width = Math.Ceiling(p.WidthCm.Value).ToString(CultureInfo.InvariantCulture),
-                        Height = Math.Ceiling(p.HeightCm.Value).ToString(CultureInfo.InvariantCulture)
-                    }
-                    : null
-            }).ToList();
+            return request.Packages.Select(p => CreateUpsPackage(
+                p.WeightKg,
+                p.LengthCm,
+                p.WidthCm,
+                p.HeightCm,
+                useImperial,
+                requiresDimensions)).ToList();
         }
 
-        // Otherwise, create a single package from total weight
         var totalWeight = request.Items
             .Where(i => i.IsShippable)
             .Sum(i => i.TotalWeightKg ?? 0);
 
         if (totalWeight <= 0)
-            totalWeight = 0.5m; // Minimum weight
+            totalWeight = 0.5m;
 
-        return
-        [
-            new UpsPackage
+        return [CreateUpsPackage(totalWeight, null, null, null, useImperial, requiresDimensions)];
+    }
+
+    private static UpsPackage CreateUpsPackage(
+        decimal weightKg,
+        decimal? lengthCm,
+        decimal? widthCm,
+        decimal? heightCm,
+        bool useImperial,
+        bool requiresDimensions)
+    {
+        var effectiveWeightKg = weightKg > 0m ? weightKg : 0.5m;
+        var weightValue = useImperial
+            ? Math.Max(0.1m, Math.Round(effectiveWeightKg * KgToLbs, 2, MidpointRounding.AwayFromZero))
+            : Math.Max(0.1m, Math.Round(effectiveWeightKg, 2, MidpointRounding.AwayFromZero));
+
+        UpsDimensions? dimensions = null;
+        if (lengthCm.HasValue && widthCm.HasValue && heightCm.HasValue &&
+            lengthCm.Value > 0m && widthCm.Value > 0m && heightCm.Value > 0m)
+        {
+            dimensions = BuildDimensions(lengthCm.Value, widthCm.Value, heightCm.Value, useImperial);
+        }
+        else if (requiresDimensions)
+        {
+            dimensions = BuildDimensions(10m, 10m, 10m, useImperial);
+        }
+
+        return new UpsPackage
+        {
+            PackagingType = new UpsPackagingType
             {
-                PackagingType = new UpsPackagingType { Code = "02" },
-                PackageWeight = new UpsPackageWeight
+                Code = "02",
+                Description = "Customer Supplied Package"
+            },
+            PackageWeight = new UpsPackageWeight
+            {
+                UnitOfMeasurement = new UpsUnitOfMeasurement
                 {
-                    UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "KGS" },
-                    Weight = totalWeight.ToString("F2", CultureInfo.InvariantCulture)
-                }
-            }
-        ];
+                    Code = useImperial ? "LBS" : "KGS",
+                    Description = useImperial ? "Pounds" : "Kilograms"
+                },
+                Weight = weightValue.ToString("F2", CultureInfo.InvariantCulture)
+            },
+            Dimensions = dimensions
+        };
+    }
+
+    private static UpsDimensions BuildDimensions(decimal lengthCm, decimal widthCm, decimal heightCm, bool useImperial)
+    {
+        var length = useImperial ? Math.Max(1m, Math.Ceiling(lengthCm * CmToInches)) : Math.Max(1m, Math.Ceiling(lengthCm));
+        var width = useImperial ? Math.Max(1m, Math.Ceiling(widthCm * CmToInches)) : Math.Max(1m, Math.Ceiling(widthCm));
+        var height = useImperial ? Math.Max(1m, Math.Ceiling(heightCm * CmToInches)) : Math.Max(1m, Math.Ceiling(heightCm));
+
+        return new UpsDimensions
+        {
+            UnitOfMeasurement = new UpsUnitOfMeasurement
+            {
+                Code = useImperial ? "IN" : "CM",
+                Description = useImperial ? "Inches" : "Centimeters"
+            },
+            Length = length.ToString(CultureInfo.InvariantCulture),
+            Width = width.ToString(CultureInfo.InvariantCulture),
+            Height = height.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    private static string? TruncateField(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= MaxUpsFieldLength ? trimmed : trimmed[..MaxUpsFieldLength];
     }
 
     private static string? BuildTransitDescription(UpsRatedShipment rated)
     {
-        if (rated.GuaranteedDelivery?.BusinessDaysInTransit != null)
+        var businessDays = rated.TimeInTransit?.ServiceSummary?.EstimatedArrival?.BusinessDaysInTransit
+            ?? rated.GuaranteedDelivery?.BusinessDaysInTransit;
+
+        if (!string.IsNullOrWhiteSpace(businessDays))
         {
-            var time = rated.GuaranteedDelivery.DeliveryByTime;
-            if (!string.IsNullOrEmpty(time))
+            var time = rated.GuaranteedDelivery?.DeliveryByTime
+                ?? rated.TimeInTransit?.ServiceSummary?.EstimatedArrival?.Arrival?.Time;
+
+            if (!string.IsNullOrWhiteSpace(time))
             {
-                return $"Estimated {rated.GuaranteedDelivery.BusinessDaysInTransit} business day(s), by {time}";
+                return $"Estimated {businessDays} business day(s), by {time}";
             }
-            return $"Estimated {rated.GuaranteedDelivery.BusinessDaysInTransit} business day(s)";
+
+            return $"Estimated {businessDays} business day(s)";
         }
 
         return null;
@@ -795,13 +1006,19 @@ public class UpsShippingProvider(
     /// </summary>
     protected virtual void Dispose(bool disposing)
     {
-        if (_disposed) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
 
         if (disposing)
         {
-            DisposeApiClient();
-        }
+            UpsRuntimeConfig? existing;
+            lock (_configLock)
+            {
+                existing = _runtimeConfig;
+                _runtimeConfig = null;
+            }
 
-        _disposed = true;
+            existing?.ApiClient.Dispose();
+        }
     }
 }

@@ -20,11 +20,20 @@ internal sealed class MolliePaymentResponse
 
     public MollieAmount? AmountRemaining { get; set; }
 
+    [JsonPropertyName("amountChargedBack")]
+    public MollieAmount? AmountChargedBack { get; set; }
+
+    public bool? IsCancelable { get; set; }
+
     public string? Description { get; set; }
 
     public string? Method { get; set; }
 
     public string? PaymentId { get; set; }
+
+    public JsonElement? Reason { get; set; }
+
+    public string? ReversedAt { get; set; }
 
     public JsonElement? Metadata { get; set; }
 

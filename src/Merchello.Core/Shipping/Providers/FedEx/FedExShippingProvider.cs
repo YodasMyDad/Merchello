@@ -3,16 +3,16 @@ using System.Text.Json;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.FedEx.Models;
-using Merchello.Core.Shared.Providers;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Shipping.Providers.FedEx;
 
 /// <summary>
-/// FedEx shipping provider with real-time rate quotes via FedEx REST API.
+/// FedEx shipping provider with real-time rate quotes via FedEx Rates and Transit Times REST API v1.
 /// </summary>
 public class FedExShippingProvider(
     IOptions<MerchelloSettings> settings,
@@ -21,14 +21,49 @@ public class FedExShippingProvider(
     IHttpClientFactory? httpClientFactory = null,
     IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService), IDisposable
 {
+    private const decimal PoundsPerKilogram = 2.20462262m;
+    private const decimal CentimetersPerInch = 2.54m;
+    private const decimal MinWeight = 0.1m;
+    private const decimal FallbackTotalWeightKg = 0.5m;
+    private const string RatePreferenceAccount = "account";
+    private const string RatePreferenceList = "list";
+    private const string DefaultPickupType = "DROPOFF_AT_FEDEX_LOCATION";
+    private const string TrackingUrlTemplate = "https://www.fedex.com/fedextrack/?trknbr={trackingNumber}";
+
+    private static readonly Dictionary<string, int> TransitTimeWordMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["SAME_DAY"] = 1,
+        ["ONE_DAY"] = 1,
+        ["TWO_DAYS"] = 2,
+        ["THREE_DAYS"] = 3,
+        ["FOUR_DAYS"] = 4,
+        ["FIVE_DAYS"] = 5,
+        ["SIX_DAYS"] = 6,
+        ["SEVEN_DAYS"] = 7,
+        ["EIGHT_DAYS"] = 8,
+        ["NINE_DAYS"] = 9,
+        ["TEN_DAYS"] = 10,
+        ["ELEVEN_DAYS"] = 11,
+        ["TWELVE_DAYS"] = 12,
+        ["THIRTEEN_DAYS"] = 13,
+        ["FOURTEEN_DAYS"] = 14,
+        ["FIFTEEN_DAYS"] = 15,
+        ["SIXTEEN_DAYS"] = 16,
+        ["SEVENTEEN_DAYS"] = 17,
+        ["EIGHTEEN_DAYS"] = 18,
+        ["NINETEEN_DAYS"] = 19,
+        ["TWENTY_DAYS"] = 20
+    };
+
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly Lock _configLock = new();
 
-    private FedExApiClient? _apiClient;
-    private bool _disposed;
+    private volatile FedExConfig? _config;
+    private int _disposed;
 
     /// <inheritdoc />
     public override ShippingProviderMetadata Metadata => new()
@@ -37,57 +72,49 @@ public class FedExShippingProvider(
         DisplayName = "FedEx",
         Icon = Constants.ShippingProviders.Icons.Truck,
         IconSvg = ProviderBrandLogoCatalog.FedEx,
-        Description = "Real-time FedEx shipping rates via FedEx REST API",
+        Description = "Real-time FedEx shipping rates and transit times via FedEx REST API v1",
         SupportsRealTimeRates = true,
         SupportsTracking = true,
         SupportsLabelGeneration = false,
         SupportsDeliveryDateSelection = false,
         SupportsInternational = true,
         RequiresFullAddress = true,
+        RatesIncludeTax = false,
         SetupInstructions = """
-            ## FedEx API Setup Instructions
+            ## FedEx REST API v1 Setup Instructions
 
             ### 1. Create a FedEx Developer Account
 
             1. Go to [developer.fedex.com](https://developer.fedex.com)
-            2. Click "Sign Up" and create an account
-            3. Verify your email address
+            2. Sign in or create a developer organization
+            3. Link your FedEx shipping account number
 
             ### 2. Create an API Project
 
-            1. Log into the FedEx Developer Portal
-            2. Go to "My Projects" → "Create a Project"
-            3. Select the APIs you need:
-               - **Rate API** (required for shipping quotes)
-               - **Track API** (optional, for tracking)
-            4. Complete the project setup
+            1. Go to **My Projects** → **Create a Project**
+            2. Select the **Rates and Transit Times API** (required for live shipping quotes)
+            3. Complete project setup to generate your OAuth 2.0 credentials
 
             ### 3. Get Your Credentials
 
-            After project approval, you'll receive:
+            Copy the following from your project page:
             - **API Key** (Client ID)
             - **Secret Key** (Client Secret)
-            - **Account Number** (from your FedEx account)
-            - Optional **Child Key/Child Secret** for CSP or parent-child OAuth setups
+            - **Account Number** (9-digit FedEx shipper account number)
+            - Optional **Child Key / Child Secret** for CSP or parent-child OAuth setups (`csp_credentials` / `client_pc_credentials`)
 
-            ### 4. Testing
+            ### 4. Configure Options
 
-            Use the Sandbox environment for testing:
-            - Use your own **API Key** and **Secret Key** from the Developer Portal
-            - Use the FedEx test account number for sandbox requests:
-              - **Test Account Number:** `740561073`
-              - **Test Meter Number:** `118794267`
-            - Test with sample addresses before going live
+            - **Environment**: Start with **Sandbox** (`apis-sandbox.fedex.com`) before switching to **Production** (`apis.fedex.com`)
+            - **Pickup Type**: Match how packages are tendered (`DROPOFF_AT_FEDEX_LOCATION`, `USE_SCHEDULED_PICKUP`, or `CONTACT_FEDEX_TO_SCHEDULE`)
+            - **Residential Delivery**: Enable for B2C storefronts so FedEx quotes `GROUND_HOME_DELIVERY` and residential surcharges accurately
+            - **Rate Preference**: Choose your negotiated **Account Rates** (default) or published **List Rates**
 
-            > **Note:** Do not use your production account number in sandbox mode.
-            > The test account number above is provided by FedEx for sandbox testing.
+            ### 5. Testing & Going Live
 
-            ### 5. Going Live
-
-            1. Complete FedEx production access requirements
-            2. Switch to "Production" environment in settings
-            3. Update credentials with production API keys
-            4. Replace the test account number with your actual FedEx account number
+            - Use FedEx Sandbox credentials with the FedEx sandbox test account number (`740561073`); never send a production account number to Sandbox
+            - US origin warehouses automatically send `LB`/`IN`; non-US warehouses send `KG`/`CM`
+            - When ready for production, switch **Environment** to **Production**, enter your production API Key/Secret, and replace the test account number with your live FedEx account number
             """,
         ConfigCapabilities = new ProviderConfigCapabilities
         {
@@ -99,24 +126,30 @@ public class FedExShippingProvider(
     };
 
     /// <summary>
-    /// Static list of FedEx service types. Defined once and reused for both
-    /// GetSupportedServiceTypesAsync and rate response mapping.
+    /// Static list of canonical FedEx REST API v1 service types.
     /// </summary>
     private static readonly IReadOnlyList<ShippingServiceType> SupportedServiceTypes =
     [
+        // Domestic Services
         new ShippingServiceType { Code = "FEDEX_GROUND", DisplayName = "FedEx Ground", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "GROUND_HOME_DELIVERY", DisplayName = "FedEx Home Delivery", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "FEDEX_EXPRESS_SAVER", DisplayName = "FedEx Express Saver", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "FEDEX_2_DAY", DisplayName = "FedEx 2Day", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "FEDEX_2_DAY_AM", DisplayName = "FedEx 2Day A.M.", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "STANDARD_OVERNIGHT", DisplayName = "FedEx Standard Overnight", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "PRIORITY_OVERNIGHT", DisplayName = "FedEx Priority Overnight", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "FIRST_OVERNIGHT", DisplayName = "FedEx First Overnight", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "SMART_POST", DisplayName = "FedEx Ground Economy", ProviderKey = "fedex" },
+        // International Services
+        new ShippingServiceType { Code = "FEDEX_INTERNATIONAL_CONNECT_PLUS", DisplayName = "FedEx International Connect Plus", ProviderKey = "fedex" },
         new ShippingServiceType { Code = "INTERNATIONAL_ECONOMY", DisplayName = "FedEx International Economy", ProviderKey = "fedex" },
-        new ShippingServiceType { Code = "INTERNATIONAL_PRIORITY", DisplayName = "FedEx International Priority", ProviderKey = "fedex" }
+        new ShippingServiceType { Code = "INTERNATIONAL_PRIORITY", DisplayName = "FedEx International Priority", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "FEDEX_INTERNATIONAL_PRIORITY", DisplayName = "FedEx International Priority", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "FEDEX_INTERNATIONAL_PRIORITY_EXPRESS", DisplayName = "FedEx International Priority Express", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "INTERNATIONAL_FIRST", DisplayName = "FedEx International First", ProviderKey = "fedex" },
+        new ShippingServiceType { Code = "FEDEX_REGIONAL_ECONOMY", DisplayName = "FedEx Regional Economy", ProviderKey = "fedex" }
     ];
 
-    /// <summary>
-    /// Lookup dictionary for O(1) service type resolution.
-    /// </summary>
     private static readonly Dictionary<string, ShippingServiceType> ServiceTypeLookup =
         SupportedServiceTypes.ToDictionary(st => st.Code, StringComparer.OrdinalIgnoreCase);
 
@@ -155,7 +188,7 @@ public class FedExShippingProvider(
             {
                 Key = Constants.ShippingProviders.ConfigKeys.AccountNumber,
                 Label = "Account Number",
-                Description = "Your FedEx Account Number",
+                Description = "Your 9-digit FedEx Account Number",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = true,
                 Placeholder = "123456789"
@@ -173,6 +206,44 @@ public class FedExShippingProvider(
                     new SelectOption { Value = Constants.ShippingProviders.Environments.Sandbox, Label = "Sandbox (Testing)" },
                     new SelectOption { Value = Constants.ShippingProviders.Environments.Production, Label = "Production (Live)" }
                 ]
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.PickupType,
+                Label = "Pickup Type",
+                Description = "How shipments are tendered to FedEx",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = DefaultPickupType,
+                Options =
+                [
+                    new SelectOption { Value = "DROPOFF_AT_FEDEX_LOCATION", Label = "Dropoff at FedEx Location" },
+                    new SelectOption { Value = "USE_SCHEDULED_PICKUP", Label = "Use Scheduled Pickup" },
+                    new SelectOption { Value = "CONTACT_FEDEX_TO_SCHEDULE", Label = "Contact FedEx to Schedule" }
+                ]
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.RateType,
+                Label = "Rate Preference",
+                Description = "Prefer negotiated account rates (default) or published list rates",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = RatePreferenceAccount,
+                Options =
+                [
+                    new SelectOption { Value = RatePreferenceAccount, Label = "Account Rates (Negotiated)" },
+                    new SelectOption { Value = RatePreferenceList, Label = "List Rates (Published)" }
+                ]
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.ResidentialDelivery,
+                Label = "Residential Delivery",
+                Description = "Flag recipient addresses as residential (returns FedEx Home Delivery and residential surcharges)",
+                FieldType = ConfigurationFieldType.Checkbox,
+                IsRequired = false,
+                DefaultValue = "false"
             },
             new ProviderConfigurationField
             {
@@ -210,10 +281,6 @@ public class FedExShippingProvider(
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Service type selection is handled via GetSupportedServiceTypesAsync - the UI generates
-    /// the dropdown from that list. This method only returns additional configuration fields.
-    /// </remarks>
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetMethodConfigFieldsAsync(
         CancellationToken cancellationToken = default)
     {
@@ -247,90 +314,92 @@ public class FedExShippingProvider(
     {
         await base.ConfigureAsync(configuration, cancellationToken);
 
-        // Dispose existing resources before reconfiguring
-        DisposeApiClient();
+        FedExConfig? newConfig = null;
 
-        if (configuration?.SettingsJson == null)
+        if (!string.IsNullOrWhiteSpace(configuration?.SettingsJson))
         {
-            return;
-        }
-
-        try
-        {
-            var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(configuration.SettingsJson);
-            if (settings == null)
+            try
             {
-                return;
+                var settings = ParseSettings(configuration.SettingsJson);
+                if (settings != null)
+                {
+                    var clientId = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientId)?.Trim();
+                    var clientSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientSecret);
+                    var accountNumber = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.AccountNumber)?.Trim();
+                    var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment)?.Trim()
+                        ?? Constants.ShippingProviders.Environments.Sandbox;
+                    var childKey = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ChildKey)?.Trim();
+                    var childSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ChildSecret);
+                    var configuredGrantType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.GrantType);
+                    var pickupType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.PickupType)?.Trim();
+                    if (string.IsNullOrWhiteSpace(pickupType))
+                    {
+                        pickupType = DefaultPickupType;
+                    }
+
+                    var configuredRateType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.RateType)?.Trim().ToLowerInvariant();
+                    var ratePreference = configuredRateType == RatePreferenceList
+                        ? RatePreferenceList
+                        : RatePreferenceAccount;
+
+                    var residentialDelivery = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ResidentialDelivery)
+                        ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
+
+                    if (!string.IsNullOrWhiteSpace(clientId) &&
+                        !string.IsNullOrWhiteSpace(clientSecret) &&
+                        !string.IsNullOrWhiteSpace(accountNumber))
+                    {
+                        var grantType = !string.IsNullOrWhiteSpace(configuredGrantType)
+                            ? configuredGrantType.Trim()
+                            : (!string.IsNullOrWhiteSpace(childKey) && !string.IsNullOrWhiteSpace(childSecret)
+                                ? "csp_credentials"
+                                : "client_credentials");
+
+                        var useSandbox = environment.Equals(
+                            Constants.ShippingProviders.Environments.Sandbox,
+                            StringComparison.OrdinalIgnoreCase);
+
+                        var apiClient = _httpClientFactory != null
+                            ? new FedExApiClient(
+                                _httpClientFactory.CreateClient("FedEx"),
+                                clientId,
+                                clientSecret,
+                                accountNumber,
+                                grantType,
+                                childKey,
+                                childSecret,
+                                useSandbox)
+                            : new FedExApiClient(
+                                clientId,
+                                clientSecret,
+                                accountNumber,
+                                grantType,
+                                childKey,
+                                childSecret,
+                                useSandbox);
+
+                        newConfig = new FedExConfig(apiClient, pickupType, ratePreference, residentialDelivery);
+                    }
+                }
             }
-
-            var clientId = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientId);
-            var clientSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ClientSecret);
-            var accountNumber = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.AccountNumber);
-            var environment = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.Environment) ?? Constants.ShippingProviders.Environments.Sandbox;
-            var childKey = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ChildKey);
-            var childSecret = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ChildSecret);
-            var configuredGrantType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.GrantType);
-
-            if (string.IsNullOrEmpty(clientId) ||
-                string.IsNullOrEmpty(clientSecret) ||
-                string.IsNullOrEmpty(accountNumber))
+            catch (JsonException)
             {
-                return;
+                newConfig = null;
             }
-
-            var grantType = !string.IsNullOrWhiteSpace(configuredGrantType)
-                ? configuredGrantType.Trim()
-                : (!string.IsNullOrWhiteSpace(childKey) && !string.IsNullOrWhiteSpace(childSecret)
-                    ? "csp_credentials"
-                    : "client_credentials");
-
-            var useSandbox = environment.Equals(Constants.ShippingProviders.Environments.Sandbox, StringComparison.OrdinalIgnoreCase);
-
-            // Create API client using pooled named HttpClient when available
-            _apiClient = _httpClientFactory != null
-                ? new FedExApiClient(
-                    _httpClientFactory.CreateClient("FedEx"),
-                    clientId,
-                    clientSecret,
-                    accountNumber,
-                    grantType,
-                    childKey,
-                    childSecret,
-                    useSandbox)
-                : new FedExApiClient(
-                    clientId,
-                    clientSecret,
-                    accountNumber,
-                    grantType,
-                    childKey,
-                    childSecret,
-                    useSandbox);
         }
-        catch (JsonException)
-        {
-            // Configuration JSON is malformed - provider will remain unconfigured
-            DisposeApiClient();
-        }
-    }
 
-    private void DisposeApiClient()
-    {
-        _apiClient?.Dispose();
-        _apiClient = null;
+        ReplaceConfig(newConfig);
     }
 
     /// <inheritdoc />
     public override bool IsAvailableFor(ShippingQuoteRequest request)
     {
-        // FedEx requires full address for accurate rates
-        if (request.IsEstimateMode)
+        var config = _config;
+        if (request.IsEstimateMode || config == null)
+        {
             return false;
+        }
 
-        // Must be configured
-        if (_apiClient == null)
-            return false;
-
-        // Must have shippable items with weight, or pre-built packages (warehouse-level quotes)
         return request.Items.Any(i => i.IsShippable && (i.TotalWeightKg ?? 0) > 0)
             || request.Packages.Any(p => p.WeightKg > 0);
     }
@@ -341,14 +410,18 @@ public class FedExShippingProvider(
         CancellationToken cancellationToken = default)
     {
         if (!IsAvailableFor(request))
+        {
             return null;
+        }
 
-        if (_apiClient == null)
+        var config = _config;
+        if (config == null)
         {
             return new ShippingRateQuote
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = ["FedEx provider is not configured. Please add API credentials."]
             };
@@ -356,56 +429,69 @@ public class FedExShippingProvider(
 
         try
         {
-            // Determine request currency for conversion
             var storeCurrency = _storeSettingsService != null
                 ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
                 : _settings.StoreCurrencyCode;
             var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                ? request.CurrencyCode
-                : storeCurrency;
+                ? request.CurrencyCode.Trim().ToUpperInvariant()
+                : (!string.IsNullOrWhiteSpace(storeCurrency)
+                    ? storeCurrency.Trim().ToUpperInvariant()
+                    : "USD");
             List<string> errors = [];
 
-            // Build origin address from warehouse
+            var originCountry = !string.IsNullOrWhiteSpace(request.OriginAddress?.CountryCode)
+                ? request.OriginAddress.CountryCode.Trim().ToUpperInvariant()
+                : "US";
+
             var origin = new FedExAddress
             {
                 StreetLines = BuildStreetLines(request.OriginAddress),
-                City = request.OriginAddress?.TownCity,
-                RegionCode = request.OriginAddress?.CountyState?.RegionCode,
-                PostalCode = request.OriginAddress?.PostalCode ?? "",
-                CountryCode = request.OriginAddress?.CountryCode ?? "US"
+                City = TrimOrNull(request.OriginAddress?.TownCity),
+                RegionCode = NormalizeStateCode(request.OriginAddress?.CountyState?.RegionCode),
+                PostalCode = request.OriginAddress?.PostalCode?.Trim() ?? string.Empty,
+                CountryCode = originCountry
             };
 
-            // Build destination address
+            var destCountry = !string.IsNullOrWhiteSpace(request.DestinationAddress?.CountryCode)
+                ? request.DestinationAddress.CountryCode.Trim().ToUpperInvariant()
+                : (request.CountryCode?.Trim().ToUpperInvariant() ?? string.Empty);
+
             var destination = new FedExAddress
             {
                 StreetLines = BuildStreetLines(request.DestinationAddress),
-                City = request.DestinationAddress?.TownCity ?? request.City,
-                RegionCode = request.DestinationAddress?.CountyState?.RegionCode ?? request.RegionCode,
-                PostalCode = request.DestinationAddress?.PostalCode ?? request.PostalCode ?? "",
-                CountryCode = request.DestinationAddress?.CountryCode ?? request.CountryCode
+                City = TrimOrNull(request.DestinationAddress?.TownCity ?? request.City),
+                RegionCode = NormalizeStateCode(request.DestinationAddress?.CountyState?.RegionCode ?? request.RegionCode),
+                PostalCode = (request.DestinationAddress?.PostalCode ?? request.PostalCode)?.Trim() ?? string.Empty,
+                CountryCode = destCountry,
+                Residential = config.ResidentialDelivery ? true : null
             };
 
-            // Build packages from request
-            var packages = BuildPackages(request);
+            var useImperial = string.Equals(originCountry, "US", StringComparison.OrdinalIgnoreCase);
+            var packages = BuildPackages(request, useImperial);
 
-            // Request rates for all services (no serviceType filter)
-            var rateRequest = _apiClient.BuildRateRequest(origin, destination, packages);
-            var response = await _apiClient.GetRatesAsync(rateRequest, cancellationToken);
+            var rateRequest = config.ApiClient.BuildRateRequest(
+                origin,
+                destination,
+                packages,
+                serviceType: null,
+                pickupType: config.PickupType,
+                preferredCurrency: requestCurrency,
+                declaredValue: request.ItemsSubtotal);
+            var response = await config.ApiClient.GetRatesAsync(rateRequest, cancellationToken);
 
-            // Check for errors
             if (response.Errors?.Count > 0)
             {
                 return new ShippingRateQuote
                 {
                     ProviderKey = Metadata.Key,
                     ProviderName = Metadata.DisplayName,
+                    Metadata = Metadata,
                     ServiceLevels = [],
                     Errors = response.Errors.Select(FormatFedExError).ToList()
                 };
             }
 
-            // Build service levels from response
-            List<ShippingServiceLevel> serviceLevels = [];
+            Dictionary<string, ShippingServiceLevel> serviceLevelsByCode = new(StringComparer.OrdinalIgnoreCase);
 
             if (response.Output?.RateReplyDetails != null)
             {
@@ -414,24 +500,33 @@ public class FedExShippingProvider(
 
                 foreach (var detail in response.Output.RateReplyDetails)
                 {
-                    var ratedDetail = detail.RatedShipmentDetails?
-                        .FirstOrDefault(r => r.RateType == "ACCOUNT")
-                        ?? detail.RatedShipmentDetails?.FirstOrDefault();
+                    if (string.IsNullOrWhiteSpace(detail.ServiceType))
+                    {
+                        continue;
+                    }
 
+                    var ratedDetail = SelectBestRatedDetail(detail.RatedShipmentDetails, config.RatePreference, requestCurrency);
                     if (ratedDetail == null)
                     {
                         continue;
                     }
 
-                    var totalCost = ratedDetail.TotalNetCharge
-                        ?? ratedDetail.ShipmentRateDetail?.TotalNetCharge
-                        ?? 0m;
+                    var rawCost = ratedDetail.TotalNetCharge
+                        ?? ratedDetail.TotalNetFedExCharge
+                        ?? ratedDetail.ShipmentRateDetail?.TotalNetCharge;
 
-                    var fedexCurrency = ratedDetail.Currency
-                        ?? ratedDetail.ShipmentRateDetail?.Currency
-                        ?? "USD";
+                    if (!rawCost.HasValue || rawCost.Value <= 0m)
+                    {
+                        continue;
+                    }
 
-                    // Convert to request currency if needed; fail closed if exchange rate is missing or invalid
+                    var totalCost = rawCost.Value;
+                    var fedexCurrency = !string.IsNullOrWhiteSpace(ratedDetail.Currency)
+                        ? ratedDetail.Currency.Trim().ToUpperInvariant()
+                        : (!string.IsNullOrWhiteSpace(ratedDetail.ShipmentRateDetail?.Currency)
+                            ? ratedDetail.ShipmentRateDetail.Currency.Trim().ToUpperInvariant()
+                            : "USD");
+
                     if (!string.Equals(fedexCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
                     {
                         if (!rateLookup.TryGetValue(fedexCurrency, out var conversionRate))
@@ -452,59 +547,65 @@ public class FedExShippingProvider(
 
                         totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
-
-                    // Parse transit days
-                    TimeSpan? transitTime = null;
-                    if (int.TryParse(detail.Commit?.TransitDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
+                    else
                     {
-                        transitTime = TimeSpan.FromDays(days);
+                        totalCost = _currencyService.Round(totalCost, requestCurrency);
                     }
 
-                    // Parse estimated delivery date from FedEx commit details
-                    DateTime? estimatedDelivery = null;
-                    if (DateTime.TryParse(detail.Commit?.DateDetail?.DayCxsFormat,
-                        CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate))
-                    {
-                        estimatedDelivery = parsedDate;
-                    }
-                    else if (transitTime.HasValue)
+                    var estimatedDelivery = ParseEstimatedDeliveryDate(detail);
+                    var transitDays = ParseTransitDays(detail, estimatedDelivery);
+                    TimeSpan? transitTime = transitDays is > 0
+                        ? TimeSpan.FromDays(transitDays.Value)
+                        : null;
+
+                    if (!estimatedDelivery.HasValue && transitTime.HasValue)
                     {
                         estimatedDelivery = DateTime.UtcNow.Date.AddDays(transitTime.Value.TotalDays);
                     }
 
-                    // Resolve the concrete service type from our defined list
-                    var serviceType = ServiceTypeLookup.GetValueOrDefault(detail.ServiceType);
+                    var serviceCode = detail.ServiceType.Trim();
+                    var serviceType = ServiceTypeLookup.GetValueOrDefault(serviceCode);
+                    var serviceName = serviceType?.DisplayName
+                        ?? (!string.IsNullOrWhiteSpace(detail.ServiceName) ? detail.ServiceName.Trim() : serviceCode);
 
-                    serviceLevels.Add(new ShippingServiceLevel
+                    var candidate = new ShippingServiceLevel
                     {
-                        ServiceCode = detail.ServiceType,
-                        ServiceName = serviceType?.DisplayName ?? detail.ServiceName ?? detail.ServiceType,
+                        ServiceCode = serviceCode,
+                        ServiceName = serviceName,
                         TotalCost = totalCost,
                         CurrencyCode = requestCurrency,
                         TransitTime = transitTime,
                         EstimatedDeliveryDate = estimatedDelivery,
-                        Description = BuildTransitDescription(detail),
+                        Description = BuildTransitDescription(detail, transitDays, estimatedDelivery),
                         ServiceType = serviceType ?? new ShippingServiceType
                         {
-                            Code = detail.ServiceType,
-                            DisplayName = detail.ServiceName ?? detail.ServiceType,
+                            Code = serviceCode,
+                            DisplayName = serviceName,
                             ProviderKey = Metadata.Key
                         },
                         ExtendedProperties = new Dictionary<string, string>
                         {
-                            ["trackingUrlTemplate"] = "https://www.fedex.com/fedextrack/?trknbr={trackingNumber}"
+                            ["trackingUrlTemplate"] = TrackingUrlTemplate
                         }
-                    });
+                    };
+
+                    if (!serviceLevelsByCode.TryGetValue(serviceCode, out var existing) ||
+                        candidate.TotalCost < existing.TotalCost)
+                    {
+                        serviceLevelsByCode[serviceCode] = candidate;
+                    }
                 }
             }
 
-            // Sort by cost
-            serviceLevels = serviceLevels.OrderBy(s => s.TotalCost).ToList();
+            var serviceLevels = serviceLevelsByCode.Values
+                .OrderBy(s => s.TotalCost)
+                .ToList();
 
             return new ShippingRateQuote
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = serviceLevels,
                 Errors = errors
             };
@@ -515,6 +616,7 @@ public class FedExShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = [$"FedEx API error: {ex.Message}"]
             };
@@ -525,6 +627,7 @@ public class FedExShippingProvider(
             {
                 ProviderKey = Metadata.Key,
                 ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
                 ServiceLevels = [],
                 Errors = [$"Error getting FedEx rates: {ex.Message}"]
             };
@@ -532,37 +635,33 @@ public class FedExShippingProvider(
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Overrides the base implementation to filter FedEx results by service type
-    /// and apply per-method markup from ProviderSettings.
-    /// </remarks>
     public override async Task<ShippingRateQuote?> GetRatesForServicesAsync(
         ShippingQuoteRequest request,
         IReadOnlyList<string> serviceTypes,
         IReadOnlyList<ShippingOptionSnapshot> shippingOptions,
         CancellationToken cancellationToken = default)
     {
-        // Get all FedEx rates
         var quote = await GetRatesAsync(request, cancellationToken);
         if (quote == null)
+        {
             return null;
+        }
 
-        // Build lookup for service type -> shipping option (deduplicated for multi-item baskets)
         var optionsByServiceType = shippingOptions
             .Where(o => !string.IsNullOrEmpty(o.ServiceType))
             .GroupBy(o => o.ServiceType!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        // Filter to only requested service types and apply markup
         var serviceTypeSet = new HashSet<string>(serviceTypes, StringComparer.OrdinalIgnoreCase);
         List<ShippingServiceLevel> filteredLevels = [];
 
         foreach (var sl in quote.ServiceLevels)
         {
-            // Get the FedEx service type from the concrete ServiceType property
-            var fedexType = sl.ServiceType?.Code;
-            if (fedexType is null || !serviceTypeSet.Contains(fedexType))
+            var fedexType = sl.ServiceType?.Code ?? sl.ServiceCode;
+            if (string.IsNullOrEmpty(fedexType) || !serviceTypeSet.Contains(fedexType))
+            {
                 continue;
+            }
 
             var totalCost = sl.TotalCost;
             var serviceName = sl.ServiceName;
@@ -570,7 +669,6 @@ public class FedExShippingProvider(
                 ? new Dictionary<string, string>(sl.ExtendedProperties)
                 : new Dictionary<string, string>();
 
-            // Apply markup if configured for this service type
             if (optionsByServiceType.TryGetValue(fedexType, out var option))
             {
                 var markup = GetMarkupFromSettings(option.ProviderSettings);
@@ -580,20 +678,16 @@ public class FedExShippingProvider(
                     totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
                 }
 
-                // Use custom name from ShippingOption if provided
                 if (!string.IsNullOrEmpty(option.Name))
                 {
                     serviceName = option.Name;
                 }
 
-                // Add ShippingOptionId for downstream per-warehouse config lookups.
-                // Keep lowercase key for backward compatibility with any existing consumers.
                 var optionId = option.Id.ToString();
                 extendedProps["ShippingOptionId"] = optionId;
                 extendedProps["shippingOptionId"] = optionId;
             }
 
-            // Create new service level with potentially modified values
             filteredLevels.Add(new ShippingServiceLevel
             {
                 ServiceCode = sl.ServiceCode,
@@ -608,24 +702,21 @@ public class FedExShippingProvider(
             });
         }
 
-        // Sort by cost
         filteredLevels = filteredLevels.OrderBy(s => s.TotalCost).ToList();
 
         return new ShippingRateQuote
         {
             ProviderKey = quote.ProviderKey,
             ProviderName = quote.ProviderName,
+            Metadata = quote.Metadata ?? Metadata,
             ServiceLevels = filteredLevels,
+            IsFallbackRate = quote.IsFallbackRate,
+            FallbackReason = quote.FallbackReason,
             Errors = quote.Errors
         };
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// FedEx approach: returns static supported service types as a fallback.
-    /// The FedEx Rate API already returns only services available for the route,
-    /// so dynamic filtering happens at the rate-fetching level.
-    /// </remarks>
     public override Task<IReadOnlyList<ShippingServiceType>?> GetAvailableServicesAsync(
         string originCountryCode,
         string originPostalCode,
@@ -633,44 +724,32 @@ public class FedExShippingProvider(
         string? destinationPostalCode = null,
         CancellationToken cancellationToken = default)
     {
-        // FedEx Rate API handles service availability filtering inherently -
-        // it only returns services available for the given route.
-        // Return the full static list here; actual availability is determined
-        // when GetRatesForAllServicesAsync calls the Rate API.
         return Task.FromResult<IReadOnlyList<ShippingServiceType>?>(SupportedServiceTypes);
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// FedEx dynamic: gets all rates from the Rate API, then applies warehouse config
-    /// (exclusions and markup). The Rate API already filters to available services for the route.
-    /// </remarks>
     public override async Task<ShippingRateQuote?> GetRatesForAllServicesAsync(
         ShippingQuoteRequest request,
         WarehouseProviderConfig warehouseConfig,
         CancellationToken cancellationToken = default)
     {
-        // Get all available rates from FedEx
         var quote = await GetRatesAsync(request, cancellationToken);
         if (quote == null)
         {
             return null;
         }
 
-        // Apply warehouse config: exclusions and per-service markup
         List<ShippingServiceLevel> filteredLevels = [];
 
         foreach (var sl in quote.ServiceLevels)
         {
             var serviceCode = sl.ServiceType?.Code ?? sl.ServiceCode;
 
-            // Skip excluded services
             if (warehouseConfig.IsServiceExcluded(serviceCode))
             {
                 continue;
             }
 
-            // Apply markup
             var markupPercent = warehouseConfig.GetMarkupForService(serviceCode);
             var totalCost = sl.TotalCost;
 
@@ -694,13 +773,13 @@ public class FedExShippingProvider(
             });
         }
 
-        // Sort by cost
         filteredLevels = filteredLevels.OrderBy(s => s.TotalCost).ToList();
 
         return new ShippingRateQuote
         {
             ProviderKey = quote.ProviderKey,
             ProviderName = quote.ProviderName,
+            Metadata = quote.Metadata ?? Metadata,
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
@@ -708,26 +787,228 @@ public class FedExShippingProvider(
         };
     }
 
-    private static decimal GetMarkupFromSettings(string? providerSettingsJson)
+    private static FedExRatedShipmentDetail? SelectBestRatedDetail(
+        List<FedExRatedShipmentDetail>? details,
+        string ratePreference,
+        string requestCurrency)
     {
-        if (string.IsNullOrEmpty(providerSettingsJson))
-            return 0;
-
-        try
+        if (details is not { Count: > 0 })
         {
-            var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(providerSettingsJson);
-            if (settings?.TryGetValue("markup", out var markupStr) == true &&
-                decimal.TryParse(markupStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var markup))
+            return null;
+        }
+
+        if (string.Equals(ratePreference, RatePreferenceList, StringComparison.OrdinalIgnoreCase))
+        {
+            return details.FirstOrDefault(r =>
+                       string.Equals(r.RateType, "LIST", StringComparison.OrdinalIgnoreCase) &&
+                       string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+                   ?? details.FirstOrDefault(r =>
+                       string.Equals(r.RateType, "LIST", StringComparison.OrdinalIgnoreCase))
+                   ?? details.FirstOrDefault(r =>
+                       string.Equals(r.RateType, "PREFERRED_CURRENCY", StringComparison.OrdinalIgnoreCase))
+                   ?? details.FirstOrDefault(r =>
+                       string.Equals(r.RateType, "ACCOUNT", StringComparison.OrdinalIgnoreCase))
+                   ?? details[0];
+        }
+
+        return details.FirstOrDefault(r =>
+                   string.Equals(r.RateType, "ACCOUNT", StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+               ?? details.FirstOrDefault(r =>
+                   string.Equals(r.RateType, "PREFERRED_CURRENCY", StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+               ?? details.FirstOrDefault(r =>
+                   string.Equals(r.RateType, "ACCOUNT", StringComparison.OrdinalIgnoreCase))
+               ?? details.FirstOrDefault(r =>
+                   string.Equals(r.RateType, "PREFERRED_CURRENCY", StringComparison.OrdinalIgnoreCase))
+               ?? details.FirstOrDefault(r =>
+                   string.Equals(r.RateType, "LIST", StringComparison.OrdinalIgnoreCase))
+               ?? details[0];
+    }
+
+    private static DateTime? ParseEstimatedDeliveryDate(FedExRateReplyDetail detail)
+    {
+        var candidates = new[]
+        {
+            detail.Commit?.DateDetail?.DayFormat,
+            detail.Commit?.DateDetail?.DayCxsFormat,
+            detail.OperationalDetail?.CommitDate
+        };
+
+        foreach (var raw in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(raw) &&
+                DateTime.TryParse(raw.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
             {
-                return markup;
+                return parsed;
             }
         }
-        catch (JsonException)
+
+        return null;
+    }
+
+    private static int? ParseTransitDays(FedExRateReplyDetail detail, DateTime? estimatedDelivery)
+    {
+        var candidates = new[]
         {
-            // Invalid JSON, ignore
+            detail.Commit?.TransitDays?.MinimumTransitTime,
+            detail.Commit?.TransitDays?.MaximumTransitTime,
+            detail.Commit?.TransitTime,
+            detail.OperationalDetail?.TransitTime,
+            detail.Commit?.TransitDays?.Description
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (TryParseTransitDayValue(candidate, out var days))
+            {
+                return days;
+            }
         }
 
-        return 0;
+        if (estimatedDelivery.HasValue)
+        {
+            var today = DateTime.UtcNow.Date;
+            var target = estimatedDelivery.Value.Date;
+            if (target > today)
+            {
+                var businessDays = 0;
+                for (var cursor = today.AddDays(1); cursor <= target; cursor = cursor.AddDays(1))
+                {
+                    if (cursor.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
+                    {
+                        businessDays++;
+                    }
+                }
+
+                return Math.Max(1, businessDays);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryParseTransitDayValue(string? raw, out int days)
+    {
+        days = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out days) && days > 0)
+        {
+            return true;
+        }
+
+        if (TransitTimeWordMap.TryGetValue(trimmed, out days))
+        {
+            return true;
+        }
+
+        // Handle descriptive strings like "3 Business Days"
+        var firstToken = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (!string.IsNullOrEmpty(firstToken) &&
+            int.TryParse(firstToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out days) &&
+            days > 0)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? BuildTransitDescription(FedExRateReplyDetail detail, int? transitDays, DateTime? estimatedDelivery)
+    {
+        if (!string.IsNullOrWhiteSpace(detail.Commit?.TransitDays?.Description) &&
+            !TransitTimeWordMap.ContainsKey(detail.Commit.TransitDays.Description.Trim()) &&
+            !int.TryParse(detail.Commit.TransitDays.Description.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+        {
+            return detail.Commit.TransitDays.Description.Trim();
+        }
+
+        if (transitDays is > 0)
+        {
+            return $"Estimated {transitDays.Value} business day(s)";
+        }
+
+        if (detail.Commit?.DateDetail?.DayOfWeek != null && estimatedDelivery.HasValue)
+        {
+            return $"Estimated delivery: {detail.Commit.DateDetail.DayOfWeek}, {estimatedDelivery.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+        }
+
+        if (estimatedDelivery.HasValue)
+        {
+            return $"Estimated delivery: {estimatedDelivery.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+        }
+
+        return null;
+    }
+
+    private static List<FedExPackageLineItem> BuildPackages(ShippingQuoteRequest request, bool useImperial)
+    {
+        var weightUnits = useImperial ? "LB" : "KG";
+        var dimUnits = useImperial ? "IN" : "CM";
+
+        if (request.Packages.Count > 0)
+        {
+            return request.Packages.Select(p =>
+            {
+                var convertedWeight = useImperial ? p.WeightKg * PoundsPerKilogram : p.WeightKg;
+                var weight = Math.Max(MinWeight, Math.Round(convertedWeight, 2, MidpointRounding.AwayFromZero));
+
+                var hasDimensions = p.LengthCm.HasValue && p.WidthCm.HasValue && p.HeightCm.HasValue
+                    && p.LengthCm.Value > 0 && p.WidthCm.Value > 0 && p.HeightCm.Value > 0;
+
+                FedExDimensions? dimensions = null;
+                if (hasDimensions)
+                {
+                    var length = useImperial ? p.LengthCm!.Value / CentimetersPerInch : p.LengthCm!.Value;
+                    var width = useImperial ? p.WidthCm!.Value / CentimetersPerInch : p.WidthCm!.Value;
+                    var height = useImperial ? p.HeightCm!.Value / CentimetersPerInch : p.HeightCm!.Value;
+
+                    dimensions = new FedExDimensions
+                    {
+                        Length = Math.Max(1, (int)Math.Ceiling(length)),
+                        Width = Math.Max(1, (int)Math.Ceiling(width)),
+                        Height = Math.Max(1, (int)Math.Ceiling(height)),
+                        Units = dimUnits
+                    };
+                }
+
+                return new FedExPackageLineItem
+                {
+                    GroupPackageCount = 1,
+                    Weight = new FedExWeight
+                    {
+                        Units = weightUnits,
+                        Value = weight
+                    },
+                    Dimensions = dimensions
+                };
+            }).ToList();
+        }
+
+        var totalWeightKg = request.Items
+            .Where(i => i.IsShippable)
+            .Sum(i => i.TotalWeightKg ?? 0m);
+
+        var fallbackWeightKg = Math.Max(FallbackTotalWeightKg, totalWeightKg);
+        var fallbackWeight = useImperial ? fallbackWeightKg * PoundsPerKilogram : fallbackWeightKg;
+
+        return
+        [
+            new FedExPackageLineItem
+            {
+                GroupPackageCount = 1,
+                Weight = new FedExWeight
+                {
+                    Units = weightUnits,
+                    Value = Math.Max(MinWeight, Math.Round(fallbackWeight, 2, MidpointRounding.AwayFromZero))
+                }
+            }
+        ];
     }
 
     private static List<string>? BuildStreetLines(Locality.Models.Address? address)
@@ -751,85 +1032,91 @@ public class FedExShippingProvider(
         return lines.Count > 0 ? lines : null;
     }
 
-    private static List<FedExPackageLineItem> BuildPackages(ShippingQuoteRequest request)
+    private static string? NormalizeStateCode(string? regionCode)
     {
-        // If pre-built packages exist, use them
-        if (request.Packages.Count > 0)
+        if (string.IsNullOrWhiteSpace(regionCode))
         {
-            return request.Packages.Select(p => new FedExPackageLineItem
-            {
-                Weight = new FedExWeight
-                {
-                    Units = "KG",
-                    Value = p.WeightKg
-                },
-                Dimensions = p.LengthCm.HasValue && p.WidthCm.HasValue && p.HeightCm.HasValue
-                             && p.LengthCm.Value > 0 && p.WidthCm.Value > 0 && p.HeightCm.Value > 0
-                    ? new FedExDimensions
-                    {
-                        Length = (int)Math.Ceiling(p.LengthCm.Value),
-                        Width = (int)Math.Ceiling(p.WidthCm.Value),
-                        Height = (int)Math.Ceiling(p.HeightCm.Value),
-                        Units = "CM"
-                    }
-                    : null
-            }).ToList();
+            return null;
         }
 
-        // Otherwise, create a single package from total weight
-        var totalWeight = request.Items
-            .Where(i => i.IsShippable)
-            .Sum(i => i.TotalWeightKg ?? 0);
-
-        if (totalWeight <= 0)
-            totalWeight = 0.5m; // Minimum weight
-
-        return
-        [
-            new FedExPackageLineItem
-            {
-                Weight = new FedExWeight
-                {
-                    Units = "KG",
-                    Value = totalWeight
-                }
-            }
-        ];
+        var trimmed = regionCode.Trim().ToUpperInvariant();
+        return trimmed.Length > 2 ? trimmed[..2] : trimmed;
     }
 
-    private static string? BuildTransitDescription(FedExRateReplyDetail detail)
-    {
-        if (detail.Commit?.TransitDays != null)
-        {
-            return $"Estimated {detail.Commit.TransitDays} business day(s)";
-        }
-
-        if (detail.Commit?.DateDetail?.DayCxsFormat != null)
-        {
-            return $"Delivery by {detail.Commit.DateDetail.DayCxsFormat}";
-        }
-
-        return null;
-    }
+    private static string? TrimOrNull(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string FormatFedExError(FedExError error)
     {
-        var message = error.Message ?? error.Code ?? "Unknown error";
+        var code = string.IsNullOrWhiteSpace(error.Code) ? "FEDEX_ERROR" : error.Code.Trim();
+        var message = string.IsNullOrWhiteSpace(error.Message) ? "Unknown FedEx error" : error.Message.Trim();
+        return $"{code}: {message}";
+    }
 
-        // Include parameter details if available (helps debugging)
-        if (error.ParameterList?.Count > 0)
+    private static Dictionary<string, string>? ParseSettings(string settingsJson)
+    {
+        using var doc = JsonDocument.Parse(settingsJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
         {
-            var parameters = string.Join(", ", error.ParameterList
-                .Where(p => !string.IsNullOrEmpty(p.Key))
-                .Select(p => $"{p.Key}: {p.Value}"));
-
-            if (!string.IsNullOrEmpty(parameters))
-            {
-                message += $" ({parameters})";
-            }
+            return null;
         }
 
-        return message;
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            result[prop.Name] = prop.Value.ValueKind switch
+            {
+                JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
+                _ => prop.Value.GetRawText()
+            };
+        }
+
+        return result;
+    }
+
+    private static decimal GetMarkupFromSettings(string? providerSettingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(providerSettingsJson))
+        {
+            return 0m;
+        }
+
+        try
+        {
+            var settings = ParseSettings(providerSettingsJson);
+            if (settings?.TryGetValue(Constants.ShippingProviders.ConfigKeys.Markup, out var markupStr) == true &&
+                decimal.TryParse(markupStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var markup))
+            {
+                return markup;
+            }
+        }
+        catch (JsonException)
+        {
+            // Invalid JSON, ignore
+        }
+
+        return 0m;
+    }
+
+    private void ReplaceConfig(FedExConfig? newConfig)
+    {
+        FedExConfig? previousConfig;
+        lock (_configLock)
+        {
+            if (Volatile.Read(ref _disposed) != 0 && newConfig != null)
+            {
+                newConfig.ApiClient.Dispose();
+                return;
+            }
+
+            previousConfig = _config;
+            _config = newConfig;
+        }
+
+        previousConfig?.ApiClient.Dispose();
     }
 
     /// <summary>
@@ -842,17 +1129,24 @@ public class FedExShippingProvider(
     }
 
     /// <summary>
-    /// Disposes resources.
+    /// Disposes managed resources.
     /// </summary>
     protected virtual void Dispose(bool disposing)
     {
-        if (_disposed) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
 
         if (disposing)
         {
-            DisposeApiClient();
+            ReplaceConfig(null);
         }
-
-        _disposed = true;
     }
+
+    private sealed record FedExConfig(
+        FedExApiClient ApiClient,
+        string PickupType,
+        string RatePreference,
+        bool ResidentialDelivery);
 }

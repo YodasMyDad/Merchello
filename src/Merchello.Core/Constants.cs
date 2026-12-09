@@ -347,6 +347,18 @@ public static class Constants
             public const string ChildKey = "childKey";
             public const string ChildSecret = "childSecret";
             public const string UseNegotiatedRates = "useNegotiatedRates";
+            public const string PickupType = "pickupType";
+            public const string CustomerClassification = "customerClassification";
+            public const string ResidentialDelivery = "residentialDelivery";
+            public const string RateType = "rateType";
+            public const string ApiKey = "apiKey";
+            public const string ApiSecret = "apiSecret";
+            public const string ApiUser = "apiUser";
+            public const string CarrierAccountIds = "carrierAccountIds";
+            public const string CarrierCodes = "carrierCodes";
+            public const string IncludeVat = "includeVat";
+            public const string IsCustomsDeclarable = "isCustomsDeclarable";
+            public const string PlannedShippingDaysOffset = "plannedShippingDaysOffset";
             public const string Markup = "markup";
             public const string Name = "name";
         }

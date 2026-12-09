@@ -17,9 +17,9 @@ Merchello separates payments into three layers so gateways, wallets, and offline
 
 | Mode | Experience &amp; PCI Scope | Built-In Examples |
 |------|--------------------------|-------------------|
-| `HostedFields` | Provider card iframes embedded inline (**SAQ A / A-EP**) | Stripe Payment/Card Elements, Braintree Hosted Fields, WorldPay Access Checkout |
+| `HostedFields` | Provider card iframes embedded inline (**SAQ A / A-EP**) | Stripe Payment/Card Elements, Braintree Hosted Fields, WorldPay Access Checkout, Opayo Pi v1 Drop-in |
 | `Widget` | Branded wallet button/sheet, often one-tap Express (**SAQ A**) | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Braintree EU local methods |
-| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna |
+| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Kustom, Klarna |
 | `DirectForm` | Server-defined form/internal tender (zero card data; invoice deferred until submit) | Purchase Order (`purchaseorder`), Gift Card (`gift-card`), Zero-Value (`zero`), Manual (`manual`) |
 
 ## End-to-End Payment Flow
@@ -80,7 +80,7 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 - **Idempotency &amp; deduplication:** Every custom payment flow must preserve `Payment.IdempotencyKey` and `Payment.WebhookEventId`. `IPaymentIdempotencyService` checks the DB + 5-minute in-flight marker; `RecordPaymentAsync` deduplicates on `IdempotencyKey`, `WebhookEventId`, and `TransactionId` with DB unique-constraint fallback.
 - **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()`, deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
 - **Capture &amp; Void (`PaymentCaptureStatus`: `Captured`, `Authorized`, `Voided`):**
-  - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
+  - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Amazon Pay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
   - `POST /umbraco/api/v1/payments/{id}/void` (`VoidAuthorizationAsync`): releases uncaptured authorizations (`isManualVoid: true` for local recording). Requires `Merchello.Orders.Write`.
   - Authorized-only amounts appear in `TotalAuthorized` (not `TotalPaid`) and cannot be refunded until captured.
 - **Multi-currency invariant:** Always charge the authoritative invoice presentment amount derived from the locked presentment-to-store `PricingExchangeRate` (never display-currency estimates) and pass `InvoiceTotalInStoreCurrency` / `StoreCurrencyCode` to `CalculatePaymentStatus`. Settlement fields (`SettlementCurrencyCode`, `SettlementAmount`, `SettlementExchangeRate`) are informational only ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).

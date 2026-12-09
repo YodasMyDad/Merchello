@@ -7,8 +7,8 @@ internal class WorldPay3DSPaymentInstrument
     [JsonPropertyName("type")]
     public string? Type { get; set; }
 
-    [JsonPropertyName("sessionState")]
-    public string? SessionState { get; set; }
+    [JsonPropertyName("sessionHref")]
+    public string? SessionHref { get; set; }
 
     [JsonPropertyName("cardHolderName")]
     public string? CardHolderName { get; set; }

@@ -8,5 +8,15 @@ public class FedExCommit
     public FedExDateDetail? DateDetail { get; set; }
 
     [JsonPropertyName("transitDays")]
-    public string? TransitDays { get; set; }
+    [JsonConverter(typeof(FedExTransitDaysJsonConverter))]
+    public FedExTransitDays? TransitDays { get; set; }
+
+    [JsonPropertyName("transitTime")]
+    public string? TransitTime { get; set; }
+
+    [JsonPropertyName("label")]
+    public string? Label { get; set; }
+
+    [JsonPropertyName("commitMessageDetails")]
+    public string? CommitMessageDetails { get; set; }
 }

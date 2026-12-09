@@ -295,5 +295,132 @@ public class ManualPaymentProviderTests
         result.AmountRefunded.ShouldBe(50m);
     }
 
+    [Fact]
+    public async Task RefundPayment_WhenAmountIsNull_FallsBackToOriginalAmount()
+    {
+        var request = new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "manual_20231215_abc123",
+            Amount = null,
+            OriginalAmount = 125.50m
+        };
+
+        var result = await _provider.RefundPaymentAsync(request);
+
+        result.Success.ShouldBeTrue();
+        result.AmountRefunded.ShouldBe(125.50m);
+    }
+
+    [Fact]
+    public async Task RefundPayment_WithMissingTransactionId_ReturnsFailure()
+    {
+        var request = new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "   ",
+            Amount = 50m
+        };
+
+        var result = await _provider.RefundPaymentAsync(request);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(0.0, null)]
+    [InlineData(-10.0, null)]
+    public async Task RefundPayment_WithNonPositiveAmount_ReturnsFailure(double? amount, double? originalAmount)
+    {
+        var request = new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "manual_tx_1",
+            Amount = amount.HasValue ? (decimal)amount.Value : null,
+            OriginalAmount = originalAmount.HasValue ? (decimal)originalAmount.Value : null
+        };
+
+        var result = await _provider.RefundPaymentAsync(request);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+    }
+
+    #endregion
+
+    #region Validation Guard Tests
+
+    [Fact]
+    public async Task CreatePaymentSession_WithEmptyInvoiceId_ReturnsFailure()
+    {
+        var result = await _provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.Empty,
+            MethodAlias = "manual",
+            Amount = 50m,
+            Currency = "USD",
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        result.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessPayment_WithEmptyInvoiceId_ReturnsFailure()
+    {
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.Empty,
+            ProviderAlias = "manual",
+            MethodAlias = "manual",
+            Amount = 50m
+        });
+
+        result.Success.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0.0)]
+    [InlineData(-5.0)]
+    public async Task ProcessPayment_ManualMethod_WithNonPositiveAmount_ReturnsFailure(double? amount)
+    {
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "manual",
+            MethodAlias = "manual",
+            Amount = amount.HasValue ? (decimal)amount.Value : null
+        });
+
+        result.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessPayment_PurchaseOrder_Exceeding100Characters_ReturnsFailure()
+    {
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "manual",
+            MethodAlias = "purchaseorder",
+            Amount = 100m,
+            FormData = new Dictionary<string, string>
+            {
+                ["purchaseOrderNumber"] = new string('P', 101)
+            }
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("100");
+        _invoiceServiceMock.Verify(
+            x => x.UpdatePurchaseOrderAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     #endregion
 }

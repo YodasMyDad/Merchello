@@ -9,4 +9,7 @@ public class UpsGuaranteedDelivery
 
     [JsonPropertyName("DeliveryByTime")]
     public string? DeliveryByTime { get; set; }
+
+    [JsonPropertyName("ScheduledDeliveryDate")]
+    public string? ScheduledDeliveryDate { get; set; }
 }

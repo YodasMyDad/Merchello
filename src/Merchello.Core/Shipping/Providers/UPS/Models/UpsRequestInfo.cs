@@ -4,6 +4,9 @@ namespace Merchello.Core.Shipping.Providers.UPS.Models;
 
 public class UpsRequestInfo
 {
+    [JsonPropertyName("RequestOption")]
+    public string? RequestOption { get; set; }
+
     [JsonPropertyName("SubVersion")]
     public string? SubVersion { get; set; } = "2409";
 

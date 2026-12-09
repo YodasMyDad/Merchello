@@ -11,11 +11,10 @@ public class FedExRateRequest
     public FedExAccountNumber AccountNumber { get; set; } = null!;
 
     /// <summary>
-    /// Requests transit-day and estimated-delivery metadata in rate responses.
-    /// Required for downstream DaysFrom/DaysTo and fulfilment service-category mapping.
+    /// Root-level FedEx Rate API v1 control parameters (including returnTransitTimes).
     /// </summary>
-    [JsonPropertyName("returnTransitTimes")]
-    public bool ReturnTransitTimes { get; set; } = true;
+    [JsonPropertyName("rateRequestControlParameters")]
+    public FedExRateRequestControlParameters? RateRequestControlParameters { get; set; } = new();
 
     [JsonPropertyName("requestedShipment")]
     public FedExRequestedShipment RequestedShipment { get; set; } = null!;

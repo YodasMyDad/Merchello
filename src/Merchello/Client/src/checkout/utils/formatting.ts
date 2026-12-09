@@ -67,6 +67,23 @@ export function formatFixedSdkAmount(
   }).format(safeValue);
 }
 
+const STRIPE_ZERO_DECIMAL_CURRENCIES = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "JPY",
+  "KMF",
+  "KRW",
+  "MGA",
+  "PYG",
+  "RWF",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+]);
 const STRIPE_WHOLE_UNIT_HUNDRED_CURRENCIES = new Set(["UGX", "ISK"]);
 const STRIPE_THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
 const PAYPAL_ZERO_DECIMAL_CURRENCIES = new Set(["HUF", "JPY", "TWD", "KRW"]);
@@ -124,11 +141,22 @@ export function toStripeMinorUnits(
     return Math.round(safeAmount) * 100;
   }
 
-  const resolvedDecimals = getCurrencyDecimalPlaces(normalized, decimalPlaces);
-  if (resolvedDecimals === 3 || STRIPE_THREE_DECIMAL_CURRENCIES.has(normalized)) {
+  if (STRIPE_ZERO_DECIMAL_CURRENCIES.has(normalized)) {
+    return Math.round(safeAmount);
+  }
+
+  if (STRIPE_THREE_DECIMAL_CURRENCIES.has(normalized)) {
     return Math.round((safeAmount * 1000) / 10) * 10;
   }
 
+  // All other ISO currencies supported by Stripe (including HUF and TWD) use 2 decimal places
+  // in Stripe's API regardless of Intl.NumberFormat locale defaults.
+  const resolvedDecimals =
+    normalized.length === 3
+      ? 2
+      : Number.isFinite(decimalPlaces)
+        ? Math.max(0, Math.trunc(decimalPlaces))
+        : 2;
   return toMinorUnits(safeAmount, resolvedDecimals);
 }
 

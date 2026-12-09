@@ -12,4 +12,7 @@ public class UpsEstimatedArrival
 
     [JsonPropertyName("DayOfWeek")]
     public string? DayOfWeek { get; set; }
+
+    [JsonPropertyName("TotalTransitDays")]
+    public string? TotalTransitDays { get; set; }
 }

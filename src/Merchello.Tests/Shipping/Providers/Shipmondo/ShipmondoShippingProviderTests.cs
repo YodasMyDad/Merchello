@@ -238,29 +238,33 @@ public class ShipmondoShippingProviderTests
             .ShouldBe(Convert.ToBase64String(Encoding.UTF8.GetBytes("shipmondo-user:shipmondo-secret")));
         httpClient.DefaultRequestHeaders.Authorization.ShouldBeNull();
 
-        // Verify JSON payload: sender/receiver zip_code + parcels in grams & ceiling cm
+        // Verify JSON payload: sender/receiver address1 + address2 + zipcode (OpenAPI v3) + parcels in grams & ceiling cm
         using var doc = JsonDocument.Parse(capturedBody!);
         var root = doc.RootElement;
 
         var sender = root.GetProperty("sender");
-        sender.GetProperty("address_1").GetString().ShouldBe("Hvilehøjvej 25");
-        sender.GetProperty("zip_code").GetString().ShouldBe("5220");
+        sender.GetProperty("address1").GetString().ShouldBe("Hvilehøjvej 25");
+        sender.GetProperty("zipcode").GetString().ShouldBe("5220");
         sender.GetProperty("city").GetString().ShouldBe("Odense SØ");
         sender.GetProperty("country_code").GetString().ShouldBe("DK");
+        sender.TryGetProperty("address_1", out _).ShouldBeFalse();
+        sender.TryGetProperty("zip_code", out _).ShouldBeFalse();
 
         var receiver = root.GetProperty("receiver");
-        receiver.GetProperty("address_1").GetString().ShouldBe("Østerbrogade 10");
-        receiver.GetProperty("zip_code").GetString().ShouldBe("2100");
+        receiver.GetProperty("address1").GetString().ShouldBe("Østerbrogade 10");
+        receiver.GetProperty("zipcode").GetString().ShouldBe("2100");
         receiver.GetProperty("city").GetString().ShouldBe("Copenhagen");
         receiver.GetProperty("country_code").GetString().ShouldBe("DK");
 
         var parcels = root.GetProperty("parcels");
         parcels.GetArrayLength().ShouldBe(2);
+        parcels[0].GetProperty("quantity").GetInt32().ShouldBe(1);
         parcels[0].GetProperty("weight").GetInt32().ShouldBe(1234);
         parcels[0].GetProperty("length").GetInt32().ShouldBe(31);
         parcels[0].GetProperty("width").GetInt32().ShouldBe(21);
         parcels[0].GetProperty("height").GetInt32().ShouldBe(10);
 
+        parcels[1].GetProperty("quantity").GetInt32().ShouldBe(1);
         parcels[1].GetProperty("weight").GetInt32().ShouldBe(1);
         parcels[1].TryGetProperty("length", out _).ShouldBeFalse();
 
@@ -278,6 +282,7 @@ public class ShipmondoShippingProviderTests
         levels[0].ServiceCode.ShouldBe("dao:DAO_DIRECT");
         levels[0].ServiceName.ShouldBe("DAO DAO_DIRECT"); // Fallback when description and product_name absent
         levels[0].TotalCost.ShouldBe(32.00m);
+        levels[0].ExtendedProperties!["trackingUrlTemplate"].ShouldContain("dao.as");
 
         levels[1].ServiceCode.ShouldBe("gls:GLSDK_HD");
         levels[1].ServiceName.ShouldBe("GLS HomeDelivery");
@@ -285,10 +290,13 @@ public class ShipmondoShippingProviderTests
         levels[1].ExtendedProperties.ShouldNotBeNull();
         levels[1].ExtendedProperties!["carrierCode"].ShouldBe("gls");
         levels[1].ExtendedProperties!["productCode"].ShouldBe("GLSDK_HD");
+        levels[1].ExtendedProperties!["serviceCodes"].ShouldBe("EMAIL_NT,SMS_NT");
+        levels[1].ExtendedProperties!["trackingUrlTemplate"].ShouldContain("gls-group.com");
 
-        levels[2].ServiceCode.ShouldBe("postnord:PDK_MH");
+        levels[2].ServiceCode.ShouldBe("pdk:PDK_MH");
         levels[2].ServiceName.ShouldBe("PostNord MyPack Home");
         levels[2].TotalCost.ShouldBe(55.00m);
+        levels[2].ExtendedProperties!["trackingUrlTemplate"].ShouldContain("postnord.com");
 
         // Verify SelectionKey round-trip with colon inside ServiceCode
         var selectionKey = SelectionKeyExtensions.ForDynamicProvider(quote.ProviderKey, levels[1].ServiceCode);
@@ -316,7 +324,7 @@ public class ShipmondoShippingProviderTests
         await ConfigureValidAsync(
             provider,
             environment: "sandbox",
-            carrierCodes: "GLS, postnord",
+            carrierCodes: "GLS, pdk",
             includeVat: true);
 
         var quote = await provider.GetRatesAsync(CreateValidRequest(currencyCode: "DKK"));
@@ -331,7 +339,7 @@ public class ShipmondoShippingProviderTests
         var levels = quote.ServiceLevels.ToList();
         levels[0].ServiceCode.ShouldBe("gls:GLSDK_HD");
         levels[0].TotalCost.ShouldBe(60.00m); // Gross price with VAT
-        levels[1].ServiceCode.ShouldBe("postnord:PDK_MH");
+        levels[1].ServiceCode.ShouldBe("pdk:PDK_MH");
         levels[1].TotalCost.ShouldBe(68.75m); // Gross price with VAT
     }
 
@@ -433,11 +441,59 @@ public class ShipmondoShippingProviderTests
         using var doc = JsonDocument.Parse(capturedBody!);
         var receiver = doc.RootElement.GetProperty("receiver");
         receiver.GetProperty("country_code").GetString().ShouldBe("SE");
-        receiver.GetProperty("zip_code").GetString().ShouldBe("11122");
+        receiver.GetProperty("zipcode").GetString().ShouldBe("11122");
         receiver.GetProperty("city").GetString().ShouldBe("Stockholm");
+        receiver.GetProperty("address1").GetString().ShouldBe(string.Empty);
 
         var parcel = doc.RootElement.GetProperty("parcels")[0];
         parcel.GetProperty("weight").GetInt32().ShouldBe(500); // Fallback 0.5kg = 500g
+    }
+
+    [Fact]
+    public async Task GetAvailableServicesAsync_WhenConfigured_QueriesProductsEndpointAndRespectsCarrierFilter()
+    {
+        Uri? capturedUri = null;
+        const string productsJson = """
+            [
+              {
+                "code": "GLSDK_SD",
+                "name": "Shop Delivery",
+                "available": true,
+                "carrier": { "code": "gls", "name": "GLS Denmark" }
+              },
+              {
+                "code": "PDK_MH",
+                "name": "MyPack Home",
+                "available": true,
+                "carrier": { "code": "pdk", "name": "PostNord Denmark" }
+              },
+              {
+                "code": "DAO_SHOP",
+                "name": "Pakkeshop",
+                "available": false,
+                "carrier": { "code": "dao", "name": "DAO" }
+              }
+            ]
+            """;
+
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            capturedUri = req.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(productsJson, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var provider = CreateProvider(handler);
+        await ConfigureValidAsync(provider, environment: "production", carrierCodes: "gls");
+
+        var services = await provider.GetAvailableServicesAsync("DK", "5220", "DK", "2100");
+
+        capturedUri!.ToString().ShouldBe("https://app.shipmondo.com/api/public/v3/products?sender_country_code=DK&receiver_country_code=DK&per_page=50");
+        services.ShouldNotBeNull();
+        services.Count.ShouldBe(1);
+        services.Single().Code.ShouldBe("gls:GLSDK_SD");
     }
 
     #endregion
@@ -594,8 +650,8 @@ public class ShipmondoShippingProviderTests
         quote.ServiceLevels.Count.ShouldBe(2);
 
         var levels = quote.ServiceLevels.ToList();
-        // postnord = 55 * 1.10 = 60.50; gls = 48 * 1.50 = 72.00 (sorted ascending after markup!)
-        levels[0].ServiceCode.ShouldBe("postnord:PDK_MH");
+        // pdk = 55 * 1.10 = 60.50; gls = 48 * 1.50 = 72.00 (sorted ascending after markup!)
+        levels[0].ServiceCode.ShouldBe("pdk:PDK_MH");
         levels[0].TotalCost.ShouldBe(60.50m);
         levels[1].ServiceCode.ShouldBe("gls:GLSDK_HD");
         levels[1].TotalCost.ShouldBe(72.00m);
@@ -712,7 +768,7 @@ public class ShipmondoShippingProviderTests
     private const string SampleQuotesResponseJson = """
         [
           {
-            "carrier_code": "postnord",
+            "carrier_code": "pdk",
             "product_code": "PDK_MH",
             "product_name": "PostNord MyPack Home",
             "price_before_vat": 55.00,
@@ -723,6 +779,7 @@ public class ShipmondoShippingProviderTests
             "carrier_code": "gls",
             "product_code": "GLSDK_HD",
             "description": "GLS HomeDelivery",
+            "service_codes": "EMAIL_NT,SMS_NT",
             "price_before_vat": 48.00,
             "price": 60.00,
             "currency_code": "DKK"
