@@ -61,12 +61,24 @@ const DEFAULT_STYLES = {
   "::placeholder": { color: "#9ca3af" },
 };
 
-function map3dsAddress(addr: PaymentAddressContext | null | undefined): Record<string, string> | undefined {
+function map3dsBillingAddress(addr: PaymentAddressContext | null | undefined): Record<string, string> | undefined {
   if (!addr) return undefined;
   return {
     givenName: addr.firstName || "",
     surname: addr.lastName || "",
     phoneNumber: addr.phone || "",
+    streetAddress: addr.line1 || "",
+    extendedAddress: addr.line2 || "",
+    locality: addr.city || "",
+    region: addr.region || "",
+    postalCode: addr.postalCode || "",
+    countryCodeAlpha2: addr.countryCode || "",
+  };
+}
+
+function map3dsShippingAddress(addr: PaymentAddressContext | null | undefined): Record<string, string> | undefined {
+  if (!addr) return undefined;
+  return {
     streetAddress: addr.line1 || "",
     extendedAddress: addr.line2 || "",
     locality: addr.city || "",
@@ -92,6 +104,7 @@ async function run3dsVerification(
     amount?: string | number;
     currency?: string;
     currencyCode?: string;
+    decimalPlaces?: number;
   };
   if (!config.threeDSecureEnabled) {
     return tokenizeResult.nonce ?? "";
@@ -107,19 +120,39 @@ async function run3dsVerification(
   const email = options.email ?? ctx?.email ?? "";
 
   const currencyCode = config.currencyCode || config.currency || ctx?.currency;
-  const decimals = getCurrencyDecimalPlaces(currencyCode, 2);
+  const decimals = getCurrencyDecimalPlaces(
+    currencyCode,
+    typeof config.decimalPlaces === "number" ? config.decimalPlaces : 2,
+  );
+
+  const additionalInformation: Record<string, unknown> = {
+    shippingMethod: options.shippingMethod || (ctx?.isDigitalOnly ? "05" : "03"),
+    productCode: options.productCode || (ctx?.isDigitalOnly ? "DIG" : "PHY"),
+  };
+
+  if (shipping) {
+    const mappedShipping = map3dsShippingAddress(shipping);
+    if (mappedShipping) {
+      additionalInformation.shippingAddress = mappedShipping;
+    }
+    if (shipping.firstName) {
+      additionalInformation.shippingGivenName = shipping.firstName;
+    }
+    if (shipping.lastName) {
+      additionalInformation.shippingSurname = shipping.lastName;
+    }
+    if (shipping.phone) {
+      additionalInformation.shippingPhone = shipping.phone;
+    }
+  }
 
   const request: Record<string, unknown> = {
     nonce: tokenizeResult.nonce,
     bin: tokenizeResult.bin,
     amount: formatFixedSdkAmount(config.amount ?? ctx?.amount ?? 0, decimals),
     email,
-    billingAddress: map3dsAddress(billing),
-    shippingAddress: map3dsAddress(shipping),
-    additionalInformation: {
-      shippingMethod: options.shippingMethod || (ctx?.isDigitalOnly ? "05" : "03"),
-      productCode: options.productCode || (ctx?.isDigitalOnly ? "DIG" : "PHY"),
-    },
+    billingAddress: map3dsBillingAddress(billing),
+    additionalInformation,
     onLookupComplete: (_data: unknown, next: () => void) => next(),
   };
 
@@ -127,6 +160,9 @@ async function run3dsVerification(
     const result = await threeDSecureInstance.verifyCard(request);
     if (!result?.nonce) {
       throw new Error("3D Secure verification did not return a payment token.");
+    }
+    if (result.liabilityShiftPossible && !result.liabilityShifted) {
+      throw new Error("3D Secure authentication failed. Please try again or use another card.");
     }
     return result.nonce;
   } catch (error) {
@@ -140,6 +176,7 @@ async function run3dsVerification(
 const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
     try {
+      await this.teardown?.();
       currentSession = session;
       currentContainer = container;
       const config = (session.sdkConfiguration ?? {}) as Record<string, unknown>;

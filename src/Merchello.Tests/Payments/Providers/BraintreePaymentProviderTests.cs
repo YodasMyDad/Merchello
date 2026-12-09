@@ -1,7 +1,13 @@
+using System.Text;
+using System.Xml;
+using Braintree;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Braintree;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Shouldly;
@@ -27,8 +33,8 @@ public class BraintreePaymentProviderTests
         // Act
         var methods = _provider.GetAvailablePaymentMethods().ToList();
 
-        // Assert - 10 methods: cards, paypal, applepay, googlepay, venmo, ideal, bancontact, sepa, eps, p24
-        methods.Count.ShouldBe(10);
+        // Assert - 9 methods: cards, paypal, applepay, googlepay, venmo, ideal, bancontact, eps, p24 (sepa removed)
+        methods.Count.ShouldBe(9);
 
         // Verify Cards method
         var cards = methods.FirstOrDefault(m => m.Alias == "cards");
@@ -59,10 +65,10 @@ public class BraintreePaymentProviderTests
         venmo.DisplayName.ShouldBe("Venmo");
         venmo.IsExpressCheckout.ShouldBeTrue();
 
-        // Verify Local Payment Methods exist
+        // Verify supported Local Payment Methods exist and unsupported SEPA is removed
         methods.ShouldContain(m => m.Alias == "ideal");
         methods.ShouldContain(m => m.Alias == "bancontact");
-        methods.ShouldContain(m => m.Alias == "sepa");
+        methods.ShouldNotContain(m => m.Alias == "sepa");
         methods.ShouldContain(m => m.Alias == "eps");
         methods.ShouldContain(m => m.Alias == "p24");
     }
@@ -74,7 +80,7 @@ public class BraintreePaymentProviderTests
         var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
 
         // Assert
-        fields.Count.ShouldBe(5);
+        fields.Count.ShouldBe(8);
 
         // Verify required configuration fields
         var merchantId = fields.FirstOrDefault(f => f.Key == "merchantId");
@@ -92,11 +98,25 @@ public class BraintreePaymentProviderTests
 
         var merchantAccountId = fields.FirstOrDefault(f => f.Key == "merchantAccountId");
         merchantAccountId.ShouldNotBeNull();
-        merchantAccountId!.IsRequired.ShouldBeFalse(); // Optional field
+        merchantAccountId!.IsRequired.ShouldBeFalse();
 
         var merchantAccountIdsByCurrency = fields.FirstOrDefault(f => f.Key == "merchantAccountIdsByCurrency");
         merchantAccountIdsByCurrency.ShouldNotBeNull();
-        merchantAccountIdsByCurrency!.IsRequired.ShouldBeFalse(); // Optional multi-currency routing map
+        merchantAccountIdsByCurrency!.IsRequired.ShouldBeFalse();
+
+        var googleMerchantId = fields.FirstOrDefault(f => f.Key == "googleMerchantId");
+        googleMerchantId.ShouldNotBeNull();
+        googleMerchantId!.IsRequired.ShouldBeFalse();
+
+        var captureMode = fields.FirstOrDefault(f => f.Key == "captureMode");
+        captureMode.ShouldNotBeNull();
+        captureMode!.IsRequired.ShouldBeFalse();
+        captureMode.DefaultValue.ShouldBe("automatic");
+
+        var requireThreeDSecure = fields.FirstOrDefault(f => f.Key == "requireThreeDSecure");
+        requireThreeDSecure.ShouldNotBeNull();
+        requireThreeDSecure!.IsRequired.ShouldBeFalse();
+        requireThreeDSecure.DefaultValue.ShouldBe("false");
     }
 
     [Fact]
@@ -246,7 +266,6 @@ public class BraintreePaymentProviderTests
         methods.First(m => m.Alias == "venmo").IconHtml.ShouldBe(ProviderBrandLogoCatalog.Venmo);
         methods.First(m => m.Alias == "ideal").IconHtml.ShouldBe(ProviderBrandLogoCatalog.Ideal);
         methods.First(m => m.Alias == "bancontact").IconHtml.ShouldBe(ProviderBrandLogoCatalog.Bancontact);
-        methods.First(m => m.Alias == "sepa").IconHtml.ShouldBe(ProviderBrandLogoCatalog.Sepa);
         methods.First(m => m.Alias == "eps").IconHtml.ShouldBe(ProviderBrandLogoCatalog.Eps);
         methods.First(m => m.Alias == "p24").IconHtml.ShouldBe(ProviderBrandLogoCatalog.P24);
     }
@@ -333,7 +352,7 @@ public class BraintreePaymentProviderTests
 
         // Assert
         templates.ShouldNotBeNull();
-        templates.Count.ShouldBe(11);
+        templates.Count.ShouldBe(19);
 
         // Verify transaction events
         templates.ShouldContain(t => t.EventType == "transaction_settled" &&
@@ -348,6 +367,8 @@ public class BraintreePaymentProviderTests
                                      t.MerchelloEventType == WebhookEventType.DisputeResolved);
         templates.ShouldContain(t => t.EventType == "dispute_lost" &&
                                      t.MerchelloEventType == WebhookEventType.DisputeResolved);
+        templates.ShouldContain(t => t.EventType == "dispute_accepted" &&
+                                     t.MerchelloEventType == WebhookEventType.DisputeResolved);
 
         // Verify local payment events
         templates.ShouldContain(t => t.EventType == "local_payment_funded" &&
@@ -358,6 +379,20 @@ public class BraintreePaymentProviderTests
                                      t.MerchelloEventType == WebhookEventType.RefundCompleted);
         templates.ShouldContain(t => t.EventType == "local_payment_expired" &&
                                      t.MerchelloEventType == WebhookEventType.PaymentFailed);
+
+        // Verify subscription & refund events
+        templates.ShouldContain(t => t.EventType == "refund_failed" &&
+                                     t.MerchelloEventType == WebhookEventType.Unknown);
+        templates.ShouldContain(t => t.EventType == "subscription_charged_successfully" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionRenewed);
+        templates.ShouldContain(t => t.EventType == "subscription_went_past_due" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionPaymentFailed);
+        templates.ShouldContain(t => t.EventType == "subscription_went_active" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionResumed);
+        templates.ShouldContain(t => t.EventType == "subscription_canceled" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionCancelled);
+        templates.ShouldContain(t => t.EventType == "subscription_expired" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionEnded);
 
         // Verify additional events
         templates.ShouldContain(t => t.EventType == "dispute_under_review");
@@ -418,5 +453,416 @@ public class BraintreePaymentProviderTests
         result.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
         result.TransactionId.ShouldBe("test_txn_funded_123");
         result.Amount.ShouldBe(54.32m);
+    }
+
+    [Fact]
+    public void BraintreeWebSdkVersion_IsUpgradedTo3_148_0()
+    {
+        BraintreePaymentProvider.BraintreeWebSdkVersion.ShouldBe("3.148.0");
+    }
+
+    [Fact]
+    public async Task ConfigureAsync_WithNullConfiguration_ClearsPreviousGateway()
+    {
+        // Arrange: configure valid credentials first, then clear configuration
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "merchant_123",
+            ["publicKey"] = "pub_123",
+            ["privateKey"] = "priv_123"
+        }, isTestMode: true));
+
+        // Act: clear configuration
+        await _provider.ConfigureAsync(null);
+
+        // Assert: gateway must be cleared so stale credentials cannot be used
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            Amount = 50m,
+            PaymentMethodToken = "nonce_123"
+        });
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain("configured");
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_Uses3_148_0_AndRoundedAmount_AndResolvedLocalMerchantAccount()
+    {
+        var currencyMock = new Mock<ICurrencyService>();
+        currencyMock.Setup(c => c.Round(19.999m, "EUR")).Returns(20.00m);
+        currencyMock.Setup(c => c.GetDecimalPlaces("EUR")).Returns(2);
+
+        var provider = new BraintreePaymentProvider(Mock.Of<ILogger<BraintreePaymentProvider>>(), currencyMock.Object);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["merchantAccountId"] = "default_acct",
+            ["merchantAccountIdsByCurrency"] = "EUR:eur_acct,USD:usd_acct"
+        }, isTestMode: true));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        var clientTokenMock = new Mock<IClientTokenGateway>();
+        clientTokenMock
+            .Setup(c => c.GenerateAsync(It.IsAny<ClientTokenRequest>()))
+            .ReturnsAsync("ct_token_123");
+        gatewayMock.SetupGet(g => g.ClientToken).Returns(clientTokenMock.Object);
+        provider.SetGatewayForTesting(gatewayMock.Object);
+
+        // Cards session
+        var cardSession = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "cards",
+            Amount = 19.999m,
+            Currency = "eur",
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        cardSession.Success.ShouldBeTrue();
+        cardSession.JavaScriptSdkUrl!.ShouldContain("/web/3.148.0/js/client.min.js");
+        cardSession.SdkConfiguration!["amount"].ShouldBe(20.00m);
+        cardSession.SdkConfiguration["currency"].ShouldBe("EUR");
+        cardSession.SdkConfiguration["decimalPlaces"].ShouldBe(2);
+
+        // Local payment session uses resolved EUR merchant account
+        var localSession = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "ideal",
+            Amount = 19.999m,
+            Currency = "eur",
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        localSession.Success.ShouldBeTrue();
+        localSession.SdkConfiguration!["merchantAccountId"].ShouldBe("eur_acct");
+        localSession.SdkConfiguration["amount"].ShouldBe(20.00m);
+        localSession.SdkConfiguration["currency"].ShouldBe("EUR");
+        localSession.SdkConfiguration["decimalPlaces"].ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_RejectsZeroOrMissingAmount()
+    {
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            Amount = 0m,
+            PaymentMethodToken = "fake-valid-nonce"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain("greater than zero");
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_OmitsCustomFields_SetsOrderId_ApiRequestKey_ManualCapture_And3DS()
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["captureMode"] = "manual",
+            ["requireThreeDSecure"] = "true"
+        }, isTestMode: true));
+
+        TransactionRequest? capturedRequest = null;
+        var txMock = new Mock<Transaction>();
+        txMock.SetupGet(t => t.Id).Returns("bt_tx_123");
+        txMock.SetupGet(t => t.Amount).Returns(49.95m);
+        txMock.SetupGet(t => t.Status).Returns(TransactionStatus.AUTHORIZED);
+        txMock.SetupGet(t => t.CurrencyIsoCode).Returns("USD");
+
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .Callback<TransactionRequest>(r => capturedRequest = r)
+            .ReturnsAsync(new ResultImpl<Transaction>(txMock.Object));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var invoiceId = Guid.NewGuid();
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "braintree",
+            MethodAlias = "cards",
+            Amount = 49.95m,
+            CurrencyCode = "USD",
+            PaymentMethodToken = "fake-nonce",
+            IdempotencyKey = "idem-bt-001"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Status.ShouldBe(PaymentResultStatus.Authorized);
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.CustomFields.ShouldBeEmpty();
+        capturedRequest.OrderId.ShouldBe(invoiceId.ToString());
+        capturedRequest.ApiRequestKey.ShouldBe("idem-bt-001");
+        capturedRequest.Options.SubmitForSettlement.ShouldBe(false);
+        capturedRequest.Options.ThreeDSecure.ShouldNotBeNull();
+        capturedRequest.Options.ThreeDSecure!.Required.ShouldBe(true);
+    }
+
+    [Fact]
+    public async Task GetExpressCheckoutClientConfigAsync_GoogleMerchantIdAndDisplayNameAndVenmoUsage()
+    {
+        var clientTokenMock = new Mock<IClientTokenGateway>();
+        clientTokenMock.Setup(c => c.GenerateAsync(It.IsAny<ClientTokenRequest>())).ReturnsAsync("ct_express");
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.ClientToken).Returns(clientTokenMock.Object);
+
+        // Test mode: googleMerchantId must be omitted even if configured, displayName must NOT leak merchantAccountId
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "internal_bt_merchant_id",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["merchantAccountId"] = "internal_acct_usd",
+            ["googleMerchantId"] = "BCR2DN4T123456"
+        }, isTestMode: true));
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var sandboxConfig = await _provider.GetExpressCheckoutClientConfigAsync("googlepay", 25m, "USD");
+        sandboxConfig.ShouldNotBeNull();
+        sandboxConfig!.SdkConfig!.ShouldNotContainKey("googleMerchantId");
+        sandboxConfig.SdkConfig["displayName"].ShouldBe("Store");
+        sandboxConfig.SdkConfig["paymentMethodUsage"].ShouldBe("single_use");
+
+        // Production mode: googleMerchantId must be the configured Google Merchant ID (never Braintree merchantId)
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "internal_bt_merchant_id",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["merchantAccountId"] = "internal_acct_usd",
+            ["googleMerchantId"] = "BCR2DN4T123456"
+        }, isTestMode: false));
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var prodConfig = await _provider.GetExpressCheckoutClientConfigAsync("googlepay", 25m, "USD");
+        prodConfig.ShouldNotBeNull();
+        prodConfig!.SdkConfig!["googleMerchantId"].ShouldBe("BCR2DN4T123456");
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_PassesApiRequestKeyAndRoundedAmount()
+    {
+        var currencyMock = new Mock<ICurrencyService>();
+        currencyMock.Setup(c => c.Round(10.556m, "GBP")).Returns(10.56m);
+
+        var provider = new BraintreePaymentProvider(Mock.Of<ILogger<BraintreePaymentProvider>>(), currencyMock.Object);
+        var settledTx = new Mock<Transaction>();
+        settledTx.SetupGet(t => t.Id).Returns("tx_orig");
+        settledTx.SetupGet(t => t.Status).Returns(TransactionStatus.SETTLED);
+        settledTx.SetupGet(t => t.Amount).Returns(50.00m);
+        settledTx.SetupGet(t => t.CurrencyIsoCode).Returns("GBP");
+
+        var refundTx = new Mock<Transaction>();
+        refundTx.SetupGet(t => t.Id).Returns("tx_ref_1");
+        refundTx.SetupGet(t => t.Amount).Returns(10.56m);
+
+        TransactionRefundRequest? capturedRefundReq = null;
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock.Setup(t => t.FindAsync("tx_orig")).ReturnsAsync(settledTx.Object);
+        txGatewayMock
+            .Setup(t => t.RefundAsync("tx_orig", It.IsAny<TransactionRefundRequest>()))
+            .Callback<string, TransactionRefundRequest>((_, req) => capturedRefundReq = req)
+            .ReturnsAsync(new ResultImpl<Transaction>(refundTx.Object));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "tx_orig",
+            Amount = 10.556m,
+            CurrencyCode = "GBP",
+            IdempotencyKey = "ref-idem-99"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.RefundTransactionId.ShouldBe("tx_ref_1");
+        capturedRefundReq.ShouldNotBeNull();
+        capturedRefundReq!.Amount.ShouldBe(10.56m);
+        capturedRefundReq.ApiRequestKey.ShouldBe("ref-idem-99");
+    }
+
+    [Theory]
+    [InlineData("dispute_accepted", "lost")]
+    [InlineData("dispute_auto_accepted", "lost")]
+    [InlineData("dispute_expired", "lost")]
+    [InlineData("dispute_won", "won")]
+    public async Task ProcessWebhookAsync_DisputeResolutions_ExtractOutcomeOriginalTxAndCurrency(
+        string eventType,
+        string expectedOutcome)
+    {
+        var (payload, headers) = await _provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = eventType,
+            TransactionId = "tx_disputed_42",
+            Amount = 75.50m,
+            Currency = "GBP"
+        });
+        headers["X-Merchello-Skip-Validation"] = "true";
+
+        var result = await _provider.ProcessWebhookAsync(payload, headers);
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.DisputeResolved);
+        result.DisputeOutcome.ShouldBe(expectedOutcome);
+        result.OriginalTransactionId.ShouldBe("tx_disputed_42");
+        result.CurrencyCode.ShouldBe("GBP");
+        result.Amount.ShouldBe(75.50m);
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_SubscriptionWentPastDueAndActiveAndRefundFailed()
+    {
+        var (pastDuePayload, pastDueHeaders) = await _provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "subscription_went_past_due",
+            TransactionId = "tx_sub_1",
+            Amount = 29.00m,
+            Currency = "USD"
+        });
+        pastDueHeaders["X-Merchello-Skip-Validation"] = "true";
+        var pastDueResult = await _provider.ProcessWebhookAsync(pastDuePayload, pastDueHeaders);
+        pastDueResult.Success.ShouldBeTrue();
+        pastDueResult.EventType.ShouldBe(WebhookEventType.SubscriptionPaymentFailed);
+        pastDueResult.CurrencyCode.ShouldBe("USD");
+
+        var (activePayload, activeHeaders) = await _provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "subscription_went_active",
+            TransactionId = "tx_sub_2",
+            Amount = 29.00m,
+            Currency = "USD"
+        });
+        activeHeaders["X-Merchello-Skip-Validation"] = "true";
+        var activeResult = await _provider.ProcessWebhookAsync(activePayload, activeHeaders);
+        activeResult.Success.ShouldBeTrue();
+        activeResult.EventType.ShouldBe(WebhookEventType.SubscriptionResumed);
+
+        var (refundFailPayload, refundFailHeaders) = await _provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "refund_failed",
+            TransactionId = "tx_ref_fail",
+            Amount = 15.00m,
+            Currency = "USD"
+        });
+        refundFailHeaders["X-Merchello-Skip-Validation"] = "true";
+        var refundFailResult = await _provider.ProcessWebhookAsync(refundFailPayload, refundFailHeaders);
+        refundFailResult.Success.ShouldBeTrue();
+        refundFailResult.EventType.ShouldBe(WebhookEventType.Unknown);
+    }
+
+    [Fact]
+    public async Task UpdateSubscriptionQuantityAsync_WithoutUnitAmount_FailsExplicitly()
+    {
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.UpdateSubscriptionQuantityAsync("sub_123", quantity: 3);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain("unitAmount");
+    }
+
+    [Fact]
+    public async Task GetProviderSubscriptionAsync_MapsPendingToTrialing()
+    {
+        var subMock = new Mock<Subscription>();
+        subMock.SetupGet(s => s.Id).Returns("sub_pending_1");
+        subMock.SetupGet(s => s.PlanId).Returns("plan_monthly");
+        subMock.SetupGet(s => s.Status).Returns(global::Braintree.SubscriptionStatus.PENDING);
+        subMock.SetupGet(s => s.HasTrialPeriod).Returns(true);
+        subMock.SetupGet(s => s.FirstBillingDate).Returns(DateTime.UtcNow.AddDays(14));
+
+        var subGatewayMock = new Mock<ISubscriptionGateway>();
+        subGatewayMock.Setup(s => s.FindAsync("sub_pending_1")).ReturnsAsync(subMock.Object);
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Subscription).Returns(subGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.GetProviderSubscriptionAsync("sub_pending_1");
+
+        result.Success.ShouldBeTrue();
+        result.ProviderSubscriptionId.ShouldBe("sub_pending_1");
+        result.Status.ShouldBe(Merchello.Core.Subscriptions.Models.SubscriptionStatus.Trialing);
+        result.ProviderPlanId.ShouldBe("plan_monthly");
+    }
+
+    [Fact]
+    public async Task HandleLocalPaymentCompleted_WithoutTransaction_ExecutesSaleWithPaymentIdApiRequestKey()
+    {
+        var invoiceId = Guid.NewGuid();
+        var xml = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <notification>
+                <kind>local_payment_completed</kind>
+                <timestamp type="datetime">2026-01-01T00:00:00Z</timestamp>
+                <subject>
+                    <local-payment>
+                        <payment-id>PAYID-LP-999</payment-id>
+                        <order-id>{invoiceId}</order-id>
+                        <amount>42.50</amount>
+                        <currency-iso-code>EUR</currency-iso-code>
+                        <payment-method-nonce>lp-nonce-abc</payment-method-nonce>
+                    </local-payment>
+                </subject>
+            </notification>
+            """;
+        var rawPayload = Convert.ToBase64String(Encoding.UTF8.GetBytes(xml));
+
+        var xmlDoc = new XmlDocument();
+        xmlDoc.LoadXml(xml);
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        var notification = new WebhookNotification(new NodeWrapper(xmlDoc.DocumentElement!), gatewayMock.Object);
+
+        TransactionRequest? capturedSaleReq = null;
+        var createdTx = new Mock<Transaction>();
+        createdTx.SetupGet(t => t.Id).Returns("bt_lp_settled_1");
+        createdTx.SetupGet(t => t.OrderId).Returns(invoiceId.ToString());
+        createdTx.SetupGet(t => t.Amount).Returns(42.50m);
+        createdTx.SetupGet(t => t.CurrencyIsoCode).Returns("EUR");
+
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .Callback<TransactionRequest>(r => capturedSaleReq = r)
+            .ReturnsAsync(new ResultImpl<Transaction>(createdTx.Object));
+
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.ProcessBraintreeNotificationAsync(notification, rawPayload);
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        result.TransactionId.ShouldBe("bt_lp_settled_1");
+        result.InvoiceId.ShouldBe(invoiceId);
+        result.Amount.ShouldBe(42.50m);
+        result.CurrencyCode.ShouldBe("EUR");
+        capturedSaleReq.ShouldNotBeNull();
+        capturedSaleReq!.ApiRequestKey.ShouldBe("PAYID-LP-999");
+        capturedSaleReq.PaymentMethodNonce.ShouldBe("lp-nonce-abc");
+        capturedSaleReq.OrderId.ShouldBe(invoiceId.ToString());
     }
 }

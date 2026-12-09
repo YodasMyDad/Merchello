@@ -46,18 +46,20 @@ public class QuickpayPaymentProvider(
 
     private static readonly Uri BaseUri = new(ApiBaseUrl);
 
-    private readonly Lazy<HttpClient> _fallbackHttpClient = new(() => new HttpClient
+    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+    })
     {
         Timeout = TimeSpan.FromSeconds(30)
     });
 
     private volatile QuickpayConfiguration? _config;
-    private int _disposed;
 
     /// <summary>
     /// Whether the provider is operating in test mode.
     /// </summary>
-    public bool IsTestMode => Configuration?.IsTestMode ?? true;
+    public bool IsTestMode => _config?.IsTestMode ?? Configuration?.IsTestMode ?? true;
 
     /// <inheritdoc />
     public override PaymentProviderMetadata Metadata => new()
@@ -81,14 +83,18 @@ public class QuickpayPaymentProvider(
 
             1. Sign in to [Quickpay Manager](https://manage.quickpay.net)
             2. Navigate to **Settings → Integration**
-            3. Copy your **API User Key** (ensure the API user has permissions for payments, links, captures, and refunds)
+            3. Copy your **API User Key** (ensure the API user has permissions for payments, links, captures, cancellations, and refunds)
             4. Copy your **Account Private Key** (required to verify `QuickPay-Checksum-Sha256` callback signatures)
 
             ### 2. Configure Callbacks (Webhooks)
 
-            Merchello automatically sends your public HTTPS callback URL when creating payment links. You can also configure the default callback URL in Quickpay Manager:
+            Merchello automatically sends your public HTTPS callback URL when creating checkout sessions and payment links. You can also configure the default callback URL in Quickpay Manager:
             ```
             https://your-site.com/umbraco/merchello/webhooks/payments/quickpay
+            ```
+            For **Multi-Store** setups with per-store Quickpay credentials, use the store-scoped callback URL:
+            ```
+            https://your-site.com/umbraco/merchello/webhooks/payments/quickpay/{storeKey}
             ```
 
             ### 3. Auto Capture & Language
@@ -269,7 +275,8 @@ public class QuickpayPaymentProvider(
             PrivateKey: string.IsNullOrWhiteSpace(privateKey) ? null : privateKey,
             AutoCapture: autoCapture,
             Language: string.IsNullOrWhiteSpace(language) ? "en" : language,
-            PaymentMethods: string.IsNullOrWhiteSpace(paymentMethods) ? null : paymentMethods);
+            PaymentMethods: string.IsNullOrWhiteSpace(paymentMethods) ? null : paymentMethods,
+            IsTestMode: configuration?.IsTestMode ?? true);
     }
 
     // =====================================================
@@ -284,6 +291,11 @@ public class QuickpayPaymentProvider(
         if (_config is not { BasicAuthCredentials: not null } config)
         {
             return PaymentSessionResult.Failed("Quickpay is not configured. Please add your API key.");
+        }
+
+        if (!request.IsTestMode && string.IsNullOrWhiteSpace(config.PrivateKey))
+        {
+            return PaymentSessionResult.Failed("Quickpay Private Key is required to verify payment callbacks.");
         }
 
         if (request.Amount <= 0m)
@@ -358,6 +370,10 @@ public class QuickpayPaymentProvider(
                 redirectUrl: linkUrl,
                 sessionId: payment.Id.ToString(CultureInfo.InvariantCulture));
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Quickpay API while creating payment session");
@@ -396,6 +412,16 @@ public class QuickpayPaymentProvider(
             if (payment is null)
             {
                 return PaymentResult.Failed(errorMessage ?? "Failed to retrieve Quickpay payment.", errorCode);
+            }
+
+            if (!config.IsTestMode && payment.TestMode)
+            {
+                logger.LogWarning(
+                    "Rejected Quickpay test-mode payment {PaymentId} on live store configuration.",
+                    payment.Id);
+                return PaymentResult.Failed(
+                    "Test-mode Quickpay payments cannot be accepted in live mode.",
+                    "test_mode_mismatch");
             }
 
             // Validate invoice correlation if variables contain invoice_id
@@ -446,14 +472,16 @@ public class QuickpayPaymentProvider(
                 return PaymentResult.Cancelled("Payment was cancelled.");
             }
 
-            // Check approved capture
-            var approvedCapture = completedOps.LastOrDefault(o =>
-                string.Equals(o.Type, "capture", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(o.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal));
+            // Check approved captures (sum all approved captures for multi-capture payments)
+            var approvedCaptures = completedOps
+                .Where(o => string.Equals(o.Type, "capture", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(o.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
+                .ToList();
 
-            if (approvedCapture is not null)
+            if (approvedCaptures.Count > 0)
             {
-                var capturedAmount = currencyService.FromMinorUnits(approvedCapture.Amount, currency);
+                var totalCapturedMinor = approvedCaptures.Sum(o => o.Amount);
+                var capturedAmount = currencyService.FromMinorUnits(totalCapturedMinor, currency);
                 return PaymentResult.Completed(transactionId, capturedAmount);
             }
 
@@ -493,6 +521,10 @@ public class QuickpayPaymentProvider(
             }
 
             return PaymentResult.Failed($"Unexpected Quickpay payment state: {payment.State}", payment.State);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -586,13 +618,12 @@ public class QuickpayPaymentProvider(
 
             var payload = new QuickpayAmountRequest { Amount = amountMinorUnits };
             var json = JsonSerializer.Serialize(payload, QuickpayJsonOptions.Default);
-            var relativeUri = $"payments/{Uri.EscapeDataString(transactionId)}/capture";
+            var relativeUri = $"payments/{Uri.EscapeDataString(transactionId)}/capture?synchronized";
             using var httpRequest = CreateHttpRequest(
                 HttpMethod.Post,
                 relativeUri,
                 config.BasicAuthCredentials,
-                json,
-                synchronize: true);
+                json);
 
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -610,22 +641,41 @@ public class QuickpayPaymentProvider(
                 .OrderBy(o => o.Id)
                 .LastOrDefault(o => string.Equals(o.Type, "capture", StringComparison.OrdinalIgnoreCase));
 
-            if (captureOp is { Pending: false } &&
-                !string.Equals(captureOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
+            if (captureOp is null)
+            {
+                return PaymentCaptureResult.Failure(
+                    "Quickpay capture response did not contain a capture operation.",
+                    "missing_operation");
+            }
+
+            if (captureOp.Pending)
+            {
+                logger.LogWarning("Quickpay capture operation {OperationId} for {TransactionId} remained pending.",
+                    captureOp.Id, transactionId);
+                return PaymentCaptureResult.Failure(
+                    "Quickpay capture operation is still pending and could not be confirmed synchronously.",
+                    "operation_pending");
+            }
+
+            if (!string.Equals(captureOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
             {
                 return PaymentCaptureResult.Failure(
                     captureOp.QpStatusMsg ?? "Quickpay capture was rejected.",
                     captureOp.QpStatusCode);
             }
 
-            var capturedMinor = captureOp is { Amount: > 0 } ? captureOp.Amount : amountMinorUnits;
-            var captureTransactionId = captureOp is { Id: > 0 }
+            var capturedMinor = captureOp.Amount > 0 ? captureOp.Amount : amountMinorUnits;
+            var captureTransactionId = captureOp.Id > 0
                 ? $"{transactionId}:{captureOp.Id}"
                 : transactionId;
 
             return PaymentCaptureResult.Successful(
                 captureTransactionId,
                 currencyService.FromMinorUnits(capturedMinor, normalizedCurrency));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -636,6 +686,90 @@ public class QuickpayPaymentProvider(
         {
             logger.LogError(ex, "Error capturing Quickpay payment {TransactionId}", transactionId);
             return PaymentCaptureResult.Failure(ex.Message);
+        }
+    }
+
+    // =====================================================
+    // Void / Cancel Authorization
+    // =====================================================
+
+    /// <inheritdoc />
+    public override async Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_config is not { BasicAuthCredentials: not null } config)
+        {
+            return PaymentVoidResult.Failure("Quickpay is not configured.");
+        }
+
+        if (string.IsNullOrWhiteSpace(transactionId))
+        {
+            return PaymentVoidResult.Failure("Transaction ID is required to void a payment.");
+        }
+
+        try
+        {
+            var relativeUri = $"payments/{Uri.EscapeDataString(transactionId)}/cancel?synchronized";
+            using var httpRequest = CreateHttpRequest(
+                HttpMethod.Post,
+                relativeUri,
+                config.BasicAuthCredentials);
+
+            using var response = await SendAsync(httpRequest, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
+                logger.LogWarning("Quickpay cancel failed for {TransactionId}: {StatusCode} - {Error}",
+                    transactionId, response.StatusCode, errorMessage);
+                return PaymentVoidResult.Failure(errorMessage, errorCode);
+            }
+
+            var updatedPayment = TryDeserializePayment(responseBody);
+            var cancelOp = updatedPayment?.Operations?
+                .OrderBy(o => o.Id)
+                .LastOrDefault(o => string.Equals(o.Type, "cancel", StringComparison.OrdinalIgnoreCase));
+
+            if (cancelOp is null)
+            {
+                return PaymentVoidResult.Failure(
+                    "Quickpay cancel response did not contain a cancel operation.",
+                    "missing_operation");
+            }
+
+            if (cancelOp.Pending)
+            {
+                logger.LogWarning("Quickpay cancel operation {OperationId} for {TransactionId} remained pending.",
+                    cancelOp.Id, transactionId);
+                return PaymentVoidResult.Failure(
+                    "Quickpay cancel operation is still pending and could not be confirmed synchronously.",
+                    "operation_pending");
+            }
+
+            if (!string.Equals(cancelOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
+            {
+                return PaymentVoidResult.Failure(
+                    cancelOp.QpStatusMsg ?? "Quickpay cancellation was rejected.",
+                    cancelOp.QpStatusCode);
+            }
+
+            return PaymentVoidResult.Successful(transactionId);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogError(ex, "HTTP error calling Quickpay API while voiding payment {TransactionId}", transactionId);
+            return PaymentVoidResult.Failure($"Network error communicating with Quickpay: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error voiding Quickpay payment {TransactionId}", transactionId);
+            return PaymentVoidResult.Failure(ex.Message);
         }
     }
 
@@ -710,13 +844,12 @@ public class QuickpayPaymentProvider(
 
             var payload = new QuickpayAmountRequest { Amount = amountMinorUnits };
             var json = JsonSerializer.Serialize(payload, QuickpayJsonOptions.Default);
-            var relativeUri = $"payments/{Uri.EscapeDataString(request.TransactionId)}/refund";
+            var relativeUri = $"payments/{Uri.EscapeDataString(request.TransactionId)}/refund?synchronized";
             using var httpRequest = CreateHttpRequest(
                 HttpMethod.Post,
                 relativeUri,
                 config.BasicAuthCredentials,
-                json,
-                synchronize: true);
+                json);
 
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -734,22 +867,41 @@ public class QuickpayPaymentProvider(
                 .OrderBy(o => o.Id)
                 .LastOrDefault(o => string.Equals(o.Type, "refund", StringComparison.OrdinalIgnoreCase));
 
-            if (refundOp is { Pending: false } &&
-                !string.Equals(refundOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
+            if (refundOp is null)
+            {
+                return RefundResult.Failure(
+                    "Quickpay refund response did not contain a refund operation.",
+                    "missing_operation");
+            }
+
+            if (refundOp.Pending)
+            {
+                logger.LogWarning("Quickpay refund operation {OperationId} for {TransactionId} remained pending.",
+                    refundOp.Id, request.TransactionId);
+                return RefundResult.Failure(
+                    "Quickpay refund operation is still pending and could not be confirmed synchronously.",
+                    "operation_pending");
+            }
+
+            if (!string.Equals(refundOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
             {
                 return RefundResult.Failure(
                     refundOp.QpStatusMsg ?? "Quickpay refund was rejected.",
                     refundOp.QpStatusCode);
             }
 
-            var refundedMinor = refundOp is { Amount: > 0 } ? refundOp.Amount : amountMinorUnits;
-            var refundTransactionId = refundOp is { Id: > 0 }
+            var refundedMinor = refundOp.Amount > 0 ? refundOp.Amount : amountMinorUnits;
+            var refundTransactionId = refundOp.Id > 0
                 ? $"{request.TransactionId}:{refundOp.Id}"
                 : $"{request.TransactionId}-refund";
 
             return RefundResult.Successful(
                 refundTransactionId,
                 currencyService.FromMinorUnits(refundedMinor, normalizedCurrency));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -816,6 +968,8 @@ public class QuickpayPaymentProvider(
             var linkRequest = new QuickpayCreateLinkRequest
             {
                 Amount = amountMinorUnits,
+                ContinueUrl = !string.IsNullOrWhiteSpace(request.ReturnUrl) ? request.ReturnUrl.Trim() : null,
+                CallbackUrl = IsPublicHttpsUrl(request.WebhookUrl) ? request.WebhookUrl : null,
                 AutoCapture = config.AutoCapture,
                 Language = config.Language,
                 PaymentMethods = config.PaymentMethods,
@@ -838,6 +992,10 @@ public class QuickpayPaymentProvider(
             return PaymentLinkResult.Created(
                 paymentUrl: linkUrl,
                 providerLinkId: payment.Id.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -869,6 +1027,10 @@ public class QuickpayPaymentProvider(
             using var response = await SendAsync(httpRequest, cancellationToken);
             return response.IsSuccessStatusCode;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to deactivate Quickpay payment link {ProviderLinkId}", providerLinkId);
@@ -886,8 +1048,10 @@ public class QuickpayPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
+        var config = _config;
+
         // Only allow backoffice webhook tester bypass when explicitly configured in test mode
-        if (HasSkipValidationHeader(headers) && Configuration?.IsTestMode == true)
+        if (HasSkipValidationHeader(headers) && config?.IsTestMode == true)
         {
             return Task.FromResult(true);
         }
@@ -897,7 +1061,7 @@ public class QuickpayPaymentProvider(
             return Task.FromResult(false);
         }
 
-        var privateKey = _config?.PrivateKey;
+        var privateKey = config?.PrivateKey;
         if (string.IsNullOrWhiteSpace(privateKey))
         {
             logger.LogWarning("Quickpay webhook validation failed: privateKey is not configured.");
@@ -928,8 +1092,8 @@ public class QuickpayPaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        var skipValidation = HasSkipValidationHeader(headers) && Configuration?.IsTestMode == true;
         var config = _config;
+        var skipValidation = HasSkipValidationHeader(headers) && config?.IsTestMode == true;
 
         if (!skipValidation && (config is null || string.IsNullOrWhiteSpace(config.PrivateKey)))
         {
@@ -947,6 +1111,15 @@ public class QuickpayPaymentProvider(
             if (payment is null || (payment.Id <= 0 && string.IsNullOrWhiteSpace(payment.State)))
             {
                 return Task.FromResult(WebhookProcessingResult.Failure("Invalid Quickpay webhook payload."));
+            }
+
+            if (!skipValidation && config is { IsTestMode: false } && payment.TestMode)
+            {
+                logger.LogWarning(
+                    "Rejected Quickpay test-mode webhook for payment {PaymentId} on live store configuration.",
+                    payment.Id);
+                return Task.FromResult(WebhookProcessingResult.Failure(
+                    "Test-mode Quickpay webhooks cannot be accepted in live mode."));
             }
 
             var transactionId = payment.Id.ToString(CultureInfo.InvariantCulture);
@@ -974,37 +1147,63 @@ public class QuickpayPaymentProvider(
             decimal? amount = !string.IsNullOrWhiteSpace(currency)
                 ? currencyService.FromMinorUnits(latestCompletedOp.Amount, currency)
                 : null;
+            var normalizedOpType = latestCompletedOp.Type?.Trim().ToLowerInvariant();
 
-            // Any non-20000 Quickpay status code represents a failed/rejected operation
+            // Non-20000 Quickpay status codes: only map authorize/capture/session to PaymentFailed;
+            // map failed refund/cancel (and other secondary operations) to Unknown with a warning log.
             if (!string.Equals(latestCompletedOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
             {
+                var failedEventType = normalizedOpType is "authorize" or "capture" or "session"
+                    ? WebhookEventType.PaymentFailed
+                    : WebhookEventType.Unknown;
+
+                if (failedEventType == WebhookEventType.Unknown)
+                {
+                    logger.LogWarning(
+                        "Quickpay webhook operation '{OperationType}' (OpId={OperationId}) for payment {PaymentId} failed with status {QpStatusCode} ({QpStatusMsg}); ignoring as Unknown.",
+                        latestCompletedOp.Type,
+                        latestCompletedOp.Id,
+                        transactionId,
+                        latestCompletedOp.QpStatusCode,
+                        latestCompletedOp.QpStatusMsg);
+                }
+
                 return Task.FromResult(WebhookProcessingResult.Successful(
-                    eventType: WebhookEventType.PaymentFailed,
+                    eventType: failedEventType,
                     transactionId: transactionId,
                     invoiceId: invoiceId,
                     amount: amount,
                     eventId: eventId,
-                    currencyCode: currency));
+                    currencyCode: currency,
+                    reason: latestCompletedOp.QpStatusMsg));
             }
 
-            var normalizedOpType = latestCompletedOp.Type?.Trim().ToLowerInvariant();
             var eventType = normalizedOpType switch
             {
                 "capture" => WebhookEventType.PaymentCompleted,
                 "authorize" => payment.Accepted ? WebhookEventType.PaymentCompleted : WebhookEventType.PaymentFailed,
                 "refund" => WebhookEventType.RefundCompleted,
                 "cancel" => WebhookEventType.PaymentCancelled,
+                "chargeback" => WebhookEventType.DisputeOpened,
                 _ => WebhookEventType.Unknown
             };
 
+            var resultTransactionId = normalizedOpType is "refund" or "chargeback"
+                ? $"{transactionId}:{latestCompletedOp.Id}"
+                : transactionId;
+            var originalTransactionId = normalizedOpType is "refund" or "chargeback"
+                ? transactionId
+                : null;
+
             return Task.FromResult(WebhookProcessingResult.Successful(
                 eventType: eventType,
-                transactionId: transactionId,
+                transactionId: resultTransactionId,
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId,
                 currencyCode: currency,
-                originalTransactionId: normalizedOpType == "refund" ? transactionId : null,
+                originalTransactionId: originalTransactionId,
+                reason: normalizedOpType == "chargeback" ? latestCompletedOp.QpStatusMsg : null,
                 isAuthorizedOnly: normalizedOpType == "authorize" && payment.Accepted));
         }
         catch (JsonException ex)
@@ -1068,6 +1267,14 @@ public class QuickpayPaymentProvider(
                 Description = "Fired when a Quickpay authorization or capture is declined by the acquirer.",
                 Category = WebhookEventCategory.Payment,
                 MerchelloEventType = WebhookEventType.PaymentFailed
+            },
+            new()
+            {
+                EventType = "chargeback",
+                DisplayName = "Payment Chargeback",
+                Description = "Fired when a chargeback/dispute is opened on a captured Quickpay payment.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeOpened
             }
         ];
 
@@ -1202,6 +1409,40 @@ public class QuickpayPaymentProvider(
                         AqStatusMsg = "Do not honor"
                     }
                 }),
+            "chargeback" => (
+                true,
+                "processed",
+                0L,
+                new List<QuickpayOperation>
+                {
+                    new()
+                    {
+                        Id = 1,
+                        Type = "authorize",
+                        Amount = minorAmount,
+                        Pending = false,
+                        QpStatusCode = ApprovedStatusCode,
+                        QpStatusMsg = "Approved"
+                    },
+                    new()
+                    {
+                        Id = 2,
+                        Type = "capture",
+                        Amount = minorAmount,
+                        Pending = false,
+                        QpStatusCode = ApprovedStatusCode,
+                        QpStatusMsg = "Approved"
+                    },
+                    new()
+                    {
+                        Id = 3,
+                        Type = "chargeback",
+                        Amount = minorAmount,
+                        Pending = false,
+                        QpStatusCode = ApprovedStatusCode,
+                        QpStatusMsg = "Chargeback"
+                    }
+                }),
             _ => (
                 true,
                 "processed",
@@ -1234,6 +1475,7 @@ public class QuickpayPaymentProvider(
             id = paymentId,
             order_id = GenerateOrderId(invoiceId),
             accepted,
+            test_mode = _config?.IsTestMode ?? true,
             state,
             currency,
             balance,
@@ -1264,16 +1506,6 @@ public class QuickpayPaymentProvider(
     /// <inheritdoc />
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-        {
-            return;
-        }
-
-        if (_fallbackHttpClient.IsValueCreated)
-        {
-            _fallbackHttpClient.Value.Dispose();
-        }
-
         GC.SuppressFinalize(this);
     }
 
@@ -1391,24 +1623,18 @@ public class QuickpayPaymentProvider(
     }
 
     private HttpClient GetHttpClient() =>
-        httpClientFactory?.CreateClient(HttpClientName) ?? _fallbackHttpClient.Value;
+        httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
 
     private static HttpRequestMessage CreateHttpRequest(
         HttpMethod method,
         string relativeUri,
         string basicAuthCredentials,
-        string? jsonBody = null,
-        bool synchronize = false)
+        string? jsonBody = null)
     {
         var request = new HttpRequestMessage(method, new Uri(BaseUri, relativeUri));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basicAuthCredentials);
         request.Headers.TryAddWithoutValidation("Accept-Version", ApiVersion);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-        if (synchronize)
-        {
-            request.Headers.TryAddWithoutValidation("Synchronize", "true");
-        }
 
         if (jsonBody is not null)
         {
@@ -1432,19 +1658,21 @@ public class QuickpayPaymentProvider(
                             string.Equals(o.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
                 .Sum(o => o.Amount);
 
+            if (authorizedMinor <= 0)
+            {
+                return 0L;
+            }
+
             var capturedMinor = operations
                 .Where(o => !o.Pending &&
                             string.Equals(o.Type, "capture", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(o.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
                 .Sum(o => o.Amount);
 
-            if (authorizedMinor > 0)
-            {
-                return Math.Max(0L, authorizedMinor - Math.Max(capturedMinor, payment.Balance));
-            }
+            return Math.Max(0L, authorizedMinor - Math.Max(capturedMinor, payment.Balance));
         }
 
-        return Math.Max(0L, payment.Balance);
+        return 0L;
     }
 
     private long CalculateRefundableMinorUnits(
@@ -1692,5 +1920,6 @@ public class QuickpayPaymentProvider(
         string? PrivateKey,
         bool AutoCapture,
         string Language,
-        string? PaymentMethods);
+        string? PaymentMethods,
+        bool IsTestMode);
 }

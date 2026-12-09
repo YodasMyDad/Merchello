@@ -78,4 +78,59 @@ public class PaymentRequest
     /// Providers should use this to generate appropriate test session IDs.
     /// </summary>
     public bool IsTestMode { get; init; }
+
+    /// <summary>
+    /// Optional billing address country code (ISO 3166-1 alpha-2, e.g., "GB", "DE", "SE").
+    /// </summary>
+    public string? BillingCountryCode { get; init; }
+
+    /// <summary>
+    /// Optional billing street address line 1.
+    /// </summary>
+    public string? BillingAddressOne { get; init; }
+
+    /// <summary>
+    /// Optional billing street address line 2.
+    /// </summary>
+    public string? BillingAddressTwo { get; init; }
+
+    /// <summary>
+    /// Optional billing city/town.
+    /// </summary>
+    public string? BillingTownCity { get; init; }
+
+    /// <summary>
+    /// Optional billing postal/ZIP code.
+    /// </summary>
+    public string? BillingPostalCode { get; init; }
+
+    /// <summary>
+    /// Optional billing state/province/region code.
+    /// </summary>
+    public string? BillingRegionCode { get; init; }
+
+    /// <summary>
+    /// Optional billing phone number.
+    /// </summary>
+    public string? BillingPhone { get; init; }
+
+    /// <summary>
+    /// Optional shipping address country code (ISO 3166-1 alpha-2).
+    /// </summary>
+    public string? ShippingCountryCode { get; init; }
+
+    /// <summary>
+    /// Optional BCP-47 buyer locale (e.g., "en-GB", "de-DE", "sv-SE").
+    /// </summary>
+    public string? Locale { get; init; }
+
+    /// <summary>
+    /// Optional total tax amount included in <see cref="Amount"/> (in invoice presentment currency).
+    /// </summary>
+    public decimal? TaxAmount { get; init; }
+
+    /// <summary>
+    /// Optional itemized order lines for gateways that require line-level payloads (Klarna, Kustom, Nets Easy, etc.).
+    /// </summary>
+    public IReadOnlyList<PaymentRequestLineItem>? OrderLines { get; init; }
 }

@@ -114,21 +114,24 @@ function buildBillingDetails(options: PaymentSubmitOptions): Record<string, unkn
   if (billing?.name) details.name = billing.name;
   if (email) details.email = email;
   if (billing?.phone) details.phone = billing.phone;
-  if (billing?.line1 || billing?.countryCode) {
-    details.address = {
-      line1: billing.line1 || "",
-      line2: billing.line2 || "",
-      city: billing.city || "",
-      state: billing.region || "",
-      postal_code: billing.postalCode || "",
-      country: billing.countryCode || "",
-    };
+  if (billing) {
+    const address: Record<string, string> = {};
+    if (billing.line1) address.line1 = billing.line1;
+    if (billing.line2) address.line2 = billing.line2;
+    if (billing.city) address.city = billing.city;
+    if (billing.region) address.state = billing.region;
+    if (billing.postalCode) address.postal_code = billing.postalCode;
+    if (billing.countryCode) address.country = billing.countryCode;
+    if (Object.keys(address).length > 0) {
+      details.address = address;
+    }
   }
   return Object.keys(details).length > 0 ? details : undefined;
 }
 
 const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
+    this.teardown?.();
     try {
       currentSession = session;
       currentContainer = container;
@@ -308,7 +311,7 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
             body: JSON.stringify({
               invoiceId,
               providerAlias,
-              methodAlias: currentSession?.methodAlias || "cards",
+              methodAlias: currentSession?.methodAlias || "cards-elements",
               paymentMethodToken: resolvedPaymentIntent.id,
               transactionId: resolvedPaymentIntent.id,
               idempotencyKey: options.idempotencyKey,

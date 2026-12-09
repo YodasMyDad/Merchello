@@ -30,12 +30,14 @@ public class PaymentProviderManager(
 {
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <inheritdoc />
     public async Task<IReadOnlyCollection<RegisteredPaymentProvider>> GetAvailableProvidersAsync(
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
 
         // Fast path - per-store isolated cache lookup
@@ -119,9 +121,20 @@ public class PaymentProviderManager(
                     {
                         logger.LogError(
                             ex,
-                            "Failed to configure payment provider '{Alias}'. Provider will be skipped.",
+                            "Failed to configure payment provider '{Alias}'. Falling back to unconfigured state so credentials can be repaired.",
                             metadata.Alias);
-                        continue;
+
+                        try
+                        {
+                            await provider.ConfigureAsync(null, cancellationToken);
+                        }
+                        catch (Exception resetEx)
+                        {
+                            logger.LogWarning(
+                                resetEx,
+                                "Failed to reset payment provider '{Alias}' after configuration error.",
+                                metadata.Alias);
+                        }
                     }
 
                     registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
@@ -295,6 +308,7 @@ public class PaymentProviderManager(
 
                 if (existing != null && existing.StoreId != targetStoreId)
                 {
+                    var inheritedMethodSettingsJson = existing.MethodSettingsJson;
                     existing = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .FirstOrDefaultAsync(
@@ -303,6 +317,11 @@ public class PaymentProviderManager(
                     if (existing == null)
                     {
                         setting.Id = GuidExtensions.NewSequentialGuid;
+                        if (string.IsNullOrWhiteSpace(setting.MethodSettingsJson) &&
+                            !string.IsNullOrWhiteSpace(inheritedMethodSettingsJson))
+                        {
+                            setting.MethodSettingsJson = inheritedMethodSettingsJson;
+                        }
                     }
                 }
 
@@ -454,6 +473,7 @@ public class PaymentProviderManager(
                             IsTestMode = setting.IsTestMode,
                             IsVaultingEnabled = setting.IsVaultingEnabled,
                             Configuration = setting.Configuration,
+                            MethodSettingsJson = setting.MethodSettingsJson,
                             SortOrder = setting.SortOrder,
                             DateCreated = DateTime.UtcNow,
                             DateUpdated = DateTime.UtcNow
@@ -651,6 +671,56 @@ public class PaymentProviderManager(
             if (!isTestMode && apiKey?.StartsWith("test_", StringComparison.OrdinalIgnoreCase) == true)
             {
                 return "Mollie is set to Live Mode, but a test API key (test_*) was provided. Enable Test Mode or use a live key.";
+            }
+        }
+        else if (string.Equals(providerAlias, "nets-easy", StringComparison.OrdinalIgnoreCase))
+        {
+            var secretKey = config.GetValue("secretKey")?.Trim();
+            var checkoutKey = config.GetValue("checkoutKey")?.Trim();
+            var hasLiveKey =
+                secretKey?.StartsWith("live-secret-key-", StringComparison.OrdinalIgnoreCase) == true ||
+                checkoutKey?.StartsWith("live-checkout-key-", StringComparison.OrdinalIgnoreCase) == true;
+            var hasTestKey =
+                secretKey?.StartsWith("test-secret-key-", StringComparison.OrdinalIgnoreCase) == true ||
+                checkoutKey?.StartsWith("test-checkout-key-", StringComparison.OrdinalIgnoreCase) == true;
+
+            if (isTestMode && hasLiveKey)
+            {
+                return "Nets Easy is set to Test Mode, but a live API key (live-*) was provided. Disable Test Mode or use a test key.";
+            }
+
+            if (!isTestMode && hasTestKey)
+            {
+                return "Nets Easy is set to Live Mode, but a test API key (test-*) was provided. Enable Test Mode or use a live key.";
+            }
+        }
+        else if (string.Equals(providerAlias, "revolut", StringComparison.OrdinalIgnoreCase))
+        {
+            var secretKey = config.GetValue("secretKey")?.Trim();
+            var isSandboxKey = secretKey?.StartsWith("sk_sandbox_", StringComparison.OrdinalIgnoreCase) == true;
+            var isLiveKey = !isSandboxKey && secretKey?.StartsWith("sk_", StringComparison.OrdinalIgnoreCase) == true;
+
+            if (isTestMode && isLiveKey)
+            {
+                return "Revolut is set to Test Mode, but a live API key (sk_*) was provided. Disable Test Mode or use a sandbox key (sk_sandbox_*).";
+            }
+
+            if (!isTestMode && isSandboxKey)
+            {
+                return "Revolut is set to Live Mode, but a sandbox API key (sk_sandbox_*) was provided. Enable Test Mode or use a live key.";
+            }
+        }
+        else if (string.Equals(providerAlias, "amazonpay", StringComparison.OrdinalIgnoreCase))
+        {
+            var publicKeyId = config.GetValue("publicKeyId")?.Trim();
+            if (isTestMode && publicKeyId?.StartsWith("LIVE-", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return "Amazon Pay is set to Test Mode, but a live Public Key ID (LIVE-*) was provided. Disable Test Mode or use a sandbox key (SANDBOX-*).";
+            }
+
+            if (!isTestMode && publicKeyId?.StartsWith("SANDBOX-", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return "Amazon Pay is set to Live Mode, but a sandbox Public Key ID (SANDBOX-*) was provided. Enable Test Mode or use a live key (LIVE-*).";
             }
         }
 

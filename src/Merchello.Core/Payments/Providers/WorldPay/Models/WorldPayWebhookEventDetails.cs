@@ -4,6 +4,18 @@ namespace Merchello.Core.Payments.Providers.WorldPay.Models;
 
 internal class WorldPayWebhookEventDetails
 {
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+
+    [JsonPropertyName("classification")]
+    public string? Classification { get; set; }
+
+    [JsonPropertyName("paymentId")]
+    public string? PaymentId { get; set; }
+
+    [JsonPropertyName("commandId")]
+    public string? CommandId { get; set; }
+
     [JsonPropertyName("transactionReference")]
     public string? TransactionReference { get; set; }
 

@@ -45,4 +45,14 @@ public class PaymentLinkRequest
     /// Additional metadata to attach to the payment link.
     /// </summary>
     public Dictionary<string, string>? Metadata { get; init; }
+
+    /// <summary>
+    /// Optional store-scoped webhook URL for payment link settlement notifications.
+    /// </summary>
+    public string? WebhookUrl { get; init; }
+
+    /// <summary>
+    /// Optional return URL to redirect customers to after completing payment via the link.
+    /// </summary>
+    public string? ReturnUrl { get; init; }
 }

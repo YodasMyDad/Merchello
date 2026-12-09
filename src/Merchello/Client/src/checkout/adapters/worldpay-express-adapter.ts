@@ -19,6 +19,54 @@ import {
   waitForGlobal,
 } from "./_shared.js";
 
+interface ApplePaySessionVersionedCtor {
+  supportsVersion?(version: number): boolean;
+}
+
+interface ApplePayErrorCtor {
+  new (code: string, contactField?: string, message?: string): unknown;
+}
+
+declare global {
+  interface Window {
+    ApplePayError?: ApplePayErrorCtor;
+  }
+}
+
+const MAX_APPLE_PAY_VERSION = 14;
+const MIN_APPLE_PAY_VERSION = 3;
+
+function detectApplePayVersion(ctor: ApplePaySessionVersionedCtor): number {
+  if (typeof ctor.supportsVersion !== "function") {
+    return MIN_APPLE_PAY_VERSION;
+  }
+
+  for (let version = MAX_APPLE_PAY_VERSION; version >= MIN_APPLE_PAY_VERSION; version -= 1) {
+    try {
+      if (ctor.supportsVersion(version)) {
+        return version;
+      }
+    } catch {
+      // Try lower version
+    }
+  }
+
+  return MIN_APPLE_PAY_VERSION;
+}
+
+function createApplePayShippingError(message: string): unknown[] {
+  const ErrorCtor = window.ApplePayError;
+  if (typeof ErrorCtor === "function") {
+    try {
+      return [new ErrorCtor("shippingContactInvalid", "postalAddress", message)];
+    } catch {
+      // Fallback to empty errors array if browser rejects constructor
+    }
+  }
+
+  return [];
+}
+
 function extractGooglePayCustomerData(paymentData: Record<string, unknown>): ExpressCustomerData {
   const shipping = (paymentData.shippingAddress ?? {}) as Record<string, string>;
   const pmData = (paymentData.paymentMethodData ?? {}) as { info?: { billingAddress?: Record<string, string> } };
@@ -77,7 +125,8 @@ const worldpayExpressAdapter: IMerchelloExpressAdapter = {
       } else {
         container.style.display = "none";
       }
-    } catch {
+    } catch (error) {
+      console.warn("[Merchello WorldPay Express] Failed to render express checkout button:", error);
       container.style.display = "none";
     }
   },
@@ -142,7 +191,8 @@ async function renderApplePay(
         config.isDigitalOnly === true ? ["email", "name"] : ["email", "phone", "postalAddress", "name"],
     };
 
-    const session = new ApplePayCtor(3, paymentRequest);
+    const applePayVersion = detectApplePayVersion(ApplePayCtor as ApplePaySessionVersionedCtor);
+    const session = new ApplePayCtor(applePayVersion, paymentRequest);
 
     session.onvalidatemerchant = async (event) => {
       try {
@@ -176,8 +226,11 @@ async function renderApplePay(
       );
 
       if (!quote.success || !quote.isShippable) {
+        const unshippableMessage = quote.errorMessage || "Cannot ship to this address.";
+        const errors = createApplePayShippingError(unshippableMessage);
         session.completeShippingContactSelection({
           status: ApplePayCtor.STATUS_FAILURE,
+          ...(errors.length > 0 ? { errors } : {}),
           newTotal: { label: storeLabel, amount: formatFixedSdkAmount(config.amount, decimals) },
         });
         return;
@@ -275,11 +328,15 @@ async function renderGooglePay(
   }
 
   const isTestMode = sdkConfig.isTestMode !== false;
+  const isDigitalOnly = config.isDigitalOnly === true;
   let selectedShippingKey: string | undefined;
 
-  const client = new PaymentsClient({
+  const clientOptions: Record<string, unknown> = {
     environment: isTestMode ? "TEST" : "PRODUCTION",
-    paymentDataCallbacks: {
+  };
+
+  if (!isDigitalOnly) {
+    clientOptions.paymentDataCallbacks = {
       onPaymentDataChanged: async (intermediate: {
         shippingAddress?: { countryCode?: string; administrativeArea?: string; postalCode?: string; locality?: string };
         shippingOptionData?: { id?: string };
@@ -329,8 +386,10 @@ async function renderGooglePay(
             : {}),
         };
       },
-    },
-  });
+    };
+  }
+
+  const client = new PaymentsClient(clientOptions);
 
   const baseCardMethod = {
     type: "CARD",
@@ -364,7 +423,18 @@ async function renderGooglePay(
     onClick: async () => {
       if (!checkout || checkout.isProcessing) return;
       try {
-        const paymentData = await client.loadPaymentData({
+        const businessMerchantId =
+          typeof sdkConfig.googlePayBusinessMerchantId === "string"
+            ? sdkConfig.googlePayBusinessMerchantId.trim()
+            : "";
+        const merchantInfo: Record<string, string> = {
+          merchantName: storeLabel,
+        };
+        if (!isTestMode && businessMerchantId) {
+          merchantInfo.merchantId = businessMerchantId;
+        }
+
+        const paymentDataRequest: Record<string, unknown> = {
           apiVersion: 2,
           apiVersionMinor: 0,
           allowedPaymentMethods: [
@@ -385,15 +455,16 @@ async function renderGooglePay(
             currencyCode: effectiveCurrency,
             countryCode: String(sdkConfig.countryCode || config.country || "GB"),
           },
-          merchantInfo: {
-            merchantId: String(sdkConfig.googleMerchantId),
-            merchantName: storeLabel,
-          },
+          merchantInfo,
           emailRequired: true,
-          shippingAddressRequired: config.isDigitalOnly !== true,
-          shippingOptionRequired: config.isDigitalOnly !== true,
-          callbackIntents: config.isDigitalOnly === true ? [] : ["SHIPPING_ADDRESS", "SHIPPING_OPTION"],
-        });
+          shippingAddressRequired: !isDigitalOnly,
+          shippingOptionRequired: !isDigitalOnly,
+        };
+        if (!isDigitalOnly) {
+          paymentDataRequest.callbackIntents = ["SHIPPING_ADDRESS", "SHIPPING_OPTION"];
+        }
+
+        const paymentData = await client.loadPaymentData(paymentDataRequest);
 
         checkout.isProcessing = true;
         checkout.error = null;

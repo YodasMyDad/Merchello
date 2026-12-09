@@ -2492,6 +2492,12 @@ public class CheckoutPaymentsOrchestrationService(
         => expressPaymentService.ValidateWorldPayApplePayMerchantAsync(request, cancellationToken);
 
     /// <inheritdoc />
+    public Task<CheckoutApiResult> PatchPayPalExpressOrderAsync(
+        PatchPayPalExpressOrderDto request,
+        CancellationToken cancellationToken = default)
+        => expressPaymentService.PatchPayPalExpressOrderAsync(request, cancellationToken);
+
+    /// <inheritdoc />
     public Task<CheckoutApiResult> GetPaymentOptionsAsync(CancellationToken cancellationToken = default)
         => savedPaymentService.GetPaymentOptionsAsync(cancellationToken);
 

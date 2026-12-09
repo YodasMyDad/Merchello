@@ -68,6 +68,7 @@ function buildReturnUrl(invoiceId: string, options: PaymentSubmitOptions): strin
 
 const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
+    this.teardown?.();
     try {
       currentSession = session;
       currentContainer = container;
@@ -320,14 +321,16 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
     if (email) billingDetails.email = email;
     if (billing?.phone) billingDetails.phone = billing.phone;
     if (billing) {
-      billingDetails.address = {
-        line1: billing.line1 || "",
-        line2: billing.line2 || "",
-        city: billing.city || "",
-        state: billing.region || "",
-        postal_code: billing.postalCode || "",
-        country: billing.countryCode || "",
-      };
+      const address: Record<string, string> = {};
+      if (billing.line1) address.line1 = billing.line1;
+      if (billing.line2) address.line2 = billing.line2;
+      if (billing.city) address.city = billing.city;
+      if (billing.region) address.state = billing.region;
+      if (billing.postalCode) address.postal_code = billing.postalCode;
+      if (billing.countryCode) address.country = billing.countryCode;
+      if (Object.keys(address).length > 0) {
+        billingDetails.address = address;
+      }
     }
 
     try {
@@ -418,9 +421,16 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
   },
 
   teardown(): void {
-    cardNumberElement?.destroy();
-    cardExpiryElement?.destroy();
-    cardCvcElement?.destroy();
+    for (const element of [cardNumberElement, cardExpiryElement, cardCvcElement]) {
+      if (!element) {
+        continue;
+      }
+      try {
+        element.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
     cardNumberElement = null;
     cardExpiryElement = null;
     cardCvcElement = null;

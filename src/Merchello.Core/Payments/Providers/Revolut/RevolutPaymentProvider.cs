@@ -26,11 +26,24 @@ public class RevolutPaymentProvider(
     private const string MethodAlias = "revolut";
     private const string ProductionBaseUrl = "https://merchant.revolut.com/api";
     private const string SandboxBaseUrl = "https://sandbox-merchant.revolut.com/api";
-    private const string DefaultApiVersion = "2025-12-04";
+    private const string DefaultApiVersion = "2026-10-06";
     private const string DefaultCaptureMode = "automatic";
     private const long WebhookTimestampToleranceMs = 5 * 60 * 1000L;
 
-    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient
+    private static readonly HashSet<string> ZeroDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"
+    };
+
+    private static readonly HashSet<string> ThreeDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"
+    };
+
+    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+    })
     {
         Timeout = TimeSpan.FromSeconds(30)
     });
@@ -78,10 +91,10 @@ public class RevolutPaymentProvider(
 
             ### 2. Configure API Credentials
 
-            - **Secret API Key**: Your Revolut Merchant Secret API Key (`sk_...`)
+            - **Secret API Key**: Your Revolut Merchant Secret API Key (`sk_sandbox_...` for Sandbox or `sk_...` for Production)
             - **Webhook Signing Secret**: Your webhook signing secret (`wsk_...`) for `Revolut-Signature` verification
             - **Capture Mode**: Choose **Automatic** for immediate capture or **Manual** for authorize-then-capture
-            - **API Version**: Defaults to `2025-12-04`
+            - **API Version**: Defaults to `2026-10-06`
 
             ### 3. Configure Webhooks
 
@@ -89,12 +102,20 @@ public class RevolutPaymentProvider(
             ```
             https://your-site.com/umbraco/merchello/webhooks/payments/revolut
             ```
+            For **Multi-Store** setups with per-store Revolut credentials, use the store-scoped webhook URL:
+            ```
+            https://your-site.com/umbraco/merchello/webhooks/payments/revolut/{storeKey}
+            ```
             Subscribe to these events:
             - `ORDER_COMPLETED`
             - `ORDER_AUTHORISED`
             - `ORDER_PAYMENT_DECLINED`
             - `ORDER_PAYMENT_FAILED`
             - `ORDER_CANCELLED`
+            - `DISPUTE_ACTION_REQUIRED`
+            - `DISPUTE_UNDER_REVIEW`
+            - `DISPUTE_WON`
+            - `DISPUTE_LOST`
 
             ### 4. Going Live
 
@@ -242,11 +263,14 @@ public class RevolutPaymentProvider(
                 Description = string.IsNullOrWhiteSpace(request.Description)
                     ? $"Order #{request.InvoiceId}"
                     : request.Description,
-                MerchantOrderExtRef = request.InvoiceId.ToString(),
+                MerchantOrderData = new RevolutMerchantOrderData { Reference = request.InvoiceId.ToString() },
                 Customer = !string.IsNullOrWhiteSpace(request.CustomerEmail)
                     ? new RevolutCustomer { Email = request.CustomerEmail.Trim() }
                     : null,
-                RedirectUrl = string.IsNullOrWhiteSpace(redirectUrl) ? null : redirectUrl
+                RedirectUrl = string.IsNullOrWhiteSpace(redirectUrl) ? null : redirectUrl,
+                Metadata = request.Metadata is { Count: > 0 }
+                    ? new Dictionary<string, string>(request.Metadata)
+                    : null
             };
 
             var json = JsonSerializer.Serialize(orderRequest, RevolutJsonOptions.Default);
@@ -256,9 +280,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Revolut order creation failed: {StatusCode} - {Response}",
-                    response.StatusCode, responseBody);
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut order creation failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut order creation failed: {StatusCode} ({ErrorCode}) - {Error}",
+                    response.StatusCode, errorCode, errorMessage);
                 return PaymentSessionResult.Failed(errorMessage, errorCode);
             }
 
@@ -269,6 +293,10 @@ public class RevolutPaymentProvider(
             }
 
             return PaymentSessionResult.Redirect(order.CheckoutUrl, order.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -313,9 +341,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Revolut order lookup failed for {OrderId}: {StatusCode} - {Response}",
-                    orderId, response.StatusCode, responseBody);
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Failed to retrieve Revolut order with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut order lookup failed for {OrderId}: {StatusCode} ({ErrorCode}) - {Error}",
+                    orderId, response.StatusCode, errorCode, errorMessage);
                 return PaymentResult.Failed(errorMessage, errorCode);
             }
 
@@ -325,14 +353,15 @@ public class RevolutPaymentProvider(
                 return PaymentResult.Failed("Invalid Revolut order response.");
             }
 
-            if (request.InvoiceId != Guid.Empty && !string.IsNullOrWhiteSpace(order.MerchantOrderExtRef))
+            var merchantReference = ResolveMerchantReference(order);
+            if (request.InvoiceId != Guid.Empty && !string.IsNullOrWhiteSpace(merchantReference))
             {
-                if (!Guid.TryParse(order.MerchantOrderExtRef.Trim(), out var orderInvoiceId) ||
+                if (!Guid.TryParse(merchantReference.Trim(), out var orderInvoiceId) ||
                     orderInvoiceId != request.InvoiceId)
                 {
                     logger.LogWarning(
-                        "Revolut order {OrderId} merchant_order_ext_ref '{MerchantOrderExtRef}' does not match requested invoice {InvoiceId}.",
-                        orderId, order.MerchantOrderExtRef, request.InvoiceId);
+                        "Revolut order {OrderId} merchant reference '{MerchantReference}' does not match requested invoice {InvoiceId}.",
+                        orderId, merchantReference, request.InvoiceId);
                     return PaymentResult.Failed("Order does not match the requested invoice.");
                 }
             }
@@ -362,6 +391,10 @@ public class RevolutPaymentProvider(
                 "failed" => PaymentResult.Failed("Revolut payment failed.", "payment_failed"),
                 _ => PaymentResult.Failed($"Unexpected Revolut order state: {order.State ?? "unknown"}")
             };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -450,9 +483,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Revolut capture failed for {TransactionId}: {StatusCode} - {Response}",
-                    transactionId, response.StatusCode, responseBody);
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut capture failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut capture failed for {TransactionId}: {StatusCode} ({ErrorCode}) - {Error}",
+                    transactionId, response.StatusCode, errorCode, errorMessage);
                 return PaymentCaptureResult.Failure(errorMessage, errorCode);
             }
 
@@ -469,11 +502,24 @@ public class RevolutPaymentProvider(
                 }
             }
 
+            var captureState = order?.State?.Trim().ToLowerInvariant();
+            if (captureState is "failed" or "cancelled" or "canceled")
+            {
+                logger.LogWarning(
+                    "Revolut capture for order {TransactionId} returned terminal state '{State}'",
+                    transactionId, order?.State);
+                return PaymentCaptureResult.Failure($"Revolut capture {captureState}.", captureState);
+            }
+
             var capturedId = !string.IsNullOrWhiteSpace(order?.Id) ? order.Id : transactionId;
             var resolvedCurrency = ResolveOrderCurrency(order, normalizedCurrency);
             var capturedAmount = ResolveOrderAmount(order, resolvedCurrency, amount ?? 0m);
 
             return PaymentCaptureResult.Successful(capturedId, capturedAmount);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -484,6 +530,81 @@ public class RevolutPaymentProvider(
         {
             logger.LogError(ex, "Error capturing Revolut order {TransactionId}", transactionId);
             return PaymentCaptureResult.Failure(ex.Message);
+        }
+    }
+
+    // =====================================================
+    // Void / Cancel Authorization
+    // =====================================================
+
+    /// <inheritdoc />
+    public override async Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+    {
+        var config = _config;
+        if (config is not { IsConfigured: true })
+        {
+            return PaymentVoidResult.Failure("Revolut is not configured.");
+        }
+
+        if (string.IsNullOrWhiteSpace(transactionId))
+        {
+            return PaymentVoidResult.Failure("Transaction ID is required.");
+        }
+
+        try
+        {
+            using var httpRequest = CreateHttpRequest(
+                config,
+                HttpMethod.Post,
+                $"orders/{Uri.EscapeDataString(transactionId)}/cancel",
+                "{}");
+            using var response = await SendAsync(httpRequest, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut order cancel failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut void/cancel failed for {TransactionId}: {StatusCode} ({ErrorCode}) - {Error}",
+                    transactionId, response.StatusCode, errorCode, errorMessage);
+                return PaymentVoidResult.Failure(errorMessage, errorCode);
+            }
+
+            RevolutOrderResponse? order = null;
+            if (!string.IsNullOrWhiteSpace(responseBody))
+            {
+                try
+                {
+                    order = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
+                }
+                catch (JsonException)
+                {
+                    // Treat empty/non-JSON 2xx response as successful cancel
+                }
+            }
+
+            if (string.Equals(order?.State?.Trim(), "failed", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentVoidResult.Failure("Revolut order cancel failed.", "failed");
+            }
+
+            var cancelledId = !string.IsNullOrWhiteSpace(order?.Id) ? order.Id : transactionId;
+            return PaymentVoidResult.Successful(cancelledId);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogError(ex, "HTTP error cancelling Revolut order {TransactionId}", transactionId);
+            return PaymentVoidResult.Failure($"Network error communicating with Revolut: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error cancelling Revolut order {TransactionId}", transactionId);
+            return PaymentVoidResult.Failure(ex.Message);
         }
     }
 
@@ -507,28 +628,61 @@ public class RevolutPaymentProvider(
             return RefundResult.Failure("Transaction ID is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.CurrencyCode))
-        {
-            return RefundResult.Failure("Currency code is required for Revolut refund.");
-        }
-
-        var refundAmount = request.Amount ?? request.OriginalAmount;
-        if (!refundAmount.HasValue || refundAmount.Value <= 0)
+        if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
             return RefundResult.Failure("Refund amount must be greater than zero.");
         }
 
         try
         {
-            var currency = request.CurrencyCode.Trim().ToUpperInvariant();
+            var currency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+                ? request.CurrencyCode.Trim().ToUpperInvariant()
+                : null;
+            var refundAmount = request.Amount;
+
+            // When currency or amount is omitted, fetch the Revolut order to resolve currency and full refundable amount
+            if (string.IsNullOrWhiteSpace(currency) || !refundAmount.HasValue)
+            {
+                var existingOrder = await FetchOrderAsync(
+                    config,
+                    request.TransactionId,
+                    "refund amount and currency resolution",
+                    cancellationToken);
+
+                if (existingOrder is not null)
+                {
+                    currency ??= ResolveOrderCurrency(existingOrder, fallbackCurrency: null);
+                    if (!refundAmount.HasValue && !string.IsNullOrWhiteSpace(currency))
+                    {
+                        var orderMinorAmount = existingOrder.Amount ?? existingOrder.OrderAmount?.Value;
+                        if (orderMinorAmount is > 0)
+                        {
+                            refundAmount = FromMinorUnits(orderMinorAmount.Value, currency);
+                        }
+                    }
+                }
+
+                refundAmount ??= request.OriginalAmount;
+            }
+
+            if (string.IsNullOrWhiteSpace(currency))
+            {
+                return RefundResult.Failure("Currency code is required for Revolut refund.");
+            }
+
+            if (!refundAmount.HasValue || refundAmount.Value <= 0m)
+            {
+                return RefundResult.Failure("Refund amount must be greater than zero.");
+            }
+
             var refundPayload = new RevolutRefundRequest
             {
                 Amount = ToMinorUnits(refundAmount.Value, currency),
                 Currency = currency,
                 Description = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim(),
-                MerchantOrderExtRef = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                MerchantOrderData = string.IsNullOrWhiteSpace(request.IdempotencyKey)
                     ? null
-                    : request.IdempotencyKey.Trim()
+                    : new RevolutMerchantOrderData { Reference = request.IdempotencyKey.Trim() }
             };
 
             var json = JsonSerializer.Serialize(refundPayload, RevolutJsonOptions.Default);
@@ -543,9 +697,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Revolut refund failed for {TransactionId}: {StatusCode} - {Response}",
-                    request.TransactionId, response.StatusCode, responseBody);
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut refund failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut refund failed for {TransactionId}: {StatusCode} ({ErrorCode}) - {Error}",
+                    request.TransactionId, response.StatusCode, errorCode, errorMessage);
                 return RefundResult.Failure(errorMessage, errorCode);
             }
 
@@ -562,12 +716,52 @@ public class RevolutPaymentProvider(
                 }
             }
 
+            if (refundOrder is not null)
+            {
+                var refundState = refundOrder.State?.Trim().ToLowerInvariant();
+                if (refundState is "failed" or "cancelled" or "canceled")
+                {
+                    var declineReason = refundOrder.Payments?
+                        .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.DeclineReason))
+                        ?.DeclineReason?.Trim();
+                    var message = !string.IsNullOrWhiteSpace(declineReason)
+                        ? $"Revolut refund {refundState}: {declineReason}"
+                        : $"Revolut refund {refundState}.";
+                    logger.LogWarning(
+                        "Revolut refund for {TransactionId} returned terminal state '{State}' (DeclineReason={DeclineReason})",
+                        request.TransactionId, refundOrder.State, declineReason);
+                    return RefundResult.Failure(message, declineReason ?? refundState);
+                }
+
+                // Revolut Merchant API 2026-09-22+ may return HTTP 200 for declined Revolut Pay refunds
+                // with decline_reason or failed/declined state on payments[].
+                var declinedPayment = refundOrder.Payments?.FirstOrDefault(p =>
+                    !string.IsNullOrWhiteSpace(p.DeclineReason) ||
+                    string.Equals(p.State?.Trim(), "failed", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(p.State?.Trim(), "declined", StringComparison.OrdinalIgnoreCase));
+
+                if (declinedPayment is not null)
+                {
+                    var reason = !string.IsNullOrWhiteSpace(declinedPayment.DeclineReason)
+                        ? declinedPayment.DeclineReason.Trim()
+                        : declinedPayment.State?.Trim() ?? "declined";
+                    logger.LogWarning(
+                        "Revolut refund for {TransactionId} was declined on payment {PaymentId} (State={State}, DeclineReason={DeclineReason})",
+                        request.TransactionId, declinedPayment.Id, declinedPayment.State, declinedPayment.DeclineReason);
+                    return RefundResult.Failure($"Revolut refund was declined: {reason}", reason);
+                }
+            }
+
             var refundTransactionId = !string.IsNullOrWhiteSpace(refundOrder?.Id)
                 ? refundOrder.Id
                 : $"{request.TransactionId}-refund";
             var refundedAmount = ResolveOrderAmount(refundOrder, currency, refundAmount.Value);
 
             return RefundResult.Successful(refundTransactionId, refundedAmount);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -617,9 +811,13 @@ public class RevolutPaymentProvider(
                 Description = string.IsNullOrWhiteSpace(request.Description)
                     ? $"Payment link for Invoice #{request.InvoiceId}"
                     : request.Description,
-                MerchantOrderExtRef = request.InvoiceId.ToString(),
+                MerchantOrderData = new RevolutMerchantOrderData { Reference = request.InvoiceId.ToString() },
                 Customer = !string.IsNullOrWhiteSpace(request.CustomerEmail)
                     ? new RevolutCustomer { Email = request.CustomerEmail.Trim() }
+                    : null,
+                RedirectUrl = !string.IsNullOrWhiteSpace(request.ReturnUrl) ? request.ReturnUrl.Trim() : null,
+                Metadata = request.Metadata is { Count: > 0 }
+                    ? new Dictionary<string, string>(request.Metadata)
                     : null
             };
 
@@ -630,9 +828,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Revolut payment link creation failed: {StatusCode} - {Response}",
-                    response.StatusCode, responseBody);
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut payment link creation failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Revolut payment link creation failed: {StatusCode} ({ErrorCode}) - {Error}",
+                    response.StatusCode, errorCode, errorMessage);
                 return PaymentLinkResult.Failed(errorMessage, errorCode);
             }
 
@@ -643,6 +841,10 @@ public class RevolutPaymentProvider(
             }
 
             return PaymentLinkResult.Created(order.CheckoutUrl, order.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -678,12 +880,18 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Failed to cancel Revolut payment link {OrderId}: {StatusCode}",
-                    providerLinkId, response.StatusCode);
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut order cancel failed with status {(int)response.StatusCode}.");
+                logger.LogWarning("Failed to cancel Revolut payment link {OrderId}: {StatusCode} ({ErrorCode}) - {Error}",
+                    providerLinkId, response.StatusCode, errorCode, errorMessage);
                 return false;
             }
 
             return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -774,20 +982,120 @@ public class RevolutPaymentProvider(
             return WebhookProcessingResult.Failure("Invalid JSON in Revolut webhook payload.");
         }
 
-        if (webhookEvent is null || string.IsNullOrWhiteSpace(webhookEvent.Event) || string.IsNullOrWhiteSpace(webhookEvent.OrderId))
+        if (webhookEvent is null || string.IsNullOrWhiteSpace(webhookEvent.Event))
+        {
+            return WebhookProcessingResult.Failure("Revolut webhook payload is missing required event field.");
+        }
+
+        var eventName = webhookEvent.Event.Trim();
+        var upperEvent = eventName.ToUpperInvariant();
+        var isTestSimulation = IsSkipValidation(headers) && config?.IsTestMode == true;
+
+        // Acknowledge recognized non-order events with 200 OK instead of 400 Failure
+        if (upperEvent is "PAYOUT_INITIATED" or "ORDER_PAYMENT_AUTHENTICATED")
+        {
+            var nonOrderTxId = !string.IsNullOrWhiteSpace(webhookEvent.OrderId)
+                ? webhookEvent.OrderId.Trim()
+                : !string.IsNullOrWhiteSpace(webhookEvent.PayoutId)
+                    ? webhookEvent.PayoutId.Trim()
+                    : !string.IsNullOrWhiteSpace(webhookEvent.Timestamp)
+                        ? webhookEvent.Timestamp.Trim()
+                        : upperEvent;
+            var nonOrderEventId = !string.IsNullOrWhiteSpace(webhookEvent.Timestamp)
+                ? $"{nonOrderTxId}:{eventName}:{webhookEvent.Timestamp.Trim()}"
+                : $"{nonOrderTxId}:{eventName}";
+
+            return WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.Unknown,
+                transactionId: nonOrderTxId,
+                eventId: nonOrderEventId);
+        }
+
+        var rawWebhookRef = webhookEvent.MerchantOrderData?.Reference ?? webhookEvent.MerchantOrderExtRef;
+        Guid? invoiceId = Guid.TryParse(rawWebhookRef?.Trim(), out var parsedInvoiceId)
+            ? parsedInvoiceId
+            : null;
+
+        // Handle dispute lifecycle events
+        if (upperEvent is "DISPUTE_ACTION_REQUIRED" or "DISPUTE_UNDER_REVIEW" or "DISPUTE_WON" or "DISPUTE_LOST")
+        {
+            var disputeId = string.IsNullOrWhiteSpace(webhookEvent.DisputeId) ? null : webhookEvent.DisputeId.Trim();
+            var disputeOrderId = string.IsNullOrWhiteSpace(webhookEvent.OrderId) ? null : webhookEvent.OrderId.Trim();
+            var disputeTxId = disputeId ?? disputeOrderId;
+
+            if (string.IsNullOrWhiteSpace(disputeTxId))
+            {
+                return WebhookProcessingResult.Failure("Revolut dispute webhook payload is missing dispute_id and order_id.");
+            }
+
+            var disputeEventType = upperEvent is "DISPUTE_WON" or "DISPUTE_LOST"
+                ? WebhookEventType.DisputeResolved
+                : WebhookEventType.DisputeOpened;
+            var disputeOutcome = upperEvent switch
+            {
+                "DISPUTE_WON" => "won",
+                "DISPUTE_LOST" => "lost",
+                _ => null
+            };
+
+            decimal? disputeAmount = null;
+            string? disputeCurrency = null;
+
+            if (isTestSimulation)
+            {
+                disputeCurrency = !string.IsNullOrWhiteSpace(webhookEvent.Currency)
+                    ? webhookEvent.Currency.Trim().ToUpperInvariant()
+                    : null;
+
+                if (webhookEvent.Amount.HasValue && !string.IsNullOrWhiteSpace(disputeCurrency))
+                {
+                    disputeAmount = FromMinorUnits(webhookEvent.Amount.Value, disputeCurrency);
+                }
+            }
+            else if (config is { IsConfigured: true } && !string.IsNullOrWhiteSpace(disputeOrderId))
+            {
+                var disputeOrder = await FetchOrderAsync(config, disputeOrderId, "dispute webhook processing", cancellationToken);
+                if (disputeOrder is not null)
+                {
+                    disputeCurrency = ResolveOrderCurrency(disputeOrder, null);
+                    var rawMinor = disputeOrder.Amount ?? disputeOrder.OrderAmount?.Value;
+                    if (rawMinor.HasValue && !string.IsNullOrWhiteSpace(disputeCurrency))
+                    {
+                        disputeAmount = FromMinorUnits(rawMinor.Value, disputeCurrency);
+                    }
+
+                    var fetchedRef = ResolveMerchantReference(disputeOrder);
+                    if (!invoiceId.HasValue && Guid.TryParse(fetchedRef?.Trim(), out var fetchedDisputeInvoiceId))
+                    {
+                        invoiceId = fetchedDisputeInvoiceId;
+                    }
+                }
+            }
+
+            return WebhookProcessingResult.Successful(
+                eventType: disputeEventType,
+                transactionId: disputeTxId,
+                invoiceId: invoiceId,
+                amount: disputeAmount,
+                eventId: $"{disputeTxId}:{eventName}",
+                currencyCode: disputeCurrency,
+                originalTransactionId: disputeOrderId,
+                reason: string.IsNullOrWhiteSpace(webhookEvent.Reason) ? null : webhookEvent.Reason.Trim(),
+                disputeOutcome: disputeOutcome);
+        }
+
+        if (string.IsNullOrWhiteSpace(webhookEvent.OrderId))
         {
             return WebhookProcessingResult.Failure("Revolut webhook payload is missing required event or order_id fields.");
         }
 
-        var eventName = webhookEvent.Event.Trim();
         var orderId = webhookEvent.OrderId.Trim();
-        var eventId = $"{orderId}:{eventName}";
+        var eventId = upperEvent is "ORDER_PAYMENT_DECLINED" or "ORDER_PAYMENT_FAILED" &&
+                      !string.IsNullOrWhiteSpace(webhookEvent.Timestamp)
+            ? $"{orderId}:{eventName}:{webhookEvent.Timestamp.Trim()}"
+            : $"{orderId}:{eventName}";
 
-        Guid? invoiceId = Guid.TryParse(webhookEvent.MerchantOrderExtRef, out var parsedInvoiceId)
-            ? parsedInvoiceId
-            : null;
-
-        var eventType = eventName.ToUpperInvariant() switch
+        var eventType = upperEvent switch
         {
             "ORDER_COMPLETED" => WebhookEventType.PaymentCompleted,
             "ORDER_AUTHORISED" => WebhookEventType.PaymentCompleted,
@@ -799,18 +1107,17 @@ public class RevolutPaymentProvider(
 
         decimal? amount = null;
         string? currency = null;
+        var isAuthorizedOnly = upperEvent == "ORDER_AUTHORISED";
 
         if (eventType != WebhookEventType.Unknown)
         {
-            var isTestSimulation = IsSkipValidation(headers) && config?.IsTestMode == true;
-
             if (isTestSimulation)
             {
                 currency = !string.IsNullOrWhiteSpace(webhookEvent.Currency)
                     ? webhookEvent.Currency.Trim().ToUpperInvariant()
                     : null;
 
-                if (webhookEvent.Amount.HasValue)
+                if (webhookEvent.Amount.HasValue && !string.IsNullOrWhiteSpace(currency))
                 {
                     amount = FromMinorUnits(webhookEvent.Amount.Value, currency);
                 }
@@ -820,14 +1127,40 @@ public class RevolutPaymentProvider(
                 var orderDetails = await FetchOrderAsync(config, orderId, "webhook processing", cancellationToken);
                 if (orderDetails is not null)
                 {
+                    // Verify authoritative order state aligns with ORDER_COMPLETED / ORDER_AUTHORISED webhook event
+                    var normalizedOrderState = orderDetails.State?.Trim().ToLowerInvariant();
+                    if (upperEvent == "ORDER_COMPLETED" && normalizedOrderState != "completed")
+                    {
+                        logger.LogWarning(
+                            "Revolut ORDER_COMPLETED webhook for order {OrderId} does not align with authoritative order state '{State}'.",
+                            orderId, orderDetails.State);
+                        return WebhookProcessingResult.Failure(
+                            $"Revolut order '{orderId}' state '{orderDetails.State ?? "unknown"}' does not match ORDER_COMPLETED event.");
+                    }
+
+                    if (upperEvent == "ORDER_AUTHORISED")
+                    {
+                        if (normalizedOrderState is not ("authorised" or "authorized" or "completed"))
+                        {
+                            logger.LogWarning(
+                                "Revolut ORDER_AUTHORISED webhook for order {OrderId} does not align with authoritative order state '{State}'.",
+                                orderId, orderDetails.State);
+                            return WebhookProcessingResult.Failure(
+                                $"Revolut order '{orderId}' state '{orderDetails.State ?? "unknown"}' does not match ORDER_AUTHORISED event.");
+                        }
+
+                        isAuthorizedOnly = normalizedOrderState is "authorised" or "authorized";
+                    }
+
                     currency = ResolveOrderCurrency(orderDetails, null);
                     var rawMinorAmount = orderDetails.Amount ?? orderDetails.OrderAmount?.Value;
-                    if (rawMinorAmount.HasValue)
+                    if (rawMinorAmount.HasValue && !string.IsNullOrWhiteSpace(currency))
                     {
                         amount = FromMinorUnits(rawMinorAmount.Value, currency);
                     }
 
-                    if (!invoiceId.HasValue && Guid.TryParse(orderDetails.MerchantOrderExtRef, out var fetchedInvoiceId))
+                    var fetchedMerchantRef = ResolveMerchantReference(orderDetails);
+                    if (!invoiceId.HasValue && Guid.TryParse(fetchedMerchantRef?.Trim(), out var fetchedInvoiceId))
                     {
                         invoiceId = fetchedInvoiceId;
                     }
@@ -847,7 +1180,7 @@ public class RevolutPaymentProvider(
             amount: amount,
             eventId: eventId,
             currencyCode: currency,
-            isAuthorizedOnly: string.Equals(eventName, "ORDER_AUTHORISED", StringComparison.OrdinalIgnoreCase));
+            isAuthorizedOnly: isAuthorizedOnly);
     }
 
     // =====================================================
@@ -899,6 +1232,38 @@ public class RevolutPaymentProvider(
                 Description = "Fired when a Revolut order is cancelled.",
                 Category = WebhookEventCategory.Payment,
                 MerchelloEventType = WebhookEventType.PaymentCancelled
+            },
+            new()
+            {
+                EventType = "DISPUTE_ACTION_REQUIRED",
+                DisplayName = "Dispute Action Required",
+                Description = "Fired when a Revolut payment dispute is opened and requires merchant evidence.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeOpened
+            },
+            new()
+            {
+                EventType = "DISPUTE_UNDER_REVIEW",
+                DisplayName = "Dispute Under Review",
+                Description = "Fired when a Revolut payment dispute is under review.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeOpened
+            },
+            new()
+            {
+                EventType = "DISPUTE_WON",
+                DisplayName = "Dispute Won",
+                Description = "Fired when a Revolut payment dispute is resolved in the merchant's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
+            },
+            new()
+            {
+                EventType = "DISPUTE_LOST",
+                DisplayName = "Dispute Lost",
+                Description = "Fired when a Revolut payment dispute is resolved in the cardholder's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
             }
         ];
 
@@ -927,6 +1292,7 @@ public class RevolutPaymentProvider(
             var currency = string.IsNullOrWhiteSpace(parameters.Currency)
                 ? "GBP"
                 : parameters.Currency.Trim().ToUpperInvariant();
+            var isDispute = parameters.EventType.Trim().StartsWith("DISPUTE_", StringComparison.OrdinalIgnoreCase);
 
             var testEvent = new RevolutWebhookEvent
             {
@@ -934,6 +1300,9 @@ public class RevolutPaymentProvider(
                 OrderId = orderId,
                 MerchantOrderExtRef = invoiceId,
                 Timestamp = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                DisputeId = isDispute ? $"rev_disp_{Guid.NewGuid():N}"[..20] : null,
+                Reason = isDispute ? "fraudulent" : null,
+                DueBy = isDispute ? DateTime.UtcNow.AddDays(7).ToString("O", CultureInfo.InvariantCulture) : null,
                 Amount = ToMinorUnits(parameters.Amount, currency),
                 Currency = currency
             };
@@ -1005,8 +1374,9 @@ public class RevolutPaymentProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Failed to fetch Revolut order {OrderId} during {Context}: {StatusCode} - {Response}",
-                    orderId, context, response.StatusCode, responseBody);
+                var (errorMessage, errorCode) = ParseError(responseBody, $"Failed to fetch Revolut order with status {(int)response.StatusCode}.");
+                logger.LogWarning("Failed to fetch Revolut order {OrderId} during {Context}: {StatusCode} ({ErrorCode}) - {Error}",
+                    orderId, context, response.StatusCode, errorCode, errorMessage);
                 return null;
             }
 
@@ -1023,25 +1393,49 @@ public class RevolutPaymentProvider(
         }
     }
 
-    private long ToMinorUnits(decimal amount, string? currencyCode)
+    private long ToMinorUnits(decimal amount, string currencyCode)
     {
-        if (currencyService is not null && !string.IsNullOrWhiteSpace(currencyCode))
+        var normalized = currencyCode.Trim().ToUpperInvariant();
+        if (currencyService is not null)
         {
-            return currencyService.ToMinorUnits(amount, currencyCode);
+            return currencyService.ToMinorUnits(amount, normalized);
         }
 
-        return (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
+        var factor = GetFallbackMinorUnitFactor(normalized);
+        return (long)Math.Round(amount * factor, 0, MidpointRounding.AwayFromZero);
     }
 
-    private decimal FromMinorUnits(long minorUnits, string? currencyCode)
+    private decimal FromMinorUnits(long minorUnits, string currencyCode)
     {
-        if (currencyService is not null && !string.IsNullOrWhiteSpace(currencyCode))
+        var normalized = currencyCode.Trim().ToUpperInvariant();
+        if (currencyService is not null)
         {
-            return currencyService.FromMinorUnits(minorUnits, currencyCode);
+            return currencyService.FromMinorUnits(minorUnits, normalized);
         }
 
-        return minorUnits / 100m;
+        var factor = GetFallbackMinorUnitFactor(normalized);
+        return minorUnits / factor;
     }
+
+    private static decimal GetFallbackMinorUnitFactor(string normalizedCurrency)
+    {
+        if (ZeroDecimalCurrencies.Contains(normalizedCurrency))
+        {
+            return 1m;
+        }
+
+        if (ThreeDecimalCurrencies.Contains(normalizedCurrency))
+        {
+            return 1000m;
+        }
+
+        return 100m;
+    }
+
+    private static string? ResolveMerchantReference(RevolutOrderResponse? order) =>
+        !string.IsNullOrWhiteSpace(order?.MerchantOrderData?.Reference)
+            ? order.MerchantOrderData.Reference
+            : order?.MerchantOrderExtRef;
 
     private static string? ResolveOrderCurrency(RevolutOrderResponse? order, string? fallbackCurrency)
     {
@@ -1052,7 +1446,7 @@ public class RevolutPaymentProvider(
     private decimal ResolveOrderAmount(RevolutOrderResponse? order, string? currencyCode, decimal fallbackAmount)
     {
         var minorAmount = order?.Amount ?? order?.OrderAmount?.Value;
-        return minorAmount.HasValue
+        return minorAmount.HasValue && !string.IsNullOrWhiteSpace(currencyCode)
             ? FromMinorUnits(minorAmount.Value, currencyCode)
             : fallbackAmount;
     }
@@ -1062,6 +1456,15 @@ public class RevolutPaymentProvider(
         if (string.IsNullOrWhiteSpace(returnUrl))
         {
             return string.Empty;
+        }
+
+        var hashIndex = returnUrl.IndexOf('#');
+        if (hashIndex >= 0)
+        {
+            var basePart = returnUrl[..hashIndex];
+            var fragment = returnUrl[hashIndex..];
+            var baseSeparator = basePart.Contains('?') ? "&" : "?";
+            return $"{basePart}{baseSeparator}invoiceId={Uri.EscapeDataString(invoiceId.ToString())}&provider={ProviderAlias}{fragment}";
         }
 
         var separator = returnUrl.Contains('?') ? "&" : "?";

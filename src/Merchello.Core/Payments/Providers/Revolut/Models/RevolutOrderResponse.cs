@@ -31,9 +31,15 @@ internal sealed class RevolutOrderResponse
     [JsonPropertyName("checkout_url")]
     public string? CheckoutUrl { get; init; }
 
+    [JsonPropertyName("merchant_order_data")]
+    public RevolutMerchantOrderData? MerchantOrderData { get; init; }
+
     [JsonPropertyName("merchant_order_ext_ref")]
     public string? MerchantOrderExtRef { get; init; }
 
     [JsonPropertyName("description")]
     public string? Description { get; init; }
+
+    [JsonPropertyName("payments")]
+    public List<RevolutOrderPayment>? Payments { get; init; }
 }

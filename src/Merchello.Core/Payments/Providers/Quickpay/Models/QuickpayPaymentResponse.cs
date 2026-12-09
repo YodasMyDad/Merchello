@@ -17,6 +17,9 @@ internal sealed class QuickpayPaymentResponse
     [JsonPropertyName("accepted")]
     public bool Accepted { get; set; }
 
+    [JsonPropertyName("test_mode")]
+    public bool TestMode { get; set; }
+
     [JsonPropertyName("state")]
     public string? State { get; set; }
 

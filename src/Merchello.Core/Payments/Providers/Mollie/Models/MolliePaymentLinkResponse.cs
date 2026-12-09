@@ -13,7 +13,7 @@ internal sealed class MolliePaymentLinkResponse
 
     public MollieAmount? Amount { get; set; }
 
-    public DateTime? ExpiresAt { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
 
     [JsonPropertyName("_links")]
     public MolliePaymentLinks? Links { get; set; }

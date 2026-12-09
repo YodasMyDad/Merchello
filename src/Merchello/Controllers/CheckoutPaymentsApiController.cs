@@ -230,6 +230,23 @@ public class CheckoutPaymentsApiController(
             request,
             cancellationToken));
 
+    [HttpPost("paypal/patch-order")]
+    [ProducesResponseType<ExpressQuoteResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PatchPayPalExpressOrder(
+        [FromBody] PatchPayPalExpressOrderDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("paypal-patch"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.PatchPayPalExpressOrderAsync(
+            request,
+            cancellationToken));
+    }
+
     /// <summary>
     /// WorldPay 3D Secure ACS challenge iframe return endpoint.
     /// Notifies the parent checkout window via postMessage to same-origin (and configured Store.WebsiteUrl origin for headless SPAs)

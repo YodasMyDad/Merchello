@@ -16,6 +16,6 @@ internal sealed class RevolutRefundRequest
     [JsonPropertyName("description")]
     public string? Description { get; init; }
 
-    [JsonPropertyName("merchant_order_ext_ref")]
-    public string? MerchantOrderExtRef { get; init; }
+    [JsonPropertyName("merchant_order_data")]
+    public RevolutMerchantOrderData? MerchantOrderData { get; init; }
 }
