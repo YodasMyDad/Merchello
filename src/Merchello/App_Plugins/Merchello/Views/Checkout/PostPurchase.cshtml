@@ -2,7 +2,7 @@
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @{
-    Layout = "Checkout/_Layout";
+    Layout = Model.LayoutViewName;
     var invoiceId = ViewData["InvoiceId"] as Guid?;
     var confirmationUrl = ViewData["ConfirmationUrl"] as string ?? "/";
     var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";

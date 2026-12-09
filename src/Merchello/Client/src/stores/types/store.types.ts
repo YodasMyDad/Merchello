@@ -12,6 +12,7 @@ export interface StoreSummaryDto {
   isActive: boolean;
   sortOrder: number;
   domainCount: number;
+  domainSummaries?: string[];
   restrictCatalogToAssignedProducts: boolean;
   restrictWarehousesToAssigned: boolean;
   allowedUserGroupKeys: string[];

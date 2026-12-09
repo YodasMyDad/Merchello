@@ -124,6 +124,66 @@ public static partial class CheckoutCssHelper
     }
 
     /// <summary>
+    /// Computes an accessible contrasting text color for a given CSS background color
+    /// using WCAG 2.1 sRGB relative luminance. Returns <c>#FFFFFF</c> for dark backgrounds,
+    /// <c>#111827</c> when both background and fallback text are light, or the sanitized
+    /// <paramref name="fallbackTextColor"/> otherwise.
+    /// </summary>
+    public static string GetContrastingTextColor(string? backgroundColor, string fallbackTextColor)
+    {
+        if (!TryParseRgb(backgroundColor, out var r, out var g, out var b))
+        {
+            return fallbackTextColor;
+        }
+
+        var bgLuminance = ComputeRelativeLuminance(r, g, b);
+        if (bgLuminance < 0.35)
+        {
+            return "#FFFFFF";
+        }
+
+        if (TryParseRgb(fallbackTextColor, out var tr, out var tg, out var tb) &&
+            ComputeRelativeLuminance(tr, tg, tb) >= 0.5)
+        {
+            return "#111827";
+        }
+
+        return fallbackTextColor;
+    }
+
+    private static bool TryParseRgb(string? color, out byte r, out byte g, out byte b)
+    {
+        r = g = b = 0;
+        if (string.IsNullOrWhiteSpace(color))
+        {
+            return false;
+        }
+
+        var triplet = ToRgbTriplet(color, string.Empty);
+        if (string.IsNullOrEmpty(triplet))
+        {
+            return false;
+        }
+
+        var parts = triplet.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 3 &&
+               byte.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out r) &&
+               byte.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out g) &&
+               byte.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out b);
+    }
+
+    private static double ComputeRelativeLuminance(byte r, byte g, byte b)
+    {
+        static double Linearize(byte channel)
+        {
+            var s = channel / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Linearize(r) + 0.7152 * Linearize(g) + 0.0722 * Linearize(b);
+    }
+
+    /// <summary>
     /// Validates a CSS background image URL (allows relative / paths or https:// URLs without quotes,
     /// parens, backslashes, control characters, or CSS delimiters) (H32).
     /// </summary>

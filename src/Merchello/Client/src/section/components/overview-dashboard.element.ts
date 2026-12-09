@@ -24,10 +24,13 @@ import {
   getOrdersListHref,
   getOutstandingListHref,
   getProductsListHref,
+  getStoresListHref,
   getStoreSettingsHref,
   getStoreSettingsMcpHref,
   navigateToOrderDetail,
 } from "@shared/utils/navigation.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { ALL_STORES_TOKEN, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import type { McpProposalListItemDto } from "@mcp/types/mcp.types.js";
 import { MERCHELLO_MCP_OAUTH_CONSENT_MODAL } from "@mcp/modals/mcp-oauth-consent-modal.token.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -74,6 +77,12 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   #isApplyingOwnSettings = false;
   #unsubscribeSettings?: () => void;
   #unsubscribePermissions?: () => void;
+  #storeController = new MerchelloActiveStoreController(this);
+  #onStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this._showWizardOverride = false;
+    void this._loadAll();
+  };
 
   constructor() {
     super();
@@ -87,18 +96,19 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     });
   }
 
-  private readonly _recentOrderColumns: OrderColumnKey[] = [
-    "invoiceNumber",
-    "customer",
-    "date",
-    "paymentStatus",
-    "fulfillmentStatus",
-    "total",
-  ];
+  private get _recentOrderColumns(): OrderColumnKey[] {
+    const isAllStores =
+      this.#storeController.isMultiStore &&
+      (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    return isAllStores
+      ? ["invoiceNumber", "store", "customer", "date", "paymentStatus", "fulfillmentStatus", "total"]
+      : ["invoiceNumber", "customer", "date", "paymentStatus", "fulfillmentStatus", "total"];
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this.#unsubscribeSettings = subscribeStoreSettings(() => {
       if (!this.#isApplyingOwnSettings && this._setupStatus && !this._showWizardOverride) {
         void this._refreshSetupStatusOnly();
@@ -113,6 +123,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this.#unsubscribeSettings?.();
     this.#unsubscribeSettings = undefined;
     this.#unsubscribePermissions?.();
@@ -560,7 +571,16 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       `;
     }
 
-    if (this._setupStatus && this._canWriteSettings && (!this._setupStatus.setupCompleted || this._showWizardOverride)) {
+    const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
+    const isAllStores = isMultiStore && (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const activeStore = this.#storeController.activeStore;
+
+    if (
+      !isAllStores &&
+      this._setupStatus &&
+      this._canWriteSettings &&
+      (!this._setupStatus.setupCompleted || this._showWizardOverride)
+    ) {
       return html`
         <merchello-store-setup-wizard
           .setupStatus=${this._setupStatus}
@@ -576,18 +596,43 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     const isSimple = status?.isSimpleMode ?? true;
     const currencyCode = this._stats?.storeCurrencyCode || status?.storeCurrencyCode;
     const currencySymbol = this._stats?.storeCurrencySymbol || status?.currencySymbol;
+    const overviewHeading = isAllStores
+      ? "All Stores Overview"
+      : (status?.storeName || activeStore?.displayName || "Store Overview");
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="content">
           <div class="overview-header">
             <div class="overview-title">
-              <h2>${status?.storeName || "Store Overview"}</h2>
-              <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
-                ${isSimple ? "Simple Mode" : "Enterprise Mode"}
-              </uui-tag>
+              <h2>${overviewHeading}</h2>
+              ${isAllStores
+                ? html`
+                    <uui-tag color="default" look="secondary">
+                      ${this.#storeController.stores.length} stores · Aggregate
+                    </uui-tag>
+                  `
+                : html`
+                    ${isMultiStore && activeStore
+                      ? html`
+                          <uui-tag color="default" look="secondary">
+                            ${activeStore.storeKey} · ${activeStore.storeCurrencyCode}
+                          </uui-tag>
+                        `
+                      : nothing}
+                    <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
+                      ${isSimple ? "Simple Mode" : "Enterprise Mode"}
+                    </uui-tag>
+                  `}
             </div>
             <div class="overview-actions">
+              ${isMultiStore && this._canReadSettings
+                ? html`
+                    <uui-button look="secondary" label="Manage Stores" href=${getStoresListHref()}>
+                      Manage Stores
+                    </uui-button>
+                  `
+                : nothing}
               ${this._canWriteSettings && status?.gettingStartedDismissed
                 ? html`
                     <uui-button

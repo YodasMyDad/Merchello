@@ -924,6 +924,49 @@ public class MultiStoreIntegrationTests : IClassFixture<ServiceTestFixture>
             .ShouldBe("/checkout/confirmation/abc");
     }
 
+    [Fact]
+    public void StoreRoutingHelper_ResolvesPerStoreCheckoutRazorViewOverrides_AndFallsBackSafely()
+    {
+        var actionContext = new Microsoft.AspNetCore.Mvc.ActionContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+        var fakeView = new Mock<Microsoft.AspNetCore.Mvc.ViewEngines.IView>().Object;
+        var viewEngine = new Mock<Microsoft.AspNetCore.Mvc.ViewEngines.ICompositeViewEngine>();
+
+        viewEngine
+            .Setup(v => v.FindView(actionContext, "Checkout/uk/SinglePage", true))
+            .Returns(Microsoft.AspNetCore.Mvc.ViewEngines.ViewEngineResult.Found("Checkout/uk/SinglePage", fakeView));
+        viewEngine
+            .Setup(v => v.FindView(actionContext, "Checkout/uk/_Layout", false))
+            .Returns(Microsoft.AspNetCore.Mvc.ViewEngines.ViewEngineResult.Found("Checkout/uk/_Layout", fakeView));
+        viewEngine
+            .Setup(v => v.FindView(actionContext, "Checkout/eu/SinglePage", true))
+            .Returns(Microsoft.AspNetCore.Mvc.ViewEngines.ViewEngineResult.NotFound("Checkout/eu/SinglePage", []));
+
+        // Store with dedicated Razor overrides gets them automatically
+        StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(viewEngine.Object, actionContext, "Checkout/SinglePage", "uk", isMainPage: true)
+            .ShouldBe("Checkout/uk/SinglePage");
+        StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(viewEngine.Object, actionContext, "Checkout/_Layout", "uk", isMainPage: false)
+            .ShouldBe("Checkout/uk/_Layout");
+
+        // Store without override falls back cleanly to shared checkout view
+        StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(viewEngine.Object, actionContext, "Checkout/SinglePage", "eu", isMainPage: true)
+            .ShouldBe("Checkout/SinglePage");
+
+        // Unsafe traversal store keys are rejected and never probed
+        StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(viewEngine.Object, actionContext, "Checkout/SinglePage", "../evil", isMainPage: true)
+            .ShouldBe("Checkout/SinglePage");
+
+        // Header text color auto-contrasts against dark vs light checkout header backgrounds
+        Merchello.Extensions.CheckoutCssHelper.GetContrastingTextColor("#1e3a8a", "#111827")
+            .ShouldBe("#FFFFFF");
+        Merchello.Extensions.CheckoutCssHelper.GetContrastingTextColor("#FFFFFF", "#111827")
+            .ShouldBe("#111827");
+        Merchello.Extensions.CheckoutCssHelper.GetContrastingTextColor("#FFFFFF", "#F8FAFC")
+            .ShouldBe("#111827");
+    }
+
     private static IUser BuildMockUser(bool isAdmin, Guid[] groupKeys)
     {
         var groups = groupKeys.Select((k, i) =>

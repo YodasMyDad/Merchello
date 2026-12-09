@@ -34,14 +34,25 @@ flowchart TD
 
 ## Merchant Setup (Backoffice First)
 
+Under **Configuration &amp; Developer**, **Stores** sits at the top as your storefront directory, followed by **Store Settings** (which always configures the currently selected store), **Providers**, **Emails**, and **Webhooks**.
+
 1. Open **Merchello &gt; Stores** and click **Create Store**.
-2. Enter a **Display Name** (the **Store Key** auto-slugifies, e.g., `UK Flagship` &rarr; `uk-flagship`, or customize to `uk`, `eu`, `b2b`), **Base Currency**, **Default Shipping Country**, and **Store Mode**—optionally cloning non-secret settings and templates from an existing store.
-3. Under **Manage &gt; Domains**, bind **Hostnames / Path Prefixes** and/or pick an **Umbraco Site Root** from the dropdown (or attach a **Merchello Store Picker** property `Merchello.PropertyEditorUi.StorePicker` to your Umbraco site root Document Type).
+2. Enter a **Display Name** (the **Store Key** auto-slugifies, e.g., `UK Flagship` &rarr; `uk-flagship`, or customize to `uk`, `eu`, `b2b`), select **Store Currency**, **Default Shipping Country**, and **Store Mode**—optionally cloning non-secret settings and templates from an existing store and setting an initial **Hostname**, **Path Prefix**, or **Umbraco Site Root**.
+3. Click **Manage** on any store to configure its **General &amp; Access**, **Domains &amp; Routing**, **Catalog &amp; Warehouses**, and **Provider Overrides** tabs:
    - **Tip for local, staging, and production parity:** Leave **Hostname** blank (or `*`) and set **Path Prefix** to `/uk` or `/eu` to create a host-agnostic path-prefix binding that matches any host automatically without per-environment DB edits.
+   - Use **Settings** or **Customize Checkout** directly from the store row/header to jump straight into that store's **Store Settings**.
 4. Under **Manage &gt; Catalog &amp; Warehouses**, leave toggles off to share the master catalog/warehouses, or enable **Restrict catalog to assigned products** / **Restrict warehouses to assigned** and pick specific items via the Product Picker.
-5. Once 2+ active stores exist, the **Store Switcher** appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized (displaying a **Store** badge column in **Orders**). Workspaces with unsaved changes can intercept switches via the cancelable `merchello:before-store-change` window event, and Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) automatically reconnect scoped with `?storeId=` when the active store changes.
+5. Once 2+ active stores exist, the **Active Store** switcher appears pinned at the top of the Merchello sidebar so staff can switch context cleanly—or select **All Stores** when authorized (displaying a **Store** badge column in **Orders** and **Overview**). If **All Stores** is active when visiting **Store Settings**, Merchello displays a store selector rather than silently editing the default store. Workspaces with unsaved changes can intercept switches via the cancelable `merchello:before-store-change` window event, and Backoffice SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`) automatically reconnect scoped with `?storeId=` when the active store changes.
 6. Configure **Per-Store Staff Access** under **General &amp; Access** by checking allowed **Umbraco User Groups** (`AllowedUserGroupKeys`). Leaving all unchecked allows all Merchello-authorized staff to access that store.
 7. Discount codes (for example `WELCOME10`) are scoped per store, so each regional storefront can run its own discount value and rules under the same promo code without collisions.
+
+## Customizing Checkout Per Store
+
+Every store owns its own checkout experience at both the merchant (no-code) and developer (Razor/CSS) levels:
+
+- **Per-Store Branding &amp; Policies (No Code):** Switch into a store (or click **Customize Checkout** in **Merchello &gt; Stores**) to open **Store Settings &gt; Checkout** and **Policies** for that specific store. Store name, logo, header image/color, logo position, brand colors, heading/body fonts, billing phone requirement, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies are all stored per store—with a **Live Checkout Preview** built right into the tab.
+- **Per-Store Razor View &amp; Layout Overrides (Developer):** Drop store-specific overrides under `~/Views/Checkout/{storeKey}/` (for example `~/Views/Checkout/uk/SinglePage.cshtml`, `~/Views/Checkout/uk/_Layout.cshtml`, or `~/Views/Checkout/eu/Confirmation.cshtml`). Merchello automatically probes `Checkout/{storeKey}/{ViewName}` first and falls back transparently to shared `~/Views/Checkout/{ViewName}.cshtml` and built-in RCL views.
+- **Per-Store CSS Scoping:** The built-in checkout layout stamps `data-store-key="{storeKey}"` on `<body>`, so shared stylesheets can also target individual brands with `body[data-store-key="uk"] { ... }`. See [Customizing Checkout Views](../checkout/checkout-razor.md).
 
 !!! warning "Store-Scoped Inbound Webhooks"
     When using a **Store Override** payment or fulfilment provider (e.g., a separate Stripe account for your EU store), copy the store-scoped webhook URL shown in **Manage &gt; Provider Overrides**:

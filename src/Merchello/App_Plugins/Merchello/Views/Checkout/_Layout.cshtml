@@ -26,6 +26,7 @@
     var headerBgColor = !string.IsNullOrWhiteSpace(settings.HeaderBackgroundColor)
         ? CheckoutCssHelper.SanitizeColor(settings.HeaderBackgroundColor, "#FFFFFF")
         : null;
+    var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
     var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
 
     var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
@@ -75,6 +76,7 @@
             --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
             --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
             --checkout-header-bg: @(headerBgColor ?? backgroundColor);
+            --checkout-header-text: @headerTextColor;
             --font-heading: @headingFontFamily, system-ui, sans-serif;
             --font-body: @bodyFontFamily, system-ui, sans-serif;
         }
@@ -102,7 +104,7 @@
         }
     </style>
 </head>
-<body class="font-body antialiased min-h-screen flex flex-col">
+<body class="font-body antialiased min-h-screen flex flex-col" data-store-key="@(string.IsNullOrWhiteSpace(Model.StoreKey) ? "default" : Model.StoreKey)">
     <!-- Header with Logo -->
     <header class="checkout-header border-b">
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-4">
@@ -118,7 +120,7 @@
                 }
                 else if (!string.IsNullOrEmpty(store.Name))
                 {
-                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80" style="color: var(--checkout-text);">
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80" style="color: var(--checkout-header-text);">
                         @store.Name
                     </a>
                 }

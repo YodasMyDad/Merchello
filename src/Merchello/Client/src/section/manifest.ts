@@ -491,13 +491,13 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.StoreSettings",
-    name: "Store Settings Menu Item",
+    alias: "Merchello.MenuItem.Stores",
+    name: "Stores Menu Item",
     weight: 500,
     meta: {
-      label: "Store Settings",
-      icon: "icon-settings",
-      entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+      label: "Stores",
+      icon: "icon-globe-alt",
+      entityType: MERCHELLO_STORES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [
@@ -506,13 +506,13 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Stores",
-    name: "Stores Menu Item",
+    alias: "Merchello.MenuItem.StoreSettings",
+    name: "Store Settings Menu Item",
     weight: 450,
     meta: {
-      label: "Stores",
-      icon: "icon-globe-alt",
-      entityType: MERCHELLO_STORES_ENTITY_TYPE,
+      label: "Store Settings",
+      icon: "icon-settings",
+      entityType: MERCHELLO_ROOT_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [

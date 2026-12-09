@@ -14,6 +14,15 @@ const apiMocks = vi.hoisted(() => ({
 
 const activeStoreMocks = vi.hoisted(() => ({
   activeStoreId: "store-a" as string | undefined,
+  stores: [] as Array<{
+    id: string;
+    storeKey: string;
+    displayName: string;
+    storeCurrencyCode: string;
+    storeCurrencySymbol: string;
+    storeMode: number;
+    isDefault: boolean;
+  }>,
 }));
 
 vi.mock("@umbraco-cms/backoffice/external/lit", () => {
@@ -125,7 +134,7 @@ vi.mock("@stores/services/active-store.store.js", () => ({
     defaultStoreId: "store-a",
     activeStoreId: activeStoreMocks.activeStoreId,
     activeStore: null,
-    stores: [],
+    stores: activeStoreMocks.stores,
   }),
   areAccessibleStoresLoaded: () => true,
   getAccessibleStores: vi.fn(async () => ({
@@ -136,7 +145,7 @@ vi.mock("@stores/services/active-store.store.js", () => ({
     defaultStoreId: "store-a",
     activeStoreId: activeStoreMocks.activeStoreId,
     activeStore: null,
-    stores: [],
+    stores: activeStoreMocks.stores,
   })),
   setActiveStore: vi.fn(),
   subscribeActiveStore: () => () => {},
@@ -152,6 +161,7 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
 
 vi.mock("@shared/utils/navigation.js", () => ({
   getEmailsListHref: () => "#/emails",
+  getStoresListHref: () => "#/stores",
 }));
 
 vi.mock("@shared/utils/formatting.js", () => ({
@@ -198,6 +208,7 @@ interface TestableTabsElement extends HTMLElement {
   _isLoading: boolean;
   _isSaving: boolean;
   _isDirty: boolean;
+  _activeTab: string;
   _configuration: StoreConfigurationDto | null;
   _handleSave: () => Promise<void>;
 }
@@ -214,6 +225,8 @@ describe("store-configuration-tabs element (FE-03)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     activeStoreMocks.activeStoreId = "store-a";
+    activeStoreMocks.stores = [];
+    window.history.replaceState({}, "", "/");
     apiMocks.getDescriptionEditorSettings.mockResolvedValue({ data: null });
     apiMocks.getCountries.mockResolvedValue({ data: [] });
     apiMocks.getCurrencies.mockResolvedValue({ data: [] });
@@ -347,5 +360,59 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
     expect(beforeSwitchEvent.defaultPrevented).toBe(true);
     expect(beforeSwitchEvent.detail.isDirty).toBe(true);
+  });
+
+  it("deep-links to the checkout tab when ?tab=checkout is present", async () => {
+    window.history.replaceState({}, "", "/?tab=checkout");
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("uk", "UK Flagship") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(element._activeTab).toBe("checkout");
+  });
+
+  it("skips loading and disables save when All Stores is selected in multi-store mode", async () => {
+    activeStoreMocks.activeStoreId = "all";
+    activeStoreMocks.stores = [
+      {
+        id: "store-a",
+        storeKey: "default",
+        displayName: "Default Store",
+        storeCurrencyCode: "USD",
+        storeCurrencySymbol: "$",
+        storeMode: 0,
+        isDefault: true,
+      },
+      {
+        id: "store-b",
+        storeKey: "uk",
+        displayName: "UK Flagship",
+        storeCurrencyCode: "GBP",
+        storeCurrencySymbol: "£",
+        storeMode: 1,
+        isDefault: false,
+      },
+    ];
+
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean }> = [];
+    const onSaveState = (e: Event): void => {
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean }>).detail);
+    };
+    window.addEventListener("merchello:settings-save-state", onSaveState);
+
+    try {
+      element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+      document.body.appendChild(element);
+      await flushMicrotasks();
+
+      expect(apiMocks.getStoreConfiguration).not.toHaveBeenCalled();
+      expect(element._isLoading).toBe(false);
+      expect(element._configuration).toBeNull();
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false });
+    } finally {
+      window.removeEventListener("merchello:settings-save-state", onSaveState);
+    }
   });
 });

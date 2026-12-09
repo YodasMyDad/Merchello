@@ -83,6 +83,14 @@ describe("section grouped sidebar RBAC invariants", () => {
     expect(new Set(icons).size).toBe(icons.length);
   });
 
+  it("orders Stores above Store Settings in Configuration & Developer", () => {
+    const storesItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Stores");
+    const storeSettingsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.StoreSettings");
+    expect(storesItem).toBeDefined();
+    expect(storeSettingsItem).toBeDefined();
+    expect(storesItem!.weight!).toBeGreaterThan(storeSettingsItem!.weight!);
+  });
+
   it("gates every Logistics item on Merchello.Condition.StoreMode", () => {
     const logisticsItems = menuItems.filter((item) =>
       item.meta?.menus?.includes(MERCHELLO_MENU_LOGISTICS_ALIAS),
