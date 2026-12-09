@@ -11,7 +11,7 @@ description: Issue full or partial gateway refunds, record manual refunds in the
 | Mode | When to Use | Calls Gateway? |
 |------|-------------|----------------|
 | **Provider Refund** | Return money directly via provider API (all supported gateways below, plus Gift Card balance credits) | **Yes** |
-| **Manual Refund** | Money was already returned outside Merchello (gateway dashboard, bank transfer, cash) or provider lacks API refunds (Amazon Pay, Manual) | **No** (accounting record only) |
+| **Manual Refund** | Money was already returned outside Merchello (gateway dashboard, bank transfer, cash) or provider is accounting-only (Manual / Purchase Order) | **No** (accounting record only) |
 
 !!! warning "What a refund does (and does not) do"
     A refund records a negative child `Payment` row, updates invoice payment status and balance due, logs a timeline event, and fires `PaymentRefundedNotification` (emails `payment.refunded`/`invoice.refunded`, webhook `invoice.refunded`). It does **not** restock inventory or cancel shipments/3PL orders—adjust those separately.
@@ -24,12 +24,11 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
 
 | Provider | Full / Partial | Mechanism / Notes |
 |----------|----------------|-------------------|
-| **Stripe**, **PayPal**, **Braintree**, **WorldPay**, **Mollie**, **Quickpay**, **Revolut** | Yes / Yes | Native gateway Refund APIs |
+| **Stripe**, **PayPal**, **Braintree**, **WorldPay**, **Amazon Pay**, **Mollie**, **Quickpay**, **Revolut** | Yes / Yes | Native gateway Refund APIs |
 | **Buckaroo**, **Nets Easy (Nexi)**, **Opayo (Elavon)**, **Kustom**, **Klarna (Direct)** | Yes / Yes | Native gateway Refund APIs |
 | **Shop Pay** | Yes / Yes | Shopify Admin GraphQL `refundCreate`; requires `adminAccessToken` (`read_orders`, `write_orders`) |
 | **Gift Card** | Yes / Yes | Credits back via `IGiftCardService.RefundToGiftCardAsync` (reactivates unexpired `Depleted` cards) |
 | **Manual / Purchase Order** | Yes / Yes | Accounting record only (no gateway call) |
-| **Amazon Pay** | **No / No** | Refund in Amazon Pay Dashboard, then record a manual refund |
 | **Zero-Value (`zero`)** | **No / No** | `$0` order—nothing to refund |
 
 ## Processing, Previewing &amp; Recording Refunds in C#
@@ -53,7 +52,7 @@ var result = await paymentService.ProcessRefundAsync(new ProcessRefundParameters
 // 3. Record externally processed refund (no gateway call; publishes PaymentRefundedNotification)
 var manual = await paymentService.RecordManualRefundAsync(new RecordManualRefundParameters
 {
-    PaymentId = originalPaymentId, Amount = 50.00m, Reason = "Refunded via Amazon Pay Dashboard"
+    PaymentId = originalPaymentId, Amount = 50.00m, Reason = "Refunded externally via bank transfer"
 }, ct);
 ```
 

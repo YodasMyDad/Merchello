@@ -108,7 +108,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
 - **Backend-Frontend Contract:** backend is source of truth — use DTO `statusLabel`/`statusCssClass`, preview APIs for math, mirror C# field names, never `.toFixed()` (use `formatCurrency`/`formatNumber` from `@shared/utils/formatting.js`). Frontend validation is UX-only.
 - **Lit & Backoffice:** one element per file, `PascalCase` classes, prefixed `kebab-case` tags, typed `@property`/`@state`, error/loading first in `render()`, typed custom event `detail`, never `innerHTML`. Naming: `{Feature}ModalData`, `{Feature}ModalValue`, `{Event}Detail`. Follow `docs/internal/backoffice-ui.md`.
 - **Checkout & Widget Asset Pipeline (CRITICAL):** runtime URLs must stay stable and unhashed:
-  - `npm run build:checkout` (`Client/src/checkout/*`, Light-DOM Lit + TS + DOMPurify, zero CDN) → `/App_Plugins/Merchello/js/checkout/checkout-app.js`, 10 IIFE `adapters/*.js`, `css/checkout.css`.
+  - `npm run build:checkout` (`Client/src/checkout/*`, Light-DOM Lit + TS + DOMPurify, zero CDN) → `/App_Plugins/Merchello/js/checkout/checkout-app.js`, 11 IIFE `adapters/*.js`, `css/checkout.css`.
   - `npm run build:widgets` (`Client/src/storefront-widgets/*`) → `/App_Plugins/Merchello/js/storefront/{account-portal,mini-cart}.js`.
   - `npm run build:backoffice` → hashed backoffice bundle + copies `Client/public/` (`analytics.js`, `confirmation.js`, `post-purchase.js`, `img/*`).
 - **Testing:** unit-test pure functions + component tests for critical UI (`npm run test:run`).

@@ -203,7 +203,7 @@ Never fork `Merchello.Core` or `Merchello`; keep all customizations in your web 
     #### `Merchello/` (Web Layer) Layout
 
     - `App_Plugins/Merchello/Views/`: built-in Checkout & Email Razor views.
-    - `Client/src/`: backoffice UI (`bundle.manifests.ts`, `ai/`, `automate/`), Light-DOM Lit `checkout/` + 10 IIFE adapters, `storefront-widgets/` (`account-portal`, `mini-cart`), and `public/` static scripts → compiled to `wwwroot/App_Plugins/Merchello/`.
+    - `Client/src/`: backoffice UI (`bundle.manifests.ts`, `ai/`, `automate/`), Light-DOM Lit `checkout/` + 11 IIFE adapters, `storefront-widgets/` (`account-portal`, `mini-cart`), and `public/` static scripts → compiled to `wwwroot/App_Plugins/Merchello/`.
     - `Authorization/`, `Composers/`, `Controllers/` (backoffice `/umbraco/api/v1`, 13 storefront OpenAPI controllers, webhooks, UCP, MCP), `DependencyInjection/MerchelloBuilderExtensions.{Configuration,Host,HttpClients,Services,BackgroundJobs,Notifications,Mcp}.cs`, `Email/`, `Extensions/`, `Factories/`, `Filters/`, `Middleware/`, `Models/`, `Presence/`, `Routing/`, `Services/`, `Startup.cs`.
 
 ## Next Steps

@@ -24,10 +24,10 @@ Zero JavaScript or Razor changes are required:
 
 | Provider | Express Methods | Integration & Setup |
 |----------|-----------------|---------------------|
-| **Stripe** | `applepay`, `googlepay`, `link`, `amazonpay`, `paypal`, `klarna` | Stripe Express Checkout Element (`stripe-express-adapter.js`). Configure API keys; verify Apple Pay domain in Stripe Dashboard. |
-| **PayPal** | `paypal` | PayPal Buttons SDK (`paypal-unified-adapter.js`). Configure Client ID & Secret (`paylater` is non-express). |
-| **Braintree** | `paypal`, `applepay`, `googlepay`, `venmo` | Braintree Web SDK (`braintree-express-adapter.js`). Enable wallets in Braintree Control Panel (Apple Pay needs Apple developer setup; Venmo is US mobile). |
-| **WorldPay** | `applepay`, `googlepay` | WorldPay express adapter (`worldpay-express-adapter.js`). Configure credentials + `appleMerchantId` / `googleMerchantId`; Apple Pay uses server-side merchant validation. |
+| **Stripe** | `applepay`, `googlepay`, `link` | Stripe Express Checkout Element (`stripe-express-adapter.js`, `js.stripe.com/endive/stripe.js`). Configure API keys; verify Apple Pay domain in Stripe Dashboard. |
+| **PayPal** | `paypal` | PayPal Buttons SDK (`paypal-unified-adapter.js`). Configure Client ID & Secret (`paylater` is non-express; shipping/tax updates patch PayPal orders via `POST /paypal/patch-order`). |
+| **Braintree** | `paypal`, `applepay`, `googlepay`, `venmo` | Braintree Web SDK `3.148.0` (`braintree-express-adapter.js`). Enable wallets in Braintree Control Panel (Apple Pay needs Apple developer setup; production Google Pay needs `googleMerchantId`; Venmo is US mobile). |
+| **WorldPay** | `applepay`, `googlepay` | WorldPay express adapter (`worldpay-express-adapter.js`). Configure credentials + `appleMerchantId` + Apple Pay mTLS PEM cert/key / `googleMerchantId` + `googlePayBusinessMerchantId`. |
 
 *Standalone `amazonpay` uses `PaymentIntegrationType.Redirect` (`IsExpressCheckout = false`). Enable Amazon Pay via **Stripe** for an express wallet button.*
 
@@ -46,7 +46,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
   "decimalPlaces": 2, "countryCode": "GB",
   "methods": [{
     "providerAlias": "stripe", "methodAlias": "applepay", "displayName": "Apple Pay", "methodType": "apple-pay",
-    "sdkUrl": "https://js.stripe.com/clover/stripe.js",
+    "sdkUrl": "https://js.stripe.com/endive/stripe.js",
     "adapterUrl": "/App_Plugins/Merchello/js/checkout/adapters/stripe-express-adapter.js",
     "sdkConfig": { "publishableKey": "pk_...", "mode": "payment", "amount": 9999, "currency": "gbp", "walletType": "applePay" }
   }]
@@ -58,8 +58,9 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 - **`POST /express/quote`:** Non-mutating multi-warehouse shipping and tax quote when the shopper changes shipping address inside the wallet sheet.
 - **`POST /express-payment-intent`:** Creates a Stripe or PayPal express intent (`{ "providerAlias", "methodAlias", "amount": null, "currency": null, "returnUrl": null, "cancelUrl": null }`; optional `amount`/`currency` default to basket, optional absolute `returnUrl`/`cancelUrl` override defaults for SPAs).
 - **`POST /{providerAlias}/create-order`:** Creates an external widget order (e.g. PayPal Buttons, Shop Pay), honours optional SPA `returnUrl`/`cancelUrl`, returns `orderId` and `invoiceId`.
-- **`POST /{providerAlias}/capture-order`:** Captures an approved widget order (`invoiceId` optional—resolves from active checkout session), returns `CaptureWidgetOrderResultDto` including `hasPostPurchaseOffers`.
-- **`POST /worldpay/apple-pay-validate`:** Server-side Apple Pay `onvalidatemerchant` proxy (`{ "validationUrl", "displayName"? }`, rejects hosts not ending in `.apple.com`).
+- **`POST /{providerAlias}/capture-order`:** Captures an approved widget order (`invoiceId` optional—resolves from active checkout session; supports `idempotencyKey`), returns `CaptureWidgetOrderResultDto` including `hasPostPurchaseOffers`, `isPending`, and `requiresAction`.
+- **`POST /paypal/patch-order`:** Re-quotes shipping and tax server-side and patches an active PayPal Express v2 order during `onShippingAddressChange` / `onShippingOptionsChange`.
+- **`POST /worldpay/apple-pay-validate`:** Direct Apple Pay mTLS `onvalidatemerchant` validation (`{ "validationUrl", "displayName"? }`, strictly requires HTTPS and Apple's official Apple Pay gateway host allowlist).
 
 ### 3. Complete Order & Capture (`POST /express`)
 
