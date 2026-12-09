@@ -72,6 +72,11 @@ public class McpToolRegistry(IEnumerable<IMcpTool> tools) : IMcpToolRegistry
             }
         }
 
+        if (auth.ToolFilter != null && !auth.ToolFilter.Matches(tool, out denialReason))
+        {
+            return false;
+        }
+
         return true;
     }
 }

@@ -27,10 +27,10 @@ Use this skill when setting up, integrating, or extending **Merchello** (`Umbrac
 When both servers are connected (see `references/umbraco-mcp-pairing.md`):
 
 - **`@umbraco-cms/mcp-dev`** owns CMS schema/content: Document Types, Element Types (custom product properties), Data Types, Media, and CMS pages.
-- **`/merchello/mcp`** owns commerce setup (all writes are human-approved Backoffice staging):
-  1. Audit with `get_setup_status`, `get_store_settings`, `list_health_checks`.
-  2. Stage store/tax/shipping config with `stage_store_setup`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup` → hand the developer the Backoffice diff link to confirm (`APPLY SETUP`).
-  3. Stage catalog CSV/JSON imports with `stage_product_import` (+ `get_datasync_session_grid`, `apply_datasync_autofix`, `patch_datasync_session`) → developer reviews and clicks **Commit**.
+- **`/merchello/mcp`** owns commerce setup (MCP `2025-11-25`, 91 tools, 9 resources, 5 resource templates, 11 prompts; filter per request via `?modes=onboarding,catalog`, `?collections=...`, `?slices=...`, `?readonly=true`, and target multi-store via `X-Merchello-Store`; all writes are human-approved Backoffice staging):
+  1. Audit with `get_setup_status`, `get_store_settings`, `list_stores`, `list_health_checks`, `export_store_config`.
+  2. Stage store/tax/shipping/markets config with `stage_store_setup`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_manage_market`, `stage_manage_price_list` → hand the developer the Backoffice diff link to confirm (track status with `list_proposals` / `get_proposal`).
+  3. Stage catalog CSV/JSON imports with `stage_product_import` (+ `get_datasync_session_grid`, `apply_datasync_autofix`, `patch_datasync_session`), product bundles via `stage_product_bundle`, and multi-language translations via `stage_product_translation` → developer reviews and approves in Backoffice.
   4. Configure gateways via `stage_provider_handoff` with non-sensitive fields only → developer enters secrets directly in Backoffice password inputs.
 
 ### 3. Build Storefront Views or Headless SPA

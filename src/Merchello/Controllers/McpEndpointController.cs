@@ -12,7 +12,9 @@ using Microsoft.Extensions.Options;
 namespace Merchello.Controllers;
 
 /// <summary>
-/// Stateless Streamable HTTP MCP endpoint (<c>POST /merchello/mcp</c>, MCP <c>2025-03-26</c> / <c>2025-06-18</c>).
+/// Stateless Streamable HTTP MCP endpoint (<c>POST /merchello/mcp</c>, MCP <c>2025-03-26</c> / <c>2025-06-18</c> / <c>2025-11-25</c>).
+/// Supports optional Umbraco-MCP-style tool filtering via query params (<c>?modes=</c>, <c>?collections=</c>,
+/// <c>?excludeCollections=</c>, <c>?slices=</c>, <c>?excludeSlices=</c>, <c>?readonly=true</c>) or <c>X-Merchello-Mcp-*</c> headers.
 /// Off by default behind double kill-switch (<c>Merchello:Mcp:AllowEnable</c> AND <c>MerchelloStore.Mcp.Enabled</c>).
 /// </summary>
 [ApiController]
@@ -146,10 +148,12 @@ public class McpEndpointController(
 
         var requestId = HttpContext?.TraceIdentifier ?? Guid.NewGuid().ToString("N");
         var clientVersion = Request.Headers["MCP-Protocol-Version"].FirstOrDefault();
+        var toolFilter = ParseToolFilterFromRequest();
+        var authContext = authOutcome.Context!.WithToolFilter(toolFilter);
 
         var dispatchResult = await dispatcher.DispatchAsync(
             rawBody,
-            authOutcome.Context!,
+            authContext,
             baseUrl,
             requestId,
             clientVersion,
@@ -176,11 +180,25 @@ public class McpEndpointController(
         };
     }
 
+    private McpToolFilter? ParseToolFilterFromRequest() =>
+        McpToolFilter.Parse(
+            modes: [Request.Query["modes"].ToString(), Request.Headers["X-Merchello-Mcp-Modes"].ToString()],
+            includeCollections: [Request.Query["collections"].ToString(), Request.Headers["X-Merchello-Mcp-Collections"].ToString()],
+            excludeCollections: [Request.Query["excludeCollections"].ToString(), Request.Headers["X-Merchello-Mcp-Exclude-Collections"].ToString()],
+            includeSlices: [Request.Query["slices"].ToString(), Request.Headers["X-Merchello-Mcp-Slices"].ToString()],
+            excludeSlices: [Request.Query["excludeSlices"].ToString(), Request.Headers["X-Merchello-Mcp-Exclude-Slices"].ToString()],
+            readOnlyValues: [Request.Query["readonly"].ToString(), Request.Headers["X-Merchello-Mcp-Readonly"].ToString()]);
+
     private void ApplyCorsHeaders()
     {
         Response.Headers.AccessControlAllowOrigin = "*";
         Response.Headers.AccessControlAllowMethods = "POST, DELETE, OPTIONS";
-        Response.Headers.AccessControlAllowHeaders = "Authorization, Content-Type, MCP-Protocol-Version, Accept";
+        Response.Headers.AccessControlAllowHeaders =
+            "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Accept, X-Merchello-Store, " +
+            "X-Merchello-Mcp-Modes, X-Merchello-Mcp-Collections, X-Merchello-Mcp-Exclude-Collections, " +
+            "X-Merchello-Mcp-Slices, X-Merchello-Mcp-Exclude-Slices, X-Merchello-Mcp-Readonly";
+        Response.Headers.AccessControlExposeHeaders =
+            "MCP-Protocol-Version, X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset";
         Response.Headers.AccessControlMaxAge = "86400";
     }
 

@@ -14,6 +14,8 @@ public class McpSelfTestResultDto
 
     public int ResourceCount { get; set; }
 
+    public int ResourceTemplateCount { get; set; }
+
     public int PromptCount { get; set; }
 
     public string? ErrorMessage { get; set; }

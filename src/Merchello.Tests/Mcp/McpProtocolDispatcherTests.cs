@@ -83,7 +83,7 @@ public class McpProtocolDispatcherTests : IClassFixture<ServiceTestFixture>
             auth, "https://shop.example.com", "req-4", "2025-03-26");
         using (var doc = JsonDocument.Parse(promptsList.JsonBody!))
         {
-            doc.RootElement.GetProperty("result").GetProperty("prompts").GetArrayLength().ShouldBe(8);
+            doc.RootElement.GetProperty("result").GetProperty("prompts").GetArrayLength().ShouldBe(11);
         }
 
         var promptGet = await dispatcher.DispatchAsync(
@@ -248,12 +248,13 @@ public class McpProtocolDispatcherTests : IClassFixture<ServiceTestFixture>
         var probe = await dispatcher.RunSelfTestProbeAsync(user.Object, "https://shop.example.com");
 
         probe.Succeeded.ShouldBeTrue();
-        probe.ProtocolVersion.ShouldBe(McpProtocolConstants.DefaultProtocolVersion);
+        probe.ProtocolVersion.ShouldBe(McpProtocolConstants.LatestProtocolVersion);
         probe.ServerName.ShouldBe("merchello");
         probe.ToolCount.ShouldBe(2);
         probe.ResourceCount.ShouldBeGreaterThan(0);
-        probe.PromptCount.ShouldBe(8);
-        probe.Steps.Count.ShouldBeGreaterThanOrEqualTo(4);
+        probe.ResourceTemplateCount.ShouldBeGreaterThan(0);
+        probe.PromptCount.ShouldBe(11);
+        probe.Steps.Count.ShouldBeGreaterThanOrEqualTo(5);
     }
 
     [Fact]

@@ -762,14 +762,16 @@ public class McpProposalService(
         using var scope = efCoreScopeProvider.CreateScope();
         var (hourlyExecutions, dailyAffected) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var hourly = await db.McpActionProposals
+            var storeProposals = db.McpActionProposals
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, p => p.StoreId);
+
+            var hourly = await storeProposals
                 .CountAsync(p => p.Status == McpProposalStatus.Executed &&
                                  p.ExecutedAtUtc != null &&
                                  p.ExecutedAtUtc >= oneHourAgo, ct);
 
-            var dailyRows = await db.McpActionProposals
-                .AsNoTracking()
+            var dailyRows = await storeProposals
                 .Where(p => p.Status == McpProposalStatus.Executed &&
                             p.ExecutedAtUtc != null &&
                             p.ExecutedAtUtc >= oneDayAgo)
@@ -860,7 +862,8 @@ public class McpProposalService(
             ExpiresAtUtc = entity.ExpiresAtUtc,
             IsExpired = effectiveStatus == McpProposalStatus.Expired,
             DateCreatedUtc = entity.DateCreatedUtc,
-            ExecutedAtUtc = entity.ExecutedAtUtc
+            ExecutedAtUtc = entity.ExecutedAtUtc,
+            RequiredPermissions = DeserializeStringList(entity.RequiredPermissionsJson)
         };
     }
 
