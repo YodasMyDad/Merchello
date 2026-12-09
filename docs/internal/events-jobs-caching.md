@@ -18,7 +18,7 @@ All notifications carry a `State` dictionary for passing data between handlers o
 | Priority | Handler | Subscribed Notifications |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default)* | Default business logic; Umbraco startup/security handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`) |
+| 1000 | *(default)* | Default business logic; Umbraco startup/security/cache handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification` (creates download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `InvoiceSavedNotification` (deletes never-abandoned Active rows; converts genuinely abandoned checkout and suppresses sibling open carts) |
 | 1500 | `DraftOrderCheckoutCompletionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (completes linked `DraftOrder` and revokes payment link token when `/checkout/draft/{token}` invoice settles) |
