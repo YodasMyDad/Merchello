@@ -1,7 +1,8 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Net;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Stripe;
@@ -10,12 +11,14 @@ using Stripe.Tax;
 namespace Merchello.Core.Tax.Providers.BuiltIn;
 
 /// <summary>
-/// Tax provider that uses the Stripe Tax API for real-time tax calculation.
+/// Tax provider that uses the Stripe Tax API for real-time tax calculation
+/// and optional Tax Transaction recording/reversal.
 /// </summary>
 public class StripeTaxProvider(
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null,
-    ILogger<StripeTaxProvider>? logger = null) : TaxProviderBase, IDisposable
+    ILogger<StripeTaxProvider>? logger = null,
+    TimeProvider? timeProvider = null) : TaxProviderBase, ITaxTransactionLifecycleProvider, IDisposable
 {
     private const string HttpClientName = "StripeTax";
     private const string DefaultTaxCodeValue = "txcd_99999999";
@@ -24,6 +27,8 @@ public class StripeTaxProvider(
     private const string ExclusiveTaxBehaviorValue = "exclusive";
     private const string InclusiveTaxBehaviorValue = "inclusive";
     private const string ShippingOnlyPlaceholderReference = "__shipping_only__";
+    private const int MaxReferenceLength = 500;
+    private const double MaxTaxDateWindowDays = 30d; // Stripe Tax allows +/- 31 days; 30 days gives safe clock-skew margin.
 
     /// <summary>
     /// Stripe backwards-compatible zero-decimal currencies that must be passed as whole units * 100 (ending in 00).
@@ -34,11 +39,20 @@ public class StripeTaxProvider(
         "ISK"
     };
 
+    private static readonly HashSet<string> EuVatPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES",
+        "EU", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU",
+        "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "XI"
+    };
+
     private readonly ICurrencyService _currencyService = currencyService ?? throw new ArgumentNullException(nameof(currencyService));
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
     private readonly ILogger<StripeTaxProvider>? _logger = logger;
-    private readonly Lazy<HttpClient> _fallbackHttpClient = new(() => new HttpClient());
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly Lock _httpClientLock = new();
 
+    private HttpClient? _fallbackHttpClient;
     private volatile StripeTaxConfig? _config;
     private volatile string? _configurationError;
     private int _disposed;
@@ -55,9 +69,10 @@ public class StripeTaxProvider(
             ## Stripe Tax Setup Instructions
 
             1. Enable **Stripe Tax** in your Stripe Dashboard under **Settings → Tax** and configure your **Head Office** address and active tax registrations.
-            2. Go to **Developers → API keys** and copy your **Secret key** (`sk_test_...` for testing or `sk_live_...` for production).
+            2. Go to **Developers → API keys** and copy your **Secret key** (`sk_test_...` for testing or `sk_live_...` for production) or a **Restricted key** (`rk_...`) with Tax permissions.
             3. Optionally map Merchello **Tax Groups** to Stripe Tax product codes (for example `txcd_99999999` for general tangible goods, `txcd_10000000` for electronically supplied services, or `txcd_92010001` for shipping).
-            4. Click **Test Connection** to verify your API key and confirm your Stripe Tax status is `active`.
+            4. Enable **Record Tax Transactions** if you want Merchello to record finalized transactions (`create_from_calculation`) when invoices are paid and reverse them on refunds. Leave disabled if Stripe Checkout or Stripe Billing automatic tax is already recording transactions on your behalf.
+            5. Click **Test Provider** to verify your API key, confirm your Stripe Tax status is `active`, and check active tax registrations.
             """,
         IconSvg: ProviderBrandLogoCatalog.Stripe
     );
@@ -72,7 +87,7 @@ public class StripeTaxProvider(
             {
                 Key = "apiKey",
                 Label = "Secret API Key",
-                Description = "Your Stripe Secret API Key (starts with sk_test_ for test mode or sk_live_ for live mode)",
+                Description = "Your Stripe Secret API Key (sk_test_... / sk_live_...) or Restricted Key (rk_...)",
                 FieldType = ConfigurationFieldType.Password,
                 IsRequired = true,
                 IsSensitive = true,
@@ -109,6 +124,15 @@ public class StripeTaxProvider(
             },
             new ProviderConfigurationField
             {
+                Key = "recordTransactions",
+                Label = "Record Tax Transactions",
+                Description = "Automatically record Stripe Tax transactions when invoices are paid and create reversals on refunds (enable only if not using Stripe Checkout/Billing automatic tax)",
+                FieldType = ConfigurationFieldType.Checkbox,
+                IsRequired = false,
+                DefaultValue = "false"
+            },
+            new ProviderConfigurationField
+            {
                 Key = "enableLogging",
                 Label = "Enable API Logging",
                 Description = "Log Stripe Tax API calls for debugging (not recommended for production)",
@@ -142,8 +166,17 @@ public class StripeTaxProvider(
             return;
         }
 
+        if (apiKey.StartsWith("pk_", StringComparison.OrdinalIgnoreCase))
+        {
+            _configurationError = "Stripe Tax requires a Secret API Key (sk_test_... / sk_live_...) or Restricted Key (rk_...), not a publishable key.";
+            _config = null;
+            _logger?.LogWarning("Stripe Tax provider configuration rejected a publishable API key.");
+            return;
+        }
+
         var defaultTaxCode = NullIfWhiteSpace(configuration.GetValue("defaultTaxCode")) ?? DefaultTaxCodeValue;
         var shippingTaxCode = NullIfWhiteSpace(configuration.GetValue("shippingTaxCode")) ?? DefaultShippingTaxCodeValue;
+        var recordTransactions = bool.TryParse(configuration.GetValue("recordTransactions"), out var parsedRecord) && parsedRecord;
         var enableLogging = bool.TryParse(configuration.GetValue("enableLogging"), out var parsedLogging) && parsedLogging;
         var taxGroupMappings = ParseTaxGroupMappings(configuration.GetValue("taxGroupMappings"));
 
@@ -152,6 +185,7 @@ public class StripeTaxProvider(
             ApiKey: apiKey,
             DefaultTaxCode: defaultTaxCode,
             ShippingTaxCode: shippingTaxCode,
+            RecordTransactions: recordTransactions,
             EnableLogging: enableLogging,
             TaxGroupMappings: taxGroupMappings);
     }
@@ -176,12 +210,16 @@ public class StripeTaxProvider(
             if (string.Equals(settings.Status, "active", StringComparison.OrdinalIgnoreCase))
             {
                 var mode = IsTestModeKey(config.ApiKey) ? "Test" : "Live";
-                return TaxProviderValidationResult.Valid(new Dictionary<string, string>
+                var details = new Dictionary<string, string>
                 {
                     ["Status"] = settings.Status ?? "active",
                     ["HeadOfficeCountry"] = settings.HeadOffice?.Address?.Country ?? "Not set",
-                    ["Mode"] = mode
-                });
+                    ["Mode"] = mode,
+                    ["RecordTransactions"] = config.RecordTransactions ? "Enabled" : "Disabled"
+                };
+
+                await EnrichWithActiveRegistrationsAsync(stripeClient, details, cancellationToken);
+                return TaxProviderValidationResult.Valid(details);
             }
 
             if (string.Equals(settings.Status, "pending", StringComparison.OrdinalIgnoreCase))
@@ -197,6 +235,10 @@ public class StripeTaxProvider(
 
             return TaxProviderValidationResult.Invalid(
                 $"Stripe Tax settings returned unexpected status '{settings.Status ?? "unknown"}'. Please check your Stripe Tax configuration in the Stripe Dashboard.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (StripeException ex)
         {
@@ -237,6 +279,7 @@ public class StripeTaxProvider(
         }
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        var destinationCountry = request.ShippingAddress.CountryCode.Trim().ToUpperInvariant();
         var stripeLineItems = new List<CalculationLineItemOptions>();
 
         for (var i = 0; i < request.LineItems.Count; i++)
@@ -302,18 +345,38 @@ public class StripeTaxProvider(
             });
         }
 
+        var customerDetails = new CalculationCustomerDetailsOptions
+        {
+            Address = MapAddress(request.ShippingAddress),
+            AddressSource = "shipping",
+            TaxabilityOverride = request.IsTaxExempt ? "customer_exempt" : "none"
+        };
+
+        var resolvedTaxId = TryResolveStripeTaxId(request.TaxExemptionNumber, destinationCountry);
+        if (resolvedTaxId != null)
+        {
+            customerDetails.TaxIds = [resolvedTaxId];
+        }
+
+        CalculationShipFromDetailsOptions? shipFromDetails = null;
+        if (CanSendShipFromAddress(request.OriginAddress))
+        {
+            shipFromDetails = new CalculationShipFromDetailsOptions
+            {
+                Address = MapAddress(request.OriginAddress!)
+            };
+        }
+
+        var taxDate = ResolveSafeStripeTaxDate(request.TransactionDate);
+
         var options = new CalculationCreateOptions
         {
             Currency = currencyCode.ToLowerInvariant(),
-            CustomerDetails = new CalculationCustomerDetailsOptions
-            {
-                Address = MapAddress(request.ShippingAddress),
-                AddressSource = "shipping",
-                TaxabilityOverride = request.IsTaxExempt ? "customer_exempt" : "none"
-            },
+            CustomerDetails = customerDetails,
+            ShipFromDetails = shipFromDetails,
             LineItems = stripeLineItems,
             ShippingCost = shippingCost,
-            TaxDate = request.TransactionDate,
+            TaxDate = taxDate,
             Expand = ["line_items"]
         };
 
@@ -322,10 +385,12 @@ public class StripeTaxProvider(
             if (config.EnableLogging)
             {
                 _logger?.LogDebug(
-                    "Sending Stripe Tax calculation for {LineCount} line(s) in {CurrencyCode} to {CountryCode}.",
+                    "Sending Stripe Tax calculation for {LineCount} line(s) in {CurrencyCode} to {CountryCode} (HasShipFrom={HasShipFrom}, HasTaxId={HasTaxId}).",
                     stripeLineItems.Count,
                     currencyCode,
-                    request.ShippingAddress.CountryCode);
+                    destinationCountry,
+                    shipFromDetails != null,
+                    resolvedTaxId != null);
             }
 
             var stripeClient = CreateStripeClient(config);
@@ -374,13 +439,18 @@ public class StripeTaxProvider(
             if (config.EnableLogging)
             {
                 _logger?.LogDebug(
-                    "Stripe Tax calculation {CalculationId} completed with exclusiveTax={ExclusiveTax}, lineItems={LineItemCount}.",
+                    "Stripe Tax calculation {CalculationId} completed with exclusiveTax={ExclusiveTax}, inclusiveTax={InclusiveTax}, lineItems={LineItemCount}.",
                     calculation.Id,
                     calculation.TaxAmountExclusive,
+                    calculation.TaxAmountInclusive,
                     allStripeLineItems.Count);
             }
 
             return MapCalculationResult(request, calculation, allStripeLineItems, currencyCode, config.EnableLogging);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (StripeException ex)
         {
@@ -401,6 +471,171 @@ public class StripeTaxProvider(
         {
             _logger?.LogWarning(ex, "Stripe Tax calculation failed: {ErrorMessage}", ex.Message);
             return TaxCalculationResult.Failed($"Stripe Tax calculation failed: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<TaxTransactionLifecycleResult> CommitTransactionAsync(
+        TaxTransactionCommitRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var config = _config;
+        if (config == null || !config.RecordTransactions)
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var calculationId = NullIfWhiteSpace(request.TransactionId);
+        if (string.IsNullOrWhiteSpace(calculationId) ||
+            !calculationId.StartsWith("taxcalc_", StringComparison.OrdinalIgnoreCase))
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var reference = Truncate(NullIfWhiteSpace(request.InvoiceNumber) ?? request.InvoiceId.ToString("N"), MaxReferenceLength)!;
+
+        try
+        {
+            var stripeClient = CreateStripeClient(config);
+            var transactionService = new TransactionService(stripeClient);
+            var transaction = await transactionService.CreateFromCalculationAsync(
+                new TransactionCreateFromCalculationOptions
+                {
+                    Calculation = calculationId,
+                    Reference = reference
+                },
+                cancellationToken: cancellationToken);
+
+            return TaxTransactionLifecycleResult.Succeeded(transaction.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (StripeException ex)
+        {
+            var errorMessage = ex.StripeError?.Message ?? ex.Message;
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction recording failed: {errorMessage}");
+        }
+        catch (Exception ex)
+        {
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction recording failed: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<TaxTransactionLifecycleResult> VoidTransactionAsync(
+        TaxTransactionVoidRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var config = _config;
+        if (config == null || !config.RecordTransactions)
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var transactionId = NullIfWhiteSpace(request.TransactionId);
+        // Only recorded Stripe Tax transactions (tax_*) require reversal; calculations (taxcalc_*) expire naturally.
+        if (string.IsNullOrWhiteSpace(transactionId) ||
+            !transactionId.StartsWith("tax_", StringComparison.OrdinalIgnoreCase))
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var reference = Truncate($"{request.InvoiceNumber}-void", MaxReferenceLength)!;
+
+        try
+        {
+            var stripeClient = CreateStripeClient(config);
+            var transactionService = new TransactionService(stripeClient);
+            var reversal = await transactionService.CreateReversalAsync(
+                new TransactionCreateReversalOptions
+                {
+                    Mode = "full",
+                    OriginalTransaction = transactionId,
+                    Reference = reference
+                },
+                cancellationToken: cancellationToken);
+
+            return TaxTransactionLifecycleResult.Succeeded(reversal.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (StripeException ex)
+        {
+            var errorMessage = ex.StripeError?.Message ?? ex.Message;
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction void/reversal failed: {errorMessage}");
+        }
+        catch (Exception ex)
+        {
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction void/reversal failed: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<TaxTransactionLifecycleResult> RefundTransactionAsync(
+        TaxTransactionRefundRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var config = _config;
+        if (config == null || !config.RecordTransactions)
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var transactionId = NullIfWhiteSpace(request.OriginalTransactionId);
+        if (string.IsNullOrWhiteSpace(transactionId) ||
+            !transactionId.StartsWith("tax_", StringComparison.OrdinalIgnoreCase) ||
+            request.RefundAmount <= 0m)
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        var isFull = request.IsFullRefund ||
+                     (request.OriginalInvoiceTotal > 0m && request.RefundAmount >= request.OriginalInvoiceTotal);
+
+        var options = new TransactionCreateReversalOptions
+        {
+            Mode = isFull ? "full" : "partial",
+            OriginalTransaction = transactionId,
+            Reference = Truncate(request.RefundReference, MaxReferenceLength)!
+        };
+
+        if (!isFull)
+        {
+            var minorUnits = ConvertToStripeAmount(request.RefundAmount, currencyCode);
+            if (minorUnits <= 0)
+            {
+                return TaxTransactionLifecycleResult.NotApplicable();
+            }
+
+            // Stripe Tax partial reversals require a negative tax-inclusive flat_amount in smallest currency units.
+            options.FlatAmount = -minorUnits;
+        }
+
+        try
+        {
+            var stripeClient = CreateStripeClient(config);
+            var transactionService = new TransactionService(stripeClient);
+            var reversal = await transactionService.CreateReversalAsync(options, cancellationToken: cancellationToken);
+
+            return TaxTransactionLifecycleResult.Succeeded(reversal.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (StripeException ex)
+        {
+            var errorMessage = ex.StripeError?.Message ?? ex.Message;
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax reversal failed: {errorMessage}");
+        }
+        catch (Exception ex)
+        {
+            return TaxTransactionLifecycleResult.Failed($"Stripe Tax reversal failed: {ex.Message}");
         }
     }
 
@@ -439,6 +674,230 @@ public class StripeTaxProvider(
         }
 
         return _currencyService.FromMinorUnits(amount, normalized);
+    }
+
+    /// <summary>
+    /// Resolves a recognized international B2B tax/VAT identifier into a Stripe Tax <c>customer_details.tax_ids</c> entry.
+    /// Returns null for unrecognized strings (such as US state resale certificate numbers) so Stripe never rejects the request.
+    /// </summary>
+    internal static CalculationCustomerDetailsTaxIdOptions? TryResolveStripeTaxId(
+        string? rawTaxId,
+        string? destinationCountry)
+    {
+        var trimmed = NullIfWhiteSpace(rawTaxId);
+        if (trimmed == null)
+        {
+            return null;
+        }
+
+        var compact = trimmed.Replace(" ", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .Replace(".", string.Empty, StringComparison.Ordinal)
+            .ToUpperInvariant();
+
+        if (compact.Length >= 6 && char.IsLetter(compact[0]) && char.IsLetter(compact[1]))
+        {
+            var prefix = compact[..2];
+            var rest = compact[2..];
+
+            if (EuVatPrefixes.Contains(prefix) && rest.Any(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "eu_vat",
+                    Value = compact
+                };
+            }
+
+            if (prefix == "GB" && rest.Length is 9 or 12 or 5 && rest.Any(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "gb_vat",
+                    Value = compact
+                };
+            }
+
+            if (prefix == "CH" && rest.Any(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "ch_vat",
+                    Value = trimmed
+                };
+            }
+
+            if (prefix == "NO" && rest.Any(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "no_vat",
+                    Value = compact
+                };
+            }
+
+            if (prefix == "AU" && rest.Length == 11 && rest.All(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "au_abn",
+                    Value = rest
+                };
+            }
+
+            if (prefix == "NZ" && rest.Length is 8 or 9 && rest.All(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "nz_gst",
+                    Value = rest
+                };
+            }
+
+            if (prefix == "CA" && rest.Length is 9 or 15 && rest[..9].All(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "ca_bn",
+                    Value = rest[..9]
+                };
+            }
+
+            if (prefix == "SG" && rest.Length >= 8 && rest.Any(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "sg_gst",
+                    Value = rest
+                };
+            }
+
+            if (prefix == "JP" && rest.Length == 13 && rest.All(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "jp_cn",
+                    Value = rest
+                };
+            }
+
+            if (prefix == "ZA" && rest.Length == 10 && rest.All(char.IsDigit))
+            {
+                return new CalculationCustomerDetailsTaxIdOptions
+                {
+                    Type = "za_vat",
+                    Value = rest
+                };
+            }
+        }
+
+        // Bare 11-digit Australian ABN when shipping to Australia.
+        if (string.Equals(destinationCountry, "AU", StringComparison.OrdinalIgnoreCase) &&
+            compact.Length == 11 &&
+            compact.All(char.IsDigit))
+        {
+            return new CalculationCustomerDetailsTaxIdOptions
+            {
+                Type = "au_abn",
+                Value = compact
+            };
+        }
+
+        return null;
+    }
+
+    private DateTime? ResolveSafeStripeTaxDate(DateTime? transactionDate)
+    {
+        if (!transactionDate.HasValue)
+        {
+            return null;
+        }
+
+        var raw = transactionDate.Value;
+        var utcDate = raw.Kind switch
+        {
+            DateTimeKind.Utc => raw,
+            DateTimeKind.Local => raw.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(raw, DateTimeKind.Utc)
+        };
+
+        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        var deltaDays = Math.Abs((utcNow - utcDate).TotalDays);
+        if (deltaDays > MaxTaxDateWindowDays)
+        {
+            _logger?.LogWarning(
+                "Requested TransactionDate {TransactionDateUtc:O} is outside Stripe Tax's allowed +/-31-day tax_date window; omitting tax_date so Stripe evaluates current rates.",
+                utcDate);
+            return null;
+        }
+
+        return utcDate;
+    }
+
+    private static bool CanSendShipFromAddress(Locality.Models.Address? originAddress)
+    {
+        if (originAddress == null || string.IsNullOrWhiteSpace(originAddress.CountryCode))
+        {
+            return false;
+        }
+
+        var country = originAddress.CountryCode.Trim().ToUpperInvariant();
+        // Stripe Tax requires postal_code on US ship_from_details addresses.
+        if (country == "US" && string.IsNullOrWhiteSpace(originAddress.PostalCode))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private async Task EnrichWithActiveRegistrationsAsync(
+        StripeClient stripeClient,
+        Dictionary<string, string> details,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var registrationService = new RegistrationService(stripeClient);
+            var registrations = await registrationService.ListAsync(
+                new RegistrationListOptions
+                {
+                    Status = "active",
+                    Limit = 100
+                },
+                cancellationToken: cancellationToken);
+
+            var data = registrations?.Data ?? [];
+            details["ActiveRegistrations"] = data.Count.ToString(CultureInfo.InvariantCulture);
+
+            if (data.Count > 0)
+            {
+                var countries = data
+                    .Select(r => r.Country)
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (countries.Count > 0)
+                {
+                    details["RegisteredCountries"] = string.Join(", ", countries);
+                }
+            }
+            else
+            {
+                details["Warning"] = "No active Stripe Tax registrations found. Stripe Tax will return 0 tax until at least one jurisdiction registration is active.";
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (StripeException ex)
+        {
+            // Restricted API keys may have tax calculation permissions without tax_registrations:read.
+            _logger?.LogDebug(ex, "Unable to list Stripe Tax registrations during validation (likely restricted key permissions).");
+        }
     }
 
     private TaxCalculationResult MapCalculationResult(
@@ -527,7 +986,7 @@ public class StripeTaxProvider(
             lineResults: lineResults,
             shippingTax: shippingTax,
             transactionId: calculation.Id,
-            isEstimated: request.IsEstimate);
+            isEstimated: false);
     }
 
     private static decimal CalculateEffectiveLineTaxRate(CalculationLineItem stripeLine)
@@ -639,7 +1098,7 @@ public class StripeTaxProvider(
             Line1 = NullIfWhiteSpace(address.AddressOne),
             Line2 = NullIfWhiteSpace(address.AddressTwo),
             City = NullIfWhiteSpace(address.TownCity),
-            State = NullIfWhiteSpace(address.CountyState?.RegionCode),
+            State = NullIfWhiteSpace(address.CountyState?.RegionCode)?.ToUpperInvariant(),
             PostalCode = NullIfWhiteSpace(address.PostalCode),
             Country = address.CountryCode!.Trim().ToUpperInvariant()
         };
@@ -658,44 +1117,49 @@ public class StripeTaxProvider(
     private static string? NullIfWhiteSpace(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
     private StripeClient CreateStripeClient(StripeTaxConfig config)
     {
-        var httpClient = _httpClientFactory?.CreateClient(HttpClientName) ?? _fallbackHttpClient.Value;
+        var httpClient = GetHttpClient();
         return new StripeClient(
             apiKey: config.ApiKey,
             httpClient: new SystemNetHttpClient(httpClient));
     }
 
-    private static Dictionary<string, string> ParseTaxGroupMappings(string? mappingsJson)
+    private HttpClient GetHttpClient()
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(mappingsJson))
+        if (_httpClientFactory != null)
         {
-            return result;
+            return _httpClientFactory.CreateClient(HttpClientName);
         }
 
-        try
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        lock (_httpClientLock)
         {
-            var rawMappings = JsonSerializer.Deserialize<Dictionary<string, string>>(mappingsJson);
-            if (rawMappings == null || rawMappings.Count == 0)
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            _fallbackHttpClient ??= new HttpClient(new SocketsHttpHandler
             {
-                return result;
-            }
-
-            foreach (var kvp in rawMappings)
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+            })
             {
-                if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
-                {
-                    result[kvp.Key.Trim()] = kvp.Value.Trim();
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore malformed mappings JSON and fall back to default tax code.
-        }
+                Timeout = TimeSpan.FromSeconds(30)
+            };
 
-        return result;
+            return _fallbackHttpClient;
+        }
     }
 
     private static string? ResolveMappedTaxCode(StripeTaxConfig config, Guid? taxGroupId)
@@ -718,9 +1182,10 @@ public class StripeTaxProvider(
 
         _config = null;
 
-        if (_fallbackHttpClient.IsValueCreated)
+        lock (_httpClientLock)
         {
-            _fallbackHttpClient.Value.Dispose();
+            _fallbackHttpClient?.Dispose();
+            _fallbackHttpClient = null;
         }
 
         GC.SuppressFinalize(this);
@@ -730,6 +1195,7 @@ public class StripeTaxProvider(
         string ApiKey,
         string DefaultTaxCode,
         string ShippingTaxCode,
+        bool RecordTransactions,
         bool EnableLogging,
         IReadOnlyDictionary<string, string> TaxGroupMappings);
 }

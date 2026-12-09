@@ -150,7 +150,7 @@ public class StripeTaxProviderTests
 
         var fields = (await provider.GetConfigurationFieldsAsync()).ToList();
 
-        fields.Count.ShouldBe(5);
+        fields.Count.ShouldBe(6);
         fields.ShouldAllBe(f => ModalSupportedFieldTypes.Contains(f.FieldType));
         fields.Any(f => f.Key == "taxBehavior").ShouldBeFalse();
 
@@ -176,10 +176,29 @@ public class StripeTaxProviderTests
         shippingTaxCode.DefaultValue.ShouldBe("txcd_92010001");
         shippingTaxCode.Placeholder.ShouldBe("txcd_92010001");
 
+        var recordTransactions = fields.Single(f => f.Key == "recordTransactions");
+        recordTransactions.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
+        recordTransactions.IsRequired.ShouldBeFalse();
+        recordTransactions.DefaultValue.ShouldBe("false");
+
         var enableLogging = fields.Single(f => f.Key == "enableLogging");
         enableLogging.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
         enableLogging.IsRequired.ShouldBeFalse();
         enableLogging.DefaultValue.ShouldBe("false");
+    }
+
+    [Fact]
+    public async Task ConfigureAsync_WithPublishableKey_RecordsValidationErrorAndRejects()
+    {
+        using var harness = CreateHarness();
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig("pk_test_123456"));
+
+        var validation = await harness.Provider.ValidateConfigurationAsync();
+        validation.IsValid.ShouldBeFalse();
+        validation.ErrorMessage.ShouldNotBeNull();
+        validation.ErrorMessage.ShouldContain("publishable");
+        harness.Handler.Requests.ShouldBeEmpty();
     }
 
     #endregion
@@ -230,24 +249,43 @@ public class StripeTaxProviderTests
     [Fact]
     public async Task ValidateConfigurationAsync_WhenActiveWithTestKey_ReturnsValidWithDetails()
     {
-        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
-            HttpStatusCode.OK,
-            """
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tax/registrations")
             {
-              "object": "tax.settings",
-              "status": "active",
-              "livemode": false,
-              "head_office": {
-                "address": {
-                  "country": "US",
-                  "state": "CA",
-                  "city": "San Francisco",
-                  "postal_code": "94111",
-                  "line1": "354 Oyster Point Blvd"
-                }
-              }
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """
+                    {
+                      "object": "list",
+                      "has_more": false,
+                      "data": [
+                        { "id": "taxreg_1", "object": "tax.registration", "country": "US", "status": "active" },
+                        { "id": "taxreg_2", "object": "tax.registration", "country": "GB", "status": "active" }
+                      ]
+                    }
+                    """));
             }
-            """)));
+
+            return Task.FromResult(JsonResponse(
+                HttpStatusCode.OK,
+                """
+                {
+                  "object": "tax.settings",
+                  "status": "active",
+                  "livemode": false,
+                  "head_office": {
+                    "address": {
+                      "country": "US",
+                      "state": "CA",
+                      "city": "San Francisco",
+                      "postal_code": "94111",
+                      "line1": "354 Oyster Point Blvd"
+                    }
+                  }
+                }
+                """));
+        });
 
         await harness.Provider.ConfigureAsync(CreateValidConfig("sk_test_abc123"));
 
@@ -258,11 +296,62 @@ public class StripeTaxProviderTests
         result.Details!["Status"].ShouldBe("active");
         result.Details["HeadOfficeCountry"].ShouldBe("US");
         result.Details["Mode"].ShouldBe("Test");
+        result.Details["ActiveRegistrations"].ShouldBe("2");
+        result.Details["RegisteredCountries"].ShouldBe("GB, US");
 
-        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests.Count.ShouldBe(2);
         harness.Handler.Requests[0].Method.ShouldBe(HttpMethod.Get);
         harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/v1/tax/settings");
         harness.Handler.Requests[0].AuthorizationHeader.ShouldBe("Bearer sk_test_abc123");
+        harness.Handler.Requests[1].Uri.AbsolutePath.ShouldBe("/v1/tax/registrations");
+    }
+
+    [Fact]
+    public async Task ValidateConfigurationAsync_WhenZeroActiveRegistrations_ReturnsValidWithWarning()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tax/registrations")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "object": "list", "has_more": false, "data": [] }"""));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "object": "tax.settings", "status": "active" }"""));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig("sk_test_abc123"));
+
+        var result = await harness.Provider.ValidateConfigurationAsync();
+
+        result.IsValid.ShouldBeTrue();
+        result.Details.ShouldNotBeNull();
+        result.Details!["ActiveRegistrations"].ShouldBe("0");
+        result.Details["Warning"].ShouldContain("No active Stripe Tax registrations");
+    }
+
+    [Fact]
+    public async Task ValidateConfigurationAsync_WhenRestrictedKeyCannotListRegistrations_StillReturnsValid()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tax/registrations")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.Forbidden,
+                    """{ "error": { "message": "Restricted key lacks tax_registrations:read", "type": "invalid_request_error" } }"""));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "object": "tax.settings", "status": "active" }"""));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig("rk_test_restricted"));
+
+        var result = await harness.Provider.ValidateConfigurationAsync();
+
+        result.IsValid.ShouldBeTrue();
+        result.Details.ShouldNotBeNull();
+        result.Details!["Status"].ShouldBe("active");
+        result.Details["Mode"].ShouldBe("Test");
     }
 
     [Fact]
@@ -540,7 +629,7 @@ public class StripeTaxProviderTests
             CurrencyCode = "USD",
             ShippingAmount = 10m,
             IsEstimate = false,
-            TransactionDate = new DateTime(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc),
+            TransactionDate = DateTime.UtcNow.AddDays(-1),
             LineItems =
             [
                 new TaxableLineItem
@@ -1226,6 +1315,175 @@ public class StripeTaxProviderTests
         result.LineResults[0].TaxAmount.ShouldBe(20m);
         // 2000 / (12000 - 2000) * 100 = 20%, NOT 2000 / 12000 * 100 = 16.6667%
         result.LineResults[0].TaxRate.ShouldBe(20m);
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_ForwardsShipFromDetailsAndRecognizedEuVatTaxId()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": "taxcalc_b2b",
+              "object": "tax.calculation",
+              "currency": "eur",
+              "tax_amount_exclusive": 0,
+              "tax_amount_inclusive": 0,
+              "line_items": {
+                "object": "list",
+                "has_more": false,
+                "data": [
+                  { "id": "li_0", "object": "tax.calculation_line_item", "amount": 10000, "amount_tax": 0, "quantity": 1, "reference": "0", "tax_behavior": "exclusive", "tax_code": "txcd_99999999" }
+                ]
+              }
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("DE", null, "10115", "Berlin", "Friedrichstr 1"),
+            OriginAddress = CreateAddress("US", "TX", "75001", "Addison", "100 Warehouse Blvd"),
+            CurrencyCode = "EUR",
+            TaxExemptionNumber = "DE123456789",
+            IsEstimate = true,
+            LineItems = [new TaxableLineItem { Sku = "B2B-1", Name = "B2B Item", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+        result.IsEstimated.ShouldBeFalse();
+
+        var form = ParseFormBody(harness.Handler.Requests[0].Body);
+        form["ship_from_details[address][country]"].ShouldBe("US");
+        form["ship_from_details[address][state]"].ShouldBe("TX");
+        form["ship_from_details[address][postal_code]"].ShouldBe("75001");
+        form["customer_details[tax_ids][0][type]"].ShouldBe("eu_vat");
+        form["customer_details[tax_ids][0][value]"].ShouldBe("DE123456789");
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_OldTransactionDateBeyond31Days_OmitsTaxDateToAvoidStripe400()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": "taxcalc_old_edit",
+              "object": "tax.calculation",
+              "currency": "usd",
+              "tax_amount_exclusive": 800,
+              "tax_amount_inclusive": 0,
+              "line_items": {
+                "object": "list",
+                "has_more": false,
+                "data": [
+                  { "id": "li_0", "object": "tax.calculation_line_item", "amount": 10000, "amount_tax": 800, "quantity": 1, "reference": "0", "tax_behavior": "exclusive", "tax_code": "txcd_99999999" }
+                ]
+              }
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            TransactionDate = DateTime.UtcNow.AddDays(-60),
+            LineItems = [new TaxableLineItem { Sku = "OLD-1", Name = "Edited Historical Item", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+        var form = ParseFormBody(harness.Handler.Requests[0].Body);
+        form.ContainsKey("tax_date").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task LifecycleOperations_WhenRecordTransactionsEnabled_CreatesAndReversesTransactions()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tax/transactions/create_from_calculation")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """{ "id": "tax_txn_999", "object": "tax.transaction", "reference": "INV-999" }"""));
+            }
+
+            if (req.RequestUri!.AbsolutePath == "/v1/tax/transactions/create_reversal")
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """{ "id": "tax_rev_999", "object": "tax.transaction", "reference": "INV-999-refund-1" }"""));
+            }
+
+            throw new InvalidOperationException($"Unexpected Stripe request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["recordTransactions"] = "true"
+        }));
+
+        var commit = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-999",
+            TransactionId = "taxcalc_abc123",
+            CurrencyCode = "USD",
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        commit.Success.ShouldBeTrue();
+        commit.Skipped.ShouldBeFalse();
+        commit.TransactionId.ShouldBe("tax_txn_999");
+
+        var commitForm = ParseFormBody(harness.Handler.Requests[0].Body);
+        commitForm["calculation"].ShouldBe("taxcalc_abc123");
+        commitForm["reference"].ShouldBe("INV-999");
+
+        var partialRefund = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-999",
+            OriginalTransactionId = "tax_txn_999",
+            RefundReference = "INV-999-refund-1",
+            CurrencyCode = "USD",
+            RefundAmount = 15.50m,
+            OriginalInvoiceTotal = 100m,
+            IsFullRefund = false
+        });
+
+        partialRefund.Success.ShouldBeTrue();
+        partialRefund.Skipped.ShouldBeFalse();
+        partialRefund.TransactionId.ShouldBe("tax_rev_999");
+
+        var refundForm = ParseFormBody(harness.Handler.Requests[1].Body);
+        refundForm["mode"].ShouldBe("partial");
+        refundForm["original_transaction"].ShouldBe("tax_txn_999");
+        refundForm["flat_amount"].ShouldBe("-1550");
+        refundForm["reference"].ShouldBe("INV-999-refund-1");
+    }
+
+    [Fact]
+    public async Task LifecycleOperations_WhenRecordTransactionsDisabled_ReturnsSkippedWithoutHttpCall()
+    {
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var commit = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-1",
+            TransactionId = "taxcalc_1",
+            CurrencyCode = "USD",
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        commit.Success.ShouldBeTrue();
+        commit.Skipped.ShouldBeTrue();
+        harness.Handler.Requests.ShouldBeEmpty();
     }
 
     #endregion

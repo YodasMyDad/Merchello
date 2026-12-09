@@ -2398,10 +2398,18 @@ public class CustomerPrivacyService(
             taxProviderAlias = aliasObj?.UnwrapJsonElement()?.ToString();
         }
 
-        if (invoice.ExtendedData.TryGetValue("TaxProviderTransactionId", out var txObj))
+        if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxProviderTransactionId, out var txObj))
         {
             taxTransactionId = txObj?.UnwrapJsonElement()?.ToString();
         }
+
+        string? recordedTaxTransactionId = null;
+        if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId, out var recordedTxObj))
+        {
+            recordedTaxTransactionId = recordedTxObj?.UnwrapJsonElement()?.ToString();
+        }
+
+        var providerLabel = string.IsNullOrWhiteSpace(taxProviderAlias) ? "ExternalTaxProvider" : taxProviderAlias;
 
         if (!string.IsNullOrWhiteSpace(taxTransactionId))
         {
@@ -2409,9 +2417,21 @@ public class CustomerPrivacyService(
                 checklist,
                 seenRefs,
                 "Tax Provider",
-                string.IsNullOrWhiteSpace(taxProviderAlias) ? "ExternalTaxProvider" : taxProviderAlias,
+                providerLabel,
                 taxTransactionId,
                 "Tax transaction archived by external tax provider for statutory tax reporting.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(recordedTaxTransactionId) &&
+            !string.Equals(recordedTaxTransactionId, taxTransactionId, StringComparison.Ordinal))
+        {
+            AddExternalRef(
+                checklist,
+                seenRefs,
+                "Tax Provider",
+                providerLabel,
+                recordedTaxTransactionId,
+                "Finalized tax transaction recorded by external tax provider for statutory tax reporting.");
         }
     }
 

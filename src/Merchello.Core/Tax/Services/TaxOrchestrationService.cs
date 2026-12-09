@@ -56,6 +56,7 @@ public class TaxOrchestrationService(
         {
             ShippingAddress = effectiveTaxAddress,
             BillingAddress = request.BillingAddress,
+            OriginAddress = request.OriginAddress,
             CurrencyCode = request.CurrencyCode,
             LineItems = request.LineItems,
             ShippingAmount = request.ShippingAmount,
@@ -76,6 +77,10 @@ public class TaxOrchestrationService(
         try
         {
             providerResult = await activeProvider.Provider.CalculateOrderTaxAsync(providerRequest, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

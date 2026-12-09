@@ -1,196 +1,177 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
-using Merchello.Core.Shipping.Providers;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Providers.BuiltIn;
 using Merchello.Core.Tax.Providers.Models;
-using Merchello.Core.Shared.Providers;
+using Moq;
 using Shouldly;
 using Xunit;
 
 namespace Merchello.Tests.Tax.Providers;
 
 /// <summary>
-/// Tests for the AvalaraTaxProvider.
-/// Note: These tests verify the provider's behavior without making actual API calls.
-/// Integration tests with real API credentials should be run separately.
+/// Unit and mocked HTTP protocol tests for <see cref="AvalaraTaxProvider"/>.
 /// </summary>
 public class AvalaraTaxProviderTests
 {
     private static readonly AddressFactory AddressFactory = new();
-    private readonly AvalaraTaxProvider _provider;
 
-    public AvalaraTaxProviderTests()
+    private static readonly HashSet<ConfigurationFieldType> ModalSupportedFieldTypes =
+    [
+        ConfigurationFieldType.Text,
+        ConfigurationFieldType.Password,
+        ConfigurationFieldType.Url,
+        ConfigurationFieldType.Textarea,
+        ConfigurationFieldType.Checkbox,
+        ConfigurationFieldType.Select,
+        ConfigurationFieldType.TaxGroupMapping
+    ];
+
+    private static ProviderHarness CreateHarness(
+        Func<HttpRequestMessage, string?, CancellationToken, Task<HttpResponseMessage>>? responder = null)
     {
-        _provider = new AvalaraTaxProvider();
+        var handler = new StubHttpMessageHandler(responder);
+        var httpClient = new HttpClient(handler);
+        var factoryMock = new Mock<IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateClient("Avalara")).Returns(httpClient);
+
+        var provider = new AvalaraTaxProvider(logger: null, httpClientFactory: factoryMock.Object);
+        return new ProviderHarness(provider, handler, httpClient, factoryMock);
+    }
+
+    private static TaxProviderConfiguration CreateValidConfig(
+        string accountId = "2000000000",
+        string licenseKey = "license-key-secret",
+        string companyCode = "DEFAULT",
+        string environment = "sandbox",
+        Dictionary<string, string>? overrides = null)
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["accountId"] = accountId,
+            ["licenseKey"] = licenseKey,
+            ["companyCode"] = companyCode,
+            ["environment"] = environment
+        };
+
+        if (overrides != null)
+        {
+            foreach (var kvp in overrides)
+            {
+                values[kvp.Key] = kvp.Value;
+            }
+        }
+
+        return new TaxProviderConfiguration(values);
+    }
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json)
+        => new(statusCode)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
+
+    #region Metadata & Configuration Fields
+
+    [Fact]
+    public void Metadata_HasExpectedValues()
+    {
+        using var provider = new AvalaraTaxProvider();
+
+        provider.Metadata.Alias.ShouldBe("avalara");
+        provider.Metadata.DisplayName.ShouldBe("Avalara AvaTax");
+        provider.Metadata.RequiresApiCredentials.ShouldBeTrue();
+        provider.Metadata.SupportsRealTimeCalculation.ShouldBeTrue();
+        provider.Metadata.Icon.ShouldBe("icon-cloud");
+        provider.Metadata.IconSvg.ShouldBe(ProviderBrandLogoCatalog.Avalara);
+        provider.Metadata.Description.ShouldNotBeNullOrWhiteSpace();
+        provider.Metadata.Description.ShouldContain("Avalara");
+        provider.Metadata.SetupInstructions.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]
-    public void Metadata_HasCorrectAlias()
+    public async Task GetConfigurationFieldsAsync_ReturnsExpectedModalSupportedFields()
     {
-        _provider.Metadata.Alias.ShouldBe("avalara");
-    }
+        using var provider = new AvalaraTaxProvider();
 
-    [Fact]
-    public void Metadata_HasCorrectDisplayName()
-    {
-        _provider.Metadata.DisplayName.ShouldBe("Avalara AvaTax");
-    }
+        var fields = (await provider.GetConfigurationFieldsAsync()).ToList();
 
-    [Fact]
-    public void Metadata_RequiresApiCredentials()
-    {
-        _provider.Metadata.RequiresApiCredentials.ShouldBeTrue();
-    }
+        fields.Count.ShouldBe(8);
+        fields.ShouldAllBe(f => ModalSupportedFieldTypes.Contains(f.FieldType));
 
-    [Fact]
-    public void Metadata_SupportsRealTimeCalculation()
-    {
-        _provider.Metadata.SupportsRealTimeCalculation.ShouldBeTrue();
-    }
-
-    [Fact]
-    public void Metadata_HasIcon()
-    {
-        _provider.Metadata.Icon.ShouldBe("icon-cloud");
-    }
-
-    [Fact]
-    public void Metadata_UsesCatalogIconSvg()
-    {
-        _provider.Metadata.IconSvg.ShouldBe(ProviderBrandLogoCatalog.Avalara);
-    }
-
-    [Fact]
-    public void Metadata_HasDescription()
-    {
-        _provider.Metadata.Description.ShouldNotBeNullOrWhiteSpace();
-        _provider.Metadata.Description.ShouldContain("Avalara");
-    }
-
-    [Fact]
-    public void Metadata_HasSetupInstructions()
-    {
-        _provider.Metadata.SetupInstructions.ShouldNotBeNullOrWhiteSpace();
-    }
-
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ReturnsRequiredFields()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        fields.ShouldNotBeEmpty();
-        fields.Count.ShouldBeGreaterThanOrEqualTo(4);
-    }
-
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsAccountIdField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var accountIdField = fields.FirstOrDefault(f => f.Key == "accountId");
-        accountIdField.ShouldNotBeNull();
+        var accountIdField = fields.Single(f => f.Key == "accountId");
         accountIdField.Label.ShouldBe("Account ID");
         accountIdField.FieldType.ShouldBe(ConfigurationFieldType.Text);
         accountIdField.IsRequired.ShouldBeTrue();
         accountIdField.IsSensitive.ShouldBeFalse();
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsLicenseKeyField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var licenseKeyField = fields.FirstOrDefault(f => f.Key == "licenseKey");
-        licenseKeyField.ShouldNotBeNull();
+        var licenseKeyField = fields.Single(f => f.Key == "licenseKey");
         licenseKeyField.Label.ShouldBe("License Key");
         licenseKeyField.FieldType.ShouldBe(ConfigurationFieldType.Password);
         licenseKeyField.IsRequired.ShouldBeTrue();
         licenseKeyField.IsSensitive.ShouldBeTrue();
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsCompanyCodeField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var companyCodeField = fields.FirstOrDefault(f => f.Key == "companyCode");
-        companyCodeField.ShouldNotBeNull();
+        var companyCodeField = fields.Single(f => f.Key == "companyCode");
         companyCodeField.Label.ShouldBe("Company Code");
         companyCodeField.FieldType.ShouldBe(ConfigurationFieldType.Text);
         companyCodeField.IsRequired.ShouldBeTrue();
         companyCodeField.DefaultValue.ShouldBe("DEFAULT");
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsEnvironmentField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var environmentField = fields.FirstOrDefault(f => f.Key == "environment");
-        environmentField.ShouldNotBeNull();
+        var environmentField = fields.Single(f => f.Key == "environment");
         environmentField.Label.ShouldBe("Environment");
         environmentField.FieldType.ShouldBe(ConfigurationFieldType.Select);
         environmentField.IsRequired.ShouldBeTrue();
         environmentField.DefaultValue.ShouldBe("sandbox");
         environmentField.Options.ShouldNotBeNull();
         environmentField.Options.Count().ShouldBe(2);
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsLoggingField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var loggingField = fields.FirstOrDefault(f => f.Key == "enableLogging");
-        loggingField.ShouldNotBeNull();
+        var loggingField = fields.Single(f => f.Key == "enableLogging");
         loggingField.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
         loggingField.IsRequired.ShouldBeFalse();
         loggingField.DefaultValue.ShouldBe("false");
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsTaxGroupMappingField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var mappingField = fields.FirstOrDefault(f => f.Key == "taxGroupMappings");
-        mappingField.ShouldNotBeNull();
+        var mappingField = fields.Single(f => f.Key == "taxGroupMappings");
         mappingField.Label.ShouldBe("Tax Group Mappings");
         mappingField.FieldType.ShouldBe(ConfigurationFieldType.TaxGroupMapping);
         mappingField.IsRequired.ShouldBeFalse();
-    }
 
-    [Fact]
-    public async Task GetConfigurationFieldsAsync_ContainsShippingTaxCodeField()
-    {
-        var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
-
-        var shippingField = fields.FirstOrDefault(f => f.Key == "shippingTaxCode");
-        shippingField.ShouldNotBeNull();
+        var shippingField = fields.Single(f => f.Key == "shippingTaxCode");
         shippingField.Label.ShouldBe("Shipping Tax Code");
         shippingField.FieldType.ShouldBe(ConfigurationFieldType.Text);
         shippingField.DefaultValue.ShouldBe("FR020100");
+
+        var commitField = fields.Single(f => f.Key == "commitTransactions");
+        commitField.FieldType.ShouldBe(ConfigurationFieldType.Checkbox);
+        commitField.IsRequired.ShouldBeFalse();
+        commitField.DefaultValue.ShouldBe("false");
     }
+
+    #endregion
+
+    #region Configuration & Validation
 
     [Fact]
     public async Task CalculateOrderTaxAsync_WhenNotConfigured_ReturnsFailed()
     {
-        // Arrange - provider is not configured
+        using var provider = new AvalaraTaxProvider();
         var request = CreateTaxRequest("US", "CA");
 
-        // Act
-        var result = await _provider.CalculateOrderTaxAsync(request);
+        var result = await provider.CalculateOrderTaxAsync(request);
 
-        // Assert
         result.Success.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
         result.ErrorMessage.ShouldContain("not configured");
     }
 
     [Fact]
-    public async Task CalculateOrderTaxAsync_WhenTaxExempt_ReturnsZeroTax()
+    public async Task CalculateOrderTaxAsync_WhenTaxExempt_ReturnsZeroTaxWithoutHttpCall()
     {
-        // Arrange
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
         var request = new TaxCalculationRequest
         {
             ShippingAddress = CreateAddress("US", "CA"),
@@ -198,86 +179,63 @@ public class AvalaraTaxProviderTests
             IsTaxExempt = true,
             LineItems =
             [
-                new TaxableLineItem
-                {
-                    Sku = "TEST-001",
-                    Name = "Test Product",
-                    Amount = 100m,
-                    Quantity = 1
-                }
+                new TaxableLineItem { Sku = "TEST-001", Name = "Test Product", Amount = 100m, Quantity = 1 }
             ]
         };
 
-        // Act
-        var result = await _provider.CalculateOrderTaxAsync(request);
+        var result = await harness.Provider.CalculateOrderTaxAsync(request);
 
-        // Assert
         result.Success.ShouldBeTrue();
         result.TotalTax.ShouldBe(0m);
         result.LineResults.ShouldHaveSingleItem();
         result.LineResults[0].TaxAmount.ShouldBe(0m);
         result.LineResults[0].IsTaxable.ShouldBeTrue();
+        harness.Handler.Requests.ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task CalculateOrderTaxAsync_WithoutCountryCode_WhenNotConfigured_ReturnsNotConfiguredError()
+    public async Task CalculateOrderTaxAsync_WithoutCountryCode_WhenConfigured_ReturnsFailedWithoutHttpCall()
     {
-        // Arrange - address without country code, provider not configured
-        // Note: Without configuration, the "not configured" error will be returned first.
-        // Country code validation would be tested in integration tests with real credentials.
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
         var missingCountryAddress = CreateAddress(string.Empty, null);
         missingCountryAddress.CountryCode = null;
         missingCountryAddress.TownCity = "Los Angeles";
 
-        var request = new TaxCalculationRequest
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
         {
             ShippingAddress = missingCountryAddress,
             CurrencyCode = "USD",
-            LineItems =
-            [
-                new TaxableLineItem
-                {
-                    Sku = "TEST-001",
-                    Name = "Test Product",
-                    Amount = 100m,
-                    Quantity = 1
-                }
-            ]
-        };
+            LineItems = [new TaxableLineItem { Sku = "TEST-001", Name = "Test Product", Amount = 100m, Quantity = 1 }]
+        });
 
-        // Act
-        var result = await _provider.CalculateOrderTaxAsync(request);
-
-        // Assert - Provider returns "not configured" error first
         result.Success.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNull();
-        result.ErrorMessage.ShouldContain("not configured");
+        result.ErrorMessage.ShouldContain("country code");
+        harness.Handler.Requests.ShouldBeEmpty();
     }
 
     [Fact]
     public async Task ValidateConfigurationAsync_WhenNotConfigured_ReturnsInvalid()
     {
-        // Arrange - provider is not configured
+        using var provider = new AvalaraTaxProvider();
 
-        // Act
-        var result = await _provider.ValidateConfigurationAsync();
+        var result = await provider.ValidateConfigurationAsync();
 
-        // Assert
         result.IsValid.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]
-    public async Task ConfigureAsync_WithNullConfiguration_ClearsClient()
+    public async Task ConfigureAsync_WithNullConfiguration_ClearsConfig()
     {
-        // Arrange & Act
-        await _provider.ConfigureAsync(null);
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+        await harness.Provider.ConfigureAsync(null);
 
-        // Try to calculate tax - should fail because client is null
-        var request = CreateTaxRequest("US", "CA");
-        var result = await _provider.CalculateOrderTaxAsync(request);
+        var result = await harness.Provider.CalculateOrderTaxAsync(CreateTaxRequest("US", "CA"));
 
-        // Assert
         result.Success.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNull();
         result.ErrorMessage.ShouldContain("not configured");
@@ -286,55 +244,588 @@ public class AvalaraTaxProviderTests
     [Fact]
     public async Task ConfigureAsync_WithNonNumericAccountId_RecordsValidationErrorWithoutThrowing()
     {
-        var config = new TaxProviderConfiguration(new Dictionary<string, string>
-        {
-            ["accountId"] = "acct-id",
-            ["licenseKey"] = "license-key",
-            ["companyCode"] = "DEFAULT",
-            ["environment"] = "sandbox"
-        });
+        using var provider = new AvalaraTaxProvider();
+        await provider.ConfigureAsync(CreateValidConfig(accountId: "acct-id"));
 
-        await _provider.ConfigureAsync(config);
-
-        var validation = await _provider.ValidateConfigurationAsync();
+        var validation = await provider.ValidateConfigurationAsync();
         validation.IsValid.ShouldBeFalse();
         validation.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]
-    public async Task ConfigureAsync_WithNumericAccountId_DoesNotThrow()
+    public async Task ValidateConfigurationAsync_ValidCredentialsAndActiveCompany_ReturnsValidWithDetails()
     {
-        var config = new TaxProviderConfiguration(new Dictionary<string, string>
+        using var harness = CreateHarness((req, _, _) =>
         {
-            ["accountId"] = "2000000000",
-            ["licenseKey"] = "license-key",
-            ["companyCode"] = "DEFAULT",
-            ["environment"] = "sandbox"
+            if (req.RequestUri!.AbsolutePath.EndsWith("/utilities/ping", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """{ "version": "26.11.1", "authenticated": true, "authenticationType": "AccountIdLicenseKey" }"""));
+            }
+
+            if (req.RequestUri!.AbsolutePath.EndsWith("/companies", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(JsonResponse(
+                    HttpStatusCode.OK,
+                    """
+                    {
+                      "@recordsetCount": 1,
+                      "value": [
+                        {
+                          "id": 42,
+                          "companyCode": "ACME",
+                          "name": "Acme Corp",
+                          "isActive": true,
+                          "isTest": false,
+                          "defaultCountry": "US"
+                        }
+                      ]
+                    }
+                    """));
+            }
+
+            throw new InvalidOperationException($"Unexpected Avalara request: {req.Method} {req.RequestUri}");
         });
 
-        await _provider.ConfigureAsync(config);
+        await harness.Provider.ConfigureAsync(CreateValidConfig(companyCode: "ACME", environment: "sandbox"));
+
+        var result = await harness.Provider.ValidateConfigurationAsync();
+
+        result.IsValid.ShouldBeTrue();
+        result.Details.ShouldNotBeNull();
+        result.Details!["version"].ShouldBe("26.11.1");
+        result.Details["authenticated"].ShouldBe("true");
+        result.Details["environment"].ShouldBe("Sandbox");
+        result.Details["companyCode"].ShouldBe("ACME");
+        result.Details["companyName"].ShouldBe("Acme Corp");
+        result.Details["defaultCountry"].ShouldBe("US");
+        result.Details["commitTransactions"].ShouldBe("Disabled");
+
+        harness.Handler.Requests.Count.ShouldBe(2);
+        harness.Handler.Requests[0].Uri.Host.ShouldBe("sandbox-rest.avatax.com");
+        harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/api/v2/utilities/ping");
+        harness.Handler.Requests[1].Uri.AbsolutePath.ShouldBe("/api/v2/companies");
+        Uri.UnescapeDataString(harness.Handler.Requests[1].Uri.Query).ShouldContain("companyCode eq 'ACME'");
     }
 
     [Fact]
-    public async Task CalculateOrderTaxAsync_EmptyLineItems_ReturnsSuccess()
+    public async Task ValidateConfigurationAsync_MissingCompanyCode_ReturnsInvalid()
     {
-        // Arrange - tax exempt with empty line items
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/utilities/ping", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "version": "26.11.1", "authenticated": true }"""));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "@recordsetCount": 0, "value": [] }"""));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(companyCode: "NONEXISTENT"));
+
+        var result = await harness.Provider.ValidateConfigurationAsync();
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("NONEXISTENT");
+        result.ErrorMessage.ShouldContain("not found");
+    }
+
+    [Fact]
+    public async Task ValidateConfigurationAsync_InactiveCompany_ReturnsInvalid()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/utilities/ping", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{ "version": "26.11.1", "authenticated": true }"""));
+            }
+
+            return Task.FromResult(JsonResponse(
+                HttpStatusCode.OK,
+                """{ "@recordsetCount": 1, "value": [{ "id": 7, "companyCode": "ARCHIVED", "name": "Old Co", "isActive": false }] }"""));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(companyCode: "ARCHIVED"));
+
+        var result = await harness.Provider.ValidateConfigurationAsync();
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("inactive");
+    }
+
+    #endregion
+
+    #region CalculateOrderTaxAsync Protocol & Mapping Tests
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_Estimate_SendsSalesOrderWithShipFromAndMapsExactDetailRates()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 1001,
+              "code": "SO-1001",
+              "status": "Temporary",
+              "type": "SalesOrder",
+              "totalTax": 9.08,
+              "lines": [
+                {
+                  "lineNumber": "1",
+                  "itemCode": "WIDGET-1",
+                  "taxCode": "P0000000",
+                  "taxableAmount": 100.00,
+                  "tax": 8.25,
+                  "details": [
+                    { "country": "US", "region": "CA", "rate": 0.06, "tax": 6.00 },
+                    { "country": "US", "region": "CA", "rate": 0.0225, "tax": 2.25 }
+                  ]
+                },
+                {
+                  "lineNumber": "SHIPPING",
+                  "itemCode": "SHIPPING",
+                  "taxCode": "FR020100",
+                  "taxableAmount": 10.00,
+                  "tax": 0.83
+                }
+              ]
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var lineItemId = Guid.NewGuid();
         var request = new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA", "90001", "Los Angeles", "123 Main St"),
+            OriginAddress = CreateAddress("US", "WA", "98101", "Seattle", "500 Warehouse Way"),
+            CurrencyCode = "USD",
+            ShippingAmount = 10m,
+            CustomerEmail = "buyer@example.com",
+            IsEstimate = true,
+            LineItems =
+            [
+                new TaxableLineItem
+                {
+                    LineItemId = lineItemId,
+                    Sku = "WIDGET-1",
+                    Name = "Widget",
+                    Amount = 50m,
+                    Quantity = 2
+                }
+            ]
+        };
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(request);
+
+        result.Success.ShouldBeTrue();
+        result.IsEstimated.ShouldBeFalse();
+        result.TransactionId.ShouldBe("SO-1001");
+        result.TotalTax.ShouldBe(9.08m);
+        result.ShippingTax.ShouldBe(0.83m);
+        result.LineResults.ShouldHaveSingleItem();
+        result.LineResults[0].LineItemId.ShouldBe(lineItemId);
+        result.LineResults[0].TaxAmount.ShouldBe(8.25m);
+        result.LineResults[0].TaxRate.ShouldBe(8.25m);
+        result.LineResults[0].TaxJurisdiction.ShouldBe("US-CA");
+        result.LineResults[0].ExtendedData.ShouldNotBeNull();
+        result.LineResults[0].ExtendedData!["taxCode"].ShouldBe("P0000000");
+
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        var captured = harness.Handler.Requests[0];
+        captured.Method.ShouldBe(HttpMethod.Post);
+        captured.Uri.AbsolutePath.ShouldBe("/api/v2/transactions/create");
+
+        using var doc = JsonDocument.Parse(captured.Body!);
+        var root = doc.RootElement;
+        root.GetProperty("type").GetString().ShouldBe("SalesOrder");
+        root.GetProperty("companyCode").GetString().ShouldBe("DEFAULT");
+        root.GetProperty("email").GetString().ShouldBe("buyer@example.com");
+        root.GetProperty("addresses").GetProperty("shipTo").GetProperty("region").GetString().ShouldBe("CA");
+        root.GetProperty("addresses").GetProperty("shipFrom").GetProperty("region").GetString().ShouldBe("WA");
+        root.GetProperty("addresses").GetProperty("shipFrom").GetProperty("postalCode").GetString().ShouldBe("98101");
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_AuthoritativeWithReference_UsesCreateOrAdjustWithOtherReasonAndAcceptsAdjustedStatus()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 2002,
+              "code": "INV-2026-0042",
+              "status": "Adjusted",
+              "type": "SalesInvoice",
+              "totalTax": 16.50,
+              "lines": [
+                {
+                  "lineNumber": "1",
+                  "itemCode": "BOOK-1",
+                  "taxCode": "PB100000",
+                  "taxableAmount": 200.00,
+                  "tax": 16.50,
+                  "details": [
+                    { "country": "US", "region": "CA", "rate": 0.0825, "tax": 16.50 }
+                  ]
+                }
+              ]
+            }
+            """)));
+
+        var booksGroupId = Guid.NewGuid();
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["taxGroupMappings"] = $"{{\"{booksGroupId}\":\"PB100000\"}}"
+        }));
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
         {
             ShippingAddress = CreateAddress("US", "CA"),
             CurrencyCode = "USD",
+            ReferenceNumber = "INV-2026-0042",
+            IsEstimate = false,
+            PricesIncludeTax = true,
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "BOOK-1", Name = "Hardcover", Amount = 100m, Quantity = 2, TaxGroupId = booksGroupId }
+            ]
+        });
+
+        result.Success.ShouldBeTrue();
+        result.TotalTax.ShouldBe(16.50m);
+        result.TransactionId.ShouldBe("INV-2026-0042");
+
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        var captured = harness.Handler.Requests[0];
+        captured.Uri.AbsolutePath.ShouldBe("/api/v2/transactions/createoradjust");
+
+        using var doc = JsonDocument.Parse(captured.Body!);
+        var root = doc.RootElement;
+        root.GetProperty("adjustmentReason").GetString().ShouldBe("Other");
+        root.GetProperty("adjustmentDescription").GetString().ShouldNotBeNullOrWhiteSpace();
+
+        var inner = root.GetProperty("createTransactionModel");
+        inner.GetProperty("type").GetString().ShouldBe("SalesInvoice");
+        inner.GetProperty("code").GetString().ShouldBe("INV-2026-0042");
+        inner.GetProperty("lines")[0].GetProperty("taxCode").GetString().ShouldBe("PB100000");
+        inner.GetProperty("lines")[0].GetProperty("taxIncluded").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_InternationalVatId_SetsBusinessIdentificationNoInsteadOfExemptionNo()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 3003,
+              "code": "INV-EU-1",
+              "status": "Saved",
+              "type": "SalesInvoice",
+              "totalTax": 0.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "SAAS-1", "taxCode": "P0000000", "taxableAmount": 100.00, "tax": 0.00 }
+              ]
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("DE", null, "10115", "Berlin", "Friedrichstr 1"),
+            CurrencyCode = "EUR",
+            ReferenceNumber = "INV-EU-1",
+            IsEstimate = false,
             IsTaxExempt = true,
+            TaxExemptionNumber = "DE123456789",
+            LineItems = [new TaxableLineItem { Sku = "SAAS-1", Name = "B2B License", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        var inner = doc.RootElement.GetProperty("createTransactionModel");
+        inner.GetProperty("businessIdentificationNo").GetString().ShouldBe("DE123456789");
+        inner.TryGetProperty("exemptionNo", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_UsExemptionNumber_SetsExemptionNo()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 3004,
+              "code": "INV-US-1",
+              "status": "Saved",
+              "type": "SalesInvoice",
+              "totalTax": 0.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "WHOLESALE-1", "taxCode": "P0000000", "taxableAmount": 100.00, "tax": 0.00 }
+              ]
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            ReferenceNumber = "INV-US-1",
+            IsEstimate = false,
+            IsTaxExempt = true,
+            TaxExemptionNumber = "CA-RESALE-998877",
+            LineItems = [new TaxableLineItem { Sku = "WHOLESALE-1", Name = "Bulk", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        var inner = doc.RootElement.GetProperty("createTransactionModel");
+        inner.GetProperty("exemptionNo").GetString().ShouldBe("CA-RESALE-998877");
+        inner.TryGetProperty("businessIdentificationNo", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_LongIdentifiers_TruncatesToAvalaraFieldLimits()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 3005,
+              "code": "LONG",
+              "status": "Saved",
+              "type": "SalesInvoice",
+              "totalTax": 5.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "SKU", "taxableAmount": 100.00, "tax": 5.00 }
+              ]
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var longRef = "INV-" + new string('A', 75);
+        var longEmail = new string('e', 60) + "@example.com";
+        var longSku = "SKU-" + new string('X', 75);
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            ReferenceNumber = longRef,
+            CustomerEmail = longEmail,
+            IsEstimate = false,
+            LineItems = [new TaxableLineItem { Sku = longSku, Name = "Long Item", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        var inner = doc.RootElement.GetProperty("createTransactionModel");
+        inner.GetProperty("code").GetString()!.Length.ShouldBeLessThanOrEqualTo(50);
+        inner.GetProperty("customerCode").GetString()!.Length.ShouldBeLessThanOrEqualTo(50);
+        inner.GetProperty("email").GetString()!.Length.ShouldBeLessThanOrEqualTo(50);
+        inner.GetProperty("lines")[0].GetProperty("itemCode").GetString()!.Length.ShouldBeLessThanOrEqualTo(50);
+
+        // Deterministic hash preserves distinct codes for long references with the same prefix.
+        var codeA = AvalaraTaxProvider.FormatDocumentCode(longRef + "-1");
+        var codeB = AvalaraTaxProvider.FormatDocumentCode(longRef + "-2");
+        codeA.ShouldNotBe(codeB);
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_EmptyLinesAndZeroShipping_ShortCircuitsWithoutHttpCall()
+    {
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "USD",
+            ShippingAmount = 0m,
             LineItems = []
-        };
+        });
 
-        // Act
-        var result = await _provider.CalculateOrderTaxAsync(request);
-
-        // Assert
         result.Success.ShouldBeTrue();
         result.TotalTax.ShouldBe(0m);
         result.LineResults.ShouldBeEmpty();
+        harness.Handler.Requests.ShouldBeEmpty();
     }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_WhenAvalaraReturnsApiError_ReturnsFailedWithCodeAndMessage()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.BadRequest,
+            """
+            {
+              "error": {
+                "code": "InvalidAddress",
+                "message": "The address value was incomplete.",
+                "target": "IncorrectData"
+              }
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(CreateTaxRequest("US", "CA"));
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("InvalidAddress");
+        result.ErrorMessage.ShouldContain("incomplete");
+    }
+
+    #endregion
+
+    #region Transaction Lifecycle (Commit / Void / Refund)
+
+    [Fact]
+    public async Task LifecycleOperations_WhenCommitTransactionsDisabled_ReturnSkippedWithoutHttpCalls()
+    {
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["commitTransactions"] = "false"
+        }));
+
+        var commit = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-100",
+            TransactionId = "INV-100",
+            CurrencyCode = "USD",
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+        var voided = await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-100",
+            TransactionId = "INV-100"
+        });
+        var refunded = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-100",
+            OriginalTransactionId = "INV-100",
+            RefundReference = "INV-100-ref-1",
+            CurrencyCode = "USD",
+            RefundAmount = 50m,
+            OriginalInvoiceTotal = 100m
+        });
+
+        commit.Success.ShouldBeTrue();
+        commit.Skipped.ShouldBeTrue();
+        voided.Success.ShouldBeTrue();
+        voided.Skipped.ShouldBeTrue();
+        refunded.Success.ShouldBeTrue();
+        refunded.Skipped.ShouldBeTrue();
+        harness.Handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CommitTransactionAsync_WhenEnabled_CommitsSalesInvoice()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """{ "id": 5001, "code": "INV-5001", "status": "Committed" }""")));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-5001",
+            TransactionId = "INV-5001",
+            CurrencyCode = "USD",
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Skipped.ShouldBeFalse();
+        result.TransactionId.ShouldBe("INV-5001");
+
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests[0].Method.ShouldBe(HttpMethod.Post);
+        harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/api/v2/companies/ACME/transactions/INV-5001/commit");
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        doc.RootElement.GetProperty("commit").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task VoidTransactionAsync_WhenEnabled_VoidsDocumentAndHandlesNotFoundIdempotently()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.NotFound,
+            """{ "error": { "code": "EntityNotFoundError", "message": "Document not found." } }""")));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-5002",
+            TransactionId = "INV-5002"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Skipped.ShouldBeFalse();
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/api/v2/companies/ACME/transactions/INV-5002/void");
+    }
+
+    [Fact]
+    public async Task RefundTransactionAsync_PartialRefund_SendsPercentageRefundModel()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """{ "id": 6001, "code": "INV-5003-refund-1", "status": "Committed" }""")));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-5003",
+            OriginalTransactionId = "INV-5003",
+            RefundReference = "INV-5003-refund-1",
+            CurrencyCode = "USD",
+            RefundAmount = 25m,
+            OriginalInvoiceTotal = 100m,
+            IsFullRefund = false,
+            Reason = "Partial return"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Skipped.ShouldBeFalse();
+        result.TransactionId.ShouldBe("INV-5003-refund-1");
+
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/api/v2/companies/ACME/transactions/INV-5003/refund");
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        doc.RootElement.GetProperty("refundType").GetString().ShouldBe("Percentage");
+        doc.RootElement.GetProperty("refundPercentage").GetDecimal().ShouldBe(25m);
+        doc.RootElement.GetProperty("refundTransactionCode").GetString().ShouldBe("INV-5003-refund-1");
+    }
+
+    #endregion
 
     private static TaxCalculationRequest CreateTaxRequest(string countryCode, string? regionCode)
     {
@@ -355,15 +846,20 @@ public class AvalaraTaxProviderTests
         };
     }
 
-    private static Address CreateAddress(string countryCode, string? regionCode)
+    private static Address CreateAddress(
+        string countryCode,
+        string? regionCode,
+        string postalCode = "90001",
+        string city = "Los Angeles",
+        string line1 = "123 Main Street")
     {
         var address = AddressFactory.CreateFromFormData(
             firstName: "Test",
             lastName: "Customer",
-            address1: "123 Main Street",
+            address1: line1,
             address2: null,
-            city: "Los Angeles",
-            postalCode: "90001",
+            city: city,
+            postalCode: postalCode,
             countryCode: countryCode,
             regionCode: regionCode,
             phone: null,
@@ -375,5 +871,60 @@ public class AvalaraTaxProviderTests
         }
 
         return address;
+    }
+
+    private sealed class ProviderHarness(
+        AvalaraTaxProvider provider,
+        StubHttpMessageHandler handler,
+        HttpClient httpClient,
+        Mock<IHttpClientFactory> factoryMock) : IDisposable
+    {
+        public AvalaraTaxProvider Provider { get; } = provider;
+        public StubHttpMessageHandler Handler { get; } = handler;
+        public Mock<IHttpClientFactory> FactoryMock { get; } = factoryMock;
+
+        public void Dispose()
+        {
+            Provider.Dispose();
+            httpClient.Dispose();
+            Handler.Dispose();
+        }
+    }
+
+    private sealed record CapturedRequest(
+        HttpMethod Method,
+        Uri Uri,
+        string? AuthorizationHeader,
+        string? Body);
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, string?, CancellationToken, Task<HttpResponseMessage>>? responder) : HttpMessageHandler
+    {
+        public List<CapturedRequest> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var body = request.Content != null
+                ? await request.Content.ReadAsStringAsync(cancellationToken)
+                : null;
+
+            Requests.Add(new CapturedRequest(
+                request.Method,
+                request.RequestUri!,
+                request.Headers.Authorization?.ToString(),
+                body));
+
+            if (responder != null)
+            {
+                return await responder(request, body, cancellationToken);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+        }
     }
 }

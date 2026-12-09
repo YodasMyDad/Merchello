@@ -111,12 +111,22 @@ internal static partial class MerchelloBuilderExtensions
             PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         });
 
-        builder.Services.AddHttpClient("StripeTax", client =>
+        builder.Services.AddHttpClient("Avalara", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(15);
+            client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        });
+
+        builder.Services.AddHttpClient("StripeTax", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         });
 
         builder.Services.AddHttpClient("TaxJar", client =>
@@ -124,7 +134,8 @@ internal static partial class MerchelloBuilderExtensions
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         });
 
         builder.Services.AddHttpClient("ShipBob", client =>

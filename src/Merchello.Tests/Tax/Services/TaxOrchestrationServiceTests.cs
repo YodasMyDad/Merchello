@@ -141,4 +141,96 @@ public class TaxOrchestrationServiceTests
         result.EstimationReason.ShouldBe("ShippingAddressMissing");
         provider.LastRequest.ShouldBeNull();
     }
+
+    [Fact]
+    public async Task CalculateAsync_ForwardsOriginAddressToExternalProvider()
+    {
+        var provider = new CapturingTaxProvider();
+        var providerManager = new Mock<ITaxProviderManager>();
+        providerManager
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(
+                provider,
+                new TaxProviderSetting
+                {
+                    ProviderKey = "capturing-provider",
+                    IsEnabled = true,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                },
+                configuration: null));
+
+        var service = new TaxOrchestrationService(
+            providerManager.Object,
+            NullLogger<TaxOrchestrationService>.Instance);
+
+        var origin = new Address
+        {
+            AddressOne = "100 Warehouse Way",
+            TownCity = "Seattle",
+            PostalCode = "98101",
+            CountryCode = "US",
+            CountyState = new CountyState { RegionCode = "WA" }
+        };
+
+        var result = await service.CalculateAsync(new TaxOrchestrationRequest
+        {
+            ShippingAddress = new Address
+            {
+                CountryCode = "US",
+                CountyState = new CountyState { RegionCode = "CA" }
+            },
+            OriginAddress = origin,
+            CurrencyCode = "USD",
+            LineItems = [new TaxableLineItem { Sku = "SKU-1", Name = "Product", Amount = 25m, Quantity = 1 }],
+            AllowEstimate = true
+        });
+
+        result.Success.ShouldBeTrue();
+        provider.LastRequest.ShouldNotBeNull();
+        provider.LastRequest!.OriginAddress.ShouldBeSameAs(origin);
+    }
+
+    [Fact]
+    public async Task CalculateAsync_WhenCallerCancelsToken_PropagatesOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        var providerMock = new Mock<ITaxProvider>();
+        providerMock.SetupGet(p => p.Metadata).Returns(new TaxProviderMetadata(
+            Alias: "cancellable-provider",
+            DisplayName: "Cancellable",
+            Icon: null,
+            Description: null,
+            SupportsRealTimeCalculation: true,
+            RequiresApiCredentials: true));
+        providerMock
+            .Setup(p => p.CalculateOrderTaxAsync(It.IsAny<TaxCalculationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<TaxCalculationRequest, CancellationToken>((_, ct) =>
+            {
+                cts.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(TaxCalculationResult.ZeroTax([]));
+            });
+
+        var providerManager = new Mock<ITaxProviderManager>();
+        providerManager
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(
+                providerMock.Object,
+                new TaxProviderSetting { ProviderKey = "cancellable-provider", IsEnabled = true },
+                configuration: null));
+
+        var service = new TaxOrchestrationService(
+            providerManager.Object,
+            NullLogger<TaxOrchestrationService>.Instance);
+
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await service.CalculateAsync(new TaxOrchestrationRequest
+            {
+                ShippingAddress = new Address { CountryCode = "US" },
+                CurrencyCode = "USD",
+                LineItems = [],
+                AllowEstimate = true
+            }, cts.Token));
+    }
 }

@@ -4065,10 +4065,10 @@ When an external provider is active, `IsTaxEstimated = true` signals a temporary
 ## Tax Pipeline Flow
 
 1. `ProductRoot.TaxGroupId` is captured by `LineItemFactory` (with default `TaxRate`) on basket line items.
-2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
-3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it invokes `provider.CalculateOrderTaxAsync()`.
-4. On success, authoritative line and shipping tax amounts apply; on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
-5. Invoice creation locks tax amounts onto the invoice and order line items.
+2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs (plus optional warehouse `OriginAddress`) and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
+3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it forwards `OriginAddress` and invokes `provider.CalculateOrderTaxAsync()`.
+4. On success, authoritative line and shipping tax amounts apply (`IsTaxEstimated = false`); on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`, `IsTaxEstimated = true`) or fails closed (`AllowEstimate = false`).
+5. Invoice creation locks tax amounts and provider transaction metadata onto the invoice and order line items. When opt-in transaction lifecycle sync is enabled (`commitTransactions` in Avalara, `recordTransactions` in Stripe Tax / TaxJar), `TaxTransactionLifecycleHandler` commits/records paid invoices, voids cancellations, and records refunds automatically.
 
 !!! warning "Orchestration boundary"
     Controllers must never call `ITaxProvider` directly — always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external tax providers (`Discount` lines are excluded).
